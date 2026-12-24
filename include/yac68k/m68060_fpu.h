@@ -46,6 +46,20 @@ struct M68060FpuRegisters {
     uint32_t fpcr, fpsr, fpiar;
 };
 
+// The state of the FPU (M68060Fpu::saveState() / loadState()), apart from the CpuState of its Cpu
+struct Fpu060State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveState() writes VERSION; loadState() accepts only it
+    FpuExtended fp[8];
+    uint32_t fpcr, fpsr, fpiar;
+    FpuExtended operand; // that FSAVE would store with the pending exception; 0 without one
+    uint8_t used;        // 1: an instruction was executed since the reset, so FSAVE writes no null frame
+    uint8_t pending;     // the vector of an exception that waits (48 to 55), or 0
+    // 1: only the next FP instruction reports the pending exception (UM 6-19). 0: also RTE from a frame $3. The frame of
+    // FSAVE does not have this difference
+    uint8_t waits;
+};
+
 class M68060Fpu {
 public:
     M68060Fpu();
@@ -59,6 +73,12 @@ public:
     YAC68K_NODISCARD bool setRegisters(const M68060FpuRegisters& r);
     // The vector of the exception that waits for the next FP instruction, 48 to 55, or 0 (README, "CPU model")
     int pendingException() const { return fpu_.pendingException(); }
+    // The whole state. Also not from a callback of the Bus. Load it after Cpu::loadState(), which resets the FPU if it
+    // changes the model. loadState() returns false and changes nothing for another VERSION, bits that FPCR or FPSR does
+    // not have, and what the FPU cannot have: with used = 0 an exception, or FPCR, FPSR or FPIAR other than 0; without
+    // an exception, waits or an operand; BSUN and divide by zero without waits.
+    void saveState(Fpu060State& s) const;
+    YAC68K_NODISCARD bool loadState(const Fpu060State& s);
 
 private:
     friend struct M68060FpuAccess; // src/m68060_fpu.cpp

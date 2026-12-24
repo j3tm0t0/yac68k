@@ -185,12 +185,12 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
 // descriptors come from peek040(). U and M are not written: if tables overlap so that a search reads a descriptor that
 // it has changed itself, the result can differ
 template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, bool write, Translation& t) const {
+    const Unit& u = unit();
     const int unit = (fc & 3) - 1;
     if (unit != 0 && unit != 1) {
         t.cacheMode = CacheMode::Noncachable; // MOVES: past the caches
         return;
     }
-    const M68040Unit& u = *unit040_;
     if (const uint32_t tt = matchTtr040(la, fc)) {
         t.source = TranslationSource::Transparent;
         t.cacheMode = (CacheMode)((tt >> 5) & 3);
@@ -198,7 +198,14 @@ template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, boo
         if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
         return;
     }
-    if (!(u.tc_ & TC040_E)) return;
+    if (!(tcOf(u) & TC040_E)) {
+        if (MODEL != 6) return;
+        const uint32_t tc = tcOf(u); // the default attributes: DCO 9-8, DWO 5, DCI 4-3 (UM60 4-4)
+        t.cacheMode = (CacheMode)((tc >> (unit == 0 ? 8 : 3)) & 3);
+        t.writeProtected = unit == 0 && (tc & 0x20) != 0;
+        if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
+        return;
+    }
     bool hit;
     const int i = slot040(la, fc, hit);
     uint32_t d = hit ? u.atcData_[unit][i] : 0;
@@ -206,12 +213,26 @@ template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, boo
     if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !hidden)) {
         t.source = TranslationSource::Tables;
         d = searchTables040(PeekWalk040{this}, la, fc, write);
-        if (!(d & mmu040::R)) t.fault = d & mmu040::B ? TranslationFault::Unreadable : TranslationFault::Invalid;
+        const uint32_t unreadable = MODEL == 6 ? mmu060::TWE : (uint32_t)mmu040::B;
+        if (MODEL == 6 && !(d & mmu040::R) && (d & (mmu060::WP | mmu060::SP))) {
+            // The search of the 68060 ends there; a second one finds the page, if there is one
+            const TranslationFault why = d & mmu060::SP ? TranslationFault::Supervisor : TranslationFault::WriteProtected;
+            d = searchTables040(PageWalk060{this}, la, fc, false);
+            t.fault = why;
+            if (!(d & mmu040::R)) {
+                t.physical = 0;
+                t.writeProtected = why == TranslationFault::WriteProtected;
+                t.supervisorOnly = why == TranslationFault::Supervisor;
+                return;
+            }
+        } else if (!(d & mmu040::R)) {
+            t.fault = d & unreadable ? TranslationFault::Unreadable : TranslationFault::Invalid;
+        }
     } else {
         t.source = TranslationSource::Atc;
         if (!(d & mmu040::R)) t.fault = TranslationFault::FailedBefore;
     }
-    if (t.fault != TranslationFault::None) {
+    if (!(d & mmu040::R)) {
         t.physical = 0;
         return;
     }
@@ -220,6 +241,7 @@ template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, boo
     t.cacheMode = (CacheMode)((d >> 5) & 3);
     t.writeProtected = (d & mmu040::W) != 0;
     t.supervisorOnly = (d & mmu040::S) != 0;
+    if (t.fault != TranslationFault::None) return;
     if (t.supervisorOnly && !(fc & 4)) t.fault = TranslationFault::Supervisor;
     else if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
 }
@@ -259,16 +281,22 @@ uint32_t Core<MODEL>::searchTables040(WALK walk, uint32_t la, int fc, bool write
     }
     if (MODEL == 6 && !(d & mmu040::PAGE)) return d & mmu040::TYPE ? mmu060::IL : mmu060::PF;
     if (!(d & mmu040::PAGE)) return wp; // also a second indirect one (UM40 3-17)
+    const uint32_t above = wp;
     wp |= d & mmu040::W;
-    const bool denied = (d & mmu040::S) && !(fc & 4);
+    bool denied = (d & mmu040::S) && !(fc & 4);
     if (MODEL == 6 && write && wp) return denied ? mmu060::SP : mmu060::WP; // no update (UM60 Table 4-1)
     if (write && !wp && !denied && (!(d & mmu040::M) || (MODEL == 6 && !(d & mmu040::U)))) {
         d |= mmu040::U | mmu040::M;
         if (!walk.write(at, d)) return busError;
     } else if (!(d & mmu040::U)) {
         if (!walk.setUsed(at, d)) return MODEL == 6 ? busError | FSLW_LK : busError;
+        // 68060: if this locked read gave another descriptor, that one is used, and decides about the protection too
+        // (a choice). So an entry of a user access never has S. A write comes here only if the first one denied it: it
+        // stays denied, as M is not set
+        if (MODEL == 6) wp = above | (d & mmu040::W);
+        if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
     }
-    if (MODEL == 6 && denied) return mmu060::SP;
+    if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
     return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;
 }
 

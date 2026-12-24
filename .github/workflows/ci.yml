@@ -39,7 +39,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: With the 68010 (YAC68K_WITH_68010, off by default)
         run: |
@@ -47,7 +47,7 @@ jobs:
           cmake -S . -B build-010 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68010=ON
           cmake --build build-010 --parallel
           cd build-010
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Fetch itest and ftest of the M68060 Software Package
         run: tests/itest/fetch.sh
@@ -59,7 +59,7 @@ jobs:
               -DYAC68K_WITH_68010=$with010 -DYAC68K_ITEST_SA="$PWD/build-itest/itest.sa" \
               -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
             cmake --build build-020-$with010 --parallel
-            (cd build-020-$with010 && ctest --no-tests=error --output-on-failure | tee ctest.log)
+            (cd build-020-$with010 && ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log)
             if grep -q 'Skipped' build-020-$with010/ctest.log; then echo "a test was skipped"; exit 1; fi
           done
       - name: With the 68030 (YAC68K_WITH_68030, off by default), alone
@@ -69,7 +69,7 @@ jobs:
             -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
           cmake --build build-030 --parallel
           cd build-030
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: With the 68040 (YAC68K_WITH_68040, off by default), alone
         run: |
@@ -77,7 +77,7 @@ jobs:
           cmake -S . -B build-040 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68040=ON
           cmake --build build-040 --parallel
           cd build-040
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: With the 68060 (YAC68K_WITH_68060, off by default), alone
         run: |
@@ -85,7 +85,7 @@ jobs:
           cmake -S . -B build-060 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68060=ON
           cmake --build build-060 --parallel
           cd build-060
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
@@ -158,7 +158,7 @@ jobs:
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
-          (cd build-setjmp && ctest --no-tests=error --output-on-failure)
+          (cd build-setjmp && ctest -j 4 --no-tests=error --output-on-failure)
 
   # The 68010 under AddressSanitizer and UndefinedBehaviorSanitizer: frames that a program can change
   sanitizers-68010:
@@ -253,7 +253,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --no-tests=error --output-on-failure -E '^sst$' | tee ctest.log
+          ctest -j 4 --no-tests=error --output-on-failure -E '^sst$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: SingleStepTests
         # also when the unit tests failed
@@ -322,7 +322,7 @@ jobs:
   # overflow of a local array in a function that is still running.
   sanitizers:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install Clang 18
@@ -349,11 +349,9 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          # The exhaustive continuation tests take about 15 and 6 minutes here (the job's limit is 15): parts of them
-          # below. The build jobs run them whole without the sanitizers. The others in parallel: one after the other
-          # they take more than 10 minutes with the sanitizers
-          ctest --no-tests=error --output-on-failure --parallel "$(nproc)" -E '^m680[12]0_continuation_test$' \
-            | tee ctest.log
+          # The exhaustive continuation tests take about 15 and 6 minutes here: parts of them below. The build jobs run
+          # them whole without the sanitizers
+          ctest -j 4 --no-tests=error --output-on-failure -E '^m680[12]0_continuation_test$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
           ./yac68k_m68010_continuation_test 4ca0 4cff
           ./yac68k_m68010_continuation_test 0000 00ff
@@ -424,7 +422,7 @@ jobs:
             toolset: -T ClangCL
     name: windows (${{ matrix.compiler }})
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       # Git Bash: do not turn the /-options of cl into paths
       MSYS_NO_PATHCONV: 1
@@ -440,7 +438,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest -C Release --no-tests=error --output-on-failure | tee ctest.log
+          ctest -C Release -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |

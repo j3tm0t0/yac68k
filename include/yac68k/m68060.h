@@ -49,6 +49,28 @@ struct Control060Registers {
     uint32_t pcr = 0;
 };
 
+// The state of the 68060's MMUs and of its own control registers (Cpu::saveMmu060State() / loadMmu060State()), apart from
+// CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data. Also for
+// the 68LC060, and for the 68EC060, where no entry can be valid and the counters are 0
+struct Mmu060State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveMmu060State() writes VERSION; loadMmu060State() accepts only it
+    Model model;      // loadMmu060State() returns false for another model than the Cpu's
+    Mmu060Registers registers;
+    Control060Registers control; // the identification and the revision have to be those of the Cpu
+    struct Atc {
+        // 16 sets of 4 entries: entry n is in set n / 4. The set has the number of the logical address bits 15-12, or
+        // 16-13 with pages of 8 Kbytes; with FOTC (data) or FITC (instructions) without the highest of these bits. TC
+        // as it was when the entry was made
+        uint32_t tag[64];  // logical address bits 31-12 (31-13 with 8 Kbytes), FC2 in bit 1; bit 0: the entry is valid
+        uint32_t data[64]; // physical address 31-12, G 10, U1 9, U0 8, S 7, CM 6-5, M 4, W 2 of all levels, bit 0: 1
+        uint8_t counter;   // 0 to 3, for the entry of a full set that is replaced: an access adds 1 first
+    } inst, data;
+    // Why the instruction fetch of CpuState::failedFetch failed: its bits of the fault status long word (UM 8-22 to
+    // 8-24). 0 if none waits, or if the reason is not known: the access error then has only PF or RE
+    uint32_t fetchFault;
+};
+
 // The memory management units of the MC68060, and what the access error needs. The caches are not there yet (#194).
 // About 1,200 bytes
 class M68060Unit : private detail::Unit040 {
