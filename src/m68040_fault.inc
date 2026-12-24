@@ -86,7 +86,7 @@ template <int MODEL> void Core<MODEL>::noteAccess040(uint32_t addr, int size, ui
 }
 
 template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles040(uint32_t addr, int fc) {
-    if (translate040_) return readTranslated040(addr, S, fc, FAST); // src/m68040_mmu.inc
+    if (slow040_) return readTranslated040(addr, S, fc, FAST); // src/m68040_mmu.inc
     uint32_t v = 0;
     uint32_t at = addr;
     for (int left = S; left > 0;) {
@@ -152,9 +152,18 @@ YAC68K_NOINLINE bool Core<MODEL>::tryWrite040(uint32_t addr, uint32_t v, int lef
 // A write of the instruction that did not happen
 template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint32_t v, int fc, uint8_t why) {
     M68040Unit& u = *unit040_;
-    M68040Unit::Access& a = u.writes_[writeFaults_ ? 1 : 0]; // no instruction has a third one
+    if (writeFaults_ > 1) { // after a push: the second byte of UNPK, below the first. Nothing else has three
+        M68040Unit::Access& first = u.writes_[1];
+        if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
+            first.addr = addr;
+            first.value |= (v & 0xff) << 8;
+            first.size = 2;
+        }
+        return;
+    }
+    M68040Unit::Access& a = u.writes_[writeFaults_ ? 1 : 0];
     a.addr = addr;
-    a.value = size == 4 ? v : v & ((1u << (8 * size)) - 1);
+    a.value = size >= 4 ? v : v & ((1u << (8 * size)) - 1);
     a.size = (uint8_t)size;
     a.fc = (uint8_t)fc;
     a.write = true;
@@ -185,7 +194,7 @@ template <int MODEL> template <int S> void Core<MODEL>::writeRestart(uint32_t ad
     if (MODEL != 4) return write<S>(addr, v);
     v &= Mask<S>::v;
     noteAccess040(addr, S, v, fcData(), true);
-    if (translate040_) return writeRestartTranslated040();
+    if (slow040_) return writeRestartTranslated040();
     writeRest040(addr, v, S, fcData(), true);
 }
 
@@ -209,6 +218,15 @@ template <int MODEL> void Core<MODEL>::tasWrite040(uint32_t addr, uint32_t pa, u
     }
 }
 
+// A part of a bit field of 5 bytes, inside a long word. False: bus error. A push cannot fail before the write is done
+// (Written::PUSH_FIRST): the read of the field has pushed the line of a noncachable operand already
+template <int MODEL> bool Core<MODEL>::writeField040(uint32_t pa, uint32_t v, int n, uint8_t mode) {
+    unit040_->cycleAddr_ = pa; // if the line fill of a copyback write fails
+    const Written w = writeData040(pa, v, n, fcData(), true, mode);
+    if (w == Written::PUSHED) addPush040();
+    return w != Written::FAILED;
+}
+
 // The n = 1 to 5 bytes of a bit field, in the cycles of bfWrite(). For a frame $7, 3 bytes are a word and a byte, or a
 // byte and a word if the address is odd, and 5 bytes a long word and a byte (a choice)
 template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t v) {
@@ -230,11 +248,12 @@ template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t
     const int first = 4 - (int)(addr & 3); // split at the long word boundary
     const uint32_t second = addr + (uint32_t)first;
     uint32_t pa[2] = {addr, second};
+    uint8_t mode[2] = {};
     uint8_t why = 0, whyByte = 0; // of the long word, of the byte
-    if (translate040_) {
-        if (!translate040(addr, fc, true, pa[0])) {
+    if (slow040_) {
+        if (!translate040(addr, fc, true, pa[0], mode[0])) {
             why = M68040Unit::ATC_FAULT;
-        } else if (!translate040(second, fc, true, pa[1])) {
+        } else if (!translate040(second, fc, true, pa[1], mode[1])) {
             if (first < 4)
                 why = M68040Unit::ATC_FAULT | M68040Unit::SECOND_PAGE;
             else
@@ -243,9 +262,16 @@ template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t
     }
     const uint32_t high = (uint32_t)(v >> (8 * (5 - first)));
     if (whyByte) { // the long word is written
-        if (!tryWrite040(pa[0], high, first, fc, true)) addWrite040(addr, 4, high, fc);
+        if (!writeField040(pa[0], high, first, mode[0])) addWrite040(addr, 4, high, fc);
         addWrite040(second, 1, lo & 0xff, fc, writeFaults_ ? (uint8_t)0 : whyByte);
-    } else if (why || !tryWrite040(pa[0], high, first, fc, true) || !tryWrite040(pa[1], lo, 5 - first, fc, true)) {
+        return;
+    }
+    const bool firstDone = !why && writeField040(pa[0], high, first, mode[0]);
+    if (firstDone && writeFaults_) { // a push failed: the rest is write-back 3; 3 bytes with the one before them
+        const int size = first == 2 ? 4 : 5 - first;
+        return addWrite040(addr + (uint32_t)(5 - size), size, lo, fc);
+    }
+    if (!firstDone || !writeField040(pa[1], lo, 5 - first, mode[1])) {
         const bool longDone = !why && !((unit040_->cycleAddr_ ^ (addr + 4)) & 0xfff);
         if (!longDone) addWrite040(addr, 4, (uint32_t)(v >> 8), fc, why);
         addWrite040(addr + 4, 1, lo & 0xff, fc);
@@ -328,6 +354,7 @@ template <int MODEL> void Core<MODEL>::needOpcode040() {
 // SIZE, TT and TM of the SSW and of a write-back status (UM40 8-26, Tables 5-2 to 5-4). MOVES makes the function codes
 // 0, 3, 4 and 7 alternate accesses. Operands are data also in program space (UM40 8-28)
 template <int MODEL> uint32_t Core<MODEL>::transfer040(const M68040Unit::Access& a) {
+    if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0 : 0x60; // TT and TM 0 (UM40 8-29)
     const uint32_t size = a.size == 4 ? 0 : a.size;
     const bool alternate = (a.fc & 3) == 0 || (a.fc & 3) == 3;
     return size << 5 | (alternate ? 0x10u : 0) | a.fc;
@@ -370,10 +397,14 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[10] = w1->addr;
         frame[11] = lane ? left >> lane | left << (32 - lane) : left;
     }
+    if (a.why & M68040Unit::PUSH) { // the address again as WB1A (UM40 8-26), and PD0 to PD3
+        frame[10] = a.addr;
+        for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
+    }
     unit040_->access_.why = 0;
     const uint32_t sp = a_[7] -= 60;
     for (int i = 0; i < 15; i++) writeRestart<4>(sp + 4 * (uint32_t)i, frame[i]);
-    jumpVector(read<4>(vectorAddress(2)));
+    jumpVector(readVector(2));
     faultPcSet_ = false;
     inGroup0_ = false;
 }
@@ -394,7 +425,8 @@ template <int MODEL> void Core<MODEL>::restart040() {
         flags |= SSW_CM;
         ea = u.movemEa_;
     }
-    if ((undo040_ & UNDO_FIELD) && u.access_.addr != u.fieldAddr_ + 4) { // as in bfWrite040()
+    const bool push = (u.access_.why & M68040Unit::PUSH) != 0;
+    if ((undo040_ & UNDO_FIELD) && !push && u.access_.addr != u.fieldAddr_ + 4) { // as in bfWrite040()
         if (u.access_.why && u.access_.addr != u.fieldAddr_) u.access_.why |= M68040Unit::SECOND_PAGE;
         u.access_.addr = u.fieldAddr_;
         u.access_.size = 4;
@@ -402,7 +434,7 @@ template <int MODEL> void Core<MODEL>::restart040() {
     // The failed write is in the frame, although the instruction repeats it; but not that of an exception's frame, and
     // not a write to where frame $7 goes now, as by MOVEM to -(A7): the handler would overwrite the frame (a choice)
     const uint32_t ssp = sflag_ ? a_[7] : inactiveSp_;
-    const bool writeBack = u.access_.write && !system && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
+    const bool writeBack = u.access_.write && !system && !push && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
                            ssp - 1 - u.access_.addr >= 59u + u.access_.size;
     accessError040(pc, flags, ea, u.access_, writeBack ? &u.access_ : nullptr, nullptr);
     if (level) { // the mask of the interrupt stays for the handler, so that the interrupt comes again only after RTE;
@@ -421,7 +453,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
     writeFaults_ = 0;
     updateSlow040();
     accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
-                   &u.writes_[0], two ? &u.writes_[1] : nullptr);
+                   u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
     finishTiming020();
 }
 

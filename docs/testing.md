@@ -203,6 +203,11 @@ cd build && ctest
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
   with a change of tasks in between that the program must not notice
+- `m68040_cache_test` (with `YAC68K_WITH_68040`): the caches of the MC68040, from section 4 of its User's Manual by an
+  author who did not know the code. Tables 4-3 and 4-4 row by row, line fills, pushes and their order on the bus,
+  exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
+  frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
+  all cache modes, half of them with bus errors, that must end as the same program without caches
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.
