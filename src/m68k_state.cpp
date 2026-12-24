@@ -2,6 +2,7 @@
 #include "yac68k/m68k.h"
 
 #include "yac68k/m68040.h"
+#include "yac68k/m68060.h"
 
 namespace m68k {
 
@@ -46,7 +47,9 @@ void CpuCore::setRegisters(const Registers& r) {
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
     tflag_ = (r.sr & 0x8000) != 0;
-    if (hasMaster()) {
+    if (oneSsp()) { // the 68060: M without a second stack, and no T0
+        mflag_ = (r.sr & 0x1000) != 0;
+    } else if (hasMaster()) {
         // The SSP that the new M selects is r.ssp; the other one keeps its value (setMaster() moves it to otherSsp_)
         t0flag_ = (r.sr & 0x4000) != 0;
         setMaster((r.sr & 0x1000) != 0);
@@ -89,7 +92,10 @@ void CpuCore::getControlRegisters(ControlRegisters& r) const {
     r.dfc = dfc_;
     r.cacr = cacr_;
     r.caar = caar_;
-    if (hasMaster()) {
+    if (oneSsp()) {
+        r.msp = 0;
+        r.isp = sflag_ ? a_[7] : inactiveSp_;
+    } else if (hasMaster()) {
         uint32_t selected = sflag_ ? a_[7] : inactiveSp_;
         r.msp = mflag_ ? selected : otherSsp_;
         r.isp = mflag_ ? otherSsp_ : selected;
@@ -102,10 +108,14 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
     if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
     if (is040(model_) && r.caar != 0) return false; // it has no CAAR
+    if (oneSsp() && (r.caar | r.msp) != 0) return false;   // nor has the 68060, nor an MSP
     vbr_ = r.vbr;
     sfc_ = r.sfc;
     dfc_ = r.dfc;
-    if (hasMaster()) {
+    if (oneSsp()) {
+        writeCacr(r.cacr);
+        (sflag_ ? a_[7] : inactiveSp_) = r.isp;
+    } else if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
         writeCacr(r.cacr);
         updateSlow040();
@@ -156,7 +166,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
     ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
     for (int c = 0; c < ExtHeader::CLASSES; c++) {
-        e->classWidth[c] = e->classInhibit[c] = 0;
+        e->classWidth[c] = e->classCache[c] = 0;
         for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
     }
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
@@ -171,7 +181,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
 bool CpuCore::setBusClass(int n, const BusClass& c) {
     if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
     if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
-    if (c.cacheInhibit > 2) return false;
+    if (c.cacheInhibit > 2 || c.termination > 2 || (c.termination != 0 && c.portWidth != 32)) return false;
     ext()->classWidth[n] = c.portWidth;
     const WaitStates& w = c.waits;
     uint8_t* d = ext()->classWaits[n];
@@ -181,7 +191,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
-    ext()->classInhibit[n] = c.cacheInhibit;
+    ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
     forgetXlat();
     return true;
 }
@@ -329,6 +339,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copEa = cop ? copEa_ : 0;
     s.failedFetch = failedFetch_;
     s.failedFetchAtc = failedFetchAtc_;
+    s.interruptHeld = interruptHeld_;
 }
 
 // Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
@@ -361,6 +372,9 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || is040(s.model)) && s.copState != COP_NONE) return false;
     if (is040(s.model) && s.caar != 0) return false;
+    // Nor has the 68060, nor T0 or a second supervisor stack. Only it holds interrupts back after an exception
+    if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+    if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
     // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
     // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.version >= 6) {
@@ -370,7 +384,7 @@ bool CpuCore::validState(const CpuState& s) {
     }
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
-    if (s.cacheDisabled && !m68020) return false; // setCacheDisabled()
+    if (s.cacheDisabled && !cacheDisableOf(s.model)) return false; // as setCacheDisabled()
     if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
@@ -458,6 +472,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()
     // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
     // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
@@ -530,6 +545,98 @@ void CpuCore::assignCacheState(const CacheState& s) {
 }
 #endif
 
+// The MMU and the caches of the 68030. What is not valid is saved as 0, so that equal states give equal structs
+#ifdef YAC68K_WITH_68030
+
+void CpuCore::saveMmuState(MmuState& s) const {
+    s.version = MmuState::VERSION;
+    s.model = model_;
+    getMmuRegisters(s.registers);
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        s.atcTag[i] = atcTag_[i]; // 0 if it is not valid
+        s.atcData[i] = atcTag_[i] ? atcData_[i] : 0;
+    }
+    s.atcUsed = atcUsed_;
+    s.atcNext = atcNext_;
+}
+
+// Only what no program can reach is refused. Two entries for one address can exist: PMOVEFD changes the page size without
+// a flush. A CRP or SRP with DT = 0 too, after a change of model or a PMOVE with the configuration exception
+bool CpuCore::validMmuState(const MmuState& s) {
+    const MmuRegisters& r = s.registers;
+    if (s.version != MmuState::VERSION || s.atcNext >= ATC_ENTRIES || (s.atcUsed >> ATC_ENTRIES) != 0) return false;
+    if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
+    if (s.model == Model::M68EC030 && ((r.tc | r.crp | r.srp) != 0 || s.atcNext != 0)) return false;
+    if (((r.crp | r.srp) & ~RP_BITS) != 0 || ((r.tc & TC_E) != 0 && !tcValid(r.tc))) return false;
+    uint32_t valid = 0;
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        const uint32_t tag = s.atcTag[i];
+        if (!(tag & ATC_V)) continue; // the program may have left out its data: not even read
+        if (s.model == Model::M68EC030) return false; // it has no ATC
+        const uint32_t data = s.atcData[i];
+        if ((tag & 0xf0) != 0 || (data & 0xf0) != 0) return false;
+        if ((data & ATC_B) != 0 && data != ATC_B) return false;
+        valid |= (uint32_t)1 << i;
+    }
+    // The last entry that was loaded has its history bit, until a flush or the next one
+    return valid != ((uint32_t)1 << ATC_ENTRIES) - 1 || s.atcUsed != 0;
+}
+
+void CpuCore::assignMmuState(const MmuState& s) {
+    tc_ = s.registers.tc;
+    crp_ = s.registers.crp;
+    srp_ = s.registers.srp;
+    tt0_ = s.registers.tt0;
+    tt1_ = s.registers.tt1;
+    mmusr_ = s.registers.mmusr;
+    flushAtc();
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        if (!(s.atcTag[i] & ATC_V)) continue;
+        const uint32_t bit = (uint32_t)1 << i;
+        atcTag_[i] = s.atcTag[i];
+        atcData_[i] = s.atcData[i];
+        atcUsed_ |= s.atcUsed & bit;
+        if (s.atcData[i] & ATC_B) atcBad_ |= bit;
+    }
+    atcNext_ = s.atcNext;
+}
+
+void CpuCore::saveCache030State(Cache030State& s) const {
+    s.version = Cache030State::VERSION;
+    s.model = model_;
+    const DirectCache<16, 4>* const from[2] = {&cache_.c030.inst, &cache_.c030.data};
+    Cache030State::Lines* const to[2] = {&s.inst, &s.data};
+    for (int c = 0; c < 2; c++) {
+        const uint64_t valid = to[c]->valid = from[c]->valid;
+        for (int i = 0; i < 16; i++) to[c]->tag[i] = (valid >> (4 * i)) & 15 ? from[c]->tag[i] : 0;
+        for (int i = 0; i < 64; i++) to[c]->data[i] = (valid >> i) & 1 ? from[c]->data[i] : 0;
+    }
+}
+
+bool CpuCore::validCache030State(const Cache030State& s) {
+    if (s.version != Cache030State::VERSION) return false;
+    for (int i = 0; i < 16; i++) {
+        if (((s.inst.valid >> (4 * i)) & 15) != 0 && (s.inst.tag[i] & 0xfe) != 0) return false;
+        if (((s.data.valid >> (4 * i)) & 15) != 0 && ((s.data.tag[i] & 0xf8) != 0 || (s.data.tag[i] & 7) == 7))
+            return false; // CPU space is never cached
+    }
+    return true;
+}
+
+void CpuCore::assignCache030State(const Cache030State& s) {
+    const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
+    DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
+    for (int c = 0; c < 2; c++) {
+        // The program may have left out what is not valid: not even read
+        const uint64_t valid = to[c]->valid = from[c]->valid;
+        for (int i = 0; i < 16; i++)
+            if ((valid >> (4 * i)) & 15) to[c]->tag[i] = from[c]->tag[i];
+        for (int i = 0; i < 64; i++)
+            if ((valid >> i) & 1) to[c]->data[i] = from[c]->data[i];
+    }
+}
+#endif
+
 // The consistency check of TC with E = 1 (UM 9-54, 9-56): PS is 8 or more, and PS, IS and the TIx fields up to the
 // first one that is 0 add up to 32
 bool CpuCore::tcValid(uint32_t tc) {
@@ -590,6 +697,43 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     return true;
 }
 
+// ---- the 68060's registers outside CpuState
+
+uint32_t CpuCore::pcr060() const {
+    return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
+}
+
+void CpuCore::getMmu060Registers(Mmu060Registers& r) const {
+    r = model_ == Model::M68060 ? unit060_->mmu_ : Mmu060Registers();
+}
+
+// Everything is checked before anything changes: every bit has to exist in its register
+bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
+    if (model_ != Model::M68060) return false;
+    if ((r.tc & ~TC060_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
+    if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0) return false;
+    unit060_->mmu_ = r;
+    return true;
+}
+
+void CpuCore::getControl060Registers(Control060Registers& r) const {
+    if (model_ != Model::M68060) {
+        r = Control060Registers();
+        return;
+    }
+    r.buscr = unit060_->buscr_;
+    r.pcr = pcr060();
+}
+
+bool CpuCore::setControl060Registers(const Control060Registers& r) {
+    if (model_ != Model::M68060) return false;
+    if ((r.buscr & ~BUSCR_BITS) != 0 || (r.pcr & ~(PCR060_ID | PCR060_BITS)) != 0) return false;
+    if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false; // identification and revision are the chip's
+    unit060_->buscr_ = r.buscr;
+    unit060_->pcr_ = r.pcr & PCR060_BITS;
+    return true;
+}
+
 bool CpuCore::dirtyLines040() const {
     if (!is040(model_)) return false;
     for (int i = 0; i < 256; i++)
@@ -597,7 +741,15 @@ bool CpuCore::dirtyLines040() const {
     return false;
 }
 
+void CpuCore::forgetXlat() {
+    forgetEntries(0xffffffffu);
+#ifdef YAC68K_WITH_68040
+    if (is040(model_)) unit040_->forgetXlat();
+#endif
+}
+
 void CpuCore::updateTranslate040() {
+    forgetXlat(); // TC or a TTR may have changed
     const Mmu040Registers& m = unit040_->mmu_;
     unit040_->tc_ = model_ == Model::M68EC040 ? 0 : m.tc; // no table search there, and pages of 4 KB (UM40 B-7, B-12)
     translate040_ = (unit040_->tc_ & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
@@ -619,6 +771,8 @@ constexpr int CpuCore::ATC_HINTS;
 #if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
 constexpr uint32_t CacheState::VERSION;
+constexpr uint32_t MmuState::VERSION;
+constexpr uint32_t Cache030State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 

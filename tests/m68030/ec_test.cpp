@@ -437,6 +437,93 @@ void testApi() {
     check(name, "setMmuRegisters() of the 68000", cpu.setMmuRegisters(MmuRegisters()), 0);
 }
 
+// MmuState and Cache030State: with them another Cpu goes on with the caches and the access control of the first. What
+// the MC68EC030 does not have is refused (a choice)
+void testStates() {
+    const char* name = "states";
+    static Tester t;
+    static Bus bus2;
+    t.set(0x40018507u, 0x40008107u); // AC0: $40, $41, reads and writes, CI; AC1: $40 without CI
+    ControlRegisters c;
+    t.start(0x2411, 0x2611); // MOVE.L (A1),D2; (A1),D3
+    t.cpu.getControlRegisters(c);
+    c.cacr = 0x0909;
+    check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+    check(name, "setCacheDisabled(true)", t.cpu.setCacheDisabled(true), 1);
+    static CpuState s;
+    t.cpu.saveState(s);
+    m68k::Cpu other(&bus2);
+    check(name, "loadState() with CDIS", other.loadState(s), 1);
+    check(name, "setCacheDisabled(false)", t.cpu.setCacheDisabled(false), 1);
+    t.bus.put(0x3100, 4, 0x01020304);
+    t.r.a[1] = 0x50003100; // no match: cached
+    t.load();
+    t.cpu.step();
+
+    static m68k::MmuState mmu, mmu2;
+    static m68k::Cache030State cache, cache2;
+    t.cpu.saveState(s);
+    check(name, "saveMmuState()", t.cpu.saveMmuState(mmu), 1);
+    check(name, "saveCache030State()", t.cpu.saveCache030State(cache), 1);
+    check(name, "models", mmu.model == Model::M68EC030 && cache.model == Model::M68EC030, 1);
+    check(name, "both caches have an entry", cache.inst.valid != 0 && cache.data.valid != 0, 1);
+    check(name, "loadState()", other.loadState(s), 1);
+    check(name, "loadCache030State()", other.loadCache030State(cache), 1);
+    check(name, "loadMmuState()", other.loadMmuState(mmu), 1);
+    MmuRegisters m;
+    other.getMmuRegisters(m);
+    check(name, "AC0", m.tt0, 0x40018507u);
+    check(name, "AC1", m.tt1, 0x40008107u);
+    check(name, "saveCache030State() of the other", other.saveCache030State(cache2), 1);
+    check(name, "its caches", cache2.inst.valid == cache.inst.valid && cache2.data.valid == cache.data.valid, 1);
+    bus2.count = 0; // its memory has another value: D3 comes from the cache
+    other.step();
+    Registers r;
+    other.getRegisters(r);
+    check(name, "the read hits in the loaded cache", r.d[3], 0x01020304);
+
+    // Refused, and nothing changes
+    for (int i = 0; i < 7; i++) {
+        mmu2 = mmu;
+        mmu2.registers.tt0 = 0;
+        if (i == 0) mmu2.registers.tc = 0x80a07780; // valid on the MC68030
+        if (i == 1) mmu2.registers.crp = 0x7fff000200010000ull;
+        if (i == 2) mmu2.registers.srp = 0x7fff000200010000ull;
+        if (i == 3) mmu2.atcTag[21] = 0x1234500b, mmu2.atcData[21] = 0x00045601;
+        if (i == 4) mmu2.atcNext = 1;
+        if (i == 5) mmu2.model = Model::M68030;
+        if (i == 6) mmu2.version++;
+        check(name, "loadMmuState() of what it does not have", other.loadMmuState(mmu2), 0);
+        other.getMmuRegisters(m);
+        check(name, "AC0 after that", m.tt0, 0x40018507u);
+    }
+    cache2 = cache;
+    cache2.model = Model::M68030;
+    check(name, "loadCache030State() of a 68030", other.loadCache030State(cache2), 0);
+
+    // translate(): the logical address, and the cache mode of AC0 and AC1
+    const struct {
+        uint32_t address;
+        m68k::TranslationSource source;
+        m68k::CacheMode mode;
+    } kCases[] = {{0x40003100, m68k::TranslationSource::Transparent, m68k::CacheMode::Noncachable},
+                  {0x41003100, m68k::TranslationSource::Transparent, m68k::CacheMode::Noncachable},
+                  {0x50003100, m68k::TranslationSource::None, m68k::CacheMode::WriteThrough}};
+    for (const auto& x : kCases)
+        for (int write = 0; write < 2; write++) {
+            m68k::Translation out;
+            check(name, "translate()", other.translate(x.address, 5, write != 0, out), 1);
+            check(name, "its address", out.physical, x.address);
+            check(name, "its source", (unsigned)out.source, (unsigned)x.source);
+            check(name, "its cache mode", (unsigned)out.cacheMode, (unsigned)x.mode);
+        }
+
+    // On the MC68030 neither
+    check(name, "setModel(68030)", other.setModel(Model::M68030), 1);
+    check(name, "loadMmuState() on the 68030", other.loadMmuState(mmu), 0);
+    check(name, "loadCache030State() on the 68030", other.loadCache030State(cache), 0);
+}
+
 } // namespace
 
 int main() {
@@ -446,6 +533,7 @@ int main() {
     testPmove(t);
     testPtest(t);
     testAccess(t);
+    testStates();
     printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
     return failures != 0;
 }
