@@ -214,6 +214,9 @@ cd build && ctest
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.
+- `m68060_fpu_core_test` (with `YAC68K_WITH_68060`): the same as `m68040_fpu_core_test` for the MC68060, against
+  `tests/m68060/fpu_core_model.h`: also vector 60, the FPU disabled by PCR.DFP (frame $4) and the state frames of three
+  long words. `tests/m68040/fpu_core_tools.h` has the bus and the random operands for both.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
