@@ -488,6 +488,8 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     if (!translate040(to, fc, true, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     if (dataCache040()) {
         const int old = findLine040(0, pa);
+        // A noncachable write pushes a dirty line first (UM40 4-7); else the line is only invalidated
+        if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
         if (old >= 0) u.cacheTag_[0][old] = 0;
         if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
     }

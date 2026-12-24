@@ -761,9 +761,9 @@ template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& fla
         uint32_t cell = t.n * C(4, 0, 23);
         switch (t.var) {
         case 0: return cell + C(2, 0, 13);
-        case 2:
-        case 4: return cell + C(2, 0, 14); // $4 (68LC040, 68EC040) is a choice: the manual has no row for it
+        case 2: return cell + C(2, 0, 14);
         case 3: return cell + C(3, 0, 20);
+        case 4: return cell + C(2, 0, 15); // 68LC040, 68EC040
         case 7: return cell + C(4, 0, 23);
         default: return cell + C(2, 0, 13); // the format error: with what an exception adds
         }

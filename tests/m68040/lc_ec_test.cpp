@@ -355,7 +355,7 @@ const Fp kFp[] = {
     {"FMOVEM.X FP0,(A3)+", {0xf21b, 0xf080}, 0, 0},
     {"FMOVEM.X -(A3),FP0", {0xf223, 0xd080}, 0, 0},
     {"FMOVEM.X #,FP0", {0xf23c, 0xd080}, 0, 0},
-    {"FScc (4,PC)", {0xf27d, 0x0001}, 0, 0},
+    {"FScc, mode 7, register 5 (reserved)", {0xf27d, 0x0001}, 0, 0},
     {"type 6", {0xf380}, 0, 0},
     {"FSAVE D0", {0xf300}, 0, 0},
     {"FSAVE (A1)+", {0xf319}, 0, 0},
@@ -438,7 +438,7 @@ void testRte(Tester& t, Model model) {
         check(name, "PC", now.pc, 0x2000);
         check(name, "SSP", now.ssp, ISP + 24);
     }
-    // The clocks: those of the frame $2 (choice)
+    // The clocks: 2 / 15, and 2 / 14 for the frame $2 (UM 10-12)
     uint64_t clocks[2];
     for (int i = 0; i < 2; i++) {
         t.start(rte, 1);
@@ -447,7 +447,7 @@ void testRte(Tester& t, Model model) {
         t.cpu.step();
         clocks[i] = t.cpu.cycles() - before;
     }
-    check(nameOf(model), "clocks of RTE of frame $4", clocks[1], clocks[0]);
+    check(nameOf(model), "clocks of RTE of frame $4", clocks[1], clocks[0] + 1);
     // Frame $7 (UM 8-25): CU gives the FP exception again, with frame $4; the frame $7 has no address of the
     // instruction, so its PC is there too (choice). CP: nothing can be pending without an FPU
     for (int cu = 0; cu < 2; cu++) {
