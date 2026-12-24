@@ -73,13 +73,33 @@ struct Random {
 template <class T, class = void> struct Complete : std::false_type {};
 template <class T> struct Complete<T, typename std::enable_if<(sizeof(T) > 0)>::type> : std::true_type {};
 
-template <class S> struct Functions; // save() and load() of the Cpu or its FPU
+// The fields of a state, without the padding between them
+typedef std::vector<uint64_t> Fields;
+template <class A> void addAtc(Fields& f, const A& a) {
+    f.insert(f.end(), a.tag, a.tag + 64);
+    f.insert(f.end(), a.data, a.data + 64);
+    f.push_back(a.counter);
+}
+template <class L> void addLines(Fields& f, const L& l) {
+    for (const auto& t : l.tag) f.push_back(t);
+    for (const auto& line : l.data) f.insert(f.end(), line, line + 4);
+    f.push_back(l.counter);
+}
+
+template <class S> struct Functions; // save() and load() of the Cpu or its FPU, and add() of its fields
 template <> struct Functions<m68k::Mmu060State> {
     template <class C, class S> static auto save(const C& c, S& s, int) -> decltype((bool)c.saveMmu060State(s)) {
         return c.saveMmu060State(s);
     }
     template <class C, class S> static auto load(C& c, const S& s, int) -> decltype((bool)c.loadMmu060State(s)) {
         return c.loadMmu060State(s);
+    }
+    template <class S> static void add(Fields& f, const S& s) {
+        const auto& r = s.registers;
+        for (uint32_t v : {s.version, (uint32_t)s.model, r.tc, r.urp, r.srp, r.itt0, r.itt1, r.dtt0, r.dtt1,
+                           s.control.buscr, s.control.pcr, s.fetchFault})
+            f.push_back(v);
+        addAtc(f, s.inst), addAtc(f, s.data);
     }
 };
 template <> struct Functions<m68k::Cache060State> {
@@ -89,6 +109,10 @@ template <> struct Functions<m68k::Cache060State> {
     template <class C, class S> static auto load(C& c, const S& s, int) -> decltype((bool)c.loadCache060State(s)) {
         return c.loadCache060State(s);
     }
+    template <class S> static void add(Fields& f, const S& s) {
+        f.push_back(s.version), f.push_back((uint64_t)s.model);
+        addLines(f, s.inst), addLines(f, s.data);
+    }
 };
 template <> struct Functions<m68k::Fpu060State> {
     template <class C, class S> static auto save(const C& c, S& s, int) -> decltype(c.saveState(s), true) {
@@ -97,6 +121,13 @@ template <> struct Functions<m68k::Fpu060State> {
     }
     template <class C, class S> static auto load(C& c, const S& s, int) -> decltype((bool)c.loadState(s)) {
         return c.loadState(s);
+    }
+    template <class S> static void add(Fields& f, const S& s) {
+        for (uint32_t v : {s.version, s.fpcr, s.fpsr, s.fpiar, (uint32_t)s.used, (uint32_t)s.pending,
+                           (uint32_t)s.waits})
+            f.push_back(v);
+        for (const auto& x : s.fp) f.push_back(x.signExp), f.push_back(x.mant);
+        f.push_back(s.operand.signExp), f.push_back(s.operand.mant);
     }
 };
 
@@ -116,7 +147,11 @@ template <class S, class OF> struct Part<S, OF, true> {
         return Functions<S>::save(c, s, 0);
     }
     bool load(OF& c) const { return Functions<S>::load(c, s, 0); }
-    bool operator==(const Part& o) const { return memcmp(&s, &o.s, sizeof s) == 0; }
+    bool operator==(const Part& o) const {
+        Fields a, b;
+        Functions<S>::add(a, s), Functions<S>::add(b, o.s);
+        return a == b;
+    }
 };
 typedef Part<m68k::Mmu060State, m68k::Cpu> MmuPart;
 typedef Part<m68k::Cache060State, m68k::Cpu> CachePart;
@@ -256,11 +291,11 @@ struct Machine {
         CHECK(s.cache.save(cpu), "save the caches");
         CHECK(s.fpu.save(fpu), "save the FPU");
     }
-    // loadState() first; the registers, which may flush; then the rest in any order
+    // loadState() first, then the rest in any order. The registers alone only if there is no state that has them
     bool load(const States& s, uint32_t order) {
         if (!kFpu && fpu.pendingException()) cpu.reset(); // nothing else ends an exception that waits here
-        if (!cpu.loadState(s.cpu) || !cpu.setMmu060Registers(s.mmuRegisters) || !cpu.setControl060Registers(s.control))
-            return false;
+        if (!cpu.loadState(s.cpu)) return false;
+        if (!kMmu && (!cpu.setMmu060Registers(s.mmuRegisters) || !cpu.setControl060Registers(s.control))) return false;
         if (!kFpu && !fpu.setRegisters(s.fpuRegisters)) return false;
         for (uint32_t i = 0; i < 3; i++) {
             const uint32_t k = (i + order) % 3;
@@ -269,8 +304,6 @@ struct Machine {
         return true;
     }
 };
-
-typedef std::vector<uint64_t> Fields;
 
 Fields fields(const CpuState& c) {
     Fields f = {(uint64_t)c.model, c.inactiveSp, c.pc, c.ird, c.irc, c.flagX, c.flagN, c.flagZ, c.flagV, c.flagC,
@@ -553,7 +586,8 @@ void testPrograms() {
         // On average one in each program. The MC68EC060 has only bus errors to return from, no faults of the MMU
         const long few = (long)seeds;
         CHECK(n.stopped > few && n.traced > few && n.interrupts > few && n.held > few && n.errors > few &&
-                  n.returned > (model == ec060<Model>(0) ? 0 : few) && n.unimplemented > few && n.locked > few && n.runs > few,
+                  n.returned > (model == ec060<Model>(0) ? 5 : few) && n.unimplemented > few && n.locked > few &&
+                  n.runs > few,
               "too few of something");
         CHECK(!kFpu || model != Model::M68060 || n.pending > few, "too few FP exceptions");
         CHECK(!kMmu || model == ec060<Model>(0) || n.translated > few, "the MMU was off");

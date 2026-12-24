@@ -923,12 +923,12 @@ static bool validData060(uint32_t tag, uint32_t data) {
 
 // The bits of the FSLW that an instruction fetch leaves (Core::noteFetch060(), UM60 8-22 to 8-24): those of a fault of
 // the MMU, of which there is one, or RE, with TTR if a transparent translation register matched
-static bool validFetchFault060(uint32_t v, bool atc) {
+static bool validFetchFault060(uint32_t v, bool atc, bool supervisor) {
     enum : uint32_t { LK = 0x02000000, PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, TWE = 0x40,
                       RE = 0x20, TTR = 8 };
     if (v == 0) return true; // not known
     if (!atc) return (v & ~(uint32_t)TTR) == RE;
-    return v == PTA || v == PTB || v == IL || v == PF || v == SP || v == TWE || v == (TWE | LK);
+    return v == PTA || v == PTB || v == IL || v == PF || (v == SP && !supervisor) || v == TWE || v == (TWE | LK);
 }
 
 bool CpuCore::validMmu060State(const Mmu060State& s) const {
@@ -936,7 +936,8 @@ bool CpuCore::validMmu060State(const Mmu060State& s) const {
     if (!validMmu060Registers(s.registers) || !validControl060Registers(s.control)) return false;
     if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
     if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false; // nor does a search fail there
-    if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_) : s.fetchFault != 0) return false;
+    const bool supervisor = (failedFetch_ & 2) != 0; // FC2 of the fetch: SP is only for a user access
+    if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
     return validAtc(s.inst, true, &validData060) && validAtc(s.data, true, &validData060);
 }
 

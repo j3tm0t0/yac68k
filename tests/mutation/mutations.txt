@@ -7223,12 +7223,12 @@
 @ m68060/saved_state_test
 
 [MC68060 Mmu060State: a reason without a failed fetch is accepted]
-- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_) : s.fetchFault != 0) return false;
-+ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_)) return false;
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor)) return false;
 @ m68060/saved_state_fields_test
 
 [MC68060 Mmu060State: any reason of a failed fetch is accepted]
-- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_) : s.fetchFault != 0) return false;
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
 + if (!failedFetch_ && s.fetchFault != 0) return false;
 @ m68060/saved_state_fields_test
 
@@ -7337,3 +7337,29 @@
 - if (!is060(model_) || !validControl060Registers(r)) return false;
 + if (model_ != Model::M68060 || !validControl060Registers(r)) return false;
 @ m68060/lc_ec_test
+
+[MC68060 Mmu060State: SP for a fetch in supervisor mode is accepted]
+- (v == SP && !supervisor)
++ v == SP
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: S of the first read of the page descriptor counts]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: W of the first read of the page descriptor counts]
+- if (MODEL == 6) wp = above | (d & mmu040::W);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: a write that the first read of the page descriptor denied is allowed by the second]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++ if (MODEL == 6) denied = (d & mmu040::S) && !(fc & 4);
+@ m68060/saved_state_fields_test
+
+[MC68060: the reason of a failed fetch stays after setModel()]
+- unit060_->fetchFault_ = 0;
+- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
++ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+@ m68060/saved_state_fields_test
