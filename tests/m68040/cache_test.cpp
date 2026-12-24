@@ -1513,24 +1513,25 @@ void testMorePushes() {
     }
 }
 
-// The clocks are those of the 68020 (README): a line fill has three bus cycles more than the access without the cache,
-// 3 clocks each. An instruction line is one prefetch of the instruction, as without the cache
+// The clocks of the bus (README): 2 for a cycle, 1 for each further long word of a line. An instruction waits for the
+// first cycle of a read or of a fetch at a new address. The rest of a line and the pushes come after that, and count
+// when they are more than 6 clocks behind
 void testTime() {
     title = "time of a line fill";
     const auto clocks = [](uint32_t cacr, bool code) {
         start();
         startCode(LINE);
         setCacr(cacr);
+        cpu.addCycles(100); // the bus is idle
         const uint64_t before = cpu.cycles();
         if (code) jump(LINE, false);
         else load(CB);
         return (uint32_t)(cpu.cycles() - before);
     };
-    check("data", clocks(DE, false) - clocks(0, false), 9);
-    check("instructions", clocks(IE, true) - clocks(0, true), 9);
+    check("data", clocks(DE, false) - clocks(0, false), 0);
+    check("instructions", clocks(IE, true) - clocks(0, true), 0);
 
-    // MOVE.L (A0),D1 from here on, after an instruction without a write, whose end could overlap (README). Every bus
-    // cycle beyond the read of the operand adds 3 clocks
+    // MOVE.L (A0),D1 from here on, after an instruction without a write, whose end could overlap (README)
     const auto timed = [](uint32_t address, int failAt) {
         exec({NOP});
         mem.memory.put(CODE, 4, 0x22104e71);
@@ -1541,6 +1542,7 @@ void testTime() {
         cpu.setRegisters(regs);
         mem.clear();
         mem.failAt = failAt;
+        cpu.addCycles(100);
         const uint64_t before = cpu.cycles();
         cpu.step();
         mem.failAt = -1;
@@ -1557,7 +1559,7 @@ void testTime() {
         const uint32_t took = timed(CB, bad);
         if (bad) check("calls", (unsigned)mem.count, (unsigned)bad + 1); // otherwise with those of the frame
         check("PC", regs.pc, bad ? CODE + 2 : handler(2)); // only the first long word is needed
-        check("clocks", took, bad ? one + 3 * (uint32_t)bad : failed);
+        check("clocks", took, bad ? one : failed);
     }
 
     title = "time of a push for a new line";
@@ -1570,7 +1572,9 @@ void testTime() {
             }
         const uint32_t push = words < 2 ? words : 4, took = timed(tagged(CB, 4), -1);
         check("calls", (unsigned)mem.count, 4 + push);
-        check("clocks", took, one + 3 * (3 + push));
+        // The line, its push and a fetch, of which 6 clocks can be left
+        const uint32_t bus = 5 + (push == 4 ? 5 : 2 * push) + 2;
+        check("clocks", took, bus - 6 > one ? bus - 6 : one);
     }
 
     title = "time of a push in a table search"; // before the locked update of U
@@ -1588,7 +1592,7 @@ void testTime() {
         // The root and pointer descriptors, the locked read and write, and the operand; the first read of the page
         // descriptor hits
         check("calls", (unsigned)mem.count, 5 + (unsigned)dirty);
-        check("clocks", took, one + 3 * (4 + (uint32_t)dirty));
+        check("clocks", took, one + 2 * (4 + (uint32_t)dirty));
     }
 }
 

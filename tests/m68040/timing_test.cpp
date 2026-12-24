@@ -5,7 +5,8 @@
 // 1"), and shows in Figures 10-1 to 10-3 how instructions overlap. What this test expects of a row c / aL + b:
 // - Nothing before it: a + b clocks, or c if that is more. After a DIVU, which fills the stages: b clocks; a + b, or c,
 //   if the instruction synchronizes.
-// - What it leaves to the next one, seen in the time of a LEA d16(PC),A1 (4 / 3L + 1): whether it interlocks the stages.
+// - What it leaves to the next one, seen in the time of a LEA d16(PC),A1 (4 / 3L + 1): whether it interlocks
+//   the stages.
 //
 // Everything is in the caches there. Then the bus: 2 clocks for a cycle and 1 for each further long word of a line,
 // which the execute stage waits for only if it is the first cycle of a read. Then the FPU (UM 10.7.3).
@@ -201,7 +202,8 @@ void row(const std::string& name, const Words& w, const Time& t, Interlock lock,
 
 // ---- The tables ----
 
-enum { DN = 1, AN = 2, AI = 4, PI = 8, PD = 16, DI = 32, DIPC = 64, ABS = 128, IMM = 256, IX = 512, IXPC = 1024, FULLX = 2048 };
+enum { DN = 1, AN = 2, AI = 4, PI = 8, PD = 16, DI = 32, DIPC = 64, ABS = 128, IMM = 256 };
+enum { IX = 512, IXPC = 1024, FULLX = 2048 };
 const int MEMALT = AI | PI | PD | DI | ABS | IX | FULLX, DATAALT = MEMALT | DN, ALT = DATAALT | AN;
 const int DATAMODES = DATAALT | DIPC | IMM | IXPC, ALL = DATAMODES | AN;
 const int CONTROL = AI | DI | DIPC | ABS | IX | IXPC | FULLX, CTRLALT = CONTROL & ~(DIPC | IXPC);
@@ -747,8 +749,8 @@ void testExceptions() {
     fresh();
     prepare();
     check("address error (choice)", "clocks", times({0x6001}, 1)[0], 16 + 2);
-    // An access error: 15 long words of a frame, 30 clocks on the bus, as a frame makes no new lines. 6 of them can stay
-    // behind. The vector takes 2, and without the caches the first fetch of the handler too
+    // An access error: 15 long words of a frame, 30 clocks on the bus, as a frame makes no new lines. 6 of them can
+    // stay behind. The vector takes 2, and without the caches the first fetch of the handler too
     for (int cached = 0; cached < 2; cached++) {
         fresh(cached != 0);
         prepare();
@@ -800,8 +802,9 @@ void testContinued() {
             check("FMOVE.B of 200", "taken", (long)r.pc >= (long)HANDLER, 1);
             // without FSAVE the exception stays pending
         }
-        const char* name = kind == 0 ? "RTE with CU (choice)" : kind == 1 ? "RTE with CT (choice)"
-                                                                         : "RTE of $3 with an exception pending (choice)";
+        static const char* const names[3] = {"RTE with CU (choice)", "RTE with CT (choice)",
+                                             "RTE of $3 with an exception pending (choice)"};
+        const char* name = names[kind];
         long got = 0;
         // The new frame goes below the old one, or over its end: the SSP is above it then
         enter({0x7e00, 0x4e73});
@@ -819,8 +822,8 @@ void testContinued() {
 
 // ---- The manual's examples ----
 
-// Figures 10-1 to 10-3 print other times for some instructions than the tables. The programs here have instructions with
-// the times that the figures print
+// Figures 10-1 to 10-3 print other times for some instructions than the tables. The programs here have instructions
+// with the times that the figures print
 void testFigures() {
     fresh();
     prepare();
@@ -929,7 +932,8 @@ void testBus() {
         long want;
     } ops[] = {{"CINVL", 0xf448, 0, 9},          {"CINVP", 0xf450, 0, 266},          {"CINVA", 0xf458, 0, 9},
                {"CPUSHL", 0xf468, 0, 6},         {"CPUSHP", 0xf470, 0, 267},         {"CPUSHA", 0xf478, 0, 267},
-               {"CPUSHL, a line", 0xf468, 1, 11}, {"CPUSHP, a line", 0xf470, 1, 271}, {"CPUSHA, 3 lines", 0xf478, 3, 279}};
+               {"CPUSHL, a line", 0xf468, 1, 11},
+               {"CPUSHP, a line", 0xf470, 1, 271}, {"CPUSHA, 3 lines", 0xf478, 3, 279}};
     for (const auto& o : ops) {
         fresh();
         prepare();
@@ -1008,7 +1012,7 @@ struct FpCase {
 #define NAN_ {0x7fff0000, 0xc0000000, 0}
 void testFpu() {
     const Words S1 = {0x3f80, 0}, SZERO = {0, 0}, SINF = {0x7f80, 0}, SNAN_ = {0x7fc0, 0}, D1 = {0x3ff0, 0, 0, 0},
-                DZERO = {0, 0, 0, 0}, DNAN = {0x7ff8, 0, 0, 0}, X1 = {0x3fff, 0, 0x8000, 0, 0, 0}, XZERO = {0, 0, 0, 0, 0, 0},
+                DZERO = {0, 0, 0, 0}, DNAN = {0x7ff8, 0, 0, 0}, X1 = {0x3fff, 0, 0x8000, 0, 0, 0}, XZERO(6, 0),
                 XINF = {0x7fff, 0, 0, 0, 0, 0}, XNAN = {0x7fff, 0, 0xc000, 0, 0, 0};
     const uint32_t SINGLE = 0x40, DOUBLE = 0x80;
     const FpCase list[] = {
@@ -1143,6 +1147,49 @@ void testFpu() {
     }
 }
 
+// Exceptions of the FPU: 16 clocks and the calculate time of the instruction that takes it (choice)
+void testFpExceptions() {
+    const struct {
+        const char* name;
+        uint32_t fpcr;
+        Words w;
+        int vector;
+        long want;
+    } list[] = {
+        // {before it, the instruction}. MOVEQ, or an FDIV whose exception the next FP instruction takes
+        {"BSUN: FBGT (choice)", 0x8000, {0x7e00, 0xf292, 0x0004}, 48, 16 + 7},
+        {"OPERR: FMOVE.B FP1,D0 (choice)", 0x2000, {0x7e00, 0xf200, 0x7880}, 52, 16 + 9},
+        {"DZ of FDIV.X FP4,FP0 (choice)", 0x0400, {0xf200, 0x1020, 0xf200, 0x0d80}, 50, 16 + 2 + 4},
+    };
+    for (const auto& f : list) {
+        fresh();
+        prepare();
+        m68k::M68040FpuRegisters r;
+        fpu.getRegisters(r);
+        r.fpcr = f.fpcr;
+        r.fpsr = 0x01000000; // NAN
+        r.fp[1].signExp = 0x4007; // 256
+        r.fp[4].signExp = 0, r.fp[4].mant = 0;
+        // FRESTORE (A3) of an idle frame, as the exception of the first pass stays pending otherwise
+        regs.a[3] = DATA + 0x300;
+        mem.put(DATA + 0x300, 4, 0x41000000);
+        Words w = {0x4ab8, (uint16_t)(4 * f.vector), 0xf353};
+        append(w, f.w);
+        mem.put(4 * (uint32_t)f.vector, 4, HANDLER + 0x40);
+        enter(w);
+        long got = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            if (!fpu.setRegisters(r)) failures++;
+            start();
+            for (int i = 0; i < 4; i++) got = step();
+        }
+        m68k::Registers now;
+        cpu.getRegisters(now);
+        check(f.name, "the handler", (long)now.pc, HANDLER + 0x40);
+        check(f.name, "clocks", got, f.want);
+    }
+}
+
 // FSAVE of the longer frames
 void testFsave() {
     for (const char* name : {"FSAVE_SHORT", "FSAVE_LONG"}) {
@@ -1207,6 +1254,7 @@ int main() {
     testFigures();
     testBus();
     testFpu();
+    testFpExceptions();
     testFsave();
     testAll();
     printf("68040 timing: %d checks, %d failures\n", runs, failures);

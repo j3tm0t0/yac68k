@@ -857,8 +857,7 @@ void testLiteral() {
     check("MMUSR after a bus error", t.mmusr, 0x800);
 }
 
-// Each bus cycle of a table search adds 3 clocks to the time of the access, as on the 68030 (README; not in the
-// manual), also if the access then fails and the instruction's own bus cycles no longer count
+// Each bus cycle of a table search adds 2 clocks to the time of the access (README; the manual has no time for it), also if the access then fails and the instruction's own bus cycles no longer count
 void testTime() {
     const uint32_t at = 0x12345678;
     // The normal time of the access: without translation, and before the first search of this program
@@ -867,6 +866,7 @@ void testTime() {
     t.a[0] = at;
     t.load();
     t.clear();
+    t.cpu.addCycles(100);
     const uint64_t start = t.cpu.cycles();
     t.cpu.step();
     const unsigned long normal = (unsigned long)(t.cpu.cycles() - start);
@@ -880,6 +880,7 @@ void testTime() {
         for (unsigned long& n : clocks) { // the second time the ATC has the entry
             t.load();
             t.clear();
+            t.cpu.addCycles(100); // the bus is idle: writes of a frame could be left
             const uint64_t before = t.cpu.cycles();
             t.cpu.step();
             n = (unsigned long)(t.cpu.cycles() - before);
@@ -888,7 +889,7 @@ void testTime() {
             t.cpu.getRegisters(now);
             check("PC", now.pc, missing ? handler(2) : kCode + 2);
         }
-        check("clocks", clocks[0] - clocks[1], 9);
+        check("clocks", clocks[0] - clocks[1], 6);
         if (!missing) check("clocks of the access itself", clocks[1], normal);
         cases++;
     }
