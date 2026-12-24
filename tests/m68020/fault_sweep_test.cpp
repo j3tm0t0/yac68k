@@ -610,6 +610,7 @@ int main() {
         Test t = {"NOP", {0x4e71, 0x4e71}, 0, 0};
         const Model to[] = {Model::M68000, Model::M68010};
         for (Model m : to) {
+            if (!Cpu::modelAvailable(m)) continue; // the 68010 needs YAC68K_WITH_68010
             setup(t, 0x2700, 32);
             b.failProg = 0x1004;
             cpu.step();
