@@ -226,15 +226,14 @@ RTE with format $0, the format error exception for other formats, MOVEC, RTD, MO
 privileged instruction (MOVE from SR and MOVE from CCR, and on the 68010 also CLR and Scc, write their operand without
 reading it first, with the cycles of the 68010's tables), MOVES (cycles of UM Table 9-16; it never uses the fast
 pages), and BKPT (a breakpoint acknowledge cycle through `cpuSpaceRead()`, then the illegal instruction exception; 46
-cycles, where UM Table 9-19 prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 outside
-loop mode, as corrected in `tests/m68010/timing_tables.h`. For MULS and MULU the tables give only a maximum, which is
+cycles, where UM Table 9-19 prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 (in loop
+mode Tables 9-3, 9-5, 9-7, 9-11, 9-13 and 9-17), as corrected in `tests/m68010/timing_tables.h`. For MULS and MULU the tables give only a maximum, which is
 the time for any operand here: MULS 42, MULU 40; DIVU 108 and DIVS 122 also on overflow.
 
 The 68010 runs slower than the 68000, mainly because of what continuing an instruction after a bus error needs (see
 below): at the start of each instruction it keeps the registers, and it counts each bus cycle. Against the 68000 in
 the same build, for the same work (`yac68k_bench fixed`, instructions retired and cycles elapsed on an Apple M-series
-host): `run()` through the bus +34 % instructions and +70 % cycles, `run()` with fast pages +36 % and +124 %, `step()`
-+32 % and +61 %. The 68000 itself is not slowed by the 68010 being in the build.
+host): `run()` through the bus +37 % instructions, `run()` with fast pages +40 %, `step()` +34 %. The 68000 itself is not slowed by the 68010 being in the build.
 
 Bus and address errors on the 68010 push the 29-word format $8 frame (UM 6.3.9.2, Figures 6-8 and 6-9) in 126 cycles
 after the faulting access, the value of UM Table 9-19 as it is (the 68000's 54 here are derived differently). The fault
@@ -266,14 +265,14 @@ What the frame keeps for this (version 1):
 
 | Offset | Content |
 | --- | --- |
-| +26 | bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
+| +26 | bit 15 0; 14 loop mode (kinds 0 and 3); bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
 | +28, +30 | the address of the instruction |
 | +32 | its first word |
 | +34 | IRC at its start |
 | +36 | SR at its start |
 | +38, +40 | the SSP at its start, less the end of this frame |
 | +42 | bits 7-0 the bus cycles completed, bits 15-8 how many of them were reads |
-| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer) |
+| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer); the DBcc in loop mode: the looped instruction at +56 |
 
 Kinds: 0 an instruction; 1 the exception processing between two instructions (an interrupt, a trace): RTE goes back to
 where it started, so an interrupt still requested is taken again, and a trace exception is taken again; an interrupt
@@ -306,7 +305,22 @@ most 8 of them run one in the other; then the format error.
 What is not a logged bus cycle happens again when the instruction runs again: the CPU space cycle of BKPT (its
 callback is called again) and the reset of RESET (`Bus::resetDevices()`). After a fault while an interrupt is
 stacked (kind 1), the interrupt is taken again only if it is still requested: a device that dropped its request after
-the acknowledge loses it. Not yet: loop mode.
+the acknowledge loses it.
+
+Loop mode (UM appendix A): a DBcc that branches back to the instruction just before it (displacement -4), not traced,
+with an instruction of UM Table A-1 there. The branch reads the instruction and the DBcc's first word again, as usual;
+if they are a loopable instruction and the same DBcc, loop mode starts there (A-2: the two "are each fetched twice when
+the loop is entered"), so the displacement word is read once and the next pass is already in loop mode. In loop mode
+the looped instruction and the DBcc make no instruction fetch, and each pass takes the cycles of the loop mode tables
+(waits added with `addCycles()` come on top). A pending interrupt is taken after the DBcc, not between the looped
+instruction and the DBcc (A-2; before loop mode, the two are ordinary instructions). The loop ends when the DBcc does
+not branch (it then reads the two words after it), and on any exception; when RTE goes on with the instruction after a
+bus or address error, it stays in loop mode, and the loop is not read again (A-2). The manuals leave open, and this
+core chooses: where the frame keeps the loop state (bit 14 of the word at +26, and for the DBcc the looped instruction
+at +56; RTE refuses a frame with bit 15 set), and the clocks of the pass that RTE goes on with: those of the table,
+counted from the end of the RTE. `CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to
+another model end the loop. Code that the looped instruction changes before the branch reads it is not looped; once in
+loop mode nothing is read, so a later change of the loop's three words is not seen.
 
 ### MC68020
 
@@ -399,7 +413,8 @@ an interrupt or a trace) when it ends:
 
 Wait states are added to `cycles()` when their bus cycle happens. In a Bus call during an instruction, `cycles()` is
 the time at the start of the instruction plus the wait states so far. The overlap is part of the CPU state
-(`CpuState::overlap`); `setRegisters()` keeps it.
+(`CpuState::overlap`). `setRegisters()` and a change of model clear it, as they start a new instruction stream in which
+no write of the old one can be pending; `loadState()` takes the state's value.
 
 - The examples of UM 8-4 to 8-11 (Table 8-1: `MOVE.L D4,(A1)+`, `ADD.L D4,D5`, `MOVE.L (A1),-(A2)`,
   `ADD.L D5,D6`; 32-bit memory) in clocks, for each instruction:

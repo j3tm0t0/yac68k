@@ -61,7 +61,9 @@ the changes listed under "Unreleased".
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
-- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+- The 68010's loop mode (#78).
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopActive`,
+  `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
@@ -74,6 +76,8 @@ the changes listed under "Unreleased".
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,
   what is exact and what is approximate, and a list of its choices. `examples/m68020.cpp` runs a program with the
   instruction cache off and on; `yac68k_bench` takes a model (`68010`, `68020`, `68020c`) as its last argument (#45).
+- The 68020's overlap after a write (`CpuState::overlap`) is cleared by `setRegisters()` and by a change of model,
+  also between the 68020 and the 68EC020; `loadState()` takes the state's value (#45).
 
 ## 1.0.0 (2026-12-24)
 
