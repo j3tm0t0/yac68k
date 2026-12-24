@@ -142,8 +142,8 @@ cd build && ctest
   from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
   class, a fast page and `Bus::cacheInhibit()` for both caches
 - `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
-  accesses: after each instruction the same registers, clocks, MMUSR and Bus calls (with the table searches, which show
-  the history bits of the ATC), and the same memory at the end. The programs change TC, TT0, TT1 and the root pointers
+  accesses: after each instruction the same registers, clocks, ATC entries, history bits and Bus calls, and the
+  same memory at the end. The programs change TC, TT0, TT1 and the root pointers
   with and without FD, flush and load the ATC, use more pages than it holds, switch the caches, reset, and change the
   fast pages, bus classes and extension block, also in a Bus callback. A quarter of them also runs without fast pages
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every

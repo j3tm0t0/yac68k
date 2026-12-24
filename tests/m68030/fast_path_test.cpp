@@ -1,9 +1,9 @@
 // The fast path of translated accesses of the MC68030 (src/m68030_mmu.inc) changes no result: random programs run with
-// it and without it (CpuCore::xlatOff_), and after each instruction the registers, the clocks, MMUSR and all Bus calls
-// have to be the same, and the memory at the end. The programs change what the path relies on: TC, TT0, TT1 and the
-// root pointers with and without FD, PFLUSH, PLOAD, more pages than the ATC holds, the fast pages, bus classes and
-// extension block (also from a Bus callback in the middle of an instruction), reset, saved states, both caches. The
-// table searches are Bus calls, so a wrong history bit shows as another search later.
+// it and without it (CpuCore::xlatOff_), and after each instruction the registers, the clocks, the ATC with its history
+// bits and all Bus calls have to be the same, and the memory at the end. The programs change what the path relies on:
+// TC, TT0, TT1 and the root pointers with and without FD, PFLUSH, PLOAD, more pages than the ATC holds, the fast pages,
+// bus classes and extension block (also from a Bus callback in the middle of an instruction), reset, saved states, both
+// caches.
 //
 // A quarter of the programs also runs without fast pages: the same registers, clocks and memory, and the same calls for
 // the tables and the device.
@@ -30,7 +30,8 @@ struct Record { // after a step
     uint32_t pc;
     uint16_t sr, mmusr;
     uint64_t cycles;
-    uint32_t registers;           // a hash of D0-D7, A0-A6, USP and SSP
+    uint32_t registers;           // a hash of D0-D7, A0-A6, the stack pointers, control and MMU registers
+    uint32_t atc;                 // a hash of the entries, the history bits and the next one to replace
     uint32_t allCalls, someCalls; // hashes of the Bus calls so far: all, and those to the device and the tables
 };
 struct Result {
@@ -367,7 +368,8 @@ Result run(uint32_t seed, int steps, bool fastPath, bool fastPages, bool shadows
     Result out;
     if (!m.cpu.setModel(Model::M68030)) return out;
     // The core is the first member of Cpu
-    YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(&m.cpu))->xlatOff_ = !fastPath;
+    detail::CpuCore* const core = YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(&m.cpu));
+    core->xlatOff_ = !fastPath;
     for (uint32_t page = 1; page < 7; page++)
         for (uint32_t i = 0; i < 0x10000; i += 4) m.put(page << 16 | i, 4, r.next());
     for (uint32_t i = 0; i < 0x10000; i += 4) m.put(HIGH << 16 | i, 4, r.next());
@@ -390,6 +392,16 @@ Result run(uint32_t seed, int steps, bool fastPath, bool fastPages, bool shadows
         for (int k = 0; k < 8; k++) Machine::mix(rec.registers, g.d[k]);
         for (int k = 0; k < 7; k++) Machine::mix(rec.registers, g.a[k]);
         Machine::mix(rec.registers, g.usp), Machine::mix(rec.registers, g.ssp);
+        ControlRegisters c;
+        m.cpu.getControlRegisters(c);
+        for (uint32_t v : {c.vbr, c.sfc, c.dfc, c.cacr, c.caar, c.msp, c.isp}) Machine::mix(rec.registers, v);
+        for (uint32_t v : {mmu.tc, mmu.tt0, mmu.tt1, (uint32_t)(mmu.crp >> 32), (uint32_t)mmu.crp,
+                           (uint32_t)(mmu.srp >> 32), (uint32_t)mmu.srp})
+            Machine::mix(rec.registers, v);
+        rec.atc = 2166136261u;
+        for (int k = 0; k < detail::CpuCore::ATC_ENTRIES; k++)
+            Machine::mix(rec.atc, core->atcTag_[k]), Machine::mix(rec.atc, core->atcData_[k]);
+        Machine::mix(rec.atc, core->atcUsed_), Machine::mix(rec.atc, core->atcNext_);
         rec.allCalls = m.allCalls, rec.someCalls = m.someCalls;
         out.records.push_back(rec);
         if (mmu.tc & 0x80000000u) out.translated++;
@@ -409,14 +421,15 @@ bool same(const Result& a, const Result& b, bool allCalls, uint32_t seed, const 
     for (size_t i = 0; i < a.records.size() && i < b.records.size(); i++) {
         const Record &x = a.records[i], &y = b.records[i];
         if (x.pc == y.pc && x.sr == y.sr && x.mmusr == y.mmusr && x.cycles == y.cycles && x.registers == y.registers &&
-            x.someCalls == y.someCalls && (!allCalls || x.allCalls == y.allCalls))
+            x.atc == y.atc && x.someCalls == y.someCalls && (!allCalls || x.allCalls == y.allCalls))
             continue;
         printf("FAIL seed %u, %s, step %u after pc %08x:\n", (unsigned)seed, what, (unsigned)i,
                (unsigned)(i ? a.records[i - 1].pc : 0));
         const Record* both[2] = {&x, &y};
         for (int k = 0; k < 2; k++)
-            printf("  pc %08x sr %04x mmusr %04x cycles %llu registers %08x calls %08x %08x\n", (unsigned)both[k]->pc,
+            printf("  pc %08x sr %04x mmusr %04x cycles %llu registers %08x atc %08x calls %08x %08x\n", (unsigned)both[k]->pc,
                    both[k]->sr, both[k]->mmusr, (unsigned long long)both[k]->cycles, (unsigned)both[k]->registers,
+                   (unsigned)both[k]->atc,
                    (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
         return false;
     }

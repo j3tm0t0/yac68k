@@ -9,8 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before needs one
-  compare instead of a search of the 22 entries, and goes straight to the host memory of a fast page. Clocks, faults,
+- A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
+  needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
+  32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
   history bits and Bus calls stay as they were. `sizeof(Cpu)` grows by 280 bytes with 64-bit pointers and 192 with
   32-bit ones, in every build ([README](README.md#cpu-model), #141).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
