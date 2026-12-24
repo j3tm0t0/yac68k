@@ -214,5 +214,111 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
     prefetch();
 }
 
+// The bytes of a bit field in memory: n = 1 to 5 bytes from addr, big-endian, as one operand. 1 to 4 bytes are one
+// operand of that size, split into bus cycles as any other; 5 bytes are split at the long word boundary inside them
+template <int MODEL> uint32_t Core<MODEL>::bfReadPart(uint32_t addr, int n, int fc) {
+    switch (n) {
+    case 1: return readCycles<1>(addr, fc);
+    case 2: return readCycles<2>(addr, fc);
+    case 3: return readCycles<3>(addr, fc);
+    default: return readCycles<4>(addr, fc);
+    }
+}
+template <int MODEL> void Core<MODEL>::bfWritePart(uint32_t addr, int n, uint32_t v, int fc) {
+    switch (n) {
+    case 1: writeCycles<1>(addr, v, fc); break;
+    case 2: writeCycles<2>(addr, v, fc); break;
+    case 3: writeCycles<3>(addr, v, fc); break;
+    default: writeCycles<4>(addr, v, fc); break;
+    }
+}
+template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) {
+    if (n < 5) return bfReadPart(addr, n, fc);
+    const int first = 4 - (int)(addr & 3);
+    const uint64_t hi = bfReadPart(addr, first, fc);
+    return hi << (8 * (5 - first)) | bfReadPart(addr + (uint32_t)first, 5 - first, fc);
+}
+template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v) {
+    const int fc = fcData();
+    if (n < 5) {
+        bfWritePart(addr, n, (uint32_t)v, fc);
+        return;
+    }
+    const int first = 4 - (int)(addr & 3), rest = 5 - first;
+    bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
+    bfWritePart(addr + (uint32_t)first, rest, (uint32_t)v & (uint32_t)((1ull << (8 * rest)) - 1), fc);
+}
+
+// BFTST, BFEXTU, BFCHG, BFEXTS, BFCLR, BFFFO, BFSET, BFINS (PRM 4-33 to 4-52), opcode bits 10-8 in that order.
+// Extension word: 14-12 Dn, 11 Do, 10-6 offset or its register, 5 Dw, 4-0 width or its register.
+// - Offset: 0 to 31, or Dn as a signed 32-bit number. Width: 1 to 32 (0 means 32); from Dn, modulo 32.
+// - Offset 0 is the most significant bit: of Dn (the field wraps from bit 0 to bit 31 of the register), or
+//   of the byte at the address (in memory the offset moves the address by offset / 8, rounded down, which can be
+//   below it). In memory only the bytes that hold the field are read and written: 1 to 5.
+// - Flags from the field (BFINS: from the inserted value): N its most significant bit, Z if all zero, V = C = 0, X
+//   kept. BFFFO gives offset + the position of the first set bit in the field, or offset + width if there is none.
+template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
+    if (MODEL < 2) return; // decoded for the 68020 only
+    const int kind = (op >> 8) & 7;
+    const uint16_t ext = readExt();
+    const int mode = MODE, reg = REG, dn = (ext >> 12) & 7;
+    const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
+    int width = (int)(((ext & 0x0020) ? d_[ext & 7] : ext) & 31);
+    if (width == 0) width = 32;
+    const uint32_t ones = width == 32 ? 0xffffffffu : (1u << width) - 1;
+    uint32_t field;
+    uint32_t rot = 0, addr = 0; // register: the value rotated so that the field starts at bit 31
+    int n = 0, shift = 0;       // memory: bytes, and the position of the field's lowest bit in them
+    uint64_t data = 0;
+    int off = 0;
+    if (mode == 0) {
+        off = offset & 31;
+        const uint32_t v = d_[reg];
+        rot = off ? (v << off) | (v >> (32 - off)) : v;
+        field = (rot >> (32 - width)) & ones;
+    } else {
+        const int64_t o = offset;
+        const int64_t bytes = o >= 0 ? o / 8 : -((-o + 7) / 8); // rounded down
+        const int bit = (int)(o - bytes * 8);
+        addr = ea<1>(mode, reg) + (uint32_t)bytes;
+        n = (bit + width + 7) / 8;
+        shift = n * 8 - bit - width;
+        const bool prog = mode == 7 && (reg == 2 || reg == 3); // the reading ones take PC-relative modes
+        data = bfRead(addr, n, prog ? fcProg() : fcData());
+        field = (uint32_t)(data >> shift) & ones;
+    }
+    uint32_t flagsFrom = field, result = field;
+    switch (kind) {
+    case 1: d_[dn] = field; break;          // BFEXTU
+    case 2: result = ~field & ones; break;  // BFCHG
+    case 3: // BFEXTS
+        d_[dn] = width == 32 ? field : (uint32_t)(((int32_t)(field << (32 - width))) >> (32 - width));
+        break;
+    case 4: result = 0; break;              // BFCLR
+    case 5: {                               // BFFFO
+        int pos = 0;
+        while (pos < width && !((field >> (width - 1 - pos)) & 1)) pos++;
+        d_[dn] = (uint32_t)offset + (uint32_t)pos;
+        break;
+    }
+    case 6: result = ones; break;                     // BFSET
+    case 7: result = flagsFrom = d_[dn] & ones; break; // BFINS
+    }
+    flagN_ = (flagsFrom >> (width - 1)) & 1;
+    flagZ_ = flagsFrom == 0;
+    flagV_ = flagC_ = 0;
+    if (kind == 2 || kind == 4 || kind == 6 || kind == 7) {
+        if (mode == 0) {
+            const uint32_t m = ones << (32 - width);
+            rot = (rot & ~m) | ((result << (32 - width)) & m);
+            d_[reg] = off ? (rot >> off) | (rot << (32 - off)) : rot;
+        } else {
+            data = (data & ~((uint64_t)ones << shift)) | ((uint64_t)result << shift);
+            bfWrite(addr, n, data);
+        }
+    }
+    prefetch();
+}
+
 } // namespace detail
 } // namespace m68k

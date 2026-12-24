@@ -39,6 +39,8 @@ the changes listed under "Unreleased".
   EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement; CMPI, TST and MOVEM as on the 68020.
   MOVES makes the 68020's bus cycles, and in CPU space one `cpuSpaceRead` / `cpuSpaceWrite` call per operand (size
   up to 4). BKPT executes the instruction that the breakpoint acknowledge cycle returns (#36).
+- The 68020's bit field instructions: BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET and BFINS, on a data register
+  or in memory, where only the bytes that hold the field are read and written (#37).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation

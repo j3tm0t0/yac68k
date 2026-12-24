@@ -187,6 +187,11 @@ public:
     void opExtb(uint16_t op);
     void opTrapcc(uint16_t op);
     void bccLong(uint16_t op);
+    void opBitField(uint16_t op);
+    uint32_t bfReadPart(uint32_t addr, int n, int fc);
+    void bfWritePart(uint32_t addr, int n, uint32_t v, int fc);
+    uint64_t bfRead(uint32_t addr, int n, int fc);
+    void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
     void opNop(uint16_t op);

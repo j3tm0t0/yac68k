@@ -119,11 +119,12 @@ inline uint32_t handler(int vector) { return HANDLERS + (uint32_t)vector * 16; }
 inline bool reserved(uint32_t a) { return a >= CODE - 0x100 && a < VECTORS + 0x500; }
 
 // A byte that an instruction reads or writes, with the function code: 1 data and 2 program in user mode, 5 and 6 in
-// supervisor mode, any with MOVES
+// supervisor mode, any with MOVES. optional: the model's, if the instruction may leave the read out
 struct Touch {
     uint32_t addr;
     bool write;
     int fc;
+    bool optional;
     bool operator<(const Touch& o) const { return write != o.write ? o.write : addr < o.addr; }
 };
 
@@ -172,7 +173,7 @@ private:
     }
     void note(uint32_t a, int size, bool write, int fc) {
         for (int i = 0; i < size && count < 1024; i++) {
-            const Touch t = {a + (uint32_t)i, write, fc};
+            const Touch t = {a + (uint32_t)i, write, fc, false};
             log[count++] = t;
         }
         if (fc != portFc) wrongPort = true; // the port was asked for with another function code
@@ -214,14 +215,13 @@ struct Model {
     uint16_t undefined; // flags that the PRM calls undefined
     uint32_t stackedSr; // address of the SR in the frame, if there is one
     bool trapped;
-    bool optionalReads; // the instruction may leave out reads
 
     bool super() const { return sr & 0x2000; }
 
     int fc(int space) const { return space + (super() ? 4 : 0); }
     void touch(uint32_t addr, int size, bool write, int fc) {
         for (int i = 0; i < size; i++) {
-            const Touch t = {addr + (uint32_t)i, write, fc};
+            const Touch t = {addr + (uint32_t)i, write, fc, false};
             if (count < 1024) touched[count++] = t;
         }
     }
@@ -456,7 +456,7 @@ public:
     template <class F> bool run(const char* name, F instruction) {
         m.count = 0;
         m.undefined = 0;
-        m.trapped = m.optionalReads = false;
+        m.trapped = false;
         m.stackedSr = 0;
         const Model before = m;
         m.pc += 2;
@@ -597,7 +597,7 @@ private:
                     return;
                 }
                 i++, k++;
-            } else if (k < m.count && !m.touched[k].write && m.optionalReads && (i == n || m.touched[k] < got[i])) {
+            } else if (k < m.count && m.touched[k].optional && (i == n || m.touched[k] < got[i])) {
                 k++;
             } else {
                 const bool extra = k == m.count || (i < n && got[i] < m.touched[k]);

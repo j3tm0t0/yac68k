@@ -362,6 +362,13 @@ static H decodeLineC(uint16_t op) {
 static H decodeLineE(uint16_t op) {
     int sz = (op >> 6) & 3;
     bool left = (op & 0x100) != 0;
+    if (MODEL >= 2 && (op & 0xf8c0) == 0xe8c0) { // the bit field instructions (68020; PRM 4-33 to 4-52)
+        // Dn or control modes; the ones that write (BFCHG, BFCLR, BFSET, BFINS) need a control alterable mode
+        const int k = (op >> 8) & 7;
+        const bool writes = k == 2 || k == 4 || k == 6 || k == 7;
+        const int modes = EA_DN | (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL);
+        return eaOk(op, modes) ? &C::template thunk<&C::opBitField> : nullptr;
+    }
     if (sz == 3) {
         if (op & 0x0800) return nullptr;
         if (!eaOk(op, EA_MALT)) return nullptr;
