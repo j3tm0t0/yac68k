@@ -125,7 +125,7 @@ private:
         if (type > 1) { // FBcc
             bool result = false;
             // Choice: BSUN also comes before the address error of an odd target
-            const int bsun = disabled ? 0 : model060::conditional(state, predicate & 31, result);
+            const int bsun = disabled ? 0 : model060::conditional(state, predicate & 31, start, result);
             if (bsun) return before(bsun); // UM 6-24
             const uint32_t base = pc;
             const uint32_t target = base + (type == 2 ? extend(word()) : longWord());

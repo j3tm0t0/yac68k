@@ -556,11 +556,11 @@ void testLiteral() {
          {0, 0, 0}, 0, 0, 0, 0, 0x00001048, true, 0x3000, 0x300c, kOvfl},
         {"FDIV.L (A0),FP0: INEX2 enabled, not stored (UM C-19)", 0x2000, 0x0200, 0, kX1, kX0, {0xf210, 0x4020}, 2,
          {3, 0, 0}, 0, 0, 0, 0, 0x00000208, true, 0x3000, 0x300c, kInex},
-        // FBcc (UM 6-24): BSUN with frame $0 before the instruction, FPIAR stays
+        // FBcc (UM 6-24): BSUN with frame $0 before the instruction. It loads FPIAR (UM 6-7); without BSUN it stays
         {"FBGT.W, NAN, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf292, 0x0100}, 2, {0, 0, 0}, 48, 0, 0,
-         0, 0x01008080, false, 0x3000, 0x300c, kBsun},
+         0, 0x01008080, true, 0x3000, 0x300c, kBsun},
         {"FBGT.L, odd, NAN, BSUN enabled: BSUN first (choice)", 0x0000, 0x8000, 0x01000000, kX0, kX0,
-         {0xf2d2, 0, 0x0101}, 3, {0, 0, 0}, 48, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kBsun},
+         {0xf2d2, 0, 0x0101}, 3, {0, 0, 0}, 48, 0, 0, 0, 0x01008080, true, 0x3000, 0x300c, kBsun},
         {"FBGT.W, NAN, BSUN not enabled: not taken", 0x2000, 0, 0x01000000, kX0, kX0, {0xf292, 0x0100}, 2, {0, 0, 0},
          0, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kIdle},
         {"FBF.L", 0x2000, PLAIN, {0xf2c0, 0, 0x0100}, 3, {0, 0, 0}, 0, 0, 0, 0, 0, false, 0x3000, 0x300c, kIdle},

@@ -249,14 +249,17 @@ inline void moveControl(State& s, uint16_t word, uint32_t* data) {
     }
 }
 
-// FBcc and FNOP (UM Table 6-9, 6-24). Returns 48 or 0
-inline int conditional(State& s, int predicate, bool& result) {
+// FBcc and FNOP (UM Table 6-9, 6-24). Returns 48 or 0. FPIAR: UM 6-7, "the subset of the floating-point instructions
+// that generate exception traps", and FBcc generates BSUN in hardware, "MC68881-compatible" (6-24). The MC68881 loads
+// it only when it takes BSUN (MC68881UM 7-10, 7-38)
+inline int conditional(State& s, int predicate, uint32_t address, bool& result) {
     model040::State t = model040::resetState(); // the conditions are the same
     t.fpcr = s.fpcr;
     t.fpsr = s.fpsr;
     const int vector = model040::conditional(t, predicate, result);
     s.used = true; // choice: UM 6-36 has no exception for these, unlike the MC68040
     s.fpsr = t.fpsr;
+    if (vector) s.fpiar = address;
     s.pending = vector;
     s.waits = true;
     s.operand = Extended{0, 0};

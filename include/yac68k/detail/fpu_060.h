@@ -86,9 +86,10 @@ public:
     // FMOVEM of FP registers: as FpuRegisters::registerList(), and remembers the state for undoStore()
     int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
 
-    // FBcc and FNOP. Returns 48 (BSUN), which is also pending then, or 0. BSUN does not change FPIAR. Call it only if
+    // FBcc and FNOP. Returns 48 (BSUN), which is also pending then, or 0. BSUN loads FPIAR with
+    // address, that of the instruction (UM 6-7, 6-24); without the exception FPIAR stays. Call it only if
     // pendingException() is 0; otherwise it changes nothing and returns that vector.
-    int condition(uint16_t predicate, bool& result);
+    int condition(uint16_t predicate, uint32_t address, bool& result);
     // FScc, FDBcc and FTRAPcc: loads FPIAR and returns 11, for a frame $2. Call it only if pendingException() is 0;
     // otherwise it changes nothing and returns that vector.
     int unimplementedCondition(uint32_t address);

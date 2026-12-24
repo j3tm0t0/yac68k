@@ -472,7 +472,7 @@ void testLiteral() {
     CHECK_EQ(fpu.instructionAddress(), 0);
     writeControl(fpu, 0x8000, 0x01000000, 7);
     bool result = false;
-    CHECK_EQ(fpu.condition(0x12, result), 48);
+    CHECK_EQ(fpu.condition(0x12, 0x5678, result), 48);
     fpu.undoStore();
     CHECK_EQ(fpu.pendingException(), 0);
     CHECK_EQ(fpu.status(), 0x01000000);
@@ -511,8 +511,8 @@ void testPending() {
                 CHECK_EQ(difference(fpu, s) == nullptr, 1);
             }
             bool result = false;
-            CHECK_EQ(fpu.condition(0x00, result), t.vector);
-            CHECK_EQ(fpu.condition(0x12, result), t.vector);
+            CHECK_EQ(fpu.condition(0x00, 0x5678, result), t.vector);
+            CHECK_EQ(fpu.condition(0x12, 0x5678, result), t.vector);
             CHECK_EQ(fpu.unimplementedCondition(9), t.vector);
             CHECK_EQ(difference(fpu, s) == nullptr, 1);
         }
@@ -613,9 +613,9 @@ void testConditions() {
                 s.fpiar = 5;
                 load(fpu, s);
                 bool want = false;
-                const int wanted = model060::conditional(s, predicate, want);
+                const int wanted = model060::conditional(s, predicate, 0x1234, want);
                 bool result = !want;
-                CHECK_EQ(fpu.condition((uint16_t)predicate, result), wanted);
+                CHECK_EQ(fpu.condition((uint16_t)predicate, 0x1234, result), wanted);
                 if (!wanted) CHECK_EQ(result, want);
                 const char* wrong = difference(fpu, s);
                 if (wrong && ++failures < 60) {
@@ -625,22 +625,23 @@ void testConditions() {
             }
         }
     }
-    // BSUN (UM 6-24): FPIAR stays, the operand is 0 (choice; "undefined" in UM 6-37)
+    // BSUN (UM 6-24): FPIAR has the address of the instruction (UM 6-7). The operand is 0 (choice; "undefined" in UM
+    // 6-37)
     cases += 4;
     Fpu060 fpu;
     bool result = false;
     writeControl(fpu, 0x8000, 0x01000000, 7);
-    CHECK_EQ(fpu.condition(0x12, result), 48);
-    CHECK_EQ(fpu.instructionAddress(), 7);
+    CHECK_EQ(fpu.condition(0x12, 0x1234, result), 48);
+    CHECK_EQ(fpu.instructionAddress(), 0x1234);
     CHECK_EQ(fpu.status(), 0x01008080);
     uint32_t w[Fpu060::kFrameLength] = {kUnwritten, kUnwritten, kUnwritten};
     fpu.saveFrame(w);
     CHECK_EQ(w[0] == 0xe000 && !w[1] && !w[2], 1);
     fpu.frameSaved();
-    CHECK_EQ(fpu.condition(0x02, result), 0);
+    CHECK_EQ(fpu.condition(0x02, 0x5678, result), 0);
     // FNOP and FBcc end the NULL state (choice), unlike on the MC68040
     fpu.reset();
-    CHECK_EQ(fpu.condition(0, result), 0);
+    CHECK_EQ(fpu.condition(0, 0x5678, result), 0);
     CHECK_EQ(result, 0);
     CHECK_EQ(fpu.used(), 1);
     // FScc, FDBcc and FTRAPcc are not in the hardware (UM 6-20). FPIAR is for the software, EXC stays
@@ -776,10 +777,11 @@ void testSequence() {
                 model060::unimplementedConditional(s, address);
                 wanted = 11;
             } else if (!wanted) {
-                wanted = model060::conditional(s, (int)(r & 31), want);
+                wanted = model060::conditional(s, (int)(r & 31), address, want);
                 result = !want;
             }
-            CHECK_EQ(software ? fpu.unimplementedCondition(address) : fpu.condition((uint16_t)(r & 31), result),
+            CHECK_EQ(software ? fpu.unimplementedCondition(address)
+                              : fpu.condition((uint16_t)(r & 31), address, result),
                      wanted);
             if (!wanted) CHECK_EQ(result, want);
             vectorCount[wanted]++;

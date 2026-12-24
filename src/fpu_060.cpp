@@ -284,11 +284,12 @@ void Fpu060::undoStore() {
     clearException();
 }
 
-int Fpu060::condition(uint16_t predicate, bool& result) {
+int Fpu060::condition(uint16_t predicate, uint32_t address, bool& result) {
     if (pending_) return pending_;
     remember();
     used_ = true;
     if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
+    fpiar_ = address;
     const Extended none = {0, 0};
     trap(kVectorBsun, 0, none, true);
     return kVectorBsun;

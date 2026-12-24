@@ -31,7 +31,7 @@ struct Fpu060Calls {
     int (*registerList)(M68060Fpu& f, const fpu::Command& c, uint32_t dn, uint8_t* list);
     void (*readRegister)(const M68060Fpu& f, int n, uint32_t* data);
     void (*writeRegister)(M68060Fpu& f, int n, const uint32_t* data);
-    int (*condition)(M68060Fpu& f, uint16_t predicate, bool& result);
+    int (*condition)(M68060Fpu& f, uint16_t predicate, uint32_t address, bool& result);
     int (*unimplementedCondition)(M68060Fpu& f, uint32_t address);
     void (*saveFrame)(const M68060Fpu& f, uint32_t* frame);
     void (*frameSaved)(M68060Fpu& f);

@@ -176,7 +176,7 @@ and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's
    registers, or in the exception of the instruction itself (step 6 and BSUN; its frame, vector and handler), the FPU is
    as before the instruction, so a NULL state stays NULL (UM60 6-36, 8-17, D-17). FMOVEM reads all of
    memory before it changes a register. BSUN of FBcc is taken before the branch: frame $0 with the address of this
-   instruction.
+   instruction, which FPIAR gets too.
 6. An exception of the instruction itself has the address of the next one. Frame $2 for an instruction that the chip
    leaves to software (vector 11; FScc, FDBcc and FTRAPcc too, UM60 6-20) and for a packed operand (vector 55): the
    operand is not read or written, and An does not change. Frame $3 for FMOVE to memory or a data register (UM60
@@ -202,7 +202,7 @@ Where the manual leaves something open:
 | Order of the writes of FSAVE | not stated | from the lowest address up |
 | RTE from a frame $3 after FRESTORE of an exception | a "post-instruction exception" is taken at once (8-20), but the frame of FSAVE does not have the difference (Figure 6-11, 6-36) | any exception except BSUN and divide by zero is taken at once |
 | RTE from a frame $3 with a post-instruction exception pending | nothing more (8-20) | the new frame has the address of the old one. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
-| FPIAR after BSUN | loaded by the instructions "that generate exception traps" (6-7); FBcc generates BSUN (6-24), but neither page nor C-19 ("correct results and actions") says that it loads FPIAR | not changed, as on the 68040; the frame has the address of the FBcc |
+| FPIAR after BSUN | loaded by the instructions "that generate exception traps" (6-7); FBcc generates BSUN in hardware and is "MC68881-compatible" in this (6-24). Not stated: FBcc without BSUN | the address of the FBcc, only if BSUN is taken, as the MC68881 does it (UM 7-10, 7-38). The MC68040 leaves it to software (UM40 9-26) |
 
 ## Registers and command words
 

@@ -29,7 +29,9 @@ struct M68060FpuAccess {
     }
     static void readRegister(const M68060Fpu& f, int n, uint32_t* data) { f.fpu_.readRegister(n, data); }
     static void writeRegister(M68060Fpu& f, int n, const uint32_t* data) { f.fpu_.writeRegister(n, data); }
-    static int condition(M68060Fpu& f, uint16_t predicate, bool& result) { return f.fpu_.condition(predicate, result); }
+    static int condition(M68060Fpu& f, uint16_t predicate, uint32_t address, bool& result) {
+        return f.fpu_.condition(predicate, address, result);
+    }
     static int unimplementedCondition(M68060Fpu& f, uint32_t address) { return f.fpu_.unimplementedCondition(address); }
     static void saveFrame(const M68060Fpu& f, uint32_t* frame) { f.fpu_.saveFrame(frame); }
     static void frameSaved(M68060Fpu& f) { f.fpu_.frameSaved(); }

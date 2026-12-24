@@ -6007,3 +6007,9 @@
 - trap(kVectorUnsupportedType, c.word, none, false);
 + trap(kVectorUnsupportedType, c.word, none, true);
 @ m68060/fpu_core_test
+
+[MC68060 FPU: BSUN does not load FPIAR]
+- fpiar_ = address;
+- const Extended none = {0, 0};
++ const Extended none = {0, 0};
+@ m68060/fpu_core_test

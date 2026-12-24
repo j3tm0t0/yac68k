@@ -214,7 +214,7 @@ template <int MODEL> void Core<MODEL>::opFpBcc060(uint16_t op) {
         target += sext16(irc_);
     }
     bool result = false;
-    const int vector = fpu060_->calls_->condition(*fpu060_, op, result);
+    const int vector = fpu060_->calls_->condition(*fpu060_, op, frameInstr_, result);
     if (vector) return fpOwnException060(0, vector, 0);
     if (target & 1) addressError(target, false, true);
     if (result) return jump(target);
