@@ -2910,18 +2910,36 @@
 
 [MC68040 core FP: an illegal addressing mode is not found]
 - if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
+- }
+- if (fpPending040()) return;
++ }
++ if (fpPending040()) return;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM to memory with (An)+]
 - c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
+- if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
+- }
+- if (fpPending040()) return;
 + CEA_PI | CEA_PD;
++ if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
++ }
++ if (fpPending040()) return;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FP register to FP register checks the addressing mode]
 - if (c.length) {
 - const int extra
+- = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
+- if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
+- }
+- if (fpPending040()) return;
 + {
 + const int extra
++ = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
++ if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
++ }
++ if (fpPending040()) return;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a pending exception after the operand is read]
@@ -2933,19 +2951,33 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVE to memory writes always]
+- const int vector = f.calls_->execute(f, c, frameInstr_, data);
+- if (out) {
+- if (
 - c.transfer == fpu::kControlOut || f.calls_->storesData(f)
++ const int vector = f.calls_->execute(f, c, frameInstr_, data);
++ if (out) {
++ if (
 + true
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed store stays in the FPU]
+- const int vector = f.calls_->execute(f, c, frameInstr_, data);
+- if (out) {
+- if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - fpWrite040(op, c.length, addr, data);
++ const int vector = f.calls_->execute(f, c, frameInstr_, data);
++ if (out) {
++ if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + fpWrite040(op, c.length, addr, data);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed FMOVEM stays in the FPU]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
++ const int n = f.calls_->registerList(f, c, dn, list);
 + if (c.transfer == fpu::kRegistersIn) {
 @ m68040/fpu_core_test
 
@@ -2965,8 +2997,16 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM loads register by register]
+- const int n = f.calls_->registerList(f, c, dn, list);
+- f.undo_ = true;
+- if (c.transfer == fpu::kRegistersIn) {
+- uint32_t data[24];
 - for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
 - for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
++ const int n = f.calls_->registerList(f, c, dn, list);
++ f.undo_ = true;
++ if (c.transfer == fpu::kRegistersIn) {
++ uint32_t data[24];
 + for (int i = 0; i < 3 * n; i++) {
 + data[i] = read<4>(addr + 4 * (uint32_t)i);
 + if (i % 3 == 2) f.calls_->writeRegister(f, list[i / 3], data + i - 2);
@@ -2975,7 +3015,9 @@
 
 [MC68040 core FP: FMOVEM to -(An) with the registers in the other order]
 - MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+- for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
 + MODE == 4 ? addr - 12 * (uint32_t)(n - i) : addr + 12 * (uint32_t)i;
++ for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: T0 does not trace FMOVEM]
@@ -2985,15 +3027,27 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: an odd target of FBcc only counts if it branches]
+- if (!fpCondition040(op, result)) return;
 - if (target & 1) addressError(target, false, true);
 - if (result) return jump(target);
++ if (!fpCondition040(op, result)) return;
 + if (result && (target & 1)) addressError(target, false, true);
 + if (result) return jump(target);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FBcc.L with a word]
 - target += (uint32_t)irc_ << 16 | low;
+- } else {
+- target += sext16(irc_);
+- }
+- bool result = false;
+- if (!fpCondition040(op, result)) return;
 + target += sext16(irc_);
++ } else {
++ target += sext16(irc_);
++ }
++ bool result = false;
++ if (!fpCondition040(op, result)) return;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FDBcc counts from the predicate]
@@ -3026,7 +3080,9 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FTRAPcc.L has one operand word]
+- const uint16_t predicate = readExt();
 - for (int i = REG == 4 ? 0 : REG - 1; i > 0; i--) readExt();
++ const uint16_t predicate = readExt();
 + if (REG != 4) readExt();
 @ m68040/fpu_core_test
 
@@ -3091,7 +3147,9 @@
 @ fpu_040_test
 
 [MC68040 FPU: setControlRegisters() takes any FPCR]
+- bool Fpu040::setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
 - if (!isControl(fpcr) || !isStatus(fpsr)) return false;
++ bool Fpu040::setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
 + if (!isStatus(fpsr)) return false;
 @ fpu_040_test
 
@@ -3101,8 +3159,10 @@
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() knows nothing of FMOVEM]
+- int Fpu040::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
 - remember();
 - return FpuRegisters::registerList(c, dn, list);
++ int Fpu040::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
 + return FpuRegisters::registerList(c, dn, list);
 @ fpu_040_test
 
@@ -3112,7 +3172,15 @@
 @ fpu_040_test
 
 [MC68040 FPU object: setRegisters() with the same values ends the NULL state]
+- M68040FpuRegisters now;
+- getRegisters(now);
+- bool same = r.fpcr == now.fpcr && r.fpsr == now.fpsr && r.fpiar == now.fpiar;
+- for (int i = 0; i < 8; i++) same = same && r.fp[i].signExp == now.fp[i].signExp && r.fp[i].mant == now.fp[i].mant;
 - if (same) return true;
++ M68040FpuRegisters now;
++ getRegisters(now);
++ bool same = r.fpcr == now.fpcr && r.fpsr == now.fpsr && r.fpiar == now.fpiar;
++ for (int i = 0; i < 8; i++) same = same && r.fp[i].signExp == now.fp[i].signExp && r.fp[i].mant == now.fp[i].mant;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed FScc stays in the FPU]
@@ -3135,9 +3203,13 @@
 - for (int i = 0; i < n; i++) {
 - uint32_t data[3];
 - f.calls_->readRegister(f, list[i], data);
+- const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+- for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
 + for (int i = n - 1; i >= 0; i--) {
 + uint32_t data[3];
 + f.calls_->readRegister(f, list[i], data);
++ const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
++ for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FRESTORE reports a pending exception]
@@ -3174,7 +3246,15 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
+- const int n = f.calls_->registerList(f, c, dn, list);
+- f.undo_ = true;
+- if (c.transfer == fpu::kRegistersIn) {
+- uint32_t data[24];
 - for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
++ const int n = f.calls_->registerList(f, c, dn, list);
++ f.undo_ = true;
++ if (c.transfer == fpu::kRegistersIn) {
++ uint32_t data[24];
 + for (int i = 3 * n - 1; i >= 0; i--) data[i] = read<4>(addr + 4 * (uint32_t)i);
 @ m68040/fpu_core_test
 
@@ -3182,21 +3262,37 @@
 - for (int i = 0; i < n; i++) {
 - uint32_t data[3];
 - f.calls_->readRegister(f, list[i], data);
+- const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+- for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
 + for (int j = 0; j < n; j++) {
 + const int i = MODE == 4 ? j : n - 1 - j;
 + uint32_t data[3];
 + f.calls_->readRegister(f, list[i], data);
++ const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
++ for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
 @ m68040/fpu_core_test
 
 [MC68040 FPU: setRegisters() takes FPCR and FPSR as they are]
+- M68040FpuRegisters now;
+- getRegisters(now);
+- bool same = r.fpcr == now.fpcr && r.fpsr == now.fpsr && r.fpiar == now.fpiar;
+- for (int i = 0; i < 8; i++) same = same && r.fp[i].signExp == now.fp[i].signExp && r.fp[i].mant == now.fp[i].mant;
+- if (same) return true;
 - if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return false;
++ M68040FpuRegisters now;
++ getRegisters(now);
++ bool same = r.fpcr == now.fpcr && r.fpsr == now.fpsr && r.fpiar == now.fpiar;
++ for (int i = 0; i < 8; i++) same = same && r.fp[i].signExp == now.fp[i].signExp && r.fp[i].mant == now.fp[i].mant;
++ if (same) return true;
 + if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return true;
 @ m68040/fpu_core_test
 
 [MC68040 FPU: the exception of an unimplemented instruction takes only its bus cycles]
+- template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
 - t020_.exc = (int16_t)vector;
 - t020_.special = true;
 - noTrace_ = true;
++ template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
 + noTrace_ = true;
 @ m68040/fpu_core_test
 
@@ -4376,15 +4472,17 @@
 
 [MC68060: reset keeps BUSCR]
 - unit060_->buscr_ = unit060_->pcr_ = 0;
+- fpu060_->calls_->reset(*fpu060_);
 - interruptHeld_ = true;
 + unit060_->pcr_ = 0;
++ fpu060_->calls_->reset(*fpu060_);
 + interruptHeld_ = true;
 @ m68060/registers_test
 
 [MC68060: an interrupt before the first instruction after reset]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- fpu060_->calls_->reset(*fpu060_);
 - interruptHeld_ = true;
-+ unit060_->buscr_ = unit060_->pcr_ = 0;
++ fpu060_->calls_->reset(*fpu060_);
 @ m68060/exceptions_test
 
 [MC68060: an interrupt before a handler's first instruction]
@@ -4438,16 +4536,17 @@
 
 [MC68060: RTE to an odd address pops the frame]
 - if (pc & 1) addressError(pc, false, true);
-- a_[7] = sp + sizes[format];
+- if (format == 3 && fpRte060
 + a_[7] = sp + sizes[format];
 + if (pc & 1) addressError(pc, false, true);
++ if (format == 3 && fpRte060
 @ m68060/exceptions_test
 
 [MC68060: RTE to an odd address loads the SR]
 - if (pc & 1) addressError(pc, false, true);
-- a_[7] = sp + sizes[format];
+- if (format == 3 && fpRte060
 + if (pc & 1) setSR((uint16_t)(hi >> 16)), addressError(pc, false, true);
-+ a_[7] = sp + sizes[format];
++ if (format == 3 && fpRte060
 @ m68060/exceptions_test
 
 [MC68060: an address error stacks the odd address]
@@ -4484,13 +4583,13 @@
 @ m68060/exceptions_test
 
 [MC68060: CINV and CPUSH with scope 0 are privileged]
-- if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-+ if ((op & 0xff00) == 0xf400) return true;
+- return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
++ return (op & 0xff00) == 0xf400;
 @ m68060/exceptions_test
 
 [MC68060: FRESTORE has -(An)]
-- return alterable || mode == 3 || (mode == 7 && (reg == 2 || reg == 3));
-+ return alterable || mode == 3 || mode == 4 || (mode == 7 && (reg == 2 || reg == 3));
+- case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore060>
++ case 5: return eaOk(op, EA_CTRL | EA_PI | EA_PD) ? &C::template thunk<&C::opFrestore060>
 @ m68060/exceptions_test
 
 [MC68060: BKPT runs the word of the answer]
