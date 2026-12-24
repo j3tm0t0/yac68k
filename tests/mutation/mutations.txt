@@ -2002,4 +2002,4 @@
 [MC68040: a PC-relative operand is read from program space]
 - int fc = prog && MODEL != 4 ? fcProg() : fcData();
 + int fc = prog ? fcProg() : fcData();
-@ m68040/model_test
+@ m68040/access_error_test

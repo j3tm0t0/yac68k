@@ -515,10 +515,16 @@ bool inHandler(uint32_t f) {
 // The RTE in the handler has read only the words $00 to $0D (UM40 8-30). Returns the number of its calls
 int checkRteReads(uint32_t f) {
     int i = 0;
-    while (i < mem.count && i < CALLS && mem.log[i].kind == 'r' && mem.log[i].fc == 5 && off(mem.log[i].addr, f) < 14)
+    while (i < mem.count && i < CALLS && mem.log[i].kind == 'r' && mem.log[i].fc == 5 &&
+           off(mem.log[i].addr, f) + (uint32_t)mem.log[i].size <= 14)
         i++;
     expect("RTE reads nothing of its frame", i > 0);
     return i;
+}
+// The RTE has done nothing else
+void checkOnlyRteReads(uint32_t f) {
+    const int reads = checkRteReads(f);
+    check("data calls of the RTE besides the words $00 to $0D of its frame", (unsigned)(mem.count - reads), 0);
 }
 
 // The calls from number i of the log on are the clean ones from n on
@@ -637,15 +643,21 @@ void sweep() {
         expect("the data calls up to the fault differ", same);
         checkStacking(f, n + 1);
 
-        // The registers in the handler. A MOVEM may have loaded registers, but not the An of (An)+
-        State now;
-        getState(now);
+        // The registers in the handler. MOVEM has loaded those whose transfers are complete, D0 first, but not the An
+        // of (An)+ (README, a choice). A7 would be the last one, so it is never complete before a fault
         State like = in;
         if (transfer && c.kind == 'r') {
-            for (int i = 0; i < 8; i++)
-                if (now.r.d[i] == want.r.d[i]) like.r.d[i] = want.r.d[i];
-            for (int i = 0; i < 7; i++)
-                if (now.r.a[i] == want.r.a[i] && !(mode == 3 && reg == i)) like.r.a[i] = want.r.a[i];
+            int bytes = 0; // that were read
+            for (int k = firstTransfer; k < n; k++) bytes += clean[k].size;
+            for (int i = 0; i < 15; i++) {
+                if (!(words[1] >> i & 1)) continue;
+                bytes -= words[0] & 0x40 ? 4 : 2;
+                if (bytes < 0) break;
+                if (i < 8)
+                    like.r.d[i] = want.r.d[i];
+                else if (mode != 3 || reg != i - 8)
+                    like.r.a[i - 8] = want.r.a[i - 8];
+            }
         }
         uint16_t srNow = (uint16_t)((in.r.sr | S) & ~(T1 | T0));
         if (irq) srNow = (uint16_t)((srNow & ~0x0700) | irq << 8);
@@ -1220,7 +1232,7 @@ void sweepFetches() {
                 mem.badCode = 0;
                 mem.count = 0;
                 cpu.step();
-                checkRteReads(frame);
+                checkOnlyRteReads(frame);
                 checkState("after the RTE of a failed fetch", before);
                 mem.count = 0;
                 cpu.step();
@@ -1649,8 +1661,7 @@ void testRte() {
                 check(what, s.r.usp, USP);
                 expect("RTE changes a register", memcmp(s.r.d, s0.r.d, sizeof s.r.d) == 0 &&
                                                      memcmp(s.r.a, s0.r.a, sizeof s.r.a) == 0);
-                expect("RTE writes to memory", mem.count == 0 || mem.log[mem.count - 1].kind == 'r');
-                checkRteReads(F);
+                checkOnlyRteReads(F);
             } else {
                 // UM40 8-25: the words at $00 to $08 move to $30 to $38, the format becomes $2
                 getState(s);
