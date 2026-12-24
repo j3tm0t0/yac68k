@@ -13,12 +13,14 @@
 // equation 11-2 (11-11):
 //   CCea - min(Hea, Tprev) + CCop - min(Hop, Tea)         (without ea: CCop - min(Hop, Tprev))
 // where Tprev is the tail of the unit before (Timing020::carry), Hea includes Hop where the row prints "+op head", and
-// the unit leaves Top as its tail. The MMU's effective address has "no separation" from the operation (11-59): CCea +
-// CCop - min(Hop, Tprev). Two rows in one unit (BKPT and the instruction it runs, RTE (Throwaway) and RTE, an
-// instruction and the trap that it takes) follow each other by equation 11-1. Then, by what the unit really did:
+// the unit leaves Top as its tail. The MMU's effective address has "no separation" from the operation (11-59): the
+// head is the table's (4 + op head for (An)), the tail the operation's; that is equation 11-2, its tails being 0.
+// Two rows in one unit (BKPT and the instruction it runs, RTE (Throwaway) and RTE, an instruction and the trap that it
+// takes) follow each other by equation 11-1. Then, by what the unit really did:
 //   1. Each long word prefetched from the Bus (an instruction cache miss, or the cache off) adds its share of the
-//      no-cache case: (NCC - CC of all its rows) x prefetched / (the NCC's prefetches), truncated. A further bus
-//      cycle of a prefetch (a narrow port) adds 2 clocks.
+//      no-cache case: (NCC of all its rows - its CC with the overlap inside it) x prefetched / (the NCC's
+//      prefetches), truncated: the NCC assumes no overlap (11-8). A further bus cycle of a prefetch (a narrow port)
+//      adds 2 clocks.
 //   2. The data cache (11-16, 11-17): when the operand read of a fetch part (fea, fiea; the last of its reads) hits,
 //      Tail 1 becomes 0 and CC - 1, a Tail above 1 becomes 1 and CC - (Tail - 1). Hits of other reads change nothing.
 //   3. Wait states go to cycles_ as each bus cycle happens (CC + w, 11-18, 11-19). The tail of a fetch part grows by
@@ -138,11 +140,11 @@ enum Walk030 {
 };
 
 // How charge030() takes the parts: the ea part is a fetch (its operand read counts for the data cache and the tail);
-// it has no separation from the operation (MMU); MOVEM to registers, to memory
-enum : unsigned { H30_FETCH = 1, H30_MERGE = 2, H30_MOVEM_R = 4, H30_MOVEM_W = 8 };
+// MOVEM to registers, to memory
+enum : unsigned { H30_FETCH = 1, H30_MOVEM_R = 4, H30_MOVEM_W = 8 };
 
 static inline unsigned eaHow030(int t) {
-    return t == EA30_FETCH || t == EA30_FETCH_IMM ? H30_FETCH : t == EA30_MMU ? H30_MERGE : 0;
+    return t == EA30_FETCH || t == EA30_FETCH_IMM ? H30_FETCH : 0;
 }
 
 // ---------------------------------------------------------------- what the unit does
@@ -189,11 +191,11 @@ template <int MODEL> void Core<MODEL>::busCycle030(int waits, bool write) {
         if (t.walkN030 < 255) t.walkN030++;
         return;
     }
-    cycles_ += (uint64_t)waits;
     if (!t.counting) {
-        cycles_ += 2;
+        cycles_ += 2 + (uint64_t)waits;
         return;
     }
+    cycles_ += (uint64_t)waits;
     if (t.fetching) {
         t.fetchCycles++;
         return;
@@ -290,25 +292,23 @@ template <int MODEL> void Core<MODEL>::charge030(uint64_t pre, uint64_t ea, uint
         extra += ncc30(ea) - ccea;
         fetches += pre30(ea);
         roww += writes30(ea);
-        if (how & H30_MERGE) {
-            ccop += ccea; // head and tail are the operation's
-        } else {
-            const int i = rows + rEa - 1; // the operand read of a fetch part (rule 2: memory indirection as one read)
-            if ((how & H30_FETCH) && rEa > 0 && i < t.reads030) {
-                if (i < 8 && (t.hitBits030 >> i & 1)) { // 11-16 rule 1
-                    if (tea == 1) tea = 0, ccea -= 1;
-                    else if (tea > 1) ccea -= tea - 1, tea = 1;
-                } else if (i < 4) {
-                    tea += t.readWait030[i]; // 11-18 rules 1a, 1c
-                }
+        const int i = rows + rEa - 1; // the operand read of a fetch part (rule 2: memory indirection as one read)
+        if ((how & H30_FETCH) && rEa > 0 && i < t.reads030) {
+            if (i < 8 && (t.hitBits030 >> i & 1)) { // 11-16 rule 1
+                if (tea == 1) tea = 0, ccea -= 1;
+                else if (tea > 1) ccea -= tea - 1, tea = 1;
+            } else if (i < 4) {
+                tea += t.readWait030[i]; // 11-18 rules 1a, 1c
             }
-            total += ccea - (hea < tprev ? hea : tprev);
-            tprev = tea;
         }
+        total += ccea - (hea < tprev ? hea : tprev);
+        tprev = tea;
     }
     rows += rEa + reads30(op);
     roww += writes30(op);
-    total += ccop - (hop < tprev ? hop : tprev);
+    const int overlap = hop < tprev ? hop : tprev;
+    total += ccop - overlap;
+    if (ea) extra += overlap; // the NCC has no overlap, not even inside the instruction (11-8)
     // Wait states that the rows absorb, and the tail (11-39, 11-19)
     const int ww = t.writeWait030;
     if (how & H30_MOVEM_R) {
@@ -361,7 +361,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr030() {
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming030() {
     const Timing020& t = t020_;
     Parts030 s;
-    if (t.exc == 2 || t.exc == 3) {
+    const bool fault = t.exc == 2 || t.exc == 3; // a bus or address error
+    if (fault) {
         s.op = instr030[R30_BUS_CYCLE_FAULT_SHORT];
     } else if (t.row >= 0) {
         s.op = instr030[t.row == R_TRACE ? R30_TRACE : t.row == R_INTERRUPT_M_STACK ? R30_INTERRUPT_M_STACK
@@ -664,10 +665,7 @@ YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime030(uint16_t op, uint64_t& ea, u
     const unsigned sel = (unsigned)(w >> 56);
     how = 0;
     ea = 0;
-    if (sel == 0) { // no effective address
-        v = w;
-        return true;
-    }
+    if (sel == 0) return (v = w), true; // no effective address
     if (sel < SEL30_MOVE_W) {
         int k = eaKinds030[op & 63];
         if (k == K30_IX) return false;

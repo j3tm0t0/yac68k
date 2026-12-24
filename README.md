@@ -880,9 +880,11 @@ instruction (or the processing of an interrupt or a trace) when it ends, by the 
 1. Its parts: the operation's row, and the row of the effective address table that the row's mark names (none for Dn
    and An). The time is that of UM30 equation 11-2: CCea - min(Hea, Tprev) + CCop - min(Hop, Tea), where Tprev is the
    tail of the instruction before and the instruction leaves Top. The MMU's effective address has no separation from
-   the operation (11-59): CCea + CCop - min(Hop, Tprev).
-2. For each long word of code really fetched from the Bus, a share of the no-cache case: (NCC - CC) / the NCC's
-   prefetches; 2 clocks for each further bus cycle of a prefetch (a narrow port).
+   the operation (11-59): the head is that of its table (with "+op head"), the tail the operation's, which is
+   equation 11-2 with the address part's tail 0.
+2. For each long word of code really fetched from the Bus, a share of the no-cache case: (the rows' NCC - the CC of
+   1 with its overlap inside the instruction) / the NCC's prefetches, as the NCC assumes no overlap (UM30 11-8); 2
+   clocks for each further bus cycle of a prefetch (a narrow port).
 3. The data cache (UM30 11-16): when the operand read of a fetch effective address (fea, fiea) hits, a tail of 1
    becomes 0 and CC - 1, a tail above 1 becomes 1 and CC - (tail - 1). A hit makes no bus cycle, so it has no wait
    states. Other hits change nothing; the read of TAS, CAS and CAS2 always misses (UM30 6-10).
@@ -929,6 +931,8 @@ values):
   "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
   RTE that takes the format error.
+- The 68EC030 takes the rows of the 68030: PMOVE of AC0 and AC1 those of TT0 and TT1, of ACUSR those of MMUSR,
+  PTEST that of level 0.
 - UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is
   SUBA.W): the table's row.
 

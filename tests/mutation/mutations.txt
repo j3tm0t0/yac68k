@@ -2195,9 +2195,9 @@
 
 [68030 PTEST: An gets the second long word of a descriptor]
 - if (probe) probe->last = pa;
-- walk.time((d & 3) == 1 && size == 8
+- const bool last = ti[x + 1] == 0;
 + if (probe) probe->last = pa + 4;
-+ walk.time((d & 3) == 1 && size == 8
++ const bool last = ti[x + 1] == 0;
 
 [68030 PTEST: an indirect descriptor not counted]
 - pa = lo & 0xfffffffcu;

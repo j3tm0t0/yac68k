@@ -619,8 +619,8 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         illegal(op);
         return;
     }
-    uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     if (MODEL == 3) t020_.var = code <= 0x002; // the timing's case: SFC, DFC, CACR (src/m68030_timing.inc)
+    uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     readExt();
     if (op & 1) { // Rn to the control register
         uint32_t v = rn;

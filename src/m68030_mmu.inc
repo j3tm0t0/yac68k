@@ -284,8 +284,8 @@ template <int MODEL> void Core<MODEL>::opPload(uint16_t op, uint16_t w) {
 // PTESTR (R/W = 1) and PTESTW (R/W = 0), level 0 to 7, An with A = 1
 template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
     const int fc = mmuFc(w), level = (w >> 10) & 7;
-    const bool write = (w & 0x200) == 0;
     t020_.var = R30_PTEST_R_W_FC_EA_0; // the timing: levels 1 to 7 add the time of their search
+    const bool write = (w & 0x200) == 0;
     const uint32_t la = ea<4>((op >> 3) & 7, op & 7);
     uint16_t status;
     if (level == 0) {
@@ -585,9 +585,11 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
         uint32_t d, lo;
         if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
         if (probe) probe->last = pa;
-        walk.time((d & 3) == 1 && size == 8 ? WALK_LONG_PAGE : size == 8 ? WALK_LONG : WALK_SHORT);
-        if ((d & 3) == 0) return end.fault(0);
         const bool last = ti[x + 1] == 0;
+        // The time (UM30 11-54, 11-55): an indirect descriptor (DT 2 or 3 at the last level) by its own terms
+        if ((d & 3) >= 2 && last) walk.time(size == 8 ? WALK_INDIRECT_LONG : WALK_INDIRECT_SHORT);
+        else walk.time((d & 3) == 1 && size == 8 ? WALK_LONG_PAGE : size == 8 ? WALK_LONG : WALK_SHORT);
+        if ((d & 3) == 0) return end.fault(0);
         if ((d & 3) != 1 && last) {
             // An indirect descriptor: the page descriptor at its address, handled below (UM30 9-34, 9-37)
             if (probe && probe->tables == probe->level) return end.good(0, user && s, wp, 0);
@@ -596,7 +598,7 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
             if (probe) probe->tables++;
             if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
             if (probe) probe->last = pa;
-            walk.time(size == 8 ? WALK_INDIRECT_LONG : WALK_INDIRECT_SHORT);
+            walk.time(size == 8 ? WALK_LONG_PAGE : WALK_SHORT); // the page descriptor behind it
             if ((d & 3) != 1) return end.fault(0);
         }
         wp = wp || (d & mmu::WP);
