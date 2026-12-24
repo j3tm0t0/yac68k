@@ -361,7 +361,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 // written. The three "reserved" words (+14, +18, +22) are the ones not written (Figure 6-8; an inference). The order
 // of the writes is not documented: from the top of the frame down. The stacked PC follows the 68000's rules, which
 // the manual allows ("advanced by as many as five words"). The version number is in bits 13-10 of the word at +26;
-// the internal information (+28 to +56) is this library's own (README). 126 cycles after the faulting access: 26
+// the internal information (+28 to +56) is this library's own (docs/m68010.md). 126 cycles after the faulting access: 26
 // writes, 4 reads and 6 internal (UM Table 9-19)
 template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
     // Loop mode as at the start of the instruction: only the DBcc changes it, before its words are read
@@ -378,7 +378,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // The 68000's default, start + 2 per word fetched + 2, gives 6 words for a fault in the last prefetch of a 5-word
     // instruction; the manual allows at most five (UM 6.3.9.2). A PC set by the instruction (a branch target) stays
     if (!faultPcSet_ && pushPc - instrPc_ > 10) pushPc = instrPc_ + 10;
-    // What RTE needs to run the instruction again (README, "CPU model"). Nothing is replayed while the frame is
+    // What RTE needs to run the instruction again (docs/m68010.md). Nothing is replayed while the frame is
     // written: the cycles of the instruction end here
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;

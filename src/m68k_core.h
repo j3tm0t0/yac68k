@@ -129,7 +129,7 @@ public:
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
-    // 68010: continuation (README, "CPU model"). The gates come before each bus cycle: true if the cycle is not run
+    // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
     bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);

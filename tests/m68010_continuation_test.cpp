@@ -188,7 +188,7 @@ int nextCycle(int n, int rr) {
 }
 
 // The bytes that the -(A7) operands of an instruction in supervisor mode take below SSP, where the frame must not go
-// (README): 4 for each -(A7) (also for a few opcodes whose bits only look like it), MOVEM its transfers
+// (docs/m68010.md): 4 for each -(A7) (also for a few opcodes whose bits only look like it), MOVEM its transfers
 uint32_t pushed(uint16_t op, uint16_t ext, bool super) {
     if (!super) return 0;
     if (op == 0x48a7 || op == 0x48e7) {
@@ -208,7 +208,7 @@ uint32_t pushed(uint16_t op, uint16_t ext, bool super) {
 uint32_t pushedLow; // SSP minus pushed(): set for each opcode
 
 // An access of the run without a fault in the frame at frame (writes: all; reads: from cycle next on), to memory that
-// the instruction has not pushed: data below SP, which the frame overwrites, as an interrupt's would (README)
+// the instruction has not pushed: data below SP, which the frame overwrites, as an interrupt's would (docs/m68010.md)
 bool clobbered(int next, uint32_t frame) {
     for (int k = 0; k < cycles; k++) {
         if ((!clean[k].write && k < next) || clean[k].addr + 1 < frame || clean[k].addr >= frame + 58) continue;

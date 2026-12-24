@@ -174,7 +174,7 @@ struct ControlRegisters {
 // (Cpu::modelAvailable()). The values are stored in CpuState and do not change.
 enum class Model : uint8_t {
     M68000 = 0,
-    M68010 = 1,   // in builds with YAC68K_WITH_68010; still in progress (README, "CPU model")
+    M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
 };

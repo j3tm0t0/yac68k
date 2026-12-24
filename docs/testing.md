@@ -60,7 +60,7 @@ cd build && ctest
   the bus cycles from the faulted one on, and the memory that the instruction writes must be those of the run without a
   fault, and the log must fit the frame. Left out: the opcodes whose run without a fault halts, takes an address error
   or leaves SSP odd or low, and the runs where the instruction reads or writes data below SP under the frame that it has
-  not pushed with -(A7) (README: the frame overwrites it, as an interrupt's would). Its -(A7) operands are compared: the
+  not pushed with -(A7) (docs/m68010.md: the frame overwrites it, as an interrupt's would). Its -(A7) operands are compared: the
   frame goes below them.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
@@ -135,7 +135,7 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`: the examples.
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to

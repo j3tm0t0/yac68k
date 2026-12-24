@@ -9,12 +9,14 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The 68010, not complete yet: it is in the library only when that is built with `YAC68K_WITH_68010` (off by default).
-  So far: the vector base register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC,
-  MOVES, RTD, BKPT, MOVE from CCR), MOVE from SR as a privileged instruction, the timing outside loop mode, and the
-  frame of bus and address errors, and RTE of that frame continuing the instruction ([README](README.md#cpu-model), #81,
-  #98, #105, #108, #110, #125). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed`): +34 %
-  instructions and +70 % cycles through the bus, +36 % and +124 % with fast pages. The 68000 is unchanged.
+- The 68010: in the library only when that is built with `YAC68K_WITH_68010` (off by default). The vector base
+  register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC, MOVES, RTD, BKPT, MOVE from
+  CCR), MOVE from SR as a privileged instruction, the timing of UM section 9, the frame of bus and address errors, RTE of
+  that frame continuing the instruction, and loop mode ([docs/m68010.md](docs/m68010.md), #81, #98, #105, #108, #110,
+  #125, #212). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed`, instructions retired): +37 %
+  through the bus, +40 % with fast pages, +34 % with `step()`. The 68000 is unchanged.
+- `docs/m68010.md` (the 68010, and what this library chose where the manuals are open) and
+  `examples/m68010_paging.cpp` (demand paging with RTE continuing the instruction) (#79).
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
   defaults, so a class derived from `Bus` needs no change (#105).
 - An MC68881 or MC68882 as a memory-mapped peripheral: `m68k::Mc68881` in `yac68k/mc68881.h`, with FSAVE, FRESTORE,
@@ -55,7 +57,6 @@ the changes listed under "Unreleased".
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
-- The 68010's loop mode (#78).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopArmed`,
   `loopActive`, `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
