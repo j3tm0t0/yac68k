@@ -54,8 +54,3 @@ all include/yac68k/m68k.h never-false@064 1 bool instCache040() const { return (
 all src/m68040_fault.inc never-false@013 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 all src/m68040_fault.inc never-false@026 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
-
-# The privileged line F instructions of the 68040 do nothing yet in supervisor mode but take the line F exception. A test
-# of that would only hold until they exist (#164, #167).
-all src/m68040_ops.inc never-false@009 1 if (!sflag_) return privilegeViolation();
-all src/m68040_ops.inc line 1 opLineF(op);
