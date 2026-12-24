@@ -15,6 +15,8 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
+    cache_.inst020.clear();
     updateAttention();
 }
 
@@ -31,7 +33,7 @@ void CpuCore::getRegisters(Registers& r) const {
     r.sr = getSR();
     r.pc = pc(); // the address of the STOP while stopped
     r.prefetch[0] = ird_;
-    r.prefetch[1] = irc_;
+    r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
 
 void CpuCore::setRegisters(const Registers& r) {
@@ -56,8 +58,10 @@ void CpuCore::setRegisters(const Registers& r) {
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
+    holdKey_ = 0; // the next fetch comes from the new PC
     halted_ = stopped_ = false;
     loopArmed_ = loopActive_ = false; // the next pass of a loop reads its words again
+    copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -87,8 +91,8 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     sfc_ = r.sfc;
     dfc_ = r.dfc;
     if (hasMaster()) {
-        cacr_ = r.cacr & CACR_BITS; // C and CE read 0 (their effect on the cache: M10.9), the other bits do not exist
-        caar_ = r.caar;
+        caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
+        writeCacr(r.cacr);
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
         selected = mflag_ ? r.msp : r.isp;
         otherSsp_ = mflag_ ? r.isp : r.msp;
@@ -109,6 +113,137 @@ void CpuCore::clearFastPages() {
             fastWrite_[s][i] = nullptr;
         }
     }
+    if (extMem_) {
+        for (int b = 0; b < ext()->used; b++) {
+            ExtDetail* d = extDetail(b);
+            for (int s = 0; s < 2; s++) {
+                for (int i = 0; i < 256; i++) {
+                    d->fastRead[s][i] = nullptr;
+                    d->fastWrite[s][i] = nullptr;
+                }
+            }
+        }
+    }
+}
+
+// ---- the extension block (68020): bus classes and fast pages above 16 MB
+
+bool CpuCore::setExtension(void* memory, size_t size) {
+    if (!memory) {
+        if (size != 0) return false;
+        extMem_ = nullptr;
+        return true;
+    }
+    if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
+    ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
+    for (int c = 0; c < ExtHeader::CLASSES; c++) {
+        e->classWidth[c] = 0;
+        for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
+    }
+    for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
+    size_t blocks = (size - EXT_HEADER_SIZE) / sizeof(ExtDetail);
+    e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
+    e->used = 0;
+    extMem_ = static_cast<unsigned char*>(memory);
+    return true;
+}
+
+bool CpuCore::setBusClass(int n, const BusClass& c) {
+    if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
+    if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
+    ext()->classWidth[n] = c.portWidth;
+    const WaitStates& w = c.waits;
+    uint8_t* d = ext()->classWaits[n];
+    d[0] = w.read8;
+    d[1] = w.read16;
+    d[2] = w.read32;
+    d[3] = w.write8;
+    d[4] = w.write16;
+    d[5] = w.write32;
+    return true;
+}
+
+// The detail block of a 16 MB area above the first (area 1 to 255); a new one has the area's class on every page and
+// no fast pages. nullptr if none is left
+ExtDetail* CpuCore::takeDetail(int area) {
+    uint8_t a = ext()->area[area];
+    if (a & ExtHeader::AREA_DETAIL) return extDetail(a & 0x7f);
+    if (ext()->used >= ext()->blocks) return nullptr;
+    int b = ext()->used++;
+    ExtDetail* d = new (extMem_ + EXT_HEADER_SIZE + (size_t)b * sizeof(ExtDetail)) ExtDetail;
+    for (int i = 0; i < 256; i++) {
+        d->pageClass[i] = a;
+        for (int s = 0; s < 2; s++) {
+            d->fastRead[s][i] = nullptr;
+            d->fastWrite[s][i] = nullptr;
+        }
+    }
+    ext()->area[area] = (uint8_t)(ExtHeader::AREA_DETAIL | b);
+    return d;
+}
+
+bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
+    if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES || firstPage > 0xffff || count > 0x10000 - firstPage) return false;
+    if (count == 0) return true;
+    uint32_t last = firstPage + count - 1;
+    // First count the detail blocks that are needed, so that nothing changes if there are not enough
+    int needed = 0;
+    for (uint32_t area = firstPage >> 8 ? firstPage >> 8 : 1; area <= last >> 8; area++) {
+        uint8_t a = ext()->area[area];
+        bool whole = firstPage <= area << 8 && last >= (area << 8) + 255;
+        if (!(a & ExtHeader::AREA_DETAIL) && !whole && a != n) needed++;
+    }
+    if (needed > ext()->blocks - ext()->used) return false;
+    for (uint32_t page = firstPage; page <= last;) {
+        uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
+        if (area == 0) {
+            for (; page <= end; page++) ext()->lowClass[page] = (uint8_t)n;
+            continue;
+        }
+        uint8_t a = ext()->area[area];
+        bool whole = page == area << 8 && end == (area << 8) + 255;
+        if (!(a & ExtHeader::AREA_DETAIL) && (whole || a == n)) {
+            if (whole) ext()->area[area] = (uint8_t)n;
+            page = end + 1;
+            continue;
+        }
+        ExtDetail* d = takeDetail((int)area); // counted above: not nullptr
+        for (; page <= end; page++) d->pageClass[page & 255] = (uint8_t)n;
+    }
+    return true;
+}
+
+bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
+    if (page < (uint32_t)FAST_PAGES) {
+        setFastPage(supervisor, (int)page, read, write);
+        return true;
+    }
+    if (page > 0xffff || !extMem_) return false;
+    // Unmapping a page of an area without a detail block changes nothing: no block is taken for it
+    if (!read && !write && !(ext()->area[page >> 8] & ExtHeader::AREA_DETAIL)) return true;
+    ExtDetail* d = takeDetail((int)(page >> 8));
+    if (!d) return false;
+    d->fastRead[supervisor ? 1 : 0][page & 255] = read;
+    d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+    return true;
+}
+
+// The coprocessor instructions whose dialog can wait between two steps (src/m68020_cop.inc, UM20 7.2): cpGEN (type
+// 0, any ea field), cpBcc (2, 3), and of type 1 cpDBcc (mode 1), cpTRAPcc (mode 7, register 2 to 4) and cpScc (data
+// alterable modes)
+bool CpuCore::copResumable(uint16_t op, uint16_t internal) {
+    if ((op & 0xf000) != 0xf000 || (internal & ~COP_INTERNAL_BITS) != 0) return false;
+    const int type = (op >> 6) & 7, mode = (op >> 3) & 7, reg = op & 7;
+    if (type == 0 || type == 2 || type == 3) return true;
+    if (type != 1) return false;
+    return mode != 7 || reg <= 4; // 1 is cpDBcc; 7 with 0, 1 (absolute) cpScc, 2 to 4 cpTRAPcc
+}
+
+// FRESTORE (type 5) with a control mode or (An)+
+bool CpuCore::copRestoreOp(uint16_t op) {
+    const int mode = (op >> 3) & 7, reg = op & 7;
+    if ((op & 0xf1c0) != 0xf140) return false;
+    return mode == 2 || mode == 3 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3);
 }
 
 void CpuCore::saveState(CpuState& s) const {
@@ -154,6 +289,19 @@ void CpuCore::saveState(CpuState& s) const {
     s.loopActive = loopActive_;
     s.loopOp = loopArmed_ || loopActive_ ? loopOp_ : 0;
     s.loopStart = loopActive_ ? loopStart_ : 0;
+    s.holdAddr = holdKey_ & ~HOLD_VALID;
+    s.holdData = holdData_;
+    s.holdValid = (holdKey_ & HOLD_VALID) != 0;
+    s.cacheDisabled = cacheDisabled_;
+    const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
+    s.copState = copState_;
+    s.copInterrupts = cop && copInterrupts_;
+    s.copOp = cop ? copOp_ : 0;
+    s.copIrc = cop ? copIrc_ : 0;
+    s.copInternal = cop ? copInternal_ : 0;
+    s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
+    s.copPc = cop ? copPc_ : 0;
+    s.copEa = cop ? copEa_ : 0;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -164,8 +312,23 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
+    if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 only
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if ((s.cacr & ~CACR_BITS) != 0) return false;
+    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
+    if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
+    // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
+    // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
+    if (s.copState == COP_NONE) {
+        if (s.copInterrupts || (s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
+    } else {
+        if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
+        if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
+                                       : !copRestoreOp(s.copOp))
+            return false;
+        // FRESTORE waits only in supervisor mode, without interrupts, and with no evaluated address of a primitive
+        if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
+            return false;
+    }
     // Loop mode: the 68010 only (the loop state comes from saveState(); not checked against the instruction words)
     if (s.model != Model::M68010 && (s.loopArmed || s.loopActive || s.loopOp != 0 || s.loopStart != 0)) return false;
     return true;
@@ -216,20 +379,64 @@ void CpuCore::assignState(const CpuState& s) {
     loopOp_ = v5 ? s.loopOp : 0;
     loopStart_ = v5 ? s.loopStart : 0;
     loopEnding_ = false;
+    holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
+    holdData_ = v5 ? s.holdData : 0;
+    cacheDisabled_ = v5 && s.cacheDisabled;
+    copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
+    copInterrupts_ = v5 && s.copInterrupts;
+    copOp_ = v5 ? s.copOp : 0;
+    copIrc_ = v5 ? s.copIrc : 0;
+    copInternal_ = v5 ? s.copInternal : 0;
+    copFormat_ = v5 ? s.copFormat : 0;
+    copPc_ = v5 ? s.copPc : 0;
+    copEa_ = v5 ? s.copEa : 0;
+    updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
+
+// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
+// other models never reach these functions
+#ifdef YAC68K_WITH_68020
+
+void CpuCore::saveCacheState(CacheState& s) const {
+    s.version = CacheState::VERSION;
+    s.model = model_;
+    for (int i = 0; i < 64; i++) {
+        s.instTag[i] = cache_.inst020.tag[i];
+        s.instData[i] = cache_.inst020.data[i];
+    }
+    s.instValid = cache_.inst020.valid;
+}
+
+bool CpuCore::validCacheState(const CacheState& s) {
+    if (s.version != CacheState::VERSION) return false;
+    for (int i = 0; i < 64; i++)
+        if (s.instTag[i] & 0xfe) return false;
+    return true;
+}
+
+void CpuCore::assignCacheState(const CacheState& s) {
+    for (int i = 0; i < 64; i++) {
+        cache_.inst020.tag[i] = s.instTag[i];
+        cache_.inst020.data[i] = s.instData[i];
+    }
+    cache_.inst020.valid = s.instValid;
+}
+#endif
 
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::CACR_BITS;
+constexpr uint32_t CpuCore::HOLD_VALID;
 #endif
 
 } // namespace detail
 
 #if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
+constexpr uint32_t CacheState::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 

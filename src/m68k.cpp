@@ -57,10 +57,16 @@ void clearMissing(detail::CpuCore* c) {
         c->loopArmed_ = c->loopActive_ = c->loopEnding_ = false;
         c->loopOp_ = 0;
     }
+    // A coprocessor instruction that waited runs again from its start on the new model, whatever the models are:
+    // nothing of a dialog half done survives a change of model
+    c->copGiveUp();
+    c->copInterrupts_ = false;
     if (!c->hasMaster()) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
+        c->cacheDisabled_ = false;
     }
+    c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> masks with addrMask_; the other cores with 0xffffff)
     c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
 }
@@ -150,6 +156,31 @@ bool Cpu::loadState(const CpuState& s) {
 }
 
 bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setControlRegisters(r); }
+
+// The 68020 is the model with a cache; a build without it has none
+#ifdef YAC68K_WITH_68020
+bool Cpu::setCacheDisabled(bool disabled) {
+    if (!core()->hasMaster()) return false;
+    core()->cacheDisabled_ = disabled;
+    return true;
+}
+
+bool Cpu::saveCacheState(CacheState& s) const {
+    if (!core()->hasMaster()) return false;
+    core()->saveCacheState(s);
+    return true;
+}
+
+bool Cpu::loadCacheState(const CacheState& s) {
+    if (!core()->hasMaster() || s.model != core()->model_ || !detail::CpuCore::validCacheState(s)) return false;
+    core()->assignCacheState(s);
+    return true;
+}
+#else
+bool Cpu::setCacheDisabled(bool) { return false; }
+bool Cpu::saveCacheState(CacheState&) const { return false; }
+bool Cpu::loadCacheState(const CacheState&) { return false; }
+#endif
 
 void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 

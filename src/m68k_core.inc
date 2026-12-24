@@ -153,7 +153,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uin
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
     if (MODEL == 1) cycleKind_ = 0; // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) return (uint16_t)readCycles<2>(addr, fcProg()); // one word per fetch until the cache (M10.9)
+    if (MODEL >= 2) return fetch020(addr); // the holding register and the cache (src/m68020_cache.inc)
     return readWordRaw(addr, fcProg());
 }
 
@@ -182,8 +182,10 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
     irc_ = fetch(pc_ + 2);
 }
 
-// Read again from the next instruction (after an instruction that changed SR, for example)
+// Read again from the next instruction (after an instruction that changed SR, for example). The 68020 refills its pipe
+// from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
+    if (MODEL >= 2) holdKey_ = 0;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -196,6 +198,7 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
+    flowChanged(); // 68020: empties the holding register (README: our choice), T0 traces
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
@@ -247,6 +250,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
     if (MODEL == 1) endLoop();
+    if (MODEL >= 2) return exception020(vector, pushPc, idleBefore, format020(vector)); // src/m68020_exc.inc
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
     updateAttention();
     setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
@@ -279,6 +283,7 @@ template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4);
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) endLoop();
+    if (MODEL >= 2) return interrupt020(level); // src/m68020_exc.inc
     setFaultPc(pc_);
     uint16_t old = getSR();
     if (MODEL == 1) saveSys();
@@ -315,6 +320,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -696,6 +702,8 @@ template <int MODEL> void Core<MODEL>::reset() {
         t0flag_ = false;
         setMaster(false);
         cacr_ = 0;
+        invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
+        copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
     setSupervisor(true);
     imask_ = 7;
@@ -748,7 +756,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         lastIpl_ = ipl_;
     }
     bool ranDbcc = false;
-    if (ipl_ > imask_ || nmiPending_) {
+    // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
+    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
         // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
         // the same step. Before loop mode the two are ordinary instructions
         if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
@@ -761,7 +770,9 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
             beginInstruction();
             ranDbcc = true;
         }
-        nmiPending_ = false; // an NMI whose request has gone (68010: made pending again by RTE) is lost
+        // An NMI whose request has gone (68010: made pending again by RTE) is lost. 68020: it stays pending while a
+        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule)
+        if (MODEL < 2 || ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
             if (MODEL == 1 && ipl_ == 7) istate_ |= IS_NMI;
@@ -775,6 +786,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (MODEL == 1 && ranDbcc) return ATTEND_DONE; // an NMI whose request had gone: the step was the DBcc
     if (stopped_) {
         idle(4);
+        return ATTEND_DONE;
+    }
+    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+        copResume();
         return ATTEND_DONE;
     }
     return ATTEND_EXECUTE;
@@ -792,13 +807,18 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         int r = attend();
         if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
     }
-    bool trace = tflag_;
+    bool trace = MODEL >= 2 ? tflag_ || t0flag_ : tflag_; // 68020: T1 or T0 (beginInstr020())
     uint16_t op = ird_;
     curOp_ = op;
+    if (MODEL >= 2) beginInstr020(op);
     noTrace_ = false;
     faultPcSet_ = false;
     if (MODEL == 1) setInInstr(IS_INSTR);
+    const uint64_t start = MODEL >= 2 ? cycles_ : 0;
     handlers_[index_[op]](this, op);
+    // 68020, until its timing (M10.10): at least 2 clocks, the shortest time in the cache case column of UM section 8
+    // (MOVEQ, NOP). Without it, a loop served by the cache would take no time and run() would not return
+    if (MODEL >= 2 && cycles_ - start < 2) cycles_ = start + 2;
     if (trace && !noTrace_) {
         if (MODEL == 1) {
             beginInstruction(); // a fault in it: the instruction is done; RTE goes on after it, with the trace
@@ -877,7 +897,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     case 6: {
         idle(2);
         uint32_t base = a_[reg];
-        uint32_t a = base + indexValue(readExt());
+        uint32_t a = MODEL >= 2 ? indexed020(base, false) : base + indexValue(readExt());
         setFaultPc(pc_);
         idle(idxIdle);
         return a;
@@ -897,7 +917,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
         default: { // 3
             idle(2);
             uint32_t base = pc_ + 2;
-            uint32_t a = base + indexValue(readExt());
+            uint32_t a = MODEL >= 2 ? indexed020(base, true) : base + indexValue(readExt());
             setFaultPc(pc_);
             idle(idxIdle);
             return a;
@@ -1075,5 +1095,9 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 } // namespace m68k
 
 #include "m68020_bus.inc"
+#include "m68020_cache.inc"
+#include "m68020_ea.inc"
+#include "m68020_exc.inc"
+#include "m68020_cop.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

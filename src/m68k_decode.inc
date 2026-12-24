@@ -180,6 +180,23 @@ static H decodeLine0(uint16_t op) {
         }
         return nullptr;
     }
+    // CAS $0AC0 / $0CC0 / $0EC0 and CAS2 $0CFC / $0EFC (68020; bit 8 set returned above)
+    if (MODEL >= 2 && sz == 3 && k >= 5) {
+        if ((op & 0x3f) == 0x3c) {
+            if (k == 5) return nullptr; // no CAS2.B
+            return k == 6 ? &C::template thunk<&C::template opCas2<2>> : &C::template thunk<&C::template opCas2<4>>;
+        }
+        if (!eaOk(op, EA_MALT)) return nullptr;
+        return k == 5 ? &C::template thunk<&C::template opCas<1>>
+                      : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
+    }
+    if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above; $06C0 is CALLM)
+        if (!eaOk(op, EA_CTRL)) return nullptr;
+        return k == 0 ? &C::template thunk<&C::template opChk2<1>>
+                      : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;
+    }
+    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80); size 3 with k = 6 returned above (CAS)
+    if (MODEL >= 2 && k == 6 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
     if (MODEL >= 1 && k == 7) { // MOVES (68010)
         if (sz == 3 || !eaOk(op, EA_MALT)) return nullptr;
         if (sz == 0) return &C::template thunk<&C::template opMoves<1>>;
@@ -234,6 +251,15 @@ static H decodeLine4(uint16_t op) {
         if (op == 0x4e7a || op == 0x4e7b) return &C::template thunk<&C::opMovec>;
         if ((op & 0xffc0) == 0x42c0) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opMoveFromCcr> : nullptr;
     }
+    if (MODEL >= 2) { // the 68020's new instructions in line 4 (PRM Table A-1)
+        if ((op & 0xfff8) == 0x4808) return &C::template thunk<&C::opLinkL>;
+        if ((op & 0xfff8) == 0x49c0) return &C::template thunk<&C::opExtb>;
+        if ((op & 0xf1c0) == 0x4100) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opChkL> : nullptr;
+        if ((op & 0xffc0) == 0x4c00) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opMulL> : nullptr;
+        if ((op & 0xffc0) == 0x4c40) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opDivL> : nullptr;
+        // TST: also An (word and long), PC-relative and immediate (PRM 4-193)
+        if ((op & 0xff00) == 0x4a00 && sz != 3) return eaOk(op, sz == 0 ? EA_DATA : EA_ALL) ? tst(sz) : nullptr;
+    }
     if ((op & 0xfff0) == 0x4e40) return &C::template thunk<&C::opTrap>;
     if ((op & 0xfff8) == 0x4e50) return &C::template thunk<&C::opLink>;
     if ((op & 0xfff8) == 0x4e58) return &C::template thunk<&C::opUnlk>;
@@ -278,6 +304,8 @@ static H decodeLine5(uint16_t op) {
     int mode = (op >> 3) & 7;
     if (sz == 3) {
         if (mode == 1) return &C::template thunk<&C::opDbcc>;
+        // TRAPcc (68020): Scc's mode 7 with register 2, 3 or 4, which are not destinations
+        if (MODEL >= 2 && mode == 7 && (op & 7) >= 2 && (op & 7) <= 4) return &C::template thunk<&C::opTrapcc>;
         return eaOk(op, EA_DALT) ? &C::template thunk<&C::opScc> : nullptr;
     }
     int set = EA_ALT;
@@ -292,6 +320,8 @@ static H decodeLine8(uint16_t op) {
     if (opmode == 3) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opDiv<false>> : nullptr;
     if (opmode == 7) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opDiv<true>> : nullptr;
     if (opmode == 4 && mode <= 1) return &C::template thunk<&C::template opBcd<true>>;
+    if (MODEL >= 2 && opmode == 5 && mode <= 1) return &C::template thunk<&C::template opPack<false>>; // PACK
+    if (MODEL >= 2 && opmode == 6 && mode <= 1) return &C::template thunk<&C::template opPack<true>>;  // UNPK
     return arith<OP_OR>(op, EA_DATA);
 }
 
@@ -342,6 +372,13 @@ static H decodeLineC(uint16_t op) {
 static H decodeLineE(uint16_t op) {
     int sz = (op >> 6) & 3;
     bool left = (op & 0x100) != 0;
+    if (MODEL >= 2 && (op & 0xf8c0) == 0xe8c0) { // the bit field instructions (68020; PRM 4-33 to 4-52)
+        // Dn or control modes; the ones that write (BFCHG, BFCLR, BFSET, BFINS) need a control alterable mode
+        const int k = (op >> 8) & 7;
+        const bool writes = k == 2 || k == 4 || k == 6 || k == 7;
+        const int modes = EA_DN | (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL);
+        return eaOk(op, modes) ? &C::template thunk<&C::opBitField> : nullptr;
+    }
     if (sz == 3) {
         if (op & 0x0800) return nullptr;
         if (!eaOk(op, EA_MALT)) return nullptr;
@@ -350,6 +387,23 @@ static H decodeLineE(uint16_t op) {
     }
     int type = (op >> 3) & 3;
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
+}
+
+// Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
+// none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
+static H decodeLineF(uint16_t op) {
+    switch ((op >> 6) & 7) {
+    case 0: return &C::template thunk<&C::opCpGen>; // bits 5-0 matter only if the coprocessor asks for the ea
+    case 1:
+        if (((op >> 3) & 7) == 1) return &C::template thunk<&C::opCpDbcc>;
+        if (((op >> 3) & 7) == 7 && (op & 7) >= 2 && (op & 7) <= 4) return &C::template thunk<&C::opCpTrapcc>;
+        return eaOk(op, EA_DALT) ? &C::template thunk<&C::opCpScc> : nullptr;
+    case 2:
+    case 3: return &C::template thunk<&C::opCpBcc>;
+    case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opCpSave> : nullptr;
+    case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opCpRestore> : nullptr;
+    default: return nullptr;
+    }
 }
 };
 
@@ -375,7 +429,9 @@ template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::decode(uint16_t 
     case 0xc: h = Decoder<MODEL>::decodeLineC(op); break;
     case 0xd: h = Decoder<MODEL>::decodeAddSub(op, false); break;
     case 0xe: h = Decoder<MODEL>::decodeLineE(op); break;
-    default: return &C::template thunk<&C::opLineF>;
+    default: // line F: the coprocessor instructions on the 68020 (src/m68020_cop.inc)
+        if (MODEL >= 2) h = Decoder<MODEL>::decodeLineF(op);
+        return h ? h : &C::template thunk<&C::opLineF>;
     }
     return h ? h : &C::template thunk<&C::opIllegal>;
 }
