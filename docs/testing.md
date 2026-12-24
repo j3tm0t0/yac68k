@@ -208,7 +208,8 @@ cd build && ctest
   leaves to software (vectors 11, 55 and 60) and gives the results after an overflow, an underflow and an enabled
   exception (vectors 49 and 51 to 54). The same program runs on an MC68020 with the library's MC68881: results, FPSR,
   and what the user's handlers see must be the same. Literal cases, and 15,000 random programs with trace, and with
-  changes of tasks between any two instructions, also of the handlers. FMUL with a normalized result and the exponent 0
+  changes of tasks between any two instructions, also of the handlers: those of `m68040_fp_software_test`, and what only
+  the MC68060 leaves to software. FMUL with a normalized result and the exponent 0
   is the exception: the accrued UNFL bit of FPSR cannot be corrected. Motorola's package is not used.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
@@ -266,7 +267,8 @@ cd build && ctest
   unimplemented instructions, unsupported operands, overflow, underflow and FMOVE to an integer from the stack frame,
   what FSAVE stores and FPIAR, and calls the user's handler and the trace handler. The same program runs on an MC68020
   with the library's MC68881 on its coprocessor bus: results, FPSR, and what the user's handlers see must be the same,
-  except where the chips differ (listed at the top of the test). In one case, marked `statusBefore`, the package gets
+  except where the chips differ (listed at the top of `tests/fp_software_programs.h`, which has the programs and the
+  comparison for this test and that of the MC68060). In one case, marked `statusBefore`, the package gets
   FPSR from before the instruction, which a real handler does not have ([fpu.md](fpu.md#the-fpu-of-the-mc68040)).
   The comparison cannot see: the arithmetic of the emulated instructions, which both sides take from the same code; EXC
   in FPSR as the hardware leaves it with vectors 11 and 55; the time; and fields of the state frame that the package
