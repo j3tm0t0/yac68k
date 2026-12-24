@@ -41,10 +41,11 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     YAC68K_LONGJMP(abort_, 1);
 }
 
-// A bus error (UM60 8-2, 8-21 to 8-24): frame $4 with vector 2, the PC of the instruction, +$08 the address, +$0C the
-// fault status long word. Of the FSLW only RW (write 01, read 10), TT = 0, TM (the function code), IO for an
-// instruction fetch, and RE or WE. Until #193: the registers that the instruction has changed are not restored, SIZE
-// and MA are 0, and the SR is the one at the time of the fault
+// A bus error (UM60 8-2, 8-21 to 8-24): frame $4 with vector 2, the PC of the instruction, +$08 the address of the bus
+// cycle that failed (not yet what 8.4.4.2 asks for a misaligned operand or an extension word), +$0C the fault status
+// long word. Of the FSLW only RW (write 01, read 10; never 11 for a read-modify-write), TT = 0, TM (the function code),
+// IO for an instruction fetch, and RE or WE. Until #192 and #193: the registers that the instruction has changed are
+// not restored, SIZE and MA are 0, and the SR is the one at the time of the fault
 template <int MODEL> void Core<MODEL>::accessError060(uint32_t addr, bool write, int fc) {
     const uint16_t old = getSR();
     const bool fetch = fc == FC_USER_PROG || fc == FC_SUPER_PROG;
