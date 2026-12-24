@@ -263,7 +263,6 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
@@ -297,7 +296,6 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false; // the M bit and the throwaway frame: M10.7
     imask_ = level;
     updateAttention();
     idle(MODEL >= 1 ? 4 : 6); // 68010: 46 with the extra write of the format word (UM Table 9-19)
