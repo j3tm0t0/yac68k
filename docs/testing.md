@@ -120,6 +120,10 @@ cd build && ctest
   with cache modes and CACR bits that change while it runs, with bus errors, also on pushes and buffered writes, and
   with a device beside it (the snoop functions). The reference is the same core without caches, so it tests the caches,
   not the instructions. Arguments: the number of programs and the first one.
+- `m68060_timing_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 by its author: rows and footnotes of the
+  tables with hits, the misses of 10.3, misaligned operands, pairs and stalls, the bus and the FPU beside the
+  instructions, branches with EBC off and on, exceptions, reset, and that nothing an instruction leaves for the next
+  survives `loadState()`, `setRegisters()`, a change of model or `reset()`, while `setCycles()` moves it.
 - `m68060_timing_tables_test` (in every build; `tests/m68060/`): the copy of the MC68060's instruction timing for the
   tests (`timing_tables.h`, every row of Table 10-1 to 10-26 of its User's Manual, the stalls and the misses) checked
   against itself, the manual's examples and the exception frames. It has no code of the library and does not test it.

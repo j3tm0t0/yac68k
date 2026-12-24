@@ -9,6 +9,9 @@
 // 4. Branches with the branch cache off (the columns "not predicted") and on (the estimate of the design), and run()
 //    with BRA to itself: two instructions in a row never take 0 clocks together.
 // 5. Exceptions (Table 10-26).
+// 6. The FPU (Table 10-25, 10-8): rows with their notes, the FPU beside the integer unit and the wait of the next FP
+//    instruction, which nothing after loadState(), setRegisters(), a change of model or reset() leaves, and the
+//    exceptions of an earlier instruction and of FMOVE to memory itself.
 //
 // The tables themselves are compared with an independent transcription in another test.
 #include <stdio.h>
@@ -541,6 +544,160 @@ void testExceptions() {
 
 } // namespace
 
+// 6. The FPU. FP0 = 1.5, FP1 = 2, D2 = 0, D3 = 7
+void fpRegisters(uint32_t fpcr) {
+    m68k::M68060FpuRegisters f;
+    memset(&f, 0, sizeof f);
+    for (m68k::FpuExtended& x : f.fp) {
+        x.signExp = 0x4000; // 2
+        x.mant = 0x8000000000000000u;
+    }
+    f.fp[0].signExp = 0x3fff; // 1.5
+    f.fp[0].mant = 0xc000000000000000u;
+    f.fpcr = fpcr;
+    expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
+}
+// The clocks of the words up to and with a NOP after them, less those of the NOP alone: so it does not matter which
+// step has the wait for the FPU. steps: the instructions before the NOP
+uint64_t fpTime(const char* name, std::initializer_list<uint16_t> words, int steps, uint32_t fpcr = 0) {
+    program(name, words);
+    setCacr(EDC | EIC);
+    copyback(true);
+    first.d[3] = 7;
+    mem.put(A, 4, 0x40000000); // 2 in extended precision
+    mem.put(A + 4, 4, 0x80000000);
+    mem.put(A + 16, 4, B + 0x20); // a pointer to 2 in single precision
+    mem.put(B + 0x20, 4, 0x40000000);
+    uint64_t t = 0;
+    for (int run = 0; run < 2; run++) {
+        fpRegisters(fpcr);
+        cpu.setRegisters(first);
+        cpu.step(); // the NOP before
+        const uint64_t c = cpu.cycles();
+        for (int i = 0; i <= steps; i++) cpu.step();
+        t = cpu.cycles() - c - 9; // NOP: 9 (Table 10-24)
+    }
+    return t;
+}
+
+void testFpu() {
+    // Rows (Table 10-25) and their notes
+    check("FADD.X FP1,FP0", fpTime("FADD.X FP1,FP0", {0xf200, 0x0422}, 1), 3);
+    check("FADD.L D3,FP0: 5 and 3 for a long word", fpTime("FADD.L D3,FP0", {0xf203, 0x4022}, 1), 8);
+    check("FADD.X (A0),FP0: 3 and 2 for extended", fpTime("FADD.X (A0),FP0", {0xf210, 0x4822}, 1), 5);
+    check("FADD.D #,FP0: 4 and 1 for a double immediate",
+          fpTime("FADD.D #,FP0", {0xf23c, 0x5422, 0x4000, 0, 0, 0}, 1), 5);
+    check("FADD.S ([16,A0]),FP0: 5 and 2 for memory indirect",
+          fpTime("FADD.S ([16,A0]),FP0", {0xf230, 0x4422, 0x0161, 0x0010}, 1), 7);
+    check("FSQRT.X FP1,FP0", fpTime("FSQRT.X FP1,FP0", {0xf200, 0x0404}, 1), 68);
+    check("FMOVE.L FP0,D2: 3 and 3", fpTime("FMOVE.L FP0,D2", {0xf202, 0x6000}, 1), 6);
+    check("FMOVE.L (A1),FPCR: 6 (without 3 more)", fpTime("FMOVE.L (A1),FPCR", {0xf211, 0x9000}, 1), 6);
+    check("FMOVEM.X FP0-FP2,(A1): 1 + 3n", fpTime("FMOVEM.X FP0-FP2,(A1)", {0xf211, 0xf0e0}, 1), 10);
+    check("FSAVE (A1)", fpTime("FSAVE (A1)", {0xf311}, 1), 3);
+    check("FNOP: FBcc forward not taken", fpTime("FNOP", {0xf280, 0}, 1), 2);
+    // Misaligned: a double at a multiple of 4 that is no multiple of 8 costs 1 more, once
+    check("FMOVE.D (A1),FP0 at B + 4", fpTime("FMOVE.D (4,A1),FP0", {0xf229, 0x5400, 4}, 1), 1 + 1);
+    check("FMOVE.D (A1),FP0 at B + 2", fpTime("FMOVE.D (2,A1),FP0", {0xf229, 0x5400, 2}, 1), 1 + 1);
+    check("FMOVE.D (A1),FP0 at B + 8", fpTime("FMOVE.D (8,A1),FP0", {0xf229, 0x5400, 8}, 1), 1);
+
+    // 10-8: FDIV holds the OEP for one clock, the integer unit goes on; the next FP instruction waits
+    check("FDIV.X FP1,FP0; 3 x ADDQ", fpTime("FDIV; ADDQ", {0xf200, 0x0420, 0x5280, 0x5280, 0x5280}, 4), 37);
+    check("FDIV.X FP1,FP0; 40 x ADDQ", fpTime("FDIV; 40 ADDQ", {0xf200, 0x0420, 0x5280, 0x5280, 0x5280, 0x5280,
+                                                                0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280,
+                                                                0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280,
+                                                                0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280,
+                                                                0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280,
+                                                                0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280,
+                                                                0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280},
+                                                41),
+          41);
+    check("FDIV.L D3,FP0 (pOEP-only); 3 x ADDQ",
+          fpTime("FDIV.L D3,FP0; ADDQ", {0xf203, 0x4020, 0x5280, 0x5280, 0x5280}, 4), 42 + 3);
+    {
+        program("FDIV, then ADDQ beside it", {0xf200, 0x0420, 0x5280});
+        setCacr(EDC | EIC);
+        fpRegisters(0);
+        check("ADDQ", measure(true, 2), 1);
+        fpRegisters(0);
+        check("FDIV", measure(true, 1), 1);
+    }
+
+    // What FDIV leaves (the FPU busy) is gone after loadState(), setRegisters(), a change of model and reset(), and
+    // moves with setCycles(). Against LEA (16,A0),A2 in the place of FDIV, of the same length
+    for (int how = 0; how < 6; how++) {
+        static const char* const names[] = {"loadState()", "setRegisters()", "setModel()", "reset()",
+                                            "setCycles(+1000)", "setCycles(-1000)"};
+        uint64_t got[2] = {0, 0};
+        for (int fp = 0; fp < 2; fp++) {
+            if (fp)
+                program(names[how], {0xf200, 0x0420, NOP});
+            else
+                program(names[how], {0x45e8, 0x0010, NOP});
+            setCacr(EDC | EIC);
+            mem.put(0, 4, SSP);
+            mem.put(4, 4, CODE + 6); // reset() goes to the NOP
+            fpRegisters(0);
+            measure(true, 2);
+            cpu.setRegisters(first);
+            cpu.step();
+            cpu.step(); // FDIV or LEA
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            m68k::CpuState st;
+            cpu.saveState(st);
+            switch (how) {
+            case 0: expect("loadState() refused", cpu.loadState(st)); break;
+            case 1: cpu.setRegisters(r); break;
+            case 2:
+                expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+                expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+                setCacr(EDC | EIC);
+                cpu.setRegisters(r);
+                break;
+            case 3:
+                cpu.reset();
+                setCacr(EDC | EIC);
+                break;
+            default: cpu.setCycles(cpu.cycles() + (uint64_t)(how == 4 ? 1000 : -1000)); break;
+            }
+            const uint64_t c = cpu.cycles();
+            cpu.step();
+            got[fp] = cpu.cycles() - c;
+        }
+        title = names[how];
+        check("NOP after FDIV", got[1], got[0] + (how >= 4 ? 36 : 0)); // FDIV: 37, of which 1 is past
+    }
+
+    // An exception that FDIV left takes 19 at the next FP instruction, also at FMOVE to memory (Table 10-26). The
+    // handler takes it away with FSAVE (A1), so that the second run starts as the first
+    for (int own = 0; own < 2; own++) {
+        if (own) // FMOVE.L FP0,(A1) of 1.5, with INEX: its own exception, after its store: 19 and its time less 1
+            program("FMOVE.L FP0,(A1) inexact", {0xf211, 0x6000});
+        else
+            program("FDIV.L D2,FP0 by 0; FMOVE.L FP0,(A1)", {0xf202, 0x4020, 0xf211, 0x6000});
+        setCacr(EDC | EIC);
+        copyback(true);
+        const int vector = own ? 49 : 50;
+        mem.put(handler(vector), 2, 0xf311);
+        mem.put(handler(vector) + 2, 2, RTE);
+        uint64_t t = 0;
+        for (int run = 0; run < 2; run++) {
+            fpRegisters(own ? 0x200 : 0x400); // INEX2, DZ
+            cpu.setRegisters(first);
+            for (int i = 0; i < 2 - own; i++) cpu.step();
+            const uint64_t c = cpu.cycles();
+            cpu.step();
+            t = cpu.cycles() - c;
+            m68k::Registers q;
+            cpu.getRegisters(q);
+            expect("in the handler", q.pc == handler(vector));
+            cpu.step(); // FSAVE
+        }
+        check("FMOVE.L FP0,(A1)", t, own ? 19 + 1 + 3 - 1 : 19);
+    }
+    fpRegisters(0);
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -550,6 +707,7 @@ int main() {
     testAllOpcodes();
     testBranches();
     testExceptions();
+    testFpu();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

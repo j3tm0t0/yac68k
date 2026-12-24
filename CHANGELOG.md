@@ -9,12 +9,13 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- 68060 timing (UM60 section 10): the times of the tables of 10.4 to 10.14 and 10.16 in place of those of the 68020,
-  with what 10.3 adds for misses in the ATCs and caches, the bus beside the instructions for buffered writes and
-  pushes, misaligned operands, the pipeline synchronization, two instructions at once with ESS in the PCR (dispatch
-  tests 2 to 6 of 10.1), the change/use stalls of 10.2, and the branch columns by EBC in the CACR (an estimate without
-  the branch cache's state). `sizeof(M68060Unit)` grows by 80 bytes, `sizeof(Cpu)` does not change ([README](README.md#cpu-model),
-  #200). What an instruction leaves for the next (the pair, the changed registers, the busy bus) is not saved:
+- 68060 timing (UM60 section 10): the times of the tables of 10.4 to 10.16 in place of those of the 68020, with what
+  10.3 adds for misses in the ATCs and caches, the bus beside the instructions for buffered writes and pushes,
+  misaligned operands, the pipeline synchronization, two instructions at once with ESS in the PCR (dispatch tests 2 to
+  6 of 10.1), the change/use stalls of 10.2, the branch columns by EBC in the CACR (an estimate without the branch
+  cache's state), and the FPU beside the integer unit (10-8). `sizeof(M68060Unit)` grows by 88 bytes, `sizeof(Cpu)`
+  does not change ([README](README.md#cpu-model), #200). What an instruction leaves for the next (the pair, the
+  changed registers, the busy bus and FPU) is not saved:
   `loadState()`, `setRegisters()`, `reset()`, a halt, a change of model and every exception clear it.
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception

@@ -3006,7 +3006,9 @@
 - if (len == 1) data[0] = read<1>(addr) << 24;
 - if (len == 2) data[0] = read<2>(addr) << 16;
 - if (MODEL == 6 && isDouble) beginDouble060(addr);
+- if (MODEL == 6) fpOperand060(addr, len);
 - for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+- if (MODEL == 6) fpOperand060(0, 0);
 - if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
 - fpFinishAn040(op, len);
 + fpFinishAn040(op, len);
@@ -6441,8 +6443,10 @@
 @ m68060/timing_test
 
 [MC68060 timing: the next instruction does not wait for the write buffer before NOP]
-- if (flags & T60F_SYNC) busWait060();
-+ (void)0;
+- if (flags & T60F_SYNC) {
+- const uint64_t bus = m.busFree - now;
++ if (false) {
++ const uint64_t bus = m.busFree - now;
 @ m68060/timing_test
 
 [MC68060 timing: two instructions of no clocks in a row]
@@ -6522,6 +6526,72 @@
 - unit060_->time_.busFree += by;
 + (void)by;
 @ m68060/timing_test
+
+[MC68060 timing: setCycles() leaves the FPU busy time where it was]
+- unit060_->time_.fpFree += by;
+@ m68060/timing_test
+
+[MC68060 timing: no FP instruction goes on beside the integer unit]
+- clocks = beside ? 1 : time;
++ clocks = time;
+@ m68060/timing_test
+
+[MC68060 timing: the FPU is never busy after its instruction]
+- if (flags & T60F_FP) m.fpFree = cycles_ + m.fpRest;
+@ m68060/timing_test
+
+[MC68060 timing: NOP does not wait for the FPU]
+- if (left > M68060Unit::BUS_AHEAD) left = 0;
++ if (left > M68060Unit::BUS_AHEAD || !(flags & T60F_FP)) left = 0;
+@ m68060/timing_test
+
+[MC68060 timing: no 3 clocks for an FP operand of a byte, word or long]
+- if (time < 0) return -1;
+- if (format == 0 || format == 4 || format == 6) time += 3;
+- if (format == 2) time += 2;
+- if (format == 5 && k == EA060_IMM) time++;
++ if (time < 0) return -1;
++ if (format == 2) time += 2;
++ if (format == 5 && k == EA060_IMM) time++;
+@ m68060/timing_test
+
+[MC68060 timing: no clock more for a double immediate]
+- if (format == 5 && k == EA060_IMM) time++;
+@ m68060/timing_test
+
+[MC68060 timing: an FP source in Dn goes on beside the integer unit]
+- beside = k != EA060_DN && k != EA060_IMM && format != 2;
++ beside = k != EA060_IMM && format != 2;
+@ m68060/timing_test
+
+[MC68060 timing: the exception of FMOVE to memory without its time]
+- clocks += rowTime060(op, flags) - 1;
+@ m68060/timing_test
+
+[MC68060 timing: an FP double is misaligned as a long word]
+- if (m.fpAddr & (m.fpLen == 8 ? 7u : 3u)) t020_.data = (uint16_t)(t020_.data + (write ? 2 : 1));
++ if (m.fpAddr & 3u) t020_.data = (uint16_t)(t020_.data + (write ? 2 : 1));
+@ m68060/timing_test
+
+[MC68060 timing: FBcc is never backward]
+- t020_.var = (int32_t)(target - pc_) <= 0;
+- bool result = false;
++ t020_.var = 0;
++ bool result = false;
+@ m68060/timing_rules_test
+
+[MC68060 timing: FMOVEM without the registers]
+- for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
+@ m68060/timing_test
+
+[MC68060 timing: no instruction goes beside an FP instruction]
+- if (fpTime060(op, beside) >= 0 && (beside || opclass == 3)) r.cls = Res060::AS;
+@ m68060/timing_rules_test
+
+[MC68060 timing: FNOP does not wait for the FPU]
+- R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, T60F_FP)
++ R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, 0)
+@ m68060/timing_rules_test
 
 [MC68060 timing: loadState() keeps what the instructions before left]
 - t020_.counting = false;
@@ -7556,8 +7626,8 @@
 
 [MC68060 core FP: a bus error on the frame of an exception keeps the FPU's changes]
 - fpu060_->undo_ = true;
-- if (format) fpException060(format, vector, pc_ + 2, address);
-+ if (format) fpException060(format, vector, pc_ + 2, address);
+- unit060_->time_.fpPost = format == 3;
++ unit060_->time_.fpPost = format == 3;
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a later bus error undoes an exception that was taken]

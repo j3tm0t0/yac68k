@@ -1553,7 +1553,7 @@ bool start060(m68k::Cpu& cpu) {
   (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
   push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
   address first.
-- Timing (UM60 section 10; #200): each instruction takes the time of its row in the tables of 10.4 to 10.14, which
+- Timing (UM60 section 10; #200): each instruction takes the time of its row in the tables of 10.4 to 10.15, which
   assume that every access hits in the ATCs and caches, and these. The clocks are an estimate: the manual has no
   example with a total to compare with, and the chip's pipelines (four stages before the OEP, a branch cache with its
   own state) are not modelled.
@@ -1563,10 +1563,20 @@ bool start060(m68k::Cpu& cpu) {
     operand hits another line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache
     requests"; an approximation: the wait is taken at the start of the instruction, by whether its opcode has a
     memory operand), a read that is not cached 2 + w, a
-    write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads. Buffered writes (ESB) and
-    pushes use the bus beside the instructions; a later cycle on the path, and an instruction that synchronizes the
+    write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes
+    and further reads. Buffered writes (ESB) and pushes use the bus beside the instructions; a later cycle on the path, and an instruction that synchronizes the
     pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them.
-  - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.).
+  - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
+    of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once.
+  - The FPU (Table 10-25 with its notes: 3 more for a byte, word or long operand, also in Dn and as a destination, 2
+    for extended precision but in FMOVEM, 1 for a double immediate, 2 and the column (bd,An,Xi) for memory indirect).
+    An FP instruction that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended
+    precision in memory (note 1), holds the OEP for 1 clock and goes on beside the integer instructions for the rest
+    of its time (10-8); another may go beside it in the sOEP. The next FP instruction and an instruction that
+    synchronizes the pipeline (also an exception) wait for its end. Every other FP instruction holds the OEP for its
+    whole time. An FP exception that an earlier instruction left takes the 19 of its row when the next FP instruction
+    starts, after the wait; one of FMOVE to memory or Dn itself (frame $3) 19 and the time of the FMOVE less 1 (note 4
+    of 10-26); BSUN 21.
   - With ESS in the PCR, an instruction goes beside the one before it (0 clocks) when the dispatch tests 2 to 6 of
     10.1 allow it: classes of Tables 10-2 and 10-3, no PC-relative, (bd,An,Xi) or memory indirect mode, one memory
     operand between the two, no register that the first changes used for an address or (but for the two MOVE cases of
@@ -1584,9 +1594,9 @@ bool start060(m68k::Cpu& cpu) {
     vector 19 clocks. Vector 61 takes the row Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds
     its broadcast cycle. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
   - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
-    is busy with buffered writes) is not in `CpuState`: `loadState()`, `setRegisters()`, `reset()`, a
-    halt, a change of model and every exception clear it, so the clocks after them depend only on the state.
-    `setCycles()` moves the time the bus is busy with the counter.
+    is busy with buffered writes, the time the FPU is busy) is not in `CpuState`: `loadState()`, `setRegisters()`,
+    `reset()`, a halt, a change of model and every exception clear it, so the clocks after them depend only on the
+    state. `setCycles()` moves the times the bus and the FPU are busy with the counter.
   - Choices where the tables are open: "<= k" is k; tables without columns for the PC-relative modes take those of
     An; a memory indirect mode takes the column of (bd,An,Xi) and 2; a bit field in Dn takes the row "< 5 Bytes".
     Where 10.1 and 10.2 are open: only MOVE.L (not MOVEQ) is the "move long to register" of the first exception of
@@ -1594,7 +1604,11 @@ bool start060(m68k::Cpu& cpu) {
     to Dn do not need the old Dn; an index loaded by MOVE.L <mem>,An stalls 1 clock (3 for .W, .L*2, .L*8); the
     second instruction of a pair waits for a register that the dispatch before the pair changed, as far as its stall
     is longer than that of the first; only the dispatch just before counts for a stall (one instruction between
-    removes the whole stall).
+    removes the whole stall). Of the FPU: FMOVE of FPCR, FPSR or FPIAR takes its row without the 3 clocks of a long
+    operand; FMOVEM of two or three of them, FSAVE and FRESTORE take the column (An), the only one printed, in every
+    mode; FNOP, which is FBF to the next word, takes the column of FBcc forward not taken (2); FBcc takes its row of
+    Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time, as its result goes to the integer
+    side, but lets an instruction go beside it (Table 10-4).
   - `reset()` takes the 45 clocks of Table 10-26, with its two reads.
   - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
     their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An
@@ -1611,8 +1625,7 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
-- Not yet: saving the caches and the state of the FPU, the timing of the FP instructions (#200), and the MC68LC060
-  and MC68EC060. The design is in #18.
+- Not yet: saving the caches and the state of the FPU, and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

@@ -50,6 +50,15 @@ struct Timing060 {
     uint16_t lastExec = 0, lastAddr = 0;
     uint8_t lastMoveL = 0xff, lastOpL = 0xff;
     bool pairable = false, lastMem = false;
+    // The FPU (10-8): when it has done the instruction that runs beside the integer unit; of the unit's FP instruction
+    // the clocks after its one in the OEP, and whether its exception is that of an FMOVE to memory or Dn (frame $3)
+    uint64_t fpFree = 0;
+    uint8_t fpRest = 0;
+    bool fpPost = false;
+    // An operand of the FPU of 8 or 12 bytes in memory, while it is read or written: misaligned by its own size
+    uint8_t fpLen = 0;
+    bool fpCounted = false;
+    uint32_t fpAddr = 0;
 };
 } // namespace detail
 

@@ -98,7 +98,9 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
     if (len == 1) data[0] = read<1>(addr) << 24;
     if (len == 2) data[0] = read<2>(addr) << 16;
     if (MODEL == 6 && isDouble) beginDouble060(addr); // src/m68060_fault.inc
+    if (MODEL == 6) fpOperand060(addr, len);           // src/m68060_timing.inc
     for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+    if (MODEL == 6) fpOperand060(0, 0);
     if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
     fpFinishAn040(op, len);
     return addr;
@@ -121,7 +123,9 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
     } else if (len == 2) {
         writeRestart<2>(addr, v);
     } else {
+        if (MODEL == 6) fpOperand060(addr, len); // src/m68060_timing.inc
         for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
+        if (MODEL == 6) fpOperand060(0, 0);
     }
 }
 

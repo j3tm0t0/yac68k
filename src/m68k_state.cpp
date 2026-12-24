@@ -968,6 +968,7 @@ void detail::CpuCore::moveTiming060(uint64_t by) {
     unit060_->time_.busFree += by;
     unit060_->time_.lineFree += by;
     unit060_->time_.lineWait += by;
+    unit060_->time_.fpFree += by;
 }
 
 } // namespace m68k

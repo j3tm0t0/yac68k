@@ -247,6 +247,8 @@ public:
     int eaTime060(int f, int slot) const;
     int rowTime060(uint16_t op, unsigned& flags);
     int exceptionTime060(int vector, uint16_t op);
+    int fpTime060(uint16_t op, bool& beside) const;
+    void fpOperand060(uint32_t addr, int len);
     void charge060(int clocks, unsigned flags);
     void endInstr060();
     void finishTiming060();

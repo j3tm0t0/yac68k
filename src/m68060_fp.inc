@@ -71,6 +71,7 @@ template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32
 // instruction starts again, and so does its exception (UM60 8-17)
 template <int MODEL> void Core<MODEL>::fpOwnException060(int format, int vector, uint32_t address) {
     fpu060_->undo_ = true;
+    unit060_->time_.fpPost = format == 3; // its time has that of the FMOVE (src/m68060_timing.inc)
     if (format) fpException060(format, vector, pc_ + 2, address);
     else exception(vector, frameInstr_, 4); // BSUN
     fpu060_->undo_ = false;
@@ -220,6 +221,7 @@ template <int MODEL> void Core<MODEL>::opFpBcc060(uint16_t op) {
     } else {
         target += sext16(irc_);
     }
+    t020_.var = (int32_t)(target - pc_) <= 0; // backward, for the timing (src/m68060_timing.inc)
     bool result = false;
     const int vector = fpu060_->calls_->condition(*fpu060_, op, frameInstr_, result);
     if (vector) return fpOwnException060(0, vector, 0);
