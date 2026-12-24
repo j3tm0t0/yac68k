@@ -298,9 +298,9 @@ enum Note {
     CONDITIONAL = 32,    // "Word divides have conditional exit points"
     READ_HIT_11 = 64,    // MOVE16: the time is for misses of both accesses; 11(1/1) if the read hits in the data cache
     LINES = 128,         // the reads and writes are lines
-    // The notes of Table 10-25, for the rows whose instruction has a format of the operand. The manual says "for all FPU
-    // operations", and excepts FMOVEM only from FP_EXTENDED. FMOVEM, FSAVE and FRESTORE have no B, W or L to choose, but
-    // FMOVEM of control registers moves long words: whether that adds the 3 clocks is open
+    // The notes of Table 10-25, for the rows whose instruction has a format of the operand. The manual says "for all
+    // FPU operations", and excepts FMOVEM only from FP_EXTENDED. FMOVEM, FSAVE and FRESTORE have no B, W or L to
+    // choose, but FMOVEM of control registers moves long words: whether that adds the 3 clocks is open
     FP_FORMATS = 256,    // 3 clocks more for a B, W or L operand, 1(0/0) more for a double-precision immediate operand
     FP_EXTENDED = 512,   // 2 clocks more for an extended-precision operand
     FROM_RSTI = 1024,    // from the negation of RSTI until the first instruction enters the OEP

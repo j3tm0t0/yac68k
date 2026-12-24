@@ -522,9 +522,9 @@ void testMiscellaneous() {
               cell(24, "MOVEC (CACR,TC,TTR,BUSCR,URP,SRP)", 3).clocks);
 }
 
-// Table 10-26: a read of the vector, and the long words of the frame. Frames: 8.4.1 to 8.4.4 (8-19 to 8-21), and Table
-// 6-10 (6-19) for the FP exceptions, which can have more than one: $0 before an instruction, $3 after an FMOVE to memory,
-// $2 for packed decimal
+// Table 10-26: a read of the vector, and the long words of the frame. Frames: 8.4.1 to 8.4.4 (8-19 to 8-21), and
+// Table 6-10 (6-19) for the FP exceptions, which can have more than one: $0 before an instruction, $3 after an FMOVE to
+// memory, $2 for packed decimal
 void testExceptions() {
     static const struct {
         const char *name, *formats;
