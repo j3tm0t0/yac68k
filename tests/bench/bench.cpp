@@ -5,12 +5,13 @@
 //
 //   yac68k_bench [seconds per measurement, default 1] [model]
 //   yac68k_bench fixed bus|fast|step|short [million cycles, default 300] [model]
-// model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030 or 68040, if the build has
-// it. The 68030 and 68040 can have c (both caches on), m (address translation on, with pages of 4 KB) or cm after it.
+// model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030, 68040 or 68060, if the
+// build has it. The 68030 and 68040 can have c (both caches on), m (address translation on, with pages of 4 KB) or cm
+// after it; the 68060 only m, as its caches are not there yet.
 // The 68040's pages are write-through, as all of the memory is without translation, so that c and cm do the same work.
-// All models run the same program. For the 68030 and 68040 the first form also prints instructions/s, as the cycles per
-// instruction differ with the caches and between versions. The bus error measurement is for the 68000 and 68010 only
-// (the frames $A and $B of the 68020 and 68030 are not written yet).
+// All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
+// cycles per instruction differ with the caches and between versions. The bus error measurement is for the 68000 and
+// 68010 only (the frames $A and $B of the 68020 and 68030 are not written yet).
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
@@ -24,6 +25,8 @@
 
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
+#include "yac68k/m68060.h"
+#include "yac68k/m68060_fpu.h"
 #include "yac68k/m68k.h"
 
 namespace {
@@ -133,7 +136,7 @@ uint16_t kFaultHandler[] = {
 
 bool gCache = false, gMmu = false;
 
-const uint32_t ROOT = 0xe000, POINTERS = 0xe200, PAGES = 0xe400; // the 68040's translation tables; the 68030's is at ROOT
+const uint32_t ROOT = 0xe000, POINTERS = 0xe200, PAGES = 0xe400; // the 68040's and 68060's tables; the 68030's: ROOT
 
 void load(const uint16_t* prog, size_t n) {
     memset(board.ram, 0, sizeof board.ram);
@@ -172,6 +175,9 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
         if (*after == 'm') mmu = true, after++;
         if (*after) return false;
         model = name[3] == '3' ? m68k::Model::M68030 : m68k::Model::M68040;
+    } else if (strcmp(name, "68060") == 0 || strcmp(name, "68060m") == 0) { // no c: it has no caches yet
+        model = m68k::Model::M68060;
+        mmu = name[5] == 'm';
     } else {
         return false;
     }
@@ -182,7 +188,10 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
 bool selectModel(m68k::Cpu& cpu, m68k::Model model) {
     static m68k::M68040Unit unit;
     static m68k::M68040Fpu fpu;
+    static m68k::M68060Unit unit060;
+    static m68k::M68060Fpu fpu060;
     if (model == m68k::Model::M68040) (void)cpu.set68040(&unit, &fpu);
+    if (model == m68k::Model::M68060) (void)cpu.set68060(&unit060, &fpu060);
     if (!cpu.setModel(model)) {
         fprintf(stderr, "this build does not have the model\n");
         return false;
@@ -198,6 +207,11 @@ void startCacheAndMmu(m68k::Cpu& cpu) {
         m.tc = 0x80cf5000;                               // E, pages of 4 KB, 15 bits ignored, one table of 32 entries
         m.crp = m.srp = (uint64_t)0x7fff0002 << 32 | ROOT; // no limit, short descriptors
         if (!cpu.setMmuRegisters(m)) fprintf(stderr, "setMmuRegisters() failed\n");
+    } else if (gMmu && cpu.model() == m68k::Model::M68060) {
+        m68k::Mmu060Registers m;
+        m.tc = 0x8000; // E, pages of 4 KB
+        m.urp = m.srp = ROOT;
+        if (!cpu.setMmu060Registers(m)) fprintf(stderr, "setMmu060Registers() failed\n");
     } else if (gMmu) {
         m68k::Mmu040Registers m;
         m.tc = 0x8000; // E, pages of 4 KB
@@ -330,7 +344,8 @@ int main(int argc, char** argv) {
         const bool modelName = (n == 5 || (n > 5 && v[5] >= 'a' && v[5] <= 'z')) && strncmp(v, "680", 3) == 0 &&
                                v[3] >= '0' && v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
-            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030 or 68040 (c, m or cm after it)\n",
+            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030 or 68040 (c, m or cm after it), "
+                            "68060 or 68060m\n",
                     argv[i]);
             return 2;
         }
@@ -360,7 +375,7 @@ int main(int argc, char** argv) {
            fastStepped / 1e6);
 
     if (halted(cpu)) return 1;
-    if (model == m68k::Model::M68030 || model == m68k::Model::M68040) {
+    if (model == m68k::Model::M68030 || model == m68k::Model::M68040 || model == m68k::Model::M68060) {
         cpu.setFastPage(false, 0, board.ram, board.ram);
         cpu.setFastPage(true, 0, board.ram, board.ram);
         const double c = cyclesPerInstruction(cpu) * 1e6;
