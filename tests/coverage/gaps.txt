@@ -20,6 +20,14 @@ all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_
 # constructor can throw.
 all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
 
+# T020() packs a row of the 68020's timing tables. It is constexpr, and runs only at compile time.
+all src/m68020_timing.inc line 1 static constexpr uint64_t T020(unsigned bc, unsigned cc, unsigned wc, unsigned r, unsigned p, unsigned w) {
+all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uint64_t)wc << 24 | (uint64_t)p << 36 | (uint64_t)(r + w) << 44;
+
+# The bound of ixKind[2]: an instruction has at most two indexed modes (MOVE). Kept so that a mistake in the core cannot
+# write behind the array.
+all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
+
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
@@ -34,6 +42,7 @@ all src/fpu_040.cpp never-false@074 1 bool usesWriteBack(int base) { return base
 all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
 
 # On the 68010 the log of an instruction always fits its format $8 frame (tests/m68010_continuation_test fails each bus
-# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard.
+# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard. RTE's own reads are not in a log:
+# a fault while RTE takes the format error for a frame gives kind 3 (m68010_test, testForgedFrame).
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;

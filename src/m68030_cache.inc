@@ -32,8 +32,8 @@
 // - Write: write-through, translated first. A fault of the translation invalidates an entry that holds the address
 //   (UM30 6-7). With CIOUT the cache is ignored (UM30 6-9). Otherwise a hit is updated, also when frozen; a miss with
 //   WA = 1 and FD = 0 (UM30 6-21: frozen ignores WA) allocates an aligned long word (a new tag invalidates the other
-//   three) and invalidates the entry of a tag that differs for a smaller or misaligned write; a miss with WA = 0 changes
-//   nothing (figure 6-4). The cache is updated before the bus cycles, so a bus error there leaves the new value
+//   three) and invalidates the entry of a tag that differs for a smaller or misaligned write; a miss with WA = 0
+//   changes nothing (figure 6-4). The cache is updated before the bus cycles, so a bus error there leaves the new value
 //   (UM30 6-7, 7-83).
 // - Read-modify-write (TAS, CAS, CAS2; UM30 6-10): the read always misses and fills when cachable; the write is a
 //   write. TAS's read is one byte (Bus::tasRead()), which cannot make a long word: it fills nothing (a choice).
@@ -61,10 +61,13 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     const uint32_t pa = translate(addr, fc, false, false);
-    if ((cacr_ & 2) || xlatCi_ || !cachable(pa, fc, true)) return readCycles<4, true, true, false>(addr, fc);
-    c.valid &= ~((uint64_t)1 << c.slot(addr)); // until the read is complete (a bus error leaves it so)
+    const bool fill = !(cacr_ & 2) && !xlatCi_ && cachable(pa, fc, true);
+    if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr)); // until the read is complete (a bus error leaves it so)
+    t020_.fetching = true; // as in fetchLong020()
     const uint32_t v = readCycles<4, true, true, false>(addr, fc);
-    c.store(addr, tag, v);
+    t020_.fetching = false;
+    t020_.fetchLongs++;
+    if (fill) c.store(addr, tag, v);
     return v;
 }
 

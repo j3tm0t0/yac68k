@@ -311,6 +311,11 @@ void testCeiIndex() {
     steps(m.cpu, PASS);
     check(name, "one long word", (unsigned long)codeReads(base, base + 12), 1);
     check(name, "the one at CAAR", readLong(base + 4), true);
+    // CI clears the high lines too, not only the first of the 64 long words
+    setCacr(m.cpu, EI | CI);
+    mem.count = 0;
+    steps(m.cpu, PASS);
+    check(name, "CI: line 15 read again", (unsigned long)codeReads(base, base + 12), 3);
 }
 
 // CDIS: no hits and no fills, the entries stay (UM30 5-10, 6-3)
@@ -375,10 +380,10 @@ void testStale() {
     check(name, "after CI: ADDQ #2", regs(m.cpu).d[1] - d1, 2);
 }
 
-// A bus error in a fill stores nothing: the line keeps its tag and long words (UM30 6-6: the entry is loaded when the
-// data comes without BERR)
 void mmuOn(m68k::Cpu& cpu, uint32_t tc, uint32_t tt0, uint32_t tt1);
 
+// A bus error in a fill marks the long word it would fill invalid, whatever its tag (UM30 6-15, 7-83); the other long
+// words of the line stay. Not with FI or CIOUT
 void testBusError() {
     const char* name = "bus error";
     Machine m;
@@ -395,7 +400,7 @@ void testBusError() {
     start(m.cpu, CODE); // the prefetch holds the first long word
     mem.count = 0;
     steps(m.cpu, PASS);
-    check(name, "CODE + 4 invalid, CODE + 8 and + 12 kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 1);
+    check(name, "CODE + 4 invalid, CODE + 8 kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 1);
     check(name, "the read is CODE + 4", readLong(CODE + 4), true);
     // The same tag: the fetch of the long word that CEI cleared fails; the others stay valid
     setCacr(m.cpu, EI | CEI, CODE + 4);
@@ -599,6 +604,40 @@ void testInvalidTranslation() {
     }
 }
 
+// ---- Time ----
+// A fill counts as a prefetch, as on the 68020, not as a data cycle of the instruction; a PMMU instruction that runs
+// from the cache without a bus cycle still takes a clock
+void testTime() {
+    const char* name = "time";
+    const m68k::Model models[2] = {m68k::Model::M68020, m68k::Model::M68030};
+    unsigned long clocks[2][2] = {{0, 0}, {0, 0}};
+    for (int k = 0; k < 2; k++) {
+        Machine m;
+        if (!m.cpu.setModel(models[k])) continue; // no 68020 in this build
+        start(m.cpu, CODE);
+        setCacr(m.cpu, EI);
+        for (int i = 0; i < 2; i++) {
+            const unsigned long before = (unsigned long)m.cpu.cycles();
+            steps(m.cpu, PASS);
+            clocks[k][i] = (unsigned long)m.cpu.cycles() - before;
+        }
+    }
+    check(name, "the pass with hits is faster", clocks[1][1] < clocks[1][0], true);
+    if (clocks[0][0]) {
+        check(name, "a pass with fills: as the 68020", clocks[1][0], clocks[0][0]);
+        check(name, "a pass with hits: as the 68020", clocks[1][1], clocks[0][1]);
+    }
+    Machine m;
+    static const uint16_t loop[] = {0xf000, 0x2400, 0x60fa}; // PFLUSHA; BRA to it
+    for (int i = 0; i < 3; i++) mem.put(CODE + 2 * (uint32_t)i, 2, loop[i]);
+    start(m.cpu, CODE);
+    setCacr(m.cpu, EI);
+    steps(m.cpu, 4);
+    mem.count = 0;
+    check(name, "PFLUSHA from the cache", (unsigned long)m.cpu.step(), 1);
+    check(name, "PFLUSHA from the cache: bus calls", (unsigned long)mem.count, 0);
+}
+
 } // namespace
 
 int main() {
@@ -623,6 +662,7 @@ int main() {
     testNoTranslation();
     testCiout();
     testInvalidTranslation();
+    testTime();
     if (failures) {
         printf("icache_test: %d FAILED\n", failures);
         return 1;
