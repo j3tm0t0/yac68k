@@ -490,7 +490,17 @@ void testPushedDescriptor() {
                 fill(OLD); // and the line keeps the other one
                 const bool known = map != READ_ONLY && map != WRITE_ONLY;
                 Translation before, after;
+                m.bus.peeks = 0;
                 const bool works = m.cpu.translate(LOGICAL, 5, false, before);
+                if (map == WRITE_ONLY) { // the last peek32() is that of the locked read
+                    m.bus.failPeek = m.bus.peeks - 1;
+                    m.bus.peeks = 0;
+                    Translation t;
+                    CHECK(!m.cpu.translate(LOGICAL, 5, false, t) && t.fault == TranslationFault::Unreadable &&
+                              m.bus.peekFailed,
+                          "map %d, line %d: fault %d without the memory", map, lines, (int)t.fault);
+                    m.bus.failPeek = -1;
+                }
                 CHECK(m.step(0x2210, 0x4e71, LOGICAL, 5), "MOVE.L (A0),D1");
                 CHECK(m.cpu.translate(LOGICAL, 5, false, after) && after.source == TranslationSource::Atc, "the ATC");
                 if (known || pushed == OLD)
