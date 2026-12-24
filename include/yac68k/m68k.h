@@ -905,7 +905,7 @@ public:
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
-    // again. On the 68040 what is known is in M68040Unit (src/m68k_state.cpp)
+    // again. On the 68040 and 68060 what is known is in their unit (src/m68k_state.cpp)
     void forgetXlat();
     void forgetEntries(uint32_t entries) { // of the 68030's ATC
         xlatRead_ &= ~entries;

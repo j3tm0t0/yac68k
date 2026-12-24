@@ -756,6 +756,7 @@ bool CpuCore::dirtyLines040() const {
 
 // With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
 void CpuCore::updateTranslate060() {
+    forgetXlat(); // TC or a TTR may have changed
     const Mmu060Registers& m = unit060_->mmu_;
     translate040_ = (m.tc & (TC040_E | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();
@@ -765,6 +766,9 @@ void CpuCore::forgetXlat() {
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
     if (is040(model_)) unit040_->forgetXlat();
+#endif
+#ifdef YAC68K_WITH_68060
+    if (model_ == Model::M68060) unit060_->forgetXlat();
 #endif
 }
 
