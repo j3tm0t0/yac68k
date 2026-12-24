@@ -59,6 +59,10 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
 // active stack stays the active one
 void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    if (c->model_ != Model::M68010) { // the loop mode of the 68010
+        c->loopActive_ = c->loopEnding_ = false;
+        c->loopOp_ = 0;
+    }
     // A coprocessor instruction that waited runs again from its start on the new model, whatever the models are:
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();
@@ -69,10 +73,11 @@ void clearMissing(detail::CpuCore* c) {
     }
     if (c->model_ == Model::M68040) c->caar_ = 0;
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
-    if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only the 68020 has a cache so far
+    if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
+    c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
-    c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
+    c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> and later mask with addrMask_; the other cores with
     // 0xffffff)
     c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
@@ -223,14 +228,19 @@ bool Cpu::loadState(const CpuState& s) {
 
 bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setControlRegisters(r); }
 
-// The 68020 is the model with a cache (the 68030's come later); a build without it has none
-#ifdef YAC68K_WITH_68020
+// The 68020 and 68030 have caches; a build without both has none
+#if defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030)
 bool Cpu::setCacheDisabled(bool disabled) {
-    if (!core()->has020Cache()) return false;
+    if (!core()->hasInstCache()) return false;
     core()->cacheDisabled_ = disabled;
     return true;
 }
+#else
+bool Cpu::setCacheDisabled(bool) { return false; }
+#endif
 
+// The contents of the 68020's cache (the 68030's: M12.10)
+#ifdef YAC68K_WITH_68020
 bool Cpu::saveCacheState(CacheState& s) const {
     if (!core()->has020Cache()) return false;
     core()->saveCacheState(s);
@@ -243,7 +253,6 @@ bool Cpu::loadCacheState(const CacheState& s) {
     return true;
 }
 #else
-bool Cpu::setCacheDisabled(bool) { return false; }
 bool Cpu::saveCacheState(CacheState&) const { return false; }
 bool Cpu::loadCacheState(const CacheState&) { return false; }
 #endif
@@ -255,7 +264,7 @@ namespace {
 template <int MODEL> int stepCore(Core<MODEL>* c) {
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();
@@ -277,7 +286,7 @@ int Cpu::step() {
     Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();

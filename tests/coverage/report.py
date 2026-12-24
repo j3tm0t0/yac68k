@@ -3,7 +3,8 @@
 Input:  REPORT/<set>.txt   llvm-cov show -show-branches=count -show-expansions -show-instantiations=false
         DATA/opcodes.txt   yac68k_opcode_test --list: every opcode that is a 68000 instruction
         DATA/<dir>/*.ops   opcode_recorder.cpp
-Output: REPORT/summary.md, REPORT/gaps-<set>.txt; exit status 1 if the gaps differ from gaps.txt.
+Output: REPORT/summary.md, REPORT/gaps-<set>.txt; exit status 1 if the gaps differ from gaps.txt
+(with --allow-gaps only a warning).
 
 Lines and branch outcomes are counted once per source location. Code in a template counts as covered when any
 instantiation covers it; a condition that is constant in every instantiation is not counted. Whether every size and
@@ -18,8 +19,8 @@ import sys
 
 INSTRUCTIONS = 45815  # opcodes in the list of opcode_test, which checks the same number
 # Declarations only, or data outside of functions, so llvm-cov does not list them
-NO_CODE = {"include/yac68k/fpu_state.h", "src/fpu_arith.h", "src/fpu_clocks.h", "src/fpu_internal.h",
-           "src/fpu_tables.inc"}
+NO_CODE = {"include/yac68k/detail/nodiscard.h", "include/yac68k/fpu_state.h", "src/fpu_arith.h",
+           "src/fpu_clocks.h", "src/fpu_tables.inc", "src/m68020_timing_data.inc"}
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
 BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")
@@ -181,6 +182,7 @@ def main():
     ap = argparse.ArgumentParser()
     for arg in ("--root", "--data", "--report", "--gaps"):
         ap.add_argument(arg, type=pathlib.Path, required=True)
+    ap.add_argument("--allow-gaps", action="store_true", help="gaps that differ from GAPS are only a warning")
     args = ap.parse_args()
 
     valid = read_opcodes(args.data / "opcodes.txt")
@@ -225,6 +227,9 @@ def main():
     text = "\n".join(md + opcodes + status) + "\n"
     (args.report / "summary.md").write_text(text)
     print(text)
+    if (unlisted or closed) and args.allow_gaps:
+        print("::warning::the coverage gaps differ from tests/coverage/gaps.txt (see the summary): an error in main")
+        return 0
     return 1 if unlisted or closed else 0
 
 

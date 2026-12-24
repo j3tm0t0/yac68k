@@ -1,18 +1,16 @@
 # What the tests do not cover, measured by tests/coverage/run.sh with LLVM 18, and why (docs/testing.md, Coverage).
 # CI fails when a gap is missing here, or when one listed here is covered or no longer exists.
 #
+# (In a pull request into another branch than main, a difference is only a warning.)
 # Blocks are separated by blank lines: first the reason (lines with #), then the gaps, one per line:
 #   <set> <file> line|never-true@<column>|never-false@<column> <which> <source text>
 #   <set> opcodes not-executed <opcode> <instruction in tests/opcode_map.h>
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
-# A pending NMI is taken by the same step() that samples it, so nmiPending_ is still set afterwards only in a state
-# that the caller made up for loadState().
-all src/m68k_core.inc never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {
-
-# As above for nmiPending_. "Stopped and halted" also exists only in a made-up state: a STOP ends (stopped_ = false)
-# before the exception processing that could halt the CPU begins.
+# A pending NMI is taken, or dropped, by the step() that samples it, so nmiPending_ is still set between steps only in a
+# state that the caller made up for loadState(). "Stopped and halted" also exists only in a made-up state: a STOP ends
+# (stopped_ = false) before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
@@ -22,11 +20,32 @@ all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_
 # constructor can throw.
 all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
 
+# T020() packs a row of the 68020's timing tables. It is constexpr, and runs only at compile time.
+all src/m68020_timing.inc line 1 static constexpr uint64_t T020(unsigned bc, unsigned cc, unsigned wc, unsigned r, unsigned p, unsigned w) {
+all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uint64_t)wc << 24 | (uint64_t)p << 36 | (uint64_t)(r + w) << 44;
+
+# The bound of ixKind[2]: an instruction has at most two indexed modes (MOVE). Kept so that a mistake in the core cannot
+# write behind the array.
+all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
+
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
 all src/m68k_decode.inc line 1 index_[op] = 0;
 all src/m68k_decode.inc line 1 continue;
+
+# usesWriteBack() is asked only after OVFL, UNFL or INEX2, which FCMP and FTST (above $28) never set.
+all src/fpu_040.cpp never-false@074 1 bool usesWriteBack(int base) { return base == kFsqrt || (base >= 0x20 && base <= 0x28); }
+
+# The conversion of a NAN to an integer takes its upper bits after it was made quiet. Bit 62 is set then, so the value is
+# never the largest negative integer.
+all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+
+# On the 68010 the log of an instruction always fits its format $8 frame (tests/m68010_continuation_test fails each bus
+# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard. RTE's own reads are not in a log:
+# a fault while RTE takes the format error for a frame gives kind 3 (m68010_test, testForgedFrame).
+all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
+all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
 
 # The privileged line F instructions of the 68040 do nothing yet in supervisor mode but take the line F exception. A test
 # of that would only hold until they exist (#164, #167).
