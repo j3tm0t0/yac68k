@@ -417,9 +417,9 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
   add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
   target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
-  if(YAC68K_WITH_68030)
+  if(YAC68K_WITH_68030 OR YAC68K_WITH_68040)
     add_executable(yac68k_mmu_bench tests/bench/mmu_bench.cpp)
-    target_link_libraries(yac68k_mmu_bench PRIVATE yac68k::yac68k)
+    target_link_libraries(yac68k_mmu_bench PRIVATE yac68k::yac68k yac68k::fpu_040)
   endif()
 
   # SingleStepTests/m68000 (docs/testing.md). The runner (POSIX <dirent.h>) is built where that header exists; the test

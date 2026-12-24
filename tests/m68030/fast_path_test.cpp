@@ -150,6 +150,12 @@ public:
         m.tt1 ^= r.chance(50) ? 0x8000u : 0u;
         (void)!cpu.setMmuRegisters(m);
     }
+    void turnOff(m68k::Cpu& cpu) const override {
+        m68k::MmuRegisters m;
+        cpu.getMmuRegisters(m);
+        m.tc &= 0x7fffffffu;
+        (void)!cpu.setMmuRegisters(m);
+    }
     bool note(m68k::Cpu& cpu, Record& rec) const override {
         m68k::MmuRegisters m;
         cpu.getMmuRegisters(m);

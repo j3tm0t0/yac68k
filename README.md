@@ -606,7 +606,7 @@ have to exist as long as the `Cpu` uses them. Without them `setModel()` returns 
 #include "yac68k/m68040.h"     // M68040Unit: the MMUs and the caches
 #include "yac68k/m68040_fpu.h" // M68040Fpu: the floating-point unit
 
-static m68k::M68040Unit unit; // each Cpu needs its own two objects; this one has about 11,500 bytes
+static m68k::M68040Unit unit; // each Cpu needs its own two objects; this one has about 12,600 bytes
 static m68k::M68040Fpu fpu;
 
 bool start040(m68k::Cpu& cpu) {
@@ -637,6 +637,10 @@ bool start040(m68k::Cpu& cpu) {
     transparent translation register the next words are fetched again.
   - A full set of an ATC loses the entry that a counter points to. It starts with 0, and each translation through that
     ATC counts.
+  - Speed: once an access has used an ATC entry, the next ones to the page need no comparison with the transparent
+    translation registers and no other check, and while the cache of the access is off they go straight to the host
+    memory of a [fast page](#fast-pages) (for writes, if its `read` and `write` pointers are the same). This changes no
+    result, as on the 68030.
   - The write of U in a table descriptor is done also if the read of the next one has a bus error. A user access to a
     supervisor page sets U, but not M.
 - CACR has DE (bit 31) and IE (15). There is no CAAR: `setControlRegisters()` and `loadState()`

@@ -900,7 +900,7 @@ public:
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
     // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the
-    // first about 11,500 bytes: better not on the stack of a small system. So the program supplies them; they must
+    // first about 12,600 bytes: better not on the stack of a small system. So the program supplies them; they must
     // exist while they are set. Call it before setModel(Model::M68040), in any build and on any other model; nullptr
     // takes an object away. Returns false, and changes nothing, while the model is the 68040. A change to the 68040
     // sets them to their state after power-on. A change to another model leaves them set.

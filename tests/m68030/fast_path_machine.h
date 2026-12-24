@@ -70,6 +70,7 @@ public:
     virtual bool select(m68k::Cpu& cpu) const = 0;                    // change to the model
     virtual void build(Machine& m, Random& r) const = 0;              // tables, vectors, handler and program
     virtual void toggle(m68k::Cpu& cpu, Random& r) const = 0;         // the host enables or disables a TTx
+    virtual void turnOff(m68k::Cpu& cpu) const = 0;                   // the host clears TC.E
     // MMUSR, the MMU registers and the ATC after a step. Returns TC.E
     virtual bool note(m68k::Cpu& cpu, Record& rec) const = 0;
 };
@@ -124,6 +125,7 @@ public:
     }
     void access(uint32_t kind, uint32_t a, uint32_t v, int fc, bool write) {
         call(kind, a, v, fc);
+        if (a >> 16 == TABLES >> 16 && events.below(2000) == 0) model.turnOff(cpu); // in the middle of a search
         if (a >> 16 != DEVICE) return;
         if (events.chance(10)) change(); // in the middle of an instruction
         if ((a & 0x1f0) == 0x120) cpu.busError(a, write, fc);
@@ -259,6 +261,10 @@ inline Result run(const Tested& model, uint32_t seed, int steps, bool fastPath, 
     m.cpu.setExtension(extension, sizeof extension);
     for (int n = 0; n < PAGES; n++) m.mapPage(n, true, 2), m.mapPage(n, false, 2);
     m.cpu.reset();
+    Registers start;
+    m.cpu.getRegisters(start);
+    start.usp = 0xd000;
+    m.cpu.setRegisters(start);
     for (int i = 0; i < steps; i++) {
         if (m.cpu.halted()) out.halts++, m.restart();
         else if (m.events.chance(1)) m.changeOutside();
@@ -299,10 +305,9 @@ inline bool same(const Result& a, const Result& b, bool allCalls, uint32_t seed,
                (unsigned)(i ? a.records[i - 1].pc : 0));
         const Record* both[2] = {&x, &y};
         for (int k = 0; k < 2; k++)
-            printf("  pc %08x sr %04x mmusr %08x cycles %llu registers %08x atc %08x calls %08x %08x\n", (unsigned)both[k]->pc,
-                   both[k]->sr, (unsigned)both[k]->mmusr, (unsigned long long)both[k]->cycles, (unsigned)both[k]->registers,
-                   (unsigned)both[k]->atc,
-                   (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
+            printf("  pc %08x sr %04x mmusr %08x cycles %llu registers %08x atc %08x calls %08x %08x\n",
+                   (unsigned)both[k]->pc, both[k]->sr, (unsigned)both[k]->mmusr, (unsigned long long)both[k]->cycles, (unsigned)both[k]->registers,
+                   (unsigned)both[k]->atc, (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
         return false;
     }
     if (a.records.size() == b.records.size() && a.memory == b.memory) return true;

@@ -125,7 +125,7 @@ YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc,
     M68040Unit& u = *unit040_;
     const int unit = (fc & 3) - 1, i = knownEntry040(addr, fc, need);
     const uint32_t offset = addr & (pageSize040() - 1);
-    if (i < 0 || offset + (uint32_t)size > pageSize040() || busLocked_) return nullptr;
+    if (i < 0 || offset + (uint32_t)size > pageSize040()) return nullptr;
     u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
     const CycleClass c = {32, extMem_ ? ext()->classWaits[u.known_[unit][i] >> 4] : nullptr, 0};
     for (int left = size, n; left > 0; left -= n) {
