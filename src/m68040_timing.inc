@@ -706,7 +706,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr040() {
     charge040(cell, (unsigned)(w >> 32 & 0xff), 0);
 }
 
-// The time of the instruction op, whatever it is
+// The time of the instruction op, whatever it is. Never a cell of 0: those are for effective addresses that the
+// instruction does not have, and are illegal opcodes
 template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& flags, unsigned& fpClocks) const {
     const Timing020& t = t020_;
     const uint16_t code = timeRows_[index_[op]];
@@ -756,7 +757,7 @@ template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& fla
         more = C((unsigned)calc, 0, (unsigned)exec);
         break;
     }
-    case SP_RTE: { // var: the last frame, after n throwaway frames
+    case SP_RTE: { // var: the last frame, after n throwaway frames, at most 8 (rte020()): the fields do not overflow
         flags = SYNC;
         uint32_t cell = t.n * C(4, 0, 23);
         switch (t.var) {
@@ -781,7 +782,8 @@ template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& fla
     case SP_FRESTORE: // var: 0 a null or idle frame, 1 a short one, 2 a long one
         g = (code == SP_FSAVE ? G_FSAVE_IDLE : G_FRESTORE_IDLE) + t.var;
         break;
-    default: break; // SP_MOVE cannot take an exception after it started; the groups
+    default: break; // the groups. Not SP_MOVE, whose g would be out of range: endInstr040() has its time, and it cannot
+                    // take an exception after it started
     }
     flags = groupFlags040[g];
     return groupTime040(g, column) + more;

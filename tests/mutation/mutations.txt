@@ -866,18 +866,18 @@
 @ fpu_040_test
 
 [MC68040 FPU frames: a UNIMP frame with an unsupported operand has vector 55]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (!s.e3) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (!s.e3 && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: E3 does not come before an unsupported operand]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (trap_ == kFrameBusy) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (trap_ == kFrameBusy && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: the tag of the destination is not looked at]
-- if (packed || s.stag >= kTagDenormalized || s.dtag >= kTagDenormalized)
-+ if (packed || s.stag >= kTagDenormalized)
+- return packed || stag >= kTagDenormalized || dtag >= kTagDenormalized;
++ return packed || stag >= kTagDenormalized;
 @ fpu_040_test
 
 [MC68040 FPU frames: a packed source does not count]
@@ -4221,7 +4221,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, the second of two writes is not in the frame]
-- n > 1 ? &u.writes_[n - 1] : nullptr);
+- n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
 + n > 1 ? &u.writes_[1] : nullptr);
 @ m68040/cache_test
 
@@ -5294,8 +5294,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
-+ kVectorUnsupportedType
+- const bool type = busy && (exception & kE1) && unsupported(
++ const bool type = (exception & kE1) && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: an exception without one in the frame is accepted]
@@ -5629,8 +5629,14 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with E3 alone is accepted]
-- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
-+ busy ? kVectorUnsupportedType : kVectorSignalingNan
+- const bool type = busy && (exception & kE1) && unsupported(
++ const bool type = busy && unsupported(
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 without an unsupported operand is accepted]
+- const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
++ (void)type;
++ const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the registers are lost]
@@ -7517,12 +7523,12 @@
 @ m68060/saved_state_test
 
 [MC68060 Mmu060State: a reason without a failed fetch is accepted]
-- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_) : s.fetchFault != 0) return false;
-+ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_)) return false;
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor)) return false;
 @ m68060/saved_state_fields_test
 
 [MC68060 Mmu060State: any reason of a failed fetch is accepted]
-- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_) : s.fetchFault != 0) return false;
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
 + if (!failedFetch_ && s.fetchFault != 0) return false;
 @ m68060/saved_state_fields_test
 
@@ -7668,4 +7674,35 @@
 [MC68060 Mmu060State: a fetch that failed while BUSCR.L was set is refused]
 - v &= ~(uint32_t)LK;
 +
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: SP for a fetch in supervisor mode is accepted]
+- (v == SP && !supervisor)
++ v == SP
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: S of the first read of the page descriptor counts]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: W of the first read of the page descriptor counts]
+- if (MODEL == 6) wp = above | (d & mmu040::W);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: a write that the first read of the page descriptor denied is allowed by the second]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++ if (MODEL == 6) denied = (d & mmu040::S) && !(fc & 4);
+@ m68060/saved_state_fields_test
+
+[MC68060: the reason of a failed fetch stays after setModel()]
+- unit060_->fetchFault_ = 0;
+- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
++ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
+- if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
++ {}
 @ m68060/saved_state_fields_test

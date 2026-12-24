@@ -282,14 +282,20 @@ uint32_t Core<MODEL>::searchTables040(WALK walk, uint32_t la, int fc, bool write
     }
     if (MODEL == 6 && !(d & mmu040::PAGE)) return d & mmu040::TYPE ? mmu060::IL : mmu060::PF;
     if (!(d & mmu040::PAGE)) return wp; // also a second indirect one (UM40 3-17)
+    const uint32_t above = wp;
     wp |= d & mmu040::W;
-    const bool denied = (d & mmu040::S) && !(fc & 4);
+    bool denied = (d & mmu040::S) && !(fc & 4);
     if (MODEL == 6 && write && wp) return denied ? mmu060::SP : mmu060::WP; // no update (UM60 Table 4-1)
     if (write && !wp && !denied && (!(d & mmu040::M) || (MODEL == 6 && !(d & mmu040::U)))) {
         d |= mmu040::U | mmu040::M;
         if (!walk.write(at, d)) return busError;
     } else if (!(d & mmu040::U)) {
         if (!walk.setUsed(at, d)) return MODEL == 6 ? busError | FSLW_LK : busError;
+        // 68060: if this locked read gave another descriptor, that one is used, and decides about the protection too
+        // (a choice). So an entry of a user access never has S. A write comes here only if the first one denied it: it
+        // stays denied, as M is not set
+        if (MODEL == 6) wp = above | (d & mmu040::W);
+        if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
     }
     if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
     return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;

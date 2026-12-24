@@ -23,6 +23,13 @@ const uint32_t kWbtm66 = 1u << 26, kWbtm1 = 1u << 25, kWbtm0 = 1u << 24, kSbit =
 const uint32_t kWbte15 = 1u << 20;                                                      // 17
 const uint32_t kE1 = 1u << 26, kE3 = 1u << 25, kT = 1u << 20;                           // 18
 
+// An operand of a type that the FPU does not support, vector 55: packed decimal, denormalized or unnormalized
+bool unsupported(uint16_t cmdreg1b, uint8_t stag, uint8_t dtag) {
+    const int opclass = cmdreg1b >> 13, format = cmdreg1b >> 10 & 7;
+    const bool packed = (opclass == 2 && format == 3) || (opclass == 3 && (format == 3 || format == 7));
+    return packed || stag >= kTagDenormalized || dtag >= kTagDenormalized;
+}
+
 uint32_t bit(bool set, uint32_t mask) { return set ? mask : 0; }
 
 // Three long words: sign and exponent in the upper half of the first, then the mantissa
@@ -116,7 +123,10 @@ bool Fpu040::resume(const uint32_t frame[kLongestFrame], bool used, int pending)
     const bool busy = version == kVersion && size == kBusySize;
     if (busy || (version == kVersion && size == kUnimplementedSize)) {
         const uint32_t exception = frame[busy ? 18 : 6] & (kE1 | kE3);
-        const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
+        const uint32_t* const w = frame + kOffset; // only of a BUSY frame
+        const bool type = busy && (exception & kE1) &&
+                          unsupported((uint16_t)(w[4] >> 16), (uint8_t)(w[3] >> 29), (uint8_t)(w[5] >> 29));
+        const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
         if (!used || (pending && (!exception || pending < kVectorBsun || pending > last))) return false;
         restoreFrame(frame);
     } else {
@@ -134,10 +144,7 @@ int Fpu040::restoredException() const {
     const TrapState& s = state_;
     if (!s.e1 && !s.e3) return kNoException;
     const int opclass = s.cmdreg1b >> 13, format = s.cmdreg1b >> 10 & 7;
-    if (trap_ == kFrameBusy && !s.e3) {
-        const bool packed = (opclass == 2 && format == 3) || (opclass == 3 && (format == 3 || format == 7));
-        if (packed || s.stag >= kTagDenormalized || s.dtag >= kTagDenormalized) return kVectorUnsupportedType;
-    }
+    if (trap_ == kFrameBusy && !s.e3 && unsupported(s.cmdreg1b, s.stag, s.dtag)) return kVectorUnsupportedType;
     uint8_t always = kOvfl | kUnfl;
     const bool toInteger = opclass == 3 && (format == 0 || format == 4 || format == 6);
     if (!s.e3 && toInteger) always |= kSnan | kOperr;

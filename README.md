@@ -1502,8 +1502,11 @@ bool start060(m68k::Cpu& cpu) {
     error has SIZE = byte.
   - As after MOVEC to an MMU register and PFLUSH on the 68040, the next words are fetched again after MOVEC to TC, a
     transparent translation register, URP or SRP.
-  - `setMmu060Registers()` also flushes both ATCs, as `setMmu040Registers()` does. The ATCs are not saved yet, nor why
-    an instruction fetch failed whose word is not used yet: after `loadState()` its frame has PF, or RE for a bus error.
+  - `setMmu060Registers()` also flushes both ATCs, as `setMmu040Registers()` does. `Mmu060State` has the ATCs, and why
+    an instruction fetch failed whose word is not used yet ([saving and restoring state](#saving-and-restoring-state)):
+    with `loadState()` alone its frame has PF, or RE for a bus error.
+  - If memory gives another page descriptor at the locked read before U is set than at the read before it, the later one
+    is used, and its S and W count (a choice).
 - Caches (UM60 section 5) as on the 68040, but 8 Kbytes each, with these differences:
   - One dirty bit for a line: a push always writes 16 bytes.
   - A write-through access, a read too, that hits a dirty line pushes it first; the line stays valid (UM60 5-10).
