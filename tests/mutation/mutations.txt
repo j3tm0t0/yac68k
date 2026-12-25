@@ -5661,7 +5661,7 @@
 
 [MC68040 Cache040State: the lines are clean after a load]
 - u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
-+ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)M68040Unit::LINE_DIRTY : 0;
++ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)CacheUnit040<SETS>::LINE_DIRTY : 0;
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the data of the lines is lost]
@@ -6637,22 +6637,22 @@
 @ m68040/fast_path_test
 
 [68040 fast path: reads pass the data cache]
-- if (MODEL == 4 && fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040()) {
 - if (const uint8_t* p
-+ if (MODEL == 4 && fast && translate040_) {
++ if (fast && translate040_) {
 + if (const uint8_t* p
 @ m68040/fast_path_test
 
 [68040 fast path: writes pass the data cache]
 - if (fast && translate040_ && !dataCache040()) {
-- if (uint8_t* p
+- if (uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_WRITE)) {
 + if (fast && translate040_) {
-+ if (uint8_t* p
++ if (uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_WRITE)) {
 @ m68040/fast_path_test
 
 [68040 fast path: fetches pass the instruction cache]
-- if (MODEL == 4 && translate040_ && !instCache040()) {
-+ if (MODEL == 4 && translate040_) {
+- if (translate040_ && !instCache040()) {
++ if (translate040_) {
 @ m68040/fast_path_test
 
 [68040 fast path: a fetch from host memory counts as a data cycle]
@@ -6662,13 +6662,17 @@
 @ m68040/fast_path_test
 
 [68040 fast path: the cache mode of a known entry is lost]
+- u.atcCounter_[space - 1] = (u.atcCounter_[space - 1] + 1) & 3;
+- pa = (e & ~in) | (la & in);
 - mode = (e >> 5) & 3;
++ u.atcCounter_[space - 1] = (u.atcCounter_[space - 1] + 1) & 3;
++ pa = (e & ~in) | (la & in);
 @ m68040/fast_path_test
 
 [68040 fast path: MOVES uses the fast pages]
-- if (MODEL == 4 && fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040()) {
 - if (const uint8_t* p
-+ if (MODEL == 4 && translate040_ && !dataCache040()) {
++ if (translate040_ && !dataCache040()) {
 + if (const uint8_t* p
 @ m68040/fast_path_test
 
@@ -6678,13 +6682,13 @@
 = equivalent: the tag of the way is compared, and the set is searched if it differs
 
 [68040 fast path: a Bus callback turns the MMU off during a search]
-- if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+- if ((tcOf(u) & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
 + if (!matchTtr040(la, fc) && !xlatOff_) {
 @ m68040/fast_path_test
 
 [68040 fast path: a TTR that matches is forgotten]
-- if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
-+ if ((u.tc_ & TC040_E) && !xlatOff_) {
+- if ((tcOf(u) & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
++ if ((tcOf(u) & TC040_E) && !xlatOff_) {
 @ m68040/fast_path_test
 
 # ---- The MC68060: vector 61 and LPSTOP (#187) ----
@@ -6824,6 +6828,70 @@
 - const int s = packed ? (int)kTagNan : state_.stag,
 + const int s = state_.stag,
 @ m68040/timing_test
+
+# The same for the 68060 (M14.11): tests/m68060/fast_path_test. The code that it shares with the 68040 is above
+
+[68060 fast path: the replacement counter does not step for a known entry]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+- pa = (e & ~in) | (la & in);
++ pa = (e & ~in) | (la & in);
+@ m68060/fast_path_test
+
+[68060 fast path: the cache mode of a known entry is lost]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+- pa = (e & ~in) | (la & in);
+- mode = (e >> 5) & 3;
++ u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ pa = (e & ~in) | (la & in);
+@ m68060/fast_path_test
+
+[68060 fast path: a known entry is a TTR for the fault status long word]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+- pa = (e & ~in) | (la & in);
++ u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ u.fault_ = mmu060::TTR;
++ pa = (e & ~in) | (la & in);
+@ m68060/fast_path_test
+
+[68060 fast path: a write takes an entry that is known for reads]
+- write ? Unit040::KNOWN_WRITE : Unit040::KNOWN_READ
++ Unit040::KNOWN_READ
+@ m68060/fast_path_test
+
+[68060 fast path: a miss with NAD or NAI notes the entry that was not replaced]
+- if (hit) learnEntry040(i, la, fc);
++ learnEntry040(i, la, fc);
+@ m68060/fast_path_test
+
+[68060 fast path: a new entry keeps what was known of the old one]
+- u.atcData_[unit][i] = d;
+- hit = true;
++ u.atcData_[unit][i] = d;
+@ m68060/fast_path_test
+
+[68060 fast path: a known entry before TC and the TTRs change]
+- forgetXlat();
+- const Mmu060Registers& m = unit060_->mmu_;
++ const Mmu060Registers& m = unit060_->mmu_;
+@ m68060/fast_path_test
+
+[68060 fast path: a change of the fast pages keeps what is known]
+- if (is060(model_)) unit060_->forgetXlat();
+@ m68060/fast_path_test
+
+[68060 fast path: writes pass the data cache]
+- if (fast && translate040_ && !dataCache040()) {
+- if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
++ if (fast && translate040_) {
++ if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
+@ m68060/fast_path_test
+
+[68060 fast path: MOVES writes to the fast pages]
+- if (fast && translate040_ && !dataCache040()) {
+- if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
++ if (translate040_ && !dataCache040()) {
++ if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
+@ m68060/fast_path_test
 
 # The MC68LC040 and MC68EC040
 
@@ -7089,6 +7157,26 @@
 + if (format == 4) write<4>(sp + 12, frameInstr_);
 + jumpVector(read<4>(vectorAddress(vector)));
 @ m68060/cache_test
+
+[MC68060 caches: a change of CDIS does not count on the MC68LC060 and MC68EC060]
+- detail::CpuCore::is060(core()->model_)) core()->updateSlow040();
++ core()->model_ == Model::M68060) core()->updateSlow040();
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopRead() does nothing on the MC68LC060 and MC68EC060]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, false);
++ if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, false);
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopWrite() does nothing on the MC68LC060 and MC68EC060]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, true);
++ if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, true);
+@ m68060/cache_test
+
+[MC68060 fast path: a change of the fast pages keeps what is known on the MC68LC060 and MC68EC060]
+- if (is060(model_)) unit060_->forgetXlat();
++ if (model_ == Model::M68060) unit060_->forgetXlat();
+@ m68060/fast_path_test
 
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
@@ -7920,4 +8008,9 @@
 [MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
 - if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
 + {}
+@ m68060/saved_state_fields_test
+
+[MC68060 caches: hasDirtyCacheLines() looks at half of the lines]
+- const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
++ const int n = (int)M68040Unit::LINES;
 @ m68060/saved_state_fields_test

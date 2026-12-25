@@ -92,15 +92,6 @@ private:
     Mmu040Registers mmu_;
     // The TC that counts (updateTranslate040()): mmu_.tc, or 0 on the MC68EC040, whose pages have 4 KB
     uint32_t tc_ = 0;
-    // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and the bus
-    // class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for each set the
-    // way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one takes its place
-    enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
-    uint8_t* host_[2][64] = {};
-    uint8_t known_[2][64] = {}, way_[2][16] = {};
-    void forgetXlat() {
-        for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
-    }
     // The ATCs, the caches and the operand in progress: detail::CacheUnit040. Access errors (src/m68040_fault.inc),
     // within one step:
     Access writes_[4] = {};  // of the instruction: the write or push that failed; the writes after it, two of them only

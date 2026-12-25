@@ -1,4 +1,4 @@
-// Measures the run speed of the MC68030 and the MC68040, those in the build, with the MMU off and on,
+// Measures the run speed of the MC68030, the MC68040 and the MC68060, those in the build, with the MMU off and on,
 // through the Bus and with fast pages, with the caches off and on, and with the fast path of translated accesses
 // (src/m68030_mmu.inc, src/m68040_mmu.inc) switched off, for comparison.
 // Not a pass/fail test: CI runs it and prints the numbers.
@@ -14,6 +14,8 @@
 
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
+#include "yac68k/m68060.h"
+#include "yac68k/m68060_fpu.h"
 #include "yac68k/m68k.h"
 
 namespace {
@@ -71,7 +73,11 @@ double measure(m68k::Model model, bool mmu, bool fastPages, bool caches, bool fa
     static m68k::M68040Unit unit;
     static m68k::M68040Fpu fpu;
     cpu.set68040(&unit, &fpu);
-    const bool m68040 = model == m68k::Model::M68040;
+    static m68k::M68060Unit unit060;
+    static m68k::M68060Fpu fpu060;
+    cpu.set68060(&unit060, &fpu060);
+    const bool m68060 = model == m68k::Model::M68060;
+    const bool m68040 = model == m68k::Model::M68040 || m68060; // the same bits in CACR and TC, and the same tables
     if (!cpu.setModel(model)) return -1;
     YAC68K_LAUNDER(reinterpret_cast<m68k::detail::CpuCore*>(&cpu))->xlatOff_ = !fastPath;
     if (fastPages) cpu.setFastPage(true, 0, board.ram, board.ram);
@@ -85,9 +91,10 @@ double measure(m68k::Model model, bool mmu, bool fastPages, bool caches, bool fa
         put32(0xe000, 0xe20a), put32(0xe200, 0xe40a);                          // U
         for (uint32_t p = 0; p < 16; p++) put32(0xe400 + p * 4, p << 12 | 0x39); // copyback, M, U
         m68k::Mmu040Registers m;
-        m.tc = 0x8000; // E, pages of 4 KB
-        m.urp = m.srp = 0xe000;
-        if (!cpu.setMmu040Registers(m)) return -1;
+        m68k::Mmu060Registers m060;
+        m.tc = m060.tc = 0x8000; // E, pages of 4 KB
+        m.urp = m.srp = m060.urp = m060.srp = 0xe000;
+        if (!(m68060 ? cpu.setMmu060Registers(m060) : cpu.setMmu040Registers(m))) return -1;
     } else if (mmu) {
         m68k::MmuRegisters m;
         m.tc = 0x80c0aa00;                          // E, pages of 4 KB, TIA = TIB = 10
@@ -110,8 +117,8 @@ double measure(m68k::Model model, bool mmu, bool fastPages, bool caches, bool fa
 int main(int argc, char** argv) {
     double seconds = argc > 1 ? atof(argv[1]) : 0.5;
     if (!(seconds > 0)) seconds = 0.5;
-    for (m68k::Model model : {m68k::Model::M68030, m68k::Model::M68040}) {
-        const char* name = model == m68k::Model::M68030 ? "68030" : "68040";
+    for (m68k::Model model : {m68k::Model::M68030, m68k::Model::M68040, m68k::Model::M68060}) {
+        const char* name = model == m68k::Model::M68030 ? "68030" : model == m68k::Model::M68040 ? "68040" : "68060";
         if (!m68k::Cpu::modelAvailable(model)) {
             printf("the %s is not in the build\n", name);
             continue;
