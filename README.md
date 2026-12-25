@@ -1722,12 +1722,14 @@ bool start060(m68k::Cpu& cpu) {
     size waits (an estimate); a later cycle on the path, and an instruction that synchronizes the pipeline (10.2, 6.:
     NOP, MOVEC, RTE, ..., also BKPT and HALT before their exception), first waits for them, but a hit does not wait for
     a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when in its row an
-    operand comes): its start, 1 clock of its row for each operand before the one under way (as many as the (r/w) of its
-    row: a bit field of 5 bytes has one for each of its two parts, and BFCHG, BFCLR and BFSET read their field twice,
-    (2/1) and (4/2) in Table 10-16, so their writes come after two or four), and what it has waited so far. So MOVEM.L
-    of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take. An instruction that synchronizes (TAS and CAS too:
-    10.2, assumption 6) or an FP instruction waits for the bus and the FPU before its first operand, an exception at its
-    end; the bus cycles of MOVE16, which its row holds, wait for the bus first.
+    operand comes): its start, 1 clock of its row for each operand before the one under way, and what it has waited so
+    far. An operand is an access of at most a long word, as the (r/w) of most rows count: FMOVE.D to or from memory has
+    two, extended precision and packed decimal three, the bytes of PACK and UNPK one each, a bit field of 5 bytes one
+    for each of its two parts; BFCHG, BFCLR and BFSET read their field twice by Table 10-16 ((2/1), (4/2)), so their
+    writes come after two or four. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take. An
+    instruction that synchronizes (TAS and CAS too: 10.2, assumption 6) waits for the bus and the FPU before its first
+    operand, an exception at its end; an FP instruction waits only for the FPU (10-8), not for the bus; the bus cycles
+    of MOVE16, which its row holds, wait for the bus first.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
     each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control

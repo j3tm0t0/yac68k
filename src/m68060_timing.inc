@@ -35,7 +35,7 @@
 //
 // What the manual does not give, and the choices here (README, "MC68060"):
 // - The stalls take the maxima of 10.2 (3.): "may be incurred" is always. A register counts as changed if the
-//   instruction names it as its result or its value is not that at the start.
+//   instruction names it as its result, by its opcode and extension word (not by its value).
 // - A time printed "<= k" is k. MULS.L and MULU.L, DIVS.W and DIVU.W, the two rows of Scc: the manual gives the same.
 // - Tables without columns for the PC-relative modes take those of An (BTST, the bit fields). An immediate source of
 //   TST, MOVE to CCR and the dynamic BTST takes the column "Register" or "Memory" as the manual's (xxx) does.
