@@ -1594,8 +1594,10 @@ User's Manual, "PRM" the M68000 Family Programmer's Reference Manual.
 #### The Bus of the 68060
 
 A `Bus` for the [68040](#mc68040) works: addresses are physical, there is no bus sizing, operands come in aligned
-pieces, a line fill or a push is four calls of `read32()` or `write32()`, and I/O areas have to be marked as not
-cachable (`BusClass::cacheInhibit` or `Bus::cacheInhibit()`). What is different:
+pieces, a line fill or a push is four calls of `read32()` or `write32()`, and an I/O area whose reads have side effects
+has to be noncachable by CM, in a page descriptor or a transparent translation register: `BusClass::cacheInhibit` and
+`Bus::cacheInhibit()` keep the line out of the cache, but its four long words are still read ([reads can be larger than
+the operand](#the-bus-of-the-68040)). What is different:
 
 - A push always writes all 16 bytes of a line.
 - A line of instructions is read from the long word on that is needed.
@@ -1744,7 +1746,7 @@ privileged and use frames of three long words. The rest is left to [software](#s
   says "any attempt to execute a floating-point instruction" and 8-9 "an MC68881 instruction", and the MC68LC060 and
   MC68EC060, which have no FPU, take the same exception for them (1-3, A-1, B-1); against it, 8-10, D-13 and D-16 give
   FSAVE and FRESTORE in user mode the privilege violation without a condition.
-- Enabled FP exceptions take vectors 48 to 54 with frame $0, $2 or $3, as on the 68040.
+- Enabled FP exceptions take vectors 48 to 54 with frame $0, or $3 for FMOVE to memory or a data register.
 - The order of the checks, the frames and the choices are in [docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060).
 
 #### Software for the 68060
@@ -1818,11 +1820,11 @@ not buffered. The registers and the condition codes are those of before the inst
   starts again and is not recoverable if it reads them: a read-modify-write, or a MOVE whose operands overlap, as on the
   chip (UM60 8-25, 8-28).
 - Choices:
-  - LK is set for TAS and CAS, for every access while L in the BUSCR is set (also a push, and an instruction word that
-    was fetched then; from the write of L on, though UM60 7-5 begins the lock with the next operand), and for a bus
-    error in the locked read-modify-write of a table search, which sets U in a page descriptor; not for the search's
-    other accesses. TTR is set for each fault of an access that a transparent
-    translation register matched.
+  - LK is set for the locked accesses of TAS and CAS, not for the translation of their operand or the push of its
+    line, which come before the lock; for every access while L in the BUSCR is set (also a push, and an instruction
+    word that was fetched then; from the write of L on, though UM60 7-5 begins the lock with the next operand); and for
+    a bus error in the locked read-modify-write of a table search, which sets U in a page descriptor, not for the
+    search's other accesses. TTR is set for each fault of an access that a transparent translation register matched.
   - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
   - An instruction fetch has SIZE = long word. MOVE16 never sets MA. A bit field in 5 bytes is one long word operand at
     the address of its first byte.

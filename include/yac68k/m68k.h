@@ -134,20 +134,20 @@ public:
         (void)fc;
         return 32;
     }
-    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
-    // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
-    // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
-    // 68030, 68040 and 68060 also lock some accesses of a table search. On the 68060, L in the BUSCR locks the bus from
-    // an operand access to the end of a later write (README, "CPU model"): over several instructions, whose fetches
+    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first read,
+    // busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make ordinary
+    // calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The 68030, 68040
+    // and 68060 also lock some accesses of a table search. On the 68060, L in the BUSCR locks the bus from an operand
+    // access to the end of a later write (README, "Bus lock of the 68060"): over several instructions, whose fetches
     // come in between. The 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
-    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 (TCI): true if the data at addr is
-    // not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address and
-    // function code of that cycle: on the 68040 the first read32() of a line (a write with copyback reads such a line
-    // too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address of the read
-    // call if the answer is true), and before each further read32() of a burst (BusClass::termination). Not for other
-    // writes, for accesses that the MMU makes noncachable, for an access through a fast page, or if the page's bus
-    // class decides (BusClass::cacheInhibit). By default everything is cachable
+    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 and 68060 (TCI): true if the data at
+    // addr is not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address
+    // and function code of that cycle: on the 68040 and 68060 the first read32() of a line (a write with copyback reads
+    // such a line too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address
+    // of the read call if the answer is true), and before each further read32() of a burst (BusClass::termination). Not
+    // for other writes, for accesses that the MMU makes noncachable, for an access through a fast page, or if the
+    // page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
     virtual bool cacheInhibit(uint32_t addr, int fc) {
         (void)addr;
         (void)fc;
@@ -179,7 +179,7 @@ struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
 // A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
-// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); an access
+// cacheInhibit (68030, 68040, 68060): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); an access
 // through a fast page is cachable then.
 // termination: how the devices end a bus cycle. 0 (the default): asynchronous, as on the 68020 (68030: DSACKx);
 // 1: synchronous (68030: STERM); 2: synchronous, and the device can burst (68030: STERM and CBACK; 68040: TBI negated).

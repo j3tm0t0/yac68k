@@ -268,7 +268,7 @@ cd build && ctest
   of misaligned operands, CAS, CAS2, MOVES and BKPT
 - `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
   the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
-  which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
+  which `loadState()` keeps on the 68040 and 68060 and refuses on the 68000, as `setCacheDisabled()` does.
 - `m68060_lc_ec_test` (with `YAC68K_WITH_68060`): the MC68LC060 and MC68EC060, in a program without the library of the
   FPU: setModel(), the registers, the PCR and the saved state, frame `$4` of every kind of FP instruction in both modes,
   RTE, a bus error on the pointer of an operand, and reset. `m68060_lc_ec_compare_test`: the two against a 68060 with
