@@ -10,6 +10,7 @@
 // After that the fields of single frames, the format error for a 68020's frame, and which faults halt.
 // Source: MC68030 User's Manual, third edition (UM30), 7.5.4, 8.1.2, 8.2, 8.4, 9.5, 12-22.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <memory>
 #include <vector>
