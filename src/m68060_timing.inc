@@ -28,7 +28,8 @@
 //      it uses for an address stalls it as 10.2 (3.) says (dispatch060()).
 // What one instruction leaves for the next (Timing060) is cleared by loadState(), setRegisters(), reset(), a halt, a
 // change of model (CpuCore::clearTiming060()) and every exception (finishTiming060()); setCycles() moves the time the
-// bus is busy with the counter (CpuCore::moveTiming060()).
+// bus is busy with the counter (CpuCore::moveTiming060()). Cache060State has it: a new field that lives from one
+// instruction to the next belongs there too.
 // The rows that include their own bus cycles (MOVE16, CPUSH, CAS, TAS memory: their times are for a 2-1-1-1 memory or
 // locked cycles) add only the wait states of them. The time of an exception (Table 10-26) includes that of the
 // instruction that took it.
@@ -308,24 +309,29 @@ template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::now060() const {
     return cycles_ + t020_.data + unit060_->time_.passed;
 }
 
-// Waits until the moment end if it lies ahead (by at most M68060Unit::BUS_AHEAD); the clocks waited
-template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::waitUntil060(uint64_t end) {
+// Waits until the moment end if it lies ahead (by at most M68060Unit::BUS_AHEAD); whether it did. A stall of the
+// instruction (dispatch060()) lies before its operands, so inside the waits for what was there before it
+// (Timing060::slack): limit is how much later the unit could have begun without a change of end
+template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::waitUntil060(uint64_t end, unsigned limit) {
     const uint64_t left = end - now060();
-    if (left == 0 || left > M68060Unit::BUS_AHEAD) return 0;
+    if (left == 0 || left > M68060Unit::BUS_AHEAD) return false;
     t020_.data = (uint16_t)(t020_.data + left);
-    return left;
+    Timing060& m = unit060_->time_;
+    const uint64_t slack = m.slack + left;
+    m.slack = (uint16_t)(slack < limit ? slack : limit);
+    return true;
 }
 
 // The bus must be free before this cycle: the instruction waits for buffered writes and pushes
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busWait060() {
-    waitUntil060(unit060_->time_.busFree);
+    waitUntil060(unit060_->time_.busFree, unit060_->time_.busSlack);
 }
 
 // Before a write into the store buffer of four entries (UM60 section 5) that takes so many clocks on the bus: when it
 // is full, the instruction waits until the oldest entry is done (an estimate: the bus time ahead counts as entries of
 // this size)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::bufferWait060(int clocks) {
-    waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks);
+    waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks, unit060_->time_.busSlack);
 }
 
 // A cycle beside the instruction, of so many clocks
@@ -333,7 +339,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busBeside060(int clo
     Timing060& m = unit060_->time_;
     const uint64_t now = now060();
     const uint64_t left = m.busFree - now;
-    m.busFree = (left <= M68060Unit::BUS_AHEAD ? m.busFree : now) + (uint64_t)clocks;
+    const bool busy = left <= M68060Unit::BUS_AHEAD;
+    const uint64_t slack = m.slack + (busy ? left : 0); // it could begin so much later and find the bus busy still
+    if (slack < m.busSlack) m.busSlack = (uint16_t)slack;
+    m.busFree = (busy ? m.busFree : now) + (uint64_t)clocks;
 }
 
 // An operand of the unit, before its translation and bus cycles (readCycles040(), writeCycles040(), TAS, MOVE16): the
@@ -346,7 +355,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::operand060() {
     if (!t.counting || t.exc >= 0 || t.row >= 0) return;
     if (m.operand) m.passed++;
     m.operand = true;
-    m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
+    if (waitUntil060(m.lineWait, Timing060::NO_LIMIT)) m.fillWaited = true;
 }
 
 // BFCHG, BFCLR and BFSET read their field twice (Table 10-16: (2/1) for less than 5 bytes, (4/2) for 5), the core
@@ -400,7 +409,8 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
             t.data = (uint16_t)(t.data + 1);
         } else {
             busBeside060(1 + waits);
-            if (!write) m.lineFree = m.busFree; // an operand reference of a later instruction waits for it (10.3.4)
+            // An operand reference of a later instruction waits for it (10.3.4)
+            if (!write) m.lineFree = m.busFree, m.lineSlack = m.busSlack;
         }
         return;
     case Timing060::PUSH: busBeside060(2 + waits); return; // its other long words: LINE_REST
@@ -478,8 +488,9 @@ template <int MODEL> void Core<MODEL>::beginUnit060() {
     m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
     m.ownBase = 0;
-    m.operand = m.synced = false;
-    m.passed = m.fillWaited = 0;
+    m.operand = m.synced = m.fillWaited = false;
+    m.passed = m.slack = 0;
+    m.busSlack = m.lineSlack = Timing060::NO_LIMIT;
     m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
 }
@@ -1021,6 +1032,15 @@ static int stall060(uint16_t uses, uint16_t slow, uint16_t changed, uint16_t qui
     return stall;
 }
 
+// The unit begins stall clocks later: how much later it ends, as its waits for what was there before it hold some or
+// all of them; the bus and the line that its own cycles keep busy are free later in the same way
+template <int MODEL> int Core<MODEL>::stallUnit060(int stall) {
+    Timing060& m = unit060_->time_;
+    if (stall > m.busSlack) m.busFree += (uint64_t)(stall - m.busSlack);
+    if (stall > m.lineSlack) m.lineFree += (uint64_t)(stall - m.lineSlack);
+    return stall > m.slack ? stall - m.slack : 0;
+}
+
 // The dispatch of the instruction op that took clocks: 0 if it goes to the secondary pipeline beside the one before
 // (UM60 10.1, with PCR ESS set), else the stall of a register that the dispatch before changed and that it uses in an
 // address (10.2, 3.) is added
@@ -1033,9 +1053,7 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     const uint16_t uses = (uint16_t)(r.base | r.index);
     bool paired = false;
     // One that waited for a fill (operand060()) is not beside the one before: it waits alone (10.3.4)
-    const int fill = m.fillWaited;
-    const bool filling = fill != 0;
-    if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
+    if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !m.fillWaited &&
         !(uses & (m.lastExec | m.lastAddr))) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
         paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
@@ -1044,8 +1062,7 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     const uint16_t changed = (uint16_t)(r.exec | r.addr);
     if (paired) {
         // It waits with the first for a register that the dispatch before them changed (10.2, 3.)
-        const int stall = stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded);
-        clocks = stall > m.lastStall ? stall - m.lastStall : 0;
+        clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
         m.changed |= changed;
         if (r.quick) m.quick |= r.exec;
         if (r.loaded) m.loaded |= r.exec;
@@ -1054,9 +1071,8 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         return clocks;
     }
     int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
-    // The stall and the wait for the fill (in t020_.data already) overlap
-    clocks += stall > fill ? stall - fill : 0;
-    if (fill > stall) stall = fill;
+    clocks += stallUnit060(stall);
+    if (m.slack > stall) stall = m.slack;
     m.lastStall = (uint8_t)(stall < 255 ? stall : 255);
     m.prevChanged = m.changed;
     m.prevQuick = m.quick;
@@ -1112,7 +1128,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::sync060(unsigned fla
     const uint64_t now = now060(), fp = end - now, bus = m.busFree - now;
     if (fp > M68060Unit::BUS_AHEAD) end = now;
     if ((flags & T60F_SYNC) && bus <= M68060Unit::BUS_AHEAD && bus > end - now) end = m.busFree;
-    waitUntil060(end);
+    waitUntil060(end, Timing060::NO_LIMIT);
 }
 
 // The end of a unit of so many clocks

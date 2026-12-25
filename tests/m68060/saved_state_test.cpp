@@ -112,6 +112,12 @@ template <> struct Functions<m68k::Cache060State> {
     template <class S> static void add(Fields& f, const S& s) {
         f.push_back(s.version), f.push_back((uint64_t)s.model);
         addLines(f, s.inst), addLines(f, s.data);
+        const auto& t = s.timing;
+        for (uint32_t v : {(uint32_t)t.busBusy, (uint32_t)t.lineBusy, (uint32_t)t.fpuBusy, (uint32_t)t.changed,
+                           (uint32_t)t.quick, (uint32_t)t.loaded, (uint32_t)t.pairable, (uint32_t)t.prevChanged,
+                           (uint32_t)t.prevQuick, (uint32_t)t.prevLoaded, (uint32_t)t.lastExec, (uint32_t)t.lastAddr,
+                           (uint32_t)t.lastStall, (uint32_t)t.lastMem, (uint32_t)t.lastMoveL, (uint32_t)t.lastOpL})
+            f.push_back(v);
     }
 };
 template <> struct Functions<m68k::Fpu060State> {
@@ -305,20 +311,11 @@ struct Machine {
     }
 };
 
-// The state of the 68060's timing is not saved yet (#295): after a load the clocks can differ. Until then step() only,
-// the clocks and the overlap that they leave (CpuState::overlap, of the 68060s alone) are not compared, and the
-// counters are set equal
-const bool kTimingSaved = false;
-bool is060(Model m) {
-    return m != Model::M68000 && (m == Model::M68060 || m == lc060<Model>(0) || m == ec060<Model>(0));
-}
-
 Fields fields(const CpuState& c) {
-    const uint64_t overlap = kTimingSaved || !is060(c.model) ? c.overlap : 0u;
     Fields f = {(uint64_t)c.model, c.inactiveSp, c.pc, c.ird, c.irc, c.flagX, c.flagN, c.flagZ, c.flagV, c.flagC,
                 c.sflag, c.tflag, (uint64_t)c.imask, c.cycles, (uint64_t)c.ipl, (uint64_t)c.lastIpl, c.nmiPending,
                 c.halted, c.stopped, c.faultPc, c.faultNotInstr, c.noTrace, c.curOp, c.vbr, c.sfc, c.dfc, c.t0flag,
-                c.mflag, c.otherSsp, c.cacr, c.caar, c.holdAddr, c.holdData, c.holdValid, c.cacheDisabled, overlap,
+                c.mflag, c.otherSsp, c.cacr, c.caar, c.holdAddr, c.holdData, c.holdValid, c.cacheDisabled, c.overlap,
                 c.copState, c.loopActive, c.failedFetch, c.failedFetchAtc, c.interruptHeld};
     for (int i = 0; i < 8; i++) {
         f.push_back(c.d[i]);
@@ -346,7 +343,8 @@ bool same(const States& a, const States& b) {
 
 struct Counts {
     long steps = 0, stopped = 0, traced = 0, interrupts = 0, held = 0, errors = 0, returned = 0, pending = 0,
-         unimplemented = 0, locked = 0, failedFetch = 0, translated = 0, cached = 0, runs = 0;
+         unimplemented = 0, locked = 0, failedFetch = 0, translated = 0, cached = 0, runs = 0, busBusy = 0,
+         lineBusy = 0, fpuBusy = 0, pairable = 0;
 };
 
 // One instruction (and, for a control register, the MOVE before it), up to 5 words
@@ -539,7 +537,7 @@ void runProgram(Model model, uint64_t seed, int steps, Counts& n) {
         }
 
         int64_t clocks[2];
-        const bool many = r.chance(5) && kTimingSaved;
+        const bool many = r.chance(5);
         for (int i = 0; i < 2; i++) {
             Machine& m = i ? *parts[now] : *whole;
             const uint64_t from = m.cpu.cycles();
@@ -547,8 +545,7 @@ void runProgram(Model model, uint64_t seed, int steps, Counts& n) {
             else m.cpu.step();
             clocks[i] = (int64_t)(m.cpu.cycles() - from);
         }
-        if (!kTimingSaved) parts[now]->cpu.setCycles(whole->cpu.cycles()); // the same counter in the states
-        CHECK(!kTimingSaved || clocks[0] == clocks[1], "model %d seed %d step %d, PC %lx: %d clocks, %d after a load", (int)model,
+        CHECK(clocks[0] == clocks[1], "model %d seed %d step %d, PC %lx: %d clocks, %d after a load", (int)model,
               (int)seed, step, (unsigned long)pc, (int)clocks[0], (int)clocks[1]);
         CHECK(memory[0].calls == memory[1].calls, "model %d seed %d step %d, PC %lx: other calls of the Bus",
               (int)model, (int)seed, step, (unsigned long)pc);
@@ -576,6 +573,11 @@ void runProgram(Model model, uint64_t seed, int steps, Counts& n) {
         n.failedFetch += a.cpu.failedFetch != 0;
         n.translated += (a.mmuRegisters.tc & 0x8000) != 0;
         n.cached += a.cpu.cacr >> 31 != 0;
+        const auto& t = a.cache.s.timing;
+        n.busBusy += t.busBusy != 0;
+        n.lineBusy += t.lineBusy != 0;
+        n.fpuBusy += t.fpuBusy != 0;
+        n.pairable += t.pairable;
     }
     CHECK(memory[0].bytes == memory[1].bytes, "model %d seed %d: memory", (int)model, (int)seed);
     n.interrupts += memory[0].acknowledged;
@@ -589,17 +591,20 @@ void testPrograms() {
         for (uint64_t seed = 1; seed <= seeds && !failures; seed++) runProgram(model, seed, 1000, n);
         printf("model %d: %ld steps, %ld with run(); stopped before %ld, %ld traced, %ld interrupts, held after %ld, "
                "%ld bus errors, %ld returns from them, %ld vector 61, BUSCR.L after %ld, FP exception pending after "
-               "%ld, a failed fetch after %ld, MMU on after %ld, data cache on after %ld\n",
+               "%ld, a failed fetch after %ld, MMU on after %ld, data cache on after %ld; busy after: the bus "
+               "%ld, a line %ld, the FPU %ld; a pair possible after %ld\n",
                (int)model, n.steps, n.runs, n.stopped, n.traced, n.interrupts, n.held, n.errors, n.returned,
-               n.unimplemented, n.locked, n.pending, n.failedFetch, n.translated, n.cached);
+               n.unimplemented, n.locked, n.pending, n.failedFetch, n.translated, n.cached, n.busBusy, n.lineBusy,
+               n.fpuBusy, n.pairable);
         if (failures) return;
         // On average one in each program. The MC68EC060 has only bus errors to return from, no faults of the MMU
         const long few = (long)seeds;
         CHECK(n.stopped > few && n.traced > few && n.interrupts > few && n.held > few && n.errors > few &&
                   n.returned > (model == ec060<Model>(0) ? 5 : few) && n.unimplemented > few && n.locked > few &&
-                  (n.runs > few || !kTimingSaved),
+                  n.runs > few && n.busBusy > few && n.lineBusy > few && n.pairable > few,
               "too few of something");
         CHECK(!kFpu || model != Model::M68060 || n.pending > few, "too few FP exceptions");
+        CHECK(model != Model::M68060 || n.fpuBusy > few, "the FPU was never busy");
         CHECK(!kMmu || model == ec060<Model>(0) || n.translated > few, "the MMU was off");
         CHECK(!kCache || n.cached > few, "the caches were off");
     }
