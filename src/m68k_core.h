@@ -214,6 +214,7 @@ public:
     void finishTiming020();
     void endInstr020();
     void chargeUnit020(uint64_t v);
+    void endHalted020();
     void faultTiming020(int vector, bool frameB = false);
     int eaKind020(int f, int slot, bool immLong) const;
     uint64_t exceptionTime020(int vector, uint16_t op);
