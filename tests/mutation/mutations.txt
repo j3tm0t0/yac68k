@@ -8236,7 +8236,7 @@
 
 [MC68060 timing: a write of a fast precise page counts as buffered]
 - if (precise) unit060_->time_.kind = Timing060::PRECISE;
-@ m68060/fast_path_test
+@ m68060/fast_clocks_test
 
 # The second review of #200
 
