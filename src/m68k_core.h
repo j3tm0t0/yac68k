@@ -711,17 +711,21 @@ public:
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     // The accesses of searchTables040(). false: a bus error, or for PeekWalk040 a descriptor that cannot be read
     struct BusWalk040 {
+        static constexpr bool ANY_PAGE = false;
         Core* core;
         bool read(uint32_t pa, uint32_t& d) const { return core->walkRead040(pa, d); }
         bool write(uint32_t pa, uint32_t d) const { return core->walkWrite040(pa, d); }
         bool setUsed(uint32_t pa, uint32_t& d) const { return core->walkSetUsed040(pa, d); }
     };
-    struct PeekWalk040 { // writes nothing
+    template <bool ANY> struct ReadWalk040 { // writes nothing
+        static constexpr bool ANY_PAGE = ANY; // 68060: finds a supervisor page for a user access too
         const Core* core;
         bool read(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, false); }
         bool write(uint32_t, uint32_t) const { return true; }
         bool setUsed(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, true); }
     };
+    typedef ReadWalk040<false> PeekWalk040;
+    typedef ReadWalk040<true> PageWalk060;
     template <class WALK> uint32_t searchTables040(WALK walk, uint32_t la, int fc, bool write) const;
     bool walkSetUsed040(uint32_t at, uint32_t& d);
     void translateOnly040(uint32_t la, int fc, bool write, Translation& t) const;

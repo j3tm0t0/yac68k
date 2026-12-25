@@ -60,13 +60,12 @@ template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
 }
 
-// The privileged line F instructions. The others do nothing yet: in supervisor mode the line F exception
+// The line F words of privileged060()
 template <int MODEL> void Core<MODEL>::opPrivileged060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     if ((op & 0xffe0) == 0xf500) return opPflush040(op); // src/m68040_mmu.inc
     if ((op & 0xffb8) == 0xf588) return opPlpa060(op);   // src/m68060_mmu.inc
-    if ((op & 0xff00) == 0xf400) return opCache040(op);  // src/m68040_cache.inc
-    opLineF(op);
+    opCache040(op);                                      // CINV and CPUSH: src/m68040_cache.inc
 }
 
 // The instructions that the 68060 leaves to software (UM60 8-8, C-5): MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with

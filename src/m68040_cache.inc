@@ -421,8 +421,8 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
 // Bus::peek32() has it
 template <int MODEL> bool Core<MODEL>::peek040(uint32_t pa, uint32_t& d, bool locked) const {
     int i = -1;
-    if (dataCache040()) i = findLine040(0, pa);
-    if (i >= 0) {
+    if (MODEL != 6 && dataCache040()) i = findLine040(0, pa); // the 68060: walkRead040()
+    if (MODEL != 6 && i >= 0) {
         const uint32_t w = (pa >> 2) & 3, dirty = unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY;
         const uint32_t cached = unit040_->cacheData_[0][i][w];
         const bool pushed = (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w));

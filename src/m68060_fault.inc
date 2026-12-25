@@ -108,7 +108,7 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
 // n bytes of the operand in progress, on its first or second page, at pa: through the data cache with that page's mode
 template <int MODEL>
 void Core<MODEL>::writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast) {
-    if (n > 0) writeData040(pa, v, n, fc, fast, unit060_->mode_[page]);
+    writeData040(pa, v, n, fc, fast, unit060_->mode_[page]);
 }
 
 // A part of a write that goes to memory, for writeData040(). False is only for the 68040
@@ -171,11 +171,12 @@ template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     u.access_.why = 0;
 }
 
-// The line of pa could not be read as far as the operand needs it: fillCount_ long words, the first one that of pa
+// The line of pa could not be read as far as the operand needs it: fillCount_ long words, the first one that of pa. Not
+// in exception processing: its accesses make no new line
 template <int MODEL> void Core<MODEL>::fillFault060(uint32_t pa) {
     M68060Unit& u = *unit060_;
     u.cycleAddr_ = u.fillCount_ ? (pa & ~3u) + 4u * u.fillCount_ : pa;
-    if (!inGroup0_) u.access_.why = Unit040::FILL;
+    u.access_.why = Unit040::FILL;
     group0(2, u.access_.addr, u.access_.write, u.access_.fc);
 }
 
