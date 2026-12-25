@@ -9,7 +9,12 @@
 // - misses with 0 to 3 wait states, misaligned operands, table searches, operands that hit during a line fill, a long
 //   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
 // - every operation word with a memory operand (pushes and pulls, too: UM60 5-12, "all subsequent data cache requests")
-//   while a line fill goes on, buffered writes during a line fill, and a double fault after FDIV and buffered writes
+//   while a line fill goes on, and every operation word after ADDQ.L #4,An (which An it uses for an address, the stack
+//   pointer of PEA, JSR, RTS, ... too)
+// - the synchronizing instructions of 10.2, 6. and MOVE16 while the FPU, the store buffer or a line fill is busy, and
+//   the FP instructions after FSQRT: the wait comes before their own bus cycles (10-8: "the OEPs will stall")
+// - MOVEM, FMOVEM, TAS, CAS and MOVE16 with each cache, the store buffer, translation and fast pages on and off
+// - buffered writes during a line fill, and a double fault after FDIV and buffered writes
 // - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the four entries
 //
 // Choices of the README that the test takes where the manual is open:
@@ -2287,7 +2292,7 @@ bool waitsForFill(const std::string& name, const Words& w, bool isFpu) {
 }
 
 void restoreData(uint32_t v) {
-    for (uint32_t i = 2; i < 4; i++) m->bus.put(4 * i, 4, kHandlers + 16 * i);
+    for (uint32_t i = 2; i < 64; i++) m->bus.put(4 * i, 4, kHandlers + 16 * i); // (0).W is an operand, too
     m->bus.put(kMiss, 4, 4);
     fillData(v);
     m->bus.written = false;
@@ -2786,6 +2791,290 @@ void testStoreBuffer() {
     m->warm();
 }
 
+// The clocks of a program of `count` instructions from kAt on, with its words in the instruction cache and the line of
+// kMiss not in the data cache. last: only those of the last instruction
+int clocksWithMiss(const Words& w, int count, bool last = false) {
+    int sum = 0;
+    m->load(w);
+    for (int pass = 0; pass < 2; pass++) {
+        invalidate(0xf448, kMiss);
+        resetFpu();
+        m->begin();
+        sum = 0;
+        for (int i = 0; i < count; i++) {
+            const int t = m->cpu.step();
+            sum = last ? t : sum + t;
+        }
+        for (int i = 0; i < 4 && !pass; i++) m->cpu.step();
+    }
+    return sum;
+}
+
+const Words kFsqrt = {0xf200, 0x0404}; // FSQRT.X FP1,FP0
+int fsqrtClocks() { return clocksOf(row(FPU, "FSQRT").cells[0]); }
+
+// 10.2, 6.: a synchronizing instruction first waits for the FPU, the store buffer and the line fills, and begins then,
+// with its own bus cycles. So the wait and the time that it takes alone add up, whatever the wait states. MOVE16 is not
+// one of them: it waits for the bus, as it has bus cycles, but not for the FPU
+void testSynchronizing() {
+    static const struct {
+        const char* name;
+        Words words;
+        bool synchronizes;
+    } kLast[] = {
+        {"NOP", {kNop}, true},
+        {"ORI.W #0,SR", {0x007c, 0}, true},
+        {"ANDI.W #$FFFF,SR", {0x027c, 0xffff}, true},
+        {"EORI.W #0,SR", {0x0a7c, 0}, true},
+        {"MOVE.W #$2700,SR", {0x46fc, 0x2700}, true},
+        {"MOVE.W (A1),SR", {0x46d1}, true},
+        {"CAS.B D2,D3,(A1)", {0x0ad1, 0x00c2}, true},
+        {"CAS.W D2,D3,(A1)", {0x0cd1, 0x00c2}, true},
+        {"CAS.L D2,D3,(A1)", {0x0ed1, 0x00c2}, true},
+        {"TAS (A1)", {0x4ad1}, true},
+        {"TAS (8,A1)", {0x4ae9, 8}, true},
+        {"MOVEC VBR,D3", {0x4e7a, 0x3801}, true},
+        {"MOVEC D5,CACR", {0x4e7b, 0x5002}, true},
+        {"RESET", {0x4e70}, true},
+        {"RTE", {0x4e73}, true},
+        {"STOP #$2700", {0x4e72, 0x2700}, true},
+        {"CINVL DC,(A3)", {0xf44b}, true},
+        {"CINVA DC", {0xf458}, true},
+        {"CPUSHL DC,(A3)", {0xf46b}, true},
+        {"CPUSHA DC", {0xf478}, true},
+        {"PFLUSHN (A3)", {0xf503}, true},
+        {"PFLUSH (A3)", {0xf50b}, true},
+        {"PFLUSHAN", {0xf510}, true},
+        {"PFLUSHA", {0xf518}, true},
+        {"PLPAW (A3)", {0xf58b}, true},
+        {"PLPAR (A3)", {0xf5cb}, true},
+        {"MOVE16 (A3)+,(A4)+", {0xf623, 0xc000}, false},
+        {"MOVE16 (A3)+,(xxx).L, source in the cache", {0xf603, 0, 0x8300}, false},
+    };
+    enum Before { FPU_BUSY, WRITE, FILL, FPU_AND_WRITE, WRITE_AND_FPU, kBefores };
+    static const char* const kBeforeNames[] = {"FSQRT", "MOVE.L D0,(A5)", "a miss", "FSQRT, MOVE.L D0,(A5)",
+                                               "MOVE.L D0,(A5), FSQRT"};
+    const Words write = {0x2a80}, miss = {0x4ab9, 0, (uint16_t)kMiss}; // TST.L (xxx).L
+    const Words kBeforeWords[] = {kFsqrt, write, miss, join(kFsqrt, write), join(write, kFsqrt)};
+    const int fsqrt = fsqrtClocks();
+    m->control(kCaches);
+    restoreData(0x00040004);
+    for (int waits : {0, 3, 10}) {
+        for (const auto& x : kLast) {
+            resetRegisters();
+            m->start.a[5] = 0x01000000 + kFar;
+            m->start.d[5] = kCaches;
+            const bool isHit = !x.synchronizes && x.words[0] == 0xf603;
+            if (!x.synchronizes) m->start.a[3] = isHit ? kData + 0x100 : kFar + 0x200;
+            if (!x.synchronizes) m->start.a[4] = kFar + 0x300;
+            m->bus.put(kData + 0x220, 4, 0x27002700); // for MOVE.W (A1),SR
+            const Words frame = {0x2700, 0, 0x3000, 0};
+            for (uint32_t i = 0; i < 4; i++) m->bus.put(m->start.ssp + 2 * i, 2, frame[i]);
+            m->waits(waits);
+            for (int ess = 0; ess < 2; ess++) {
+                int own = 0;
+                for (int before = -1; before < kBefores; before++) {
+                    // Some of the instructions empty the cache. The page of A5 is write-through, the others copyback
+                    m->cacheMode(1);
+                    m->control(kCaches);
+                    m->superscalar(false);
+                    m->warm();
+                    m68k::Mmu060Registers page;
+                    page.tc = 1 << 8;
+                    page.dtt0 = 0x0100c000;
+                    if (!m->cpu.setMmu060Registers(page)) check("DTT0", "accepted", 0, 1);
+                    m->superscalar(ess);
+                    const bool two = before == FPU_AND_WRITE || before == WRITE_AND_FPU;
+                    const Words w = before < 0 ? x.words : join(kBeforeWords[before], x.words);
+                    const int t = clocksWithMiss(w, before < 0 ? 1 : two ? 3 : 2);
+                    if (before < 0) {
+                        own = t;
+                        continue;
+                    }
+                    // When the FPU, the bus and the instructions before are ready
+                    const int busy = 2 + waits, fill = 1 + 2 + 2 + waits + 3 * (1 + waits);
+                    int ready = before == FPU_BUSY        ? fsqrt
+                                : before == WRITE         ? busy
+                                : before == FILL          ? fill
+                                : before == FPU_AND_WRITE ? std::max(fsqrt, 1 + busy)
+                                                          : 1 + fsqrt;
+                    if (!x.synchronizes && before == FPU_BUSY) ready = 1;
+                    if (!x.synchronizes && before == FPU_AND_WRITE) ready = 1 + busy;
+                    if (!x.synchronizes && before == WRITE_AND_FPU) ready = std::max(2, busy);
+                    // One clock of a line fill, or of a write beside FSQRT, may be a part of the instruction
+                    const bool open = before == FILL || (!x.synchronizes && before == FPU_AND_WRITE && ess);
+                    const std::string name = std::string(kBeforeNames[before]) + ", " + x.name + ", " +
+                                             std::to_string(waits) + " wait states" + (ess ? ", ESS" : "");
+                    if (!check(name, "the wait comes first", t == ready + own || (open && t == ready + own - 1), 1)) {
+                        printf("    got %d, want %d\n", t, ready + own);
+                    }
+                }
+            }
+        }
+    }
+    m->superscalar(false);
+    m->waits(0);
+    m->control(kCaches);
+    m->cacheMode(1);
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
+// An FP instruction that finds the FPU busy waits first, and takes then what it takes alone, however many operands it
+// has and wherever they are
+void testFpuWait() {
+    static const uint16_t kFpu[] = {
+        0x0000, 0x0422, 0x5c00,                         // FMOVE.X FP0,FP0, FADD.X FP1,FP0, FMOVECR
+        0x4000, 0x4400, 0x4800, 0x5000, 0x5400, 0x5800, // FMOVE.<fmt> <ea>,FP0
+        0x4422, 0x5420, 0x4438, 0x5404,                 // FADD.S, FDIV.D, FCMP.S, FSQRT.D
+        0x6000, 0x6400, 0x6800, 0x7000, 0x7400, 0x7800, // FMOVE.<fmt> FP0,<ea>
+        0xd080, 0xd0c0, 0xd0ff, 0xf080, 0xf0c0, 0xf0ff, 0xe003, 0xe0ff, // FMOVEM.X of 1, 2 and 8
+        0x9000, 0x8800, 0x9800, 0x9c00, 0xb000, 0xa800, 0xb800, 0xbc00, // FMOVEM of 1 to 3 control registers
+    };
+    long count = 0;
+    m->control(kCaches);
+    for (int setting = 0; setting < 3; setting++) { // hits; write-through with 3 wait states; noncachable with 10
+        m->cacheMode(setting == 0 ? 1 : setting == 1 ? 0 : 2);
+        m->waits(setting == 0 ? 0 : setting == 1 ? 3 : 10);
+        resetRegisters();
+        restoreData(0xc0c0c0c0);
+        for (uint16_t op = 0xf200; op < 0xf380; op++) {
+            if (op >= 0xf240 && op < 0xf300) continue; // FBcc: testFpuOverlap(); FScc: an exception
+            for (uint16_t command : kFpu) {
+                resetRegisters();
+                for (int r = 0; r < 7; r++) m->start.a[r] = kData + 0x200 + 0x20 * (uint32_t)r;
+                Words w = {op, command, 0, 0, 0, 0};
+                if (op >= 0xf300) w = {op, 0, 0, 0, 0}; // FSAVE, FRESTORE
+                if (m->fpu.pendingException()) m->execute({0xf327});
+                // Two NOPs: the words are then at the same address as after FSQRT, for the PC-relative modes
+                const int own = clocksWithMiss(join({kNop, kNop}, w), 3, true);
+                if (m->vector()) {
+                    if (op >= 0xf300) break;
+                    continue;
+                }
+                if (m->fpu.pendingException()) m->execute({0xf327});
+                const int t = clocksWithMiss(join(kFsqrt, w), 2, true);
+                char name[24];
+                snprintf(name, sizeof name, "%04x %04x", op, w[1]);
+                check(std::string(name) + " after FSQRT" + (setting == 0 ? "" : setting == 1 ? ", w = 5" : ", w = 12"),
+                      "clocks", t, own + fsqrtClocks() - 1);
+                count++;
+                if (m->bus.written) {
+                    resetRegisters();
+                    restoreData(0xc0c0c0c0);
+                }
+                if (op >= 0xf300) break;
+            }
+        }
+    }
+    printf("  %ld FP instructions after FSQRT\n", count);
+    check("FP instructions", "after FSQRT", count > 3000, 1);
+    if (m->fpu.pendingException()) m->execute({0xf327});
+    resetFpu();
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
+// The rules do not depend on how the core gets at the memory: with the caches, the store buffer, the translation and
+// the fast pages on and off in every combination, instructions with several bus cycles take their row and 10.3's times.
+// With the instruction cache off there are also the fetches: at most their time, and that of the writes they wait for
+void testSettings() {
+    enum Kind { WRITES, READS, FP_WRITES, FP_READS, LOCKED, LINE };
+    static const struct {
+        const char* name;
+        Words words;
+        Kind kind;
+        int own, cycles;
+    } kOps[] = {
+        {"MOVEM.L D0-A7,(A1)", {0x48d1, 0xffff}, WRITES, 16, 16},
+        {"MOVEM.L D0-D2,(A1)", {0x48d1, 0x0007}, WRITES, 3, 3},
+        {"MOVEM.L (A1),D0-D7", {0x4cd1, 0x00ff}, READS, 8, 8},
+        {"FMOVEM.X FP0-FP7,(A1)", {0xf211, 0xf0ff}, FP_WRITES, 25, 24},
+        {"FMOVEM.X (A1),FP0-FP7", {0xf211, 0xd0ff}, FP_READS, 25, 24},
+        {"TAS (A1)", {0x4ad1}, LOCKED, 17, 2},
+        {"CAS.L D2,D3,(A1)", {0x0ed1, 0x00c2}, LOCKED, 19, 2},
+        {"MOVE16 (A1)+,(A2)+", {0xf621, 0xa000}, LINE, 18, 8},
+    };
+    const uint32_t root = 0x10000, pointers = 0x10200, pages = 0x10400;
+    static const int kModes[] = {0, 1, 3}; // write-through, copyback, noncachable imprecise
+    for (int waits = 0; waits < 4; waits += 3) {
+        m->waits(waits);
+        const int w = 2 + waits;
+        for (int mode : kModes) {
+            m->bus.put(root, 4, pointers | 0x0a);
+            m->bus.put(pointers, 4, pages | 0x0a);
+            for (uint32_t p = 0; p < 32; p++) { // the pages of the operands; the others are copyback
+                const uint32_t cm = p == kData >> 12 || p == kFar >> 12 ? (uint32_t)mode : 1;
+                m->bus.put(pages + 4 * p, 4, p << 12 | cm << 5 | 0x19);
+            }
+            for (int caches = 0; caches < 8; caches++) {
+                const bool eic = caches & 1, edc = caches & 2, esb = caches & 4;
+                for (const auto& x : kOps) {
+                    const bool isWrite = x.kind == WRITES || x.kind == FP_WRITES;
+                    // What a write does in a copyback page with the data cache off, the README does not say
+                    if (isWrite && mode == 1 && !edc) continue;
+                    const bool cached = edc && mode != 3;
+                    int least = x.own, most = x.own, bus = 0, beside = 0;
+                    if (x.kind == LOCKED) {
+                        least = most = x.own + 2 * waits;
+                    } else if (x.kind == LINE) {
+                        least = most = cached ? 11 + 4 * waits : 18 + 8 * waits;
+                    } else if (!isWrite) {
+                        if (!cached) least = most = x.own + x.cycles * (2 + w);
+                    } else if (mode != 1) {
+                        if (esb) {
+                            const int extra = x.own - x.cycles; // FMOVEM.X: before or after the writes
+                            least = most = writesUntil(x.cycles, waits, extra, bus);
+                            least = std::min(least, writesUntil(x.cycles, waits, 0, bus) + extra);
+                            beside = 3 * w;
+                        } else {
+                            least = most = x.own + x.cycles * (3 + w);
+                        }
+                    }
+                    for (int access = 0; access < 4; access++) {
+                        const bool translated = access & 1, fast = access & 2;
+                        resetRegisters();
+                        resetFpu();
+                        m->start.a[2] = kFar;
+                        m->cacheMode(1);
+                        m->control(kCaches);
+                        restoreData(0xc0c0c0c0);
+                        for (uint32_t page = 0; page < 2 && fast; page++) {
+                            uint8_t* memory = m->bus.m + 0x10000 * page;
+                            m->cpu.setFastPage(true, (int)page, memory, memory);
+                        }
+                        m68k::Mmu060Registers r;
+                        r.tc = (translated ? 0x8000u : 0u) | (uint32_t)mode << 8;
+                        r.srp = r.urp = root;
+                        if (!m->cpu.setMmu060Registers(r)) check("MMU", "accepted", 0, 1);
+                        m->control((edc ? kEdc : 0) | (esb ? kEsb : 0) | (eic ? kEic : 0));
+                        const int t = m->measure(join(x.words, {kNop}), 1)[0];
+                        const int fetches = eic ? 0 : 2 * (2 + w) + beside; // two long words, or one of them
+                        const std::string name = std::string(x.name) + (mode == 0   ? ", WT"
+                                                                      : mode == 1 ? ", CB"
+                                                                                  : ", NC") +
+                                                 (eic ? ", EIC" : "") + (edc ? ", EDC" : "") + (esb ? ", ESB" : "") +
+                                                 (translated ? ", translated" : "") + (fast ? ", fast page" : "") +
+                                                 ", " + std::to_string(waits) + " wait states";
+                        if (!check(name, "clocks", t >= least && t <= most + fetches, 1)) {
+                            printf("    got %d, want %d to %d\n", t, least, most + fetches);
+                        }
+                        check(name, "vector", m->vector(), 0);
+                        m->cpu.clearFastPages();
+                    }
+                }
+            }
+        }
+    }
+    m->waits(0);
+    m->control(kCaches);
+    m->cacheMode(1);
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
 // Access errors in the middle of something else: the 19 clocks of their own row. A read of an operand that fails adds
 // 2 + w, also where the row of the instruction holds its bus cycles (README). A cycle of an interrupt's frame or vector
 // that fails adds only its wait states, as each cycle of a frame or a vector does
@@ -3117,6 +3406,9 @@ int main(int argc, char** argv) {
     testDoubleFault();
     testBacklog();
     testStoreBuffer();
+    testSynchronizing();
+    testFpuWait();
+    testSettings();
     testAccessErrors();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
