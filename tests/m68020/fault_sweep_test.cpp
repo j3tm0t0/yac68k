@@ -29,10 +29,13 @@ struct B : Bus {
     int curSize = 0;
     uint32_t failProg = 0; // fail the first program fetch at this long word (bit 0 set: the one at 0)
     uint32_t failData = 0; // fail the first data read at this address
+    size_t stuck = 0; // a step that makes more calls than this: a bus error ends it (a test of steps that must return)
+    bool wasStuck = false;
     void hit(uint32_t a, bool w, int fc) {
         if (failProg && (fc == 2 || fc == 6) && (a & ~3u) == (failProg & ~3u)) { failProg = 0; gcpu->busError(a, w, fc); }
         if (failData && !w && (fc == 1 || fc == 5) && a == failData) { failData = 0; gcpu->busError(a, w, fc); }
         log.push_back({a, w, curSize, fc, 0});
+        if (stuck && log.size() > stuck) { wasStuck = true; log.clear(); gcpu->busError(a, w, fc); }
         if (!any && !dataFc(fc)) return;
         dataCalls++;
         if (dataCalls == failAt) { failAt = -1; log.pop_back(); gcpu->busError(a, w, fc); }
@@ -51,10 +54,14 @@ struct B : Bus {
     int portWidth(uint32_t, int) override { return width; }
     std::vector<uint16_t> resp; // scripted replies of a coprocessor's response register ($xx000 in CPU space)
     size_t respPos = 0;
+    int respAfter = -1; // the response register's value after the scripted ones (-1: cpuReg)
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
         curSize = size; hit(a, false, 7);
         v = cpuReg;
-        if ((a & 0xf0000) == 0x20000 && (a & 0x1fff) == 0 && respPos < resp.size()) v = resp[respPos++];
+        if ((a & 0xf0000) == 0x20000 && (a & 0x1fff) == 0) {
+            if (respPos < resp.size()) v = resp[respPos++];
+            else if (respAfter >= 0) v = (uint32_t)respAfter;
+        }
         return true;
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { curSize = size; hit(a, true, 7); cpuReg = v; return true; }
@@ -83,7 +90,7 @@ static uint32_t gSspHigh = 0; // A31-A24 of the SSPs (the 68EC020 does not put t
 static uint32_t gCacr = 0;     // CACR in setup(): 1 enables the instruction cache
 static void setup(const Test& t, uint16_t sr, int width) {
     memset(b.m, 0, sizeof b.m);
-    b.resp.clear(); b.respPos = 0; b.failProg = 0; b.failData = 0;
+    b.resp.clear(); b.respPos = 0; b.respAfter = -1; b.failProg = 0; b.failData = 0;
     for (uint32_t i = 0; i < 0x2000; i++) b.m[0x20000 + i] = (uint8_t)(i * 7 + 3);
     b.w32(0x21000 + t.a1off, 0x22000); // a pointer for memory indirect
     for (int v = 2; v < 64; v++) b.w32(v * 4, HANDLER + v * 16);
@@ -1886,6 +1893,154 @@ int main() {
                 }
             }
         gModel = Model::M68020;
+        // A cpRESTORE frame whose position says that the restore register answered not ready after the last step (the
+        // prefetch: +$54 is then the next opcode): RTE waits, in a state that loadState() takes (IRD the operation word)
+        for (Model m : {Model::M68020, Model::M68030}) {
+            if (!Cpu::modelAvailable(m)) continue;
+            gModel = m;
+            Test t = {"cpRESTORE (A0)", {0xf350}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.failAt = 3; b.dataCalls = 0; // the format word, its write, the restore register read
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 0x3c) != 4) { printf("  cop restore wait (%d): pc %x\n", (int)m, q.pc); fails++; continue; }
+            b.w16(sp + 0x3c, 0x104);
+            b.w16(sp + 0x40, 2);
+            b.w32(sp + 0x4c, 1);
+            b.w16(sp + 0x54, 0x4e71);
+            b.cpuReg = 0x0100;
+            cpu.step();
+            CpuState st; cpu.saveState(st);
+            if (st.copState != 2 || !cpu.loadState(st)) {
+                printf("  cop restore wait (%d), position changed: copState %d ird %04x, loadState() refuses\n", (int)m,
+                       st.copState, st.ird);
+                fails++;
+            }
+        }
+        gModel = Model::M68020;
+        // Frames of kind 7 with two to four words changed at random (the internal words, +$08 and +$1E; seeded), from
+        // several positions in the dialog, the coprocessor's answers after RTE also at random: after RTE and each of up
+        // to 8 steps, the state that saveState() gives is one that loadState() takes, and no step hangs. Both models
+        {
+            struct Base { Test t; std::vector<uint16_t> resp; long failAt; uint32_t failProg; int steps; };
+            const Base bases[] = {
+                {{"cpGEN operation word", {0xf200, 0x1234}, 0, 0}, {0x8700, 0x0802}, 3, 0, 1},
+                {{"cpGEN wait", {0xf200, 0x0000}, 0, 0}, {0x8900, 0x0802}, 2, 0, 1},
+                {{"cpRESTORE (A0)", {0xf350}, 0, 0}, {}, 3, 0, 1},
+                {{"cpGEN D3", {0xf200, 0x1234}, 0, 0}, {0x8c03, 0x0802}, 3, 0, 1},
+                {{"cpGEN (A0) end", {0x4e71, 0xf210, 0x0000}, 0, 0}, {0x0802}, -1, 0x1008, 2},
+                {{"cpBcc.W", {0xf280, 0x0010}, 0, 0}, {0x0801}, -1, 0x1010, 1},
+            };
+            const uint16_t answers[] = {0x0802, 0x0801, 0x0800, 0x8900, 0x0900, 0x8700, 0x8c03, 0xac03, 0x9504,
+                                        0x8104, 0x1e30, 0x0100, 0x0000, 0x1c08, 0x8e00, 0xc700};
+            static uint8_t saved[sizeof b.m];
+            uint64_t seed = 0x2220001;
+            auto rnd = [&](uint32_t n) {
+                seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                return (uint32_t)(seed >> 33) % n;
+            };
+            const int perBase = getenv("YAC68K_COP_FRAMES") ? atoi(getenv("YAC68K_COP_FRAMES")) : 8000;
+            long frames = 0, refused = 0, hangs = 0;
+            for (Model m : {Model::M68020, Model::M68030})
+                for (const Base& base : bases) {
+                    if (!Cpu::modelAvailable(m)) continue;
+                    gModel = m;
+                    setup(base.t, 0x2700, 32);
+                    b.resp = base.resp;
+                    b.failAt = base.failAt; b.dataCalls = 0;
+                    b.failProg = base.failProg;
+                    for (int i = 0; i < base.steps; i++) cpu.step();
+                    Registers q; cpu.getRegisters(q);
+                    const uint32_t sp = q.ssp;
+                    cases++;
+                    if (q.pc != HANDLER + 32 || (b.r16(sp + 8) & 7) != 7) {
+                        printf("  cop random frames (%d, %s): no kind 7 frame, pc %x\n", (int)m, base.t.name, q.pc);
+                        fails++;
+                        continue;
+                    }
+                    CpuState st0; cpu.saveState(st0);
+                    memcpy(saved, b.m, sizeof b.m);
+                    for (int f = 0; f < perBase; f++) {
+                        memcpy(b.m, saved, sizeof b.m);
+                        if (!cpu.loadState(st0)) { printf("  cop random frames: base state\n"); fails++; break; }
+                        b.failAt = -1; b.failProg = 0; b.failData = 0; b.log.clear();
+                        b.resp.clear(); b.respPos = 0;
+                        for (int i = 0; i < 4; i++) b.resp.push_back(answers[rnd(sizeof answers / 2)]);
+                        // After the four the response register says release (null, CA = 0): a coprocessor that sends
+                        // primitives for ever keeps the CPU in the instruction, as README allows. The other registers:
+                        // the restore register's not ready, ready and invalid, or other values
+                        b.respAfter = 0x0802;
+                        const uint16_t regs[] = {0x0100, 0x0000, 0x0208, 0x1c08, 0x0802};
+                        b.cpuReg = rnd(4) ? regs[rnd(sizeof regs / 2)] : rnd(0x10000);
+                        // The words of the position, often with values that they have in other frames (so that the
+                        // changes fit together more often than at random), else any value
+                        static const uint16_t ops[] = {0xf200, 0xf210, 0xf350, 0xf310, 0xf280, 0xf2c0, 0xf248,
+                                                       0xf27a, 0xf240, 0xf250, 0x4e71, 0xf201};
+                        const int words = 2 + (int)rnd(3);
+                        for (int i = 0; i < words; i++) {
+                            static const uint8_t offs[] = {0x08, 0x1e, 0x38, 0x3a, 0x3c, 0x3e, 0x40, 0x42, 0x44, 0x46,
+                                                           0x48, 0x4a, 0x4c, 0x4e, 0x50, 0x52, 0x54, 0x56, 0x58, 0x5a,
+                                                           0x1e, 0x3c, 0x3c, 0x40, 0x40, 0x4e, 0x4e, 0x54, 0x54, 0x56};
+                            const uint32_t o = offs[rnd(sizeof offs)];
+                            const uint16_t old = b.r16(sp + o);
+                            uint16_t v;
+                            if (rnd(4) == 0) {
+                                const int how = (int)rnd(3);
+                                v = how == 0 ? (uint16_t)rnd(0x10000) : how == 1 ? (uint16_t)(old ^ (1u << rnd(16)))
+                                                                          : (uint16_t)(old + rnd(5) - 2);
+                            } else if (o == 0x1e || o == 0x54) {
+                                v = ops[rnd(sizeof ops / 2)];
+                            } else if (o == 0x3c) {
+                                v = (uint16_t)(rnd(5) | (rnd(2) ? 0x100 : 0));
+                            } else if (o == 0x3e) {
+                                v = answers[rnd(sizeof answers / 2)];
+                            } else if (o == 0x42) {
+                                static const uint16_t formats[] = {0x0000, 0x0100, 0x1008, 0x1c04, 0x0208, 0x100c};
+                                v = formats[rnd(sizeof formats / 2)];
+                            } else if (o == 0x56) {
+                                v = rnd(2) ? 0 : (uint16_t)(0x8000 | (rnd(2) ? 0x4000 : 0) | (1 + rnd(4)) << 8 | 2 * rnd(16));
+                            } else {
+                                v = (uint16_t)rnd(5);
+                            }
+                            b.w16(sp + o, v);
+                        }
+                        frames++;
+                        if (getenv("YAC68K_COP_FRAMES_SHOW")) printf("  %d %s %d\n", (int)m, base.t.name, f);
+                        bool bad = false;
+                        for (int i = 0; i < 9 && !cpu.halted() && !bad; i++) {
+                            b.log.clear();
+                            b.stuck = getenv("YAC68K_STUCK") ? (size_t)atol(getenv("YAC68K_STUCK")) : 4000;
+                            b.wasStuck = false;
+                            cpu.step();
+                            b.stuck = 0;
+                            if (b.wasStuck) {
+                                if (hangs++ < 8)
+                                    printf("  cop random frames (%d, %s, frame %d): step %d does not end\n", (int)m,
+                                           base.t.name, f, i);
+                                bad = true;
+                                continue;
+                            }
+                            CpuState st; cpu.saveState(st);
+                            if (!cpu.loadState(st)) {
+                                if (refused++ < 8) {
+                                    printf("  cop random frames (%d, %s, frame %d): loadState() refuses the state after "
+                                           "step %d (copState %d)\n", (int)m, base.t.name, f, i, st.copState);
+                                }
+                                bad = true;
+                            }
+                        }
+                    }
+                }
+            gModel = Model::M68020;
+            b.respAfter = -1;
+            cases++;
+            if (refused || hangs) {
+                printf("  cop random frames: %ld frames, %ld refused states, %ld steps that hang\n", frames, refused, hangs);
+                fails++;
+            }
+        }
         // +$56, the failed access to an interface register, of a size that no access has: a format error
         {
             Test t = {"cpGEN operation word", {0xf200, 0x1234}, 0, 0};

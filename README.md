@@ -567,7 +567,8 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     that exception again after RTE, its frame and vector all made again whatever DF says, as for any exception
     processing on the 68020. A coprocessor sees the failed access as not made (a choice: the Bus has no way to say
     that a device took part of it). The position in the dialog is in the internal words; RTE of a frame whose
-    position does not fit the instruction (the phase, or more steps done than the primitive has) is a format error.
+    position does not fit the instruction (the phase, or more steps done than the primitive has) is a format error,
+    and a wait that RTE starts is one that `loadState()` takes.
     The instruction goes on, it does not start again, so the SR of the frame does not change what was decided at its
     start, as after frame $9: its trace comes from the T bits it started with (T1 or T0 set or cleared by the handler
     count from the next instruction), and cpSAVE or cpRESTORE goes on also when the handler cleared S (privilege is

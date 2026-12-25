@@ -2171,7 +2171,7 @@
 @ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
-- if (is030(s.model) && (s.copOp & 0x0e00) == 0) return false;
+- if (is030(model) && (op & 0x0e00) == 0) return false;
 +
 @ m68030/state_test
 
@@ -7603,7 +7603,8 @@
 + (void)prefetched;
 @ m68020/fault_sweep_test
 
-[68020 coprocessor: loadState() refuses a cpRESTORE that waits in user mode]
-- if (s.copState == COP_RESTORE && (s.copInterrupts || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
-+ if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
+[68020 coprocessor: a wait that RTE of $B kind 7 starts with IRD not the operation word]
+- ird_ = copOp_;
+- if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
++ if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
 @ m68020/fault_sweep_test

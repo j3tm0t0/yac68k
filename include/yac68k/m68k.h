@@ -864,7 +864,9 @@ public:
     // loadState()), or FRESTORE with its addressing modes
     static bool copResumable(uint16_t op, uint16_t internal);
     static bool copRestoreOp(uint16_t op);
-    // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
+    // What validState() demands of a dialog that waits (state COP_RESPONSE or COP_RESTORE), besides IRD = op and not
+    // halted or stopped; also checked where a dialog starts to wait (copSuspend()), so that no frame leads elsewhere
+    static bool copWaitValid(Model model, int state, uint16_t op, uint16_t internal, uint16_t format, bool interrupts);
     bool copInterrupts_ = false;
     bool copDialog_ = false; // in the dialog of the instruction now (a bus fault there: src/m68020_fault.inc)
     uint8_t writeFaults_ = 0; // 68040, below

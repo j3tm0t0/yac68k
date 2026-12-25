@@ -422,6 +422,12 @@ template <int MODEL> int Core<MODEL>::copPrimitive(uint16_t w) {
 
 // The instruction waits for the coprocessor: step() returns, and the next step goes on (copResume())
 template <int MODEL> void Core<MODEL>::copSuspend(int state, bool interrupts) {
+    // A wait is a state that loadState() takes: IRD the operation word (after RTE of $B kind 7 it may still hold the
+    // opcode of a step), and an instruction and internal word that can wait so (copWaitValid()). A changed frame that
+    // leads anywhere else takes the format error here
+    ird_ = copOp_;
+    if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
+        return copTake(14, 0);
     copState_ = (uint8_t)state;
     copInterrupts_ = interrupts;
     updateAttention();
