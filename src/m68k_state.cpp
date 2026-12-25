@@ -892,6 +892,7 @@ void CpuCore::setLock060(uint8_t state) {
 // asserted, also after a sequence that LE has ended; L = 0 negates it (choices: 7-5 speaks only of "setting the L-bit")
 void CpuCore::writeBuscr060(uint32_t v) {
     unit060_->buscr_ = v;
+    lockHeld060_ = false; // of a bit field that a bus error has ended
     if (!(v & BUSCR_L)) setLock060(LOCK_NONE);
     else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
 }
@@ -901,7 +902,24 @@ void CpuCore::writeBuscr060(uint32_t v) {
 void CpuCore::exceptionBuscr060() {
     M68060Unit& u = *unit060_;
     u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
+    lockHeld060_ = false;
     setLock060(LOCK_NONE);
+}
+
+// The bus lock that a callback has left by leaving step() (longjmp, a C++ exception) inside TAS, CAS, CAS2 or a table
+// search, and LOCK of BUSCR, end with one busLock(false): reset(), loadState(), a change of model. With L set, LOCK of
+// BUSCR waits for the next operand again (as after setControl060Registers())
+void CpuCore::endBusLock() {
+    bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
+    busLocked_ = walkLocked_ = false;
+    if (is060(model_) && lock060_) {
+        M68060Unit& u = *unit060_;
+        on |= u.lock_ == LOCK_ON;
+        u.lock_ = LOCK_NONE; // no call from setLock060(): the one below
+        lockHeld060_ = false;
+        setLock060(u.buscr_ & BUSCR_L ? LOCK_ARMED : LOCK_NONE);
+    }
+    if (on) bus_->busLock(false);
 }
 
 bool CpuCore::dirtyLines040() const {

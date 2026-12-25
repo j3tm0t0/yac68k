@@ -276,7 +276,8 @@ uint32_t Core<MODEL>::searchTables040(WALK walk, uint32_t la, int fc, bool write
 // Sets U in the page descriptor at the address at with a locked read-modify-write (UM40 3-21); d: what it read. In CAS2
 // the lock can be there already, if one of its operands took the place of the other in the ATC. False: bus error
 template <int MODEL> bool Core<MODEL>::walkSetUsed040(uint32_t at, uint32_t& d) {
-    // A locked read-modify-write (UM40 3-21). 68060: or that of BUSCR, which ends with this write
+    // A locked read-modify-write (UM40 3-21). 68060: or inside that of BUSCR, which this write does not end (LE ends it
+    // with an operand's write only)
     const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
     if (lock) bus_->busLock(true);
     const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);

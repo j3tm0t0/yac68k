@@ -97,9 +97,10 @@ void clearMissing(detail::CpuCore* c) {
 }
 
 void switchTo(unsigned char* storage, Model model) {
-    // A lock of BUSCR ends with the 68060 (src/m68k_state.cpp)
+    // A bus lock, and one of BUSCR, end with the old model (src/m68k_state.cpp)
     detail::CpuCore* old = YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage));
-    if (old->model_ == Model::M68060 && old->lock060_) old->setLock060(detail::CpuCore::LOCK_NONE);
+    old->endBusLock();
+    if (detail::CpuCore::is060(old->model_) && old->lock060_) old->setLock060(detail::CpuCore::LOCK_NONE);
     // An if chain, not a switch: coverage would count the #ifdef lines between the cases as code that never runs
     void (*make)(unsigned char*, Model) = &switchCore<0>;
 #ifdef YAC68K_WITH_68010
@@ -263,6 +264,7 @@ bool Cpu::loadState(const CpuState& s) {
     // Everything is checked before anything changes; the model is checked here, where setModel() checks it (after the
     // version: another version may not have it)
     if (!modelAvailable(s.model) || !objectsSet(core(), s.model) || !detail::CpuCore::validState(s)) return false;
+    core()->endBusLock(); // BUSCR is not part of the state: with L set, LOCK waits for the next operand
     if (s.model != core()->model_) switchTo(storage_, s.model);
     core()->assignState(s);
     return true;

@@ -78,15 +78,19 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
 
 // The write of a bit field in 5 bytes, v, with slow040_: one operand, whose first bytes, up to the long word boundary,
 // are a bus cycle or more of their own. Every page is translated once, before the first write. After it a search could
-// fail (with NAD each access searches), and the instruction would start again with a part changed
+// fail (with NAD each access searches), and the instruction would start again with a part changed. Under the lock of
+// BUSCR both parts go to the Bus, and LE ends it after the second one
 template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) {
     const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
     noteAccess040(addr, 5, (uint32_t)v, fc, true);
     if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
-    writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, true);
-    if (u.firstPart_ == 5) return writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
-    writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
+    const bool fast = !lock060_;
+    lockHeld060_ = true; // until the last part (cleared also by writeBuscr060() and exceptionBuscr060())
+    writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, fast);
+    lockHeld060_ = false;
+    if (u.firstPart_ == 5) return writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
+    writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
 }
 
 // PLPAW (An) and PLPAR (An) (bit 6) (UM60 4-30, D-23), in supervisor mode: An becomes the physical address of An in the

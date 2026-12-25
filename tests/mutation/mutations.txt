@@ -5940,11 +5940,6 @@
 + writePush040(fc);
 @ m68060/lock_test
 
-[MC68060 BUSCR: a change of model leaves the bus locked]
-- if (old->model_ == Model::M68060 && old->lock060_) old->setLock060(detail::CpuCore::LOCK_NONE);
-+ (void)old;
-@ m68060/lock_test
-
 [MC68060 BUSCR: an FP exception with a frame of its own leaves the lock]
 - if (writeFaults_) restart060();
 - if (unit060_->buscr_) exceptionBuscr060();
@@ -5953,16 +5948,56 @@
 + setFaultPc(pc_);
 @ m68060/lock_test
 
+[MC68060 BUSCR: a bit field under the lock goes past the Bus]
+- const bool fast = !lock060_;
++ const bool fast = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first part of a bit field]
+- lockHeld060_ = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock in the middle of a bit field]
+- !lockHeld060_)
++ true)
+@ m68060/lock_test
+
+[Bus lock: reset() leaves the lock of a callback that left step()]
+- endBusLock();
+- vbr_ = 0;
++ vbr_ = 0;
+@ m68060/lock_test
+
+[Bus lock: loadState() leaves the external lock]
+- core()->endBusLock();
+@ m68060/lock_test
+
+[Bus lock: a change of model leaves the lock of a callback that left step()]
+- old->endBusLock();
+@ m68060/lock_test
+
+[Bus lock: the lock of TAS and CAS is not ended from outside]
+- bool on = busLocked_ | walkLocked_;
++ bool on = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: loadState() disarms L]
+- setLock060(u.buscr_ & BUSCR_L ? LOCK_ARMED : LOCK_NONE);
++ setLock060(LOCK_NONE);
+@ m68060/lock_test
+
 [MC68060 BUSCR: an exception does not copy L and LE]
 - u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
 + u.buscr_ &= ~(BUSCR_L | BUSCR_LE);
 @ m68060/lock_test
 
 [MC68060 BUSCR: an exception leaves the bus locked]
-- u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
+- lockHeld060_ = false;
 - setLock060(LOCK_NONE);
-+ u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
+- }
++ lockHeld060_ = false;
 + u.lock_ = LOCK_NONE;
++ }
 @ m68060/lock_test
 
 [MC68060 BUSCR: SL and SLE stay when L and LE are 0]
@@ -7016,8 +7051,8 @@
 @ m68060/access_error_test
 
 [MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
-- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
-+ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
 @ m68060/cache_random_test
 
 [MC68060 caches: MA of a double whose line cannot be read is that of a page fault]
@@ -7043,8 +7078,8 @@
 @ m68060/cache_test
 
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
-- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
-+ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
++ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, fast);
 @ m68060/access_error_test
 
 [MC68060 access error: the address of a lost double precision operand is that of its long word]

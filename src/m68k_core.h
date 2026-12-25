@@ -589,7 +589,8 @@ public:
         if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
     }
     void lockWritten060() {
-        if (MODEL == 6 && lock060_ && (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON && !inIack_)
+        if (MODEL == 6 && lock060_ && (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON && !inIack_ &&
+            !lockHeld060_)
             setLock060(LOCK_ENDED);
     }
     void finishWrites060();
