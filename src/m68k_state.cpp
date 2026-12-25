@@ -47,6 +47,10 @@ static bool prefetched(uint32_t failed, uint32_t pc) {
 }
 
 void CpuCore::setRegisters(const Registers& r) {
+    // 68020 and 68030: the failed fetches (the marks) stay if the PC, the two words and S are those of getRegisters()
+    const bool same = r.pc == pc_ && r.prefetch[0] == ird_ && r.prefetch[1] == irc_ && ((r.sr & 0x2000) != 0) == sflag_;
+    const uint32_t mark0 = same ? pfMark_[0] : 0, mark1 = same ? pfMark_[1] : 0;
+    const uint8_t low = same ? pfLow_ : (uint8_t)0;
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
     tflag_ = (r.sr & 0x8000) != 0;
@@ -83,6 +87,10 @@ void CpuCore::setRegisters(const Registers& r) {
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
     clearFaults020(); // no odd target or failed fetch of the old PC is left
+    pfMark_[0] = mark0;
+    pfMark_[1] = mark1;
+    pfLow_ = low;
+    fetchHook_ = pipeFault_ = mark0 != 0;
     clearRerun();
     forgetXlat();     // to be safe: no register here changes a translation
     halted_ = stopped_ = false;

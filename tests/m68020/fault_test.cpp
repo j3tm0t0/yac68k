@@ -593,24 +593,32 @@ void testPushFault() {
 // ---- Instruction faults (UM 5-55, 6-4, 6-22) ----
 
 // A prefetch fault in a word that is never used: no exception
-void testSkippedPrefetchFault() {
-    const char* name = "prefetch fault skipped by BRA";
+void skippedPrefetchFault(const char* name, uint32_t target) {
     fill();
-    // NOP x 3, BRA.S at CODE + 6 to CODE + $10: the long word at CODE + 8 is prefetched while the NOPs and BRA run,
+    // NOP x 3, BRA.S at CODE + 6 to the target: the long word at CODE + 8 is prefetched while the NOPs and BRA run,
     // and never used
-    const uint16_t code[] = {NOP, NOP, NOP, 0x6008};
+    const uint16_t code[] = {NOP, NOP, NOP, (uint16_t)(0x6000 | (target - (CODE + 8)))};
     start(code, 4, 0x2700);
     mem.badCode = CODE + 8;
-    for (int i = 0; i < 5; i++) cpu.step();
+    for (int i = 0; i < 4; i++) cpu.step();
+    m68k::CpuState st;
+    cpu.saveState(st);
+    check(name, "the mark is gone after BRA", st.failedFetch, 0);
+    cpu.step();
     const m68k::Registers r = regs();
     // The poisoned long word was fetched (and failed): otherwise the case shows nothing
     bool failedFetch = false;
     for (int i = 0; i < mem.count; i++)
         if (mem.log[i].kind == 'R' && (mem.log[i].fc & 3) == 2) failedFetch = true;
     expect(name, "the long word at CODE + 8 was not fetched (no fault to skip)", failedFetch);
-    check(name, "PC (a NOP at the target run)", r.pc, CODE + 0x12);
+    check(name, "PC (a NOP at the target run)", r.pc, target + 2);
     check(name, "SSP (no frame)", r.ssp, SSP);
     expect(name, "halted", !cpu.halted());
+}
+void testSkippedPrefetchFault() {
+    skippedPrefetchFault("prefetch fault skipped by BRA", CODE + 0x10);
+    // The word after the target is in the next long word, and that is in the holding register: it is not the marked one
+    skippedPrefetchFault("prefetch fault skipped by BRA to 4n + 2", CODE + 0x12);
 }
 
 // The next instruction's word cannot be fetched: $A at the boundary, stacked PC = that instruction (decision 1)
@@ -1349,6 +1357,51 @@ void testImages() {
     if (!cpu.setModel(m68k::Model::M68020)) expect("images", "setModel back", false);
 }
 
+// setRegisters() with the registers of getRegisters(), while the next word could not be fetched: its fault comes, as
+// without it. With another S bit or another PC the registers say what runs, and the mark is gone
+void testRegistersWithMark() {
+    for (int i = 0; i < 6; i++) {
+        const bool m68030 = i & 1;
+        const int change = i / 2; // 0: nothing, 1: S, 2: the PC and the words
+        if (m68030 && !cpu.setModel(m68k::Model::M68030)) continue; // not in this build
+        const char* const names[] = {"the same registers", "S cleared", "another PC"};
+        char name[96];
+        snprintf(name, sizeof name, "setRegisters() with a failed fetch, 680%d0, %s", 2 + m68030, names[change]);
+        fill();
+        const uint16_t code[] = {NOP, NOP, 0x7401, 0x7602, NOP}; // MOVEQ #1,D2; MOVEQ #2,D3
+        start(code, 5, 0x2700);
+        mem.badCode = CODE + 4;
+        cpu.step(); // NOP
+        m68k::CpuState s;
+        cpu.saveState(s);
+        check(name, "the long word at CODE + 4 failed", s.failedFetch & ~3u, CODE + 4);
+        const uint32_t mark = s.failedFetch;
+        m68k::Registers r = regs();
+        if (change == 1) r.sr = 0x0700;
+        if (change == 2) {
+            r.pc = CODE + 6;
+            r.prefetch[0] = 0x7602;
+            r.prefetch[1] = NOP;
+        }
+        cpu.setRegisters(r);
+        cpu.saveState(s);
+        check(name, "failedFetch after setRegisters()", s.failedFetch, change ? 0 : mark);
+        if (change) continue;
+        cpu.step(); // NOP
+        if (regs().pc != handler(2)) cpu.step();
+        const uint32_t f = inHandler(name, 2, 0xa);
+        if (!f) continue;
+        check(name, "stacked PC", mem.get(f + 2, 4), CODE + 4);
+        mem.badCode = 0;
+        cpu.step(); // RTE
+        cpu.step();
+        cpu.step();
+        check(name, "D2", regs().d[2], 1);
+        check(name, "D3", regs().d[3], 2);
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect("setRegisters() with a failed fetch", "setModel back", false);
+}
+
 // Stage C filled with JMP (A1) to the word of stage B, whose long word (that of both) cannot be read: the failed word
 // is not read again before its fault
 void testJumpToMarked() {
@@ -1461,7 +1514,7 @@ void testImageRefetched() {
                                "the same, first of two marks", "the same, second of two marks"};
         const char* name = names[marks];
         fill();
-        const uint32_t p = CODE + 10, w = CODE + 12;
+        const uint32_t w = CODE + 12;
         const uint16_t code[] = {0x6008}; // BRA.B p, a NOP
         start(code, 1, 0x2700);
         mem.badCode = CODE + 8;
@@ -2388,6 +2441,7 @@ int main() {
     testAImageCleared();
     testImages();
     testImageRefetched();
+    testRegistersWithMark();
     testJumpToMarked();
     testImagesAndHandlers();
     testDataAndPrefetchFault();

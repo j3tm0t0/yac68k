@@ -413,22 +413,27 @@ void callmSetup(uint8_t count) {
 
 // A fault on a read late in the copy: the log does not fit, kind 2. RTE of it is the format error (vector 14, frame
 // $0, stacked PC CALLM; README), below the $B frame
-void testCallmData() {
-    const char* name = "CALLM, 20 bytes of arguments, a fault in the copy";
-    callmSetup(20);
+// With 255 bytes it has more bus accesses than the core counts in 8 bits: the first write of the module's frame fails
+void testCallmData(bool frame) {
+    const char* name = frame ? "CALLM, 255 bytes of arguments, a fault in the module's frame"
+                             : "CALLM, 20 bytes of arguments, a fault in the copy";
+    const uint8_t count = frame ? 255 : 20;
+    callmSetup(count);
     cpu.step();
     const Registers ref = regs();
     if (!check(name, "the reference: the module's entry", ref.pc, 0x1102)) return;
     check(name, "the reference: D7", ref.d[7], 0x12345678);
-    callmSetup(20);
-    b.failAt = 34; // head, entry, data, the byte at SP, the new SP, then a read and a write for each byte: the 15th
+    callmSetup(count);
+    // head, entry, data, the byte at SP, the new SP, then a read and a write for each byte: the 15th. Or after all of
+    // them the entry word, and the write
+    b.failAt = frame ? 5 + 2 * 255 + 2 : 34;
     cpu.step();
     Registers r = regs();
     if (!check(name, "the bus error handler", r.pc, handler(2))) return;
     const uint32_t sp = r.ssp;
     check(name, "format $B, vector 2", b.r16(sp + 6), 0xb008);
     check(name, "stacked PC: CALLM", b.r32(sp + 2), CODE);
-    check(name, "fault address: the 15th byte", b.r32(sp + 0x10), SSP + 14);
+    check(name, "fault address", b.r32(sp + 0x10), frame ? 0x9800 - 255 - 4 : SSP + 14);
     check(name, "kind 2: the log does not fit", b.r16(sp + 8) & 7, 2);
     check(name, "SP at the start", r.ssp + 92, SSP);
     cpu.step(); // RTE: the format error
@@ -733,9 +738,11 @@ int main() {
     testMovemDeferred();
     testThirdMark();
     testImages();
-    testCallmData();
+    testCallmData(false);
+    testCallmData(true);
     testCallmFetch(20);
     testCallmFetch(40);
+    testCallmFetch(255);
     testReservedTraced();
     testRteUserFrame();
     testHaltWithMark();

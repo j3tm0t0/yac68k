@@ -843,7 +843,7 @@ public:
     // mark if the fetch fails
     uint32_t fetchLa_ = 0;
     // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
-    // imgKey_ the word's address | 1, or 0; bit 1: not now (the handler of a trap is fetched). fetchHook_: a mark or an
+    // imgKey_ the word's address | 1, or 0; bit 0 clear: not now (a trap's handler is fetched). fetchHook_: a mark or an
     // image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
     uint16_t imgVal_[2] = {};

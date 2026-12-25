@@ -451,7 +451,9 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
         if (rerunDepth_) endRteUnit020(); // RTE of $B ends here, with its time: the run again is a unit of its own
-        imgKey_[0] &= ~2u, imgKey_[1] &= ~2u; // for the run again, also if the fetch was one of a trap's handler
+        // For the run again, also if this was a fetch of a trap's handler (jumpVector())
+        for (uint32_t& k : imgKey_)
+            if (k) k |= 1;
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
         movemSkip_ = movemDone_;
         pc_ = instrPc_;

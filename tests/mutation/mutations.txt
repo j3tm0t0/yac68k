@@ -1422,7 +1422,7 @@
 @ m68020/module_test
 
 [68020: modules: the arguments are not copied]
-- for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
+- write<1>(sp + i, read<1>(oldSp + i));
 +
 @ m68020/module_test
 
@@ -7969,35 +7969,40 @@
 + if (image020(addr, image)) return image;
 @ m68020/fault_test
 
-[68020 faults: the images of $B are there for the trace handler after a run with a failed fetch]
-- dropImages020();
-- if (trace && !noTrace_ && traced020()) {
--     beginTrace020();
--     exception(9, pc_, 4);
--     finishTiming020();
-- }
-+ if (trace && !noTrace_ && traced020()) {
-+     beginTrace020();
-+     exception(9, pc_, 4);
-+     finishTiming020();
-+ }
-+ dropImages020();
-@ m68020/fault_test
-
 [68020 faults: the images of $B are there for the handler of a trap]
-- if (FAULT020 && fetchHook_) imgKey_[0] |= 2, imgKey_[1] |= 2;
+- if (FAULT020 && fetchHook_) imgKey_[0] &= ~1u, imgKey_[1] &= ~1u;
 + (void)0;
 @ m68020/fault_test
 
 [68020 faults: the images of $B are lost when a fetch of a trap's handler fails]
-- imgKey_[0] &= ~2u, imgKey_[1] &= ~2u;
-+ (void)0;
+- if (k) k |= 1;
++ (void)k;
 @ m68020/fault_test
 
 [68020 faults: a failed long word marks the word that is in the pipe already]
 - const bool low = pipe || imgKey_
 + const bool low = imgKey_
 @ m68020/fault_test
+
+[68020 faults: a mark that is not in the pipe keeps the marks when the next long word is held]
+- && pfMarked020(addr | 2, fc);
++ ;
+@ m68020/fault_test
+
+[68020 faults: setRegisters() drops the failed fetches]
+- const uint32_t mark0 = same ? pfMark_[0] : 0,
++ const uint32_t mark0 = 0,
+@ m68020/fault_test
+
+[68020 faults: setRegisters() keeps the failed fetches of another S]
+- && ((r.sr & 0x2000) != 0) == sflag_;
++ ;
+@ m68020/fault_test
+
+[CALLM: many arguments overflow the counters of the operands]
+- if (readNo() >= 96) istate_ -= 32 * IS_READ + 64 * IS_CYCLE;
++ (void)0;
+@ m68020/fault_gaps_test
 
 [CpuState: failedFetchLow is not loaded]
 - pfLow_ = v6 && marks ? s.failedFetchLow : 0;
