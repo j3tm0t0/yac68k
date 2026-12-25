@@ -266,6 +266,9 @@ template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
         addressError(addr, false, true);
     }
     setFaultPc(addr);
+    // An instruction run by RTE of $B traps: the images of its frame are not for the handler. They stay (bit 1), as the
+    // instruction runs once more if a fetch of the handler fails (deferFetch020())
+    if (FAULT020 && fetchHook_) imgKey_[0] |= 2, imgKey_[1] |= 2;
     jump(addr, 2);
     if (MODEL == 6) { // no interrupt before the handler's first instruction (src/m68060_core.inc)
         interruptHeld_ = true;

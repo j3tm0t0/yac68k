@@ -7521,8 +7521,8 @@
 @ m68020/fault_test
 
 [68020 faults: RTE to the second word of a long word reads it although that word has an image]
-- if (fetchHook_ && (addr & 2) && image020(addr, image)) return image;
-+ (void)image;
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (pfMarked020(addr, fc)) return image;
 @ m68020/fault_test
 
 [68020 faults: a mark for the second word stays one when the first word fails]
@@ -7535,12 +7535,47 @@
 + !pfMark_[1] ? 1 :
 @ m68020/fault_test
 
+[68020 faults: a jump to a failed second word reads its long word again]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (image020(addr, image)) return image;
+@ m68020/fault_test
+
+[68020 faults: the images of $B are there for the trace handler after a run with a failed fetch]
+- dropImages020();
+- if (trace && !noTrace_ && traced020()) {
+-     beginTrace020();
+-     exception(9, pc_, 4);
+-     finishTiming020();
+- }
++ if (trace && !noTrace_ && traced020()) {
++     beginTrace020();
++     exception(9, pc_, 4);
++     finishTiming020();
++ }
++ dropImages020();
+@ m68020/fault_test
+
+[68020 faults: the images of $B are there for the handler of a trap]
+- if (FAULT020 && fetchHook_) imgKey_[0] |= 2, imgKey_[1] |= 2;
++ (void)0;
+@ m68020/fault_test
+
+[68020 faults: the images of $B are lost when a fetch of a trap's handler fails]
+- imgKey_[0] &= ~2u, imgKey_[1] &= ~2u;
++ (void)0;
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that is in the pipe already]
+- const bool low = pipe || imgKey_
++ const bool low = imgKey_
+@ m68020/fault_test
+
 [CpuState: failedFetchLow is not loaded]
 - pfLow_ = v6 && marks ? s.failedFetchLow : 0;
 + pfLow_ = 0;
 @ m68020/fault_test
 
 [CpuState: loadState() takes a failedFetchLow without its failed fetch]
-- if (s.version >= 6 && (s.failedFetchLow & ~lowBits) != 0) return false;
+- if ((s.failedFetchLow & ~lowBits) != 0) return false;
 + (void)lowBits;
 @ m68020/fault_test

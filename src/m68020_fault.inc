@@ -411,7 +411,11 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const int slot = !pfMark_[0] || pfMark_[0] == key ? 0 : !pfMark_[1] || pfMark_[1] == key ? 1 : -1;
     if (slot < 0) return;
     const uint32_t la = addr & busMask() & ~3u;
-    const bool low = imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1); // an image of the first word: that is good
+    // The first word is good if it comes from an image, or if the instruction has it in the pipe since its start (IRC;
+    // after a change of flow it is wanted from memory)
+    const bool pipe = ((istate_ >> 16) & 0xff) == 1 && !flow_ && la == ((instrPc_ + 2) & busMask()) &&
+                      !pfMarked020(la, fc);
+    const bool low = pipe || imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1);
     keepMovem020();
     const uint32_t st = istate_;
     if (((st >> 16) & 0xff) == 1) {
@@ -447,6 +451,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
         if (rerunDepth_) endRteUnit020(); // RTE of $B ends here, with its time: the run again is a unit of its own
+        imgKey_[0] &= ~2u, imgKey_[1] &= ~2u; // for the run again, also if the fetch was one of a trap's handler
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
         movemSkip_ = movemDone_;
         pc_ = instrPc_;
@@ -486,12 +491,12 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
+    dropImages020(); // those of a $B frame were for this run only, not for a trace handler
     if (trace && !noTrace_ && traced020()) {
         beginTrace020();
         exception(9, pc_, 4);
         finishTiming020();
     }
-    dropImages020(); // those of a $B frame were for this run only
 } // (aborted() ends the step: endStep020())
 
 // RTE of $B around the instruction it runs again: its timing record kept, and put back in one place (the counts of

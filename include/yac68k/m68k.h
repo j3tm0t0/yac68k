@@ -373,7 +373,7 @@ struct CpuState {
     // no interrupt is taken before it (UM60 8-3). loadState() refuses true for another model
     bool interruptHeld;
     // Also version 6, the 68020 and 68030: bit 0 (failedFetch) and bit 1 (failedFetchNext): only the second word of the
-    // long word is missing, as the handler of an earlier fault has given an image of the first. 0 for the other models
+    // long word is missing: the first is in the pipe, or the handler of an earlier fault has given it. 0 for the others
     uint8_t failedFetchLow;
 };
 
@@ -842,7 +842,8 @@ public:
     // mark if the fetch fails
     uint32_t fetchLa_ = 0;
     // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
-    // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
+    // imgKey_ the word's address | 1, or 0; bit 1: not now (the handler of a trap is fetched). fetchHook_: a mark or an
+    // image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
     uint16_t imgVal_[2] = {};
     uint8_t pfLow_ = 0; // bit n: pfMark_[n] is for the second word of its long word only (the first came from an image)

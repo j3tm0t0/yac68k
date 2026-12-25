@@ -403,8 +403,10 @@ bool CpuCore::validState(const CpuState& s) {
         if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
     if (s.version >= 6 && marks && ((s.failedFetch != 0 && !(s.failedFetch & 1)) || s.failedFetchAtc)) return false;
-    const int lowBits = !marks || !s.failedFetch ? 0 : s.failedFetchNext ? 3 : 1;
-    if (s.version >= 6 && (s.failedFetchLow & ~lowBits) != 0) return false;
+    if (s.version >= 6) {
+        const int lowBits = !marks || !s.failedFetch ? 0 : s.failedFetchNext ? 3 : 1;
+        if ((s.failedFetchLow & ~lowBits) != 0) return false;
+    }
     if (s.version >= 6 && s.failedFetchNext != 0 && (!marks || !(s.failedFetchNext & 1) || !s.failedFetch))
         return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later

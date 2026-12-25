@@ -561,11 +561,13 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     opcode again, and a handler repairs it by removing the cause. The images are those of the words at PC + 2 (stage C)
     and PC + 4 (stage B): RTE takes each one whose bit RC or RB the handler has cleared, whatever FC says, and fetches
     the others. If the long word of such a word still cannot be read, only its other word is missing
-    (`CpuState::failedFetchLow`). A branch away from it takes no exception. A data fault before the word is used: its $B
-    has RC without FC if stage C, the word after the first of the instruction, is a marked one. The run again replays
-    the reads the instruction had completed: when they do not fit in its log (32 long words; CALLM copying many
-    arguments), the fault is taken at once, $B with FC and RC whose RTE is the format error, as for a data fault whose
-    log does not fit. The marks are in `CpuState` (`failedFetch`, version 6).
+    (`CpuState::failedFetchLow`). After RTE to an instruction that has not run, the word at PC + 4 waits in the holding
+    register: a change of model empties that, and the word is fetched from memory. A branch away from it takes no
+    exception. A data fault before the word is used: its $B has RC without FC if stage C, the word after the first of
+    the instruction, is a marked one. The run again replays the reads the instruction had completed: when they do not
+    fit in its log (32 long words; CALLM copying many arguments), the fault is taken at once, $B with FC and RC whose
+    RTE is the format error, as for a data fault whose log does not fit. The marks are in `CpuState` (`failedFetch`,
+    version 6).
   - An odd branch target (jump, branch, return, RTE, JSR after pushing its return address) is an address error at the
     end of that instruction, before the next fetch: $A, stacked PC the odd target, RC and RB set (UM 6-22), no bus
     cycle at the target. DBcc whose count runs out does not branch, so an odd target is no address error there; it
