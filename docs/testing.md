@@ -126,7 +126,7 @@ cd build && ctest
   not the instructions. Arguments: the number of programs and the first one.
 - `m68060_fast_clocks_test` (with `YAC68K_WITH_68060`): random programs on two `Cpu`s, one with fast pages, the other with
   every access on the Bus: the same registers, memory and clocks. With translation, cache modes, wait states, the lock of
-  BUSCR and bus errors. It says nothing about whether the clocks are right. Arguments: the number of programs and the
+  BUSCR, bus errors, interrupts and trace. It says nothing about whether the clocks are right. Arguments: the number of programs and the
   first one.
 - `m68060_timing_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 by its author: rows and footnotes of the
   tables with hits, the misses of 10.3, misaligned operands, pairs and stalls, the bus and the FPU beside the
