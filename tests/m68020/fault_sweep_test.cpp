@@ -1580,6 +1580,17 @@ int main() {
                 fails++;
             }
         }
+        // A phase that does not exist, or one that does not fit the instruction (that of cpSAVE for a cpGEN): a format
+        // error
+        for (uint16_t phase : {5, 3}) {
+            const uint32_t sp = frame();
+            if (!sp) break;
+            cases++;
+            b.w16(sp + 0x3c, phase);
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            if (q.pc != HANDLER + 14 * 16) { printf("  cop position, phase %d: pc %x\n", phase, q.pc); fails++; }
+        }
         for (uint32_t o = 0x38; o < 0x5c; o += 2)
             for (uint16_t v : {0x0000, 0x0001, 0x0002, 0x00ff, 0x7fff, 0xffff}) {
                 const uint32_t sp = frame();

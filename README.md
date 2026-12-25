@@ -241,8 +241,7 @@ with the 68000 only (`run()` checks once per call and is unchanged).
 ### MC68020
 
 The 68020 and the 68EC020 are in the build with `YAC68K_WITH_68020` ([CPU model](#cpu-model)). They are not finished
-(#14); what is missing is listed under [Not yet](#not-yet-on-the-68020). Choose the model before `reset()`, and check
-the result:
+(#14). Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -646,8 +645,7 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     except -(An), which include immediate data (PRM Table 2-4). The PRM's page for FRESTORE (6-13) does not allow it.
     This is a choice.
   - A bus error in the middle of the dialog (after the first access), also on an instruction fetch, is taken at once:
-    $B with an empty log, whose RTE is a format error, as the accesses to the coprocessor are not logged (continuing
-    the instruction: [Not yet](#not-yet-on-the-68020)).
+    $B of kind 7, whose RTE goes on in the dialog where it was ("Bus and address errors" above).
   - cpRESTORE moves the state frame that the format word read from memory describes, also when the restore register
     then answers the empty / reset format ($00xx): step M6 of UM Figure 7-18 (7-24) does not say which of the two
     format words it tests (a choice).

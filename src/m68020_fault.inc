@@ -803,7 +803,11 @@ template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
     // The steps done: at most those that the phase can have (all of them when the fault was on an exception's frame)
     const uint32_t sel = (uint32_t)w[0x4c / 2] << 16 | w[0x4e / 2];
     if (phase > COPP_RESTORE || w[0x40 / 2] > copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2])) return false;
-    if (phase == COPP_SAVE) return (op & 0xf1c0) == 0xf100 && (internal & ~(COP_T1 | COP_T0)) == 0;
+    if (phase == COPP_SAVE) { // cpSAVE with a control alterable mode or -(An)
+        const int mode = (op >> 3) & 7, reg = op & 7;
+        const bool ea = mode == 2 || mode == 4 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1);
+        return (op & 0xf1c0) == 0xf100 && ea && (internal & ~(COP_T1 | COP_T0)) == 0;
+    }
     if (phase == COPP_RESTORE) return copRestoreOp(op) && (internal & ~(COP_T1 | COP_T0)) == 0;
     return copResumable(op, internal);
 }
