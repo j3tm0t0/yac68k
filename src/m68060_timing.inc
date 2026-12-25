@@ -28,8 +28,8 @@
 //      it uses for an address stalls it as 10.2 (3.) says (dispatch060()).
 // What one instruction leaves for the next (Timing060) is cleared by loadState(), setRegisters(), reset(), a halt, a
 // change of model (CpuCore::clearTiming060()) and every exception (finishTiming060()); setCycles() moves the time the
-// bus is busy with the counter (CpuCore::moveTiming060()). Cache060State has it: a new field that lives from one instruction to the
-// next belongs there too.
+// bus is busy with the counter (CpuCore::moveTiming060()). Cache060State has it: a new field that lives from one
+// instruction to the next belongs there too.
 // The rows that include their own bus cycles (MOVE16, CPUSH, CAS, TAS memory: their times are for a 2-1-1-1 memory or
 // locked cycles) add only the wait states of them. The time of an exception (Table 10-26) includes that of the
 // instruction that took it.

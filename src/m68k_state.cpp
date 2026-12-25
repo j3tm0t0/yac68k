@@ -1102,10 +1102,9 @@ static bool validTiming060(const Cache060State::Timing& t, bool fpu) {
     if (!t.pairable) return true;
     if (!validRegisters060(t.prevChanged, t.prevQuick, t.prevLoaded) || (t.lastAddr & 0xff) || t.lastMem > 1)
         return false;
-    // The last instruction went alone (dispatch060()): what changed includes its registers, and quick and loaded are
-    // among them, an An that its addresses changed always in quick
-    const uint16_t own = t.lastExec | t.lastAddr;
-    if ((own & ~t.changed) || ((t.quick | t.loaded) & ~own) || (t.lastAddr & ~t.quick)) return false;
+    // The last instruction went alone (dispatch060()): what changed is its registers, and an An that its addresses
+    // changed is always in quick
+    if (t.changed != (t.lastExec | t.lastAddr) || (t.lastAddr & ~t.quick)) return false;
     // It is a MOVE.L to Rx, an <op>.L to Dx, or neither; that register is its one result
     if (t.lastMoveL != 0xff && t.lastOpL != 0xff) return false;
     if (t.lastMoveL != 0xff) return t.lastMoveL < 16 && t.lastExec == 1u << t.lastMoveL;

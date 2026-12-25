@@ -8533,19 +8533,19 @@
 +
 @ m68060/saved_state_fields_test
 
-[MC68060 Cache060State: results of the last instruction that did not change are accepted]
-- if ((own & ~t.changed) || ((t.quick | t.loaded) & ~own) || (t.lastAddr & ~t.quick)) return false;
-+ if (((t.quick | t.loaded) & ~own) || (t.lastAddr & ~t.quick)) return false;
+[MC68060 Cache060State: registers that changed but are not of the last instruction are accepted]
+- if (t.changed != (t.lastExec | t.lastAddr) || (t.lastAddr & ~t.quick)) return false;
++ if (((t.lastExec | t.lastAddr) & ~t.changed) || (t.lastAddr & ~t.quick)) return false;
 @ m68060/saved_state_fields_test
 
-[MC68060 Cache060State: quick registers that are not of the last instruction are accepted]
-- if ((own & ~t.changed) || ((t.quick | t.loaded) & ~own) || (t.lastAddr & ~t.quick)) return false;
-+ if ((own & ~t.changed) || (t.lastAddr & ~t.quick)) return false;
+[MC68060 Cache060State: results of the last instruction that did not change are accepted]
+- if (t.changed != (t.lastExec | t.lastAddr) || (t.lastAddr & ~t.quick)) return false;
++ if ((t.changed & ~(t.lastExec | t.lastAddr)) || (t.lastAddr & ~t.quick)) return false;
 @ m68060/saved_state_fields_test
 
 [MC68060 Cache060State: an An of the last addresses that is not quick is accepted]
-- if ((own & ~t.changed) || ((t.quick | t.loaded) & ~own) || (t.lastAddr & ~t.quick)) return false;
-+ if ((own & ~t.changed) || ((t.quick | t.loaded) & ~own)) return false;
+- if (t.changed != (t.lastExec | t.lastAddr) || (t.lastAddr & ~t.quick)) return false;
++ if (t.changed != (t.lastExec | t.lastAddr)) return false;
 @ m68060/saved_state_fields_test
 
 [MC68060 Cache060State: an FPU busy for longer than any instruction is accepted]

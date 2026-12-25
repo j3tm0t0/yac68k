@@ -291,20 +291,25 @@ void testCaches(Model model) {
     CACHE(false, s.timing = p; s.timing.lastExec = 0xff; s.timing.changed = 0x7fff; s.timing.quick = 0x7f00;
           s.timing.loaded = 0);                             // without an An of its addresses
     CACHE(false, s.timing = p; s.timing.quick = 0x7f00);    // which is always quick
-    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.quick = 0xff01); // a register that it did not change
+    CACHE(false, s.timing = p; s.timing.lastExec = 0); // a register that it did not change
     CACHE(false, s.timing = p; s.timing.lastExec = s.timing.lastAddr = 0; s.timing.quick = 0);
     // MOVE.L to Rx or <op>.L to Dx, which is its one result
     p.lastExec = 0x8000;
+    p.changed = 0xff00;
     CACHE(true, s.timing = p; s.timing.lastMoveL = 15);
     CACHE(false, s.timing = p; s.timing.lastMoveL = 14);
     p.lastExec = 0x80;
+    p.changed = 0xff80;
     CACHE(true, s.timing = p; s.timing.lastMoveL = 7);
     CACHE(true, s.timing = p; s.timing.lastOpL = 7);
     CACHE(false, s.timing = p; s.timing.lastOpL = 6);
     CACHE(false, s.timing = p; s.timing.lastMoveL = s.timing.lastOpL = 7);
-    CACHE(false, s.timing = p; s.timing.lastExec = 0x100; s.timing.lastOpL = 8);
-    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.lastMoveL = 16);
-    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.lastOpL = 32);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0x100; s.timing.changed = 0xff00;
+          s.timing.lastOpL = 8);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.changed = 0xff00;
+          s.timing.lastMoveL = 16);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.changed = 0xff00;
+          s.timing.lastOpL = 32);
     CACHE(false, s.timing = p; s.timing.prevChanged = 0xfffe);
     CACHE(false, s.timing = p; s.timing.prevLoaded = 0xff80);
     CACHE(false, s.timing = p; s.timing.lastAddr = 0x80);

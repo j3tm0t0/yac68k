@@ -154,7 +154,7 @@ struct Cache060State {
         uint8_t pairable;
         uint16_t prevChanged, prevQuick, prevLoaded; // the same of the instruction before the last one
         uint16_t lastExec, lastAddr; // of the last one: its results, and the An that its addresses changed
-        uint8_t lastStall, lastMem;  // the clocks it waited for a register; 1 if it had an operand in memory
+        uint8_t lastStall, lastMem;  // the clocks it waited; 1 if it had an operand in memory
         uint8_t lastMoveL, lastOpL;  // Rx of MOVE.L to Rx (0 to 15), Dx of <op>.L to Dx (0 to 7), or 255
     } timing;
 };
