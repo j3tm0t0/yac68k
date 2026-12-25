@@ -10,6 +10,7 @@
 //   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
 // - every operation word with a memory operand (pushes and pulls, too: UM60 5-12, "all subsequent data cache requests")
 //   while a line fill goes on, buffered writes during a line fill, and a double fault after FDIV and buffered writes
+// - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the store buffer's four entries
 //
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
@@ -2515,6 +2516,78 @@ void testBacklog() {
     m->warm();
 }
 
+// The store buffer's four entries (README): a write that finds the bus busy for more than three writes waits. One write
+// a clock, from `start`; returns when the last one has been handed over, and in `bus` when the bus has done them all
+int writesUntil(int writes, int waits, int start, int& bus) {
+    const int w = 2 + waits;
+    int now = start;
+    bus = 0;
+    for (int i = 0; i < writes; i++) {
+        now = std::max(now, bus - 3 * w);
+        bus = std::max(now, bus) + w;
+        now++;
+    }
+    return now;
+}
+
+// n writes by one instruction and by n instructions: both wait for the four entries in the same way, and a NOP after
+// them ends at the same time, but for the difference of their rows. MOVEM.L of 16 registers so takes 25 clocks without
+// wait states, and 41 with the NOP
+void testStoreBuffer() {
+    const int nop = clocksOf(row(MISCELLANEOUS, "NOP").cells[0]);
+    m->control(kCaches);
+    resetRegisters();
+    for (uint32_t mode = 0; mode < 4; mode += 3) { // write-through; noncachable, imprecise
+        m->cacheMode(mode);
+        for (int waits : {0, 1, 3, 20}) {
+            m->waits(waits);
+            for (int n = 1; n <= 16; n++) {
+                const std::string name = std::to_string(n) + " buffered writes" + (mode ? ", noncachable, " : ", ") +
+                                         std::to_string(waits) + " wait states";
+                int bus = 0;
+                const int want = writesUntil(n, waits, 0, bus), total = std::max(want, bus) + nop;
+                m->start.a[1] = kFar;
+                Words separate(n, 0x22c0); // MOVE.L D0,(A1)+
+                separate.push_back(kNop);
+                std::vector<int> t = m->measure(separate, n + 1);
+                int sum = 0;
+                for (int i = 0; i < n; i++) sum += t[i];
+                check(name + ", MOVE.L D0,(A1)+", "clocks", sum, want);
+                check(name + ", MOVE.L D0,(A1)+", "clocks with the NOP", sum + t[n], total);
+                t = m->measure({0x48d1, (uint16_t)((1u << n) - 1), kNop}, 2);
+                check(name + ", MOVEM.L", "bus cycles", m->bus.calls, n);
+                check(name + ", MOVEM.L", "clocks", t[0], want);
+                check(name + ", MOVEM.L", "clocks with the NOP", t[0] + t[1], total);
+            }
+            resetFpu();
+            for (int n = 1; n <= 8; n++) { // FMOVEM.X: 1 + 3n. The manual does not say where the 1 is: before or after
+                const std::string name = "FMOVEM.X of " + std::to_string(n) + " registers to the store buffer, " +
+                                         std::to_string(waits) + " wait states" + (mode ? ", noncachable" : "");
+                m->start.a[1] = kFar;
+                const std::vector<int> t = m->measure({0xf211, (uint16_t)(0xf000 | (0xff & ~(0xff >> n))), kNop}, 2);
+                int early = 0, late = 0;
+                const int after = writesUntil(3 * n, waits, 0, early) + 1, before = writesUntil(3 * n, waits, 1, late);
+                check(name, "bus cycles", m->bus.calls, 3 * n);
+                if (!check(name, "clocks", t[0] >= std::min(before, after) && t[0] <= std::max(before, after), 1)) {
+                    printf("    got %d, want %d or %d\n", t[0], before, after);
+                }
+                const int least = std::max(after, early) + nop, most = std::max(before, late) + nop;
+                if (!check(name, "clocks with the NOP",
+                           t[0] + t[1] >= std::min(least, most) && t[0] + t[1] <= std::max(least, most), 1)) {
+                    printf("    got %d, want %d or %d\n", t[0] + t[1], least, most);
+                }
+            }
+        }
+    }
+    int bus = 0;
+    check("the model of the store buffer", "16 writes", writesUntil(16, 0, 0, bus), 25);
+    check("the model of the store buffer", "16 writes and the NOP", bus + nop, 41);
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    m->warm();
+}
+
 // Access errors in the middle of something else: the 19 clocks of their own row. A read of an operand that fails adds
 // 2 + w, also where the row of the instruction holds its bus cycles (README). A cycle of an interrupt's frame or vector
 // that fails adds only its wait states, as each cycle of a frame or a vector does
@@ -2844,6 +2917,7 @@ int main(int argc, char** argv) {
     testWriteInFill();
     testDoubleFault();
     testBacklog();
+    testStoreBuffer();
     testAccessErrors();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
