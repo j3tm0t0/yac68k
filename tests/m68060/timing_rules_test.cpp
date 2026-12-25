@@ -2658,8 +2658,8 @@ bool stallsUser(const std::string& name, const Words& w) {
                     program.push_back(kNop);
                     for (size_t i = 0; i < program.size(); i++) m->bus.put(next + 2 * (uint32_t)i, 2, program[i]);
                     invalidate(0xf498, 0);
-                    // Until all operands are in the cache: the TST may have taken the place of the other line. (TAS, CAS
-                    // and MOVE16 always use the bus)
+                    // Until all operands are in the cache: the TST may have taken the place of the other line. (TAS,
+                    // CAS and MOVE16 always use the bus)
                     for (int pass = 0; pass < 5; pass++) {
                         m->begin();
                         m->bus.calls = 0;
