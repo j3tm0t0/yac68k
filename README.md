@@ -951,11 +951,12 @@ Approximate or missing:
   - The access that RTE makes again has the function code of the frame: a handler may change SFC and DFC.
   - A bus error in the exception processing of a bus error, an address error or a reset halts the processor, up to the
     long word of the handler's first instruction word (all its bus cycles on a narrow port), and so does one in RTE
-    after the checks of the frame (UM30 7-94, 8-8, 8-26). The prefetch of the next long word, for a handler at 4n + 2,
-    is taken as any prefetch: only when it is used (in reset it halts). A bus error in the exception processing of
-    anything else, TRAP or an interrupt for example, is an ordinary one, whose RTE completes that processing. When the
-    table search for the page of the supervisor stack ends in a bus error, the processor halts: the ATC entry then has
-    B set, so the stacking of that bus error's own frame fails too.
+    after the checks of the frame (UM30 7-94, 8-8, 8-26; on the 68020, RTE of $A has no such checks, and a bus error in
+    it is an ordinary one). The prefetch of the next long word, for a handler at 4n + 2, is taken as any prefetch: only
+    when it is used (in reset it halts). A bus error in the exception processing of anything else, TRAP or an interrupt
+    for example, is an ordinary one, whose RTE completes that processing. When the table search for the page of the
+    supervisor stack ends in a bus error, the processor halts: the ATC entry then has B set, so the stacking of that bus
+    error's own frame fails too.
   - A bus error in the first cycle of a cache fill, or in one that has a part of the operand, is taken; in the cycles
     that only complete the entry, and in the second to fourth cycle of a burst, it is not (see the caches above). With
     the data cache on, the bytes of an operand done before a fault count per long word. RTE's run again reads the rest

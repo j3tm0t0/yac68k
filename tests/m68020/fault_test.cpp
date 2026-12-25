@@ -1254,7 +1254,8 @@ void testAImageCleared() {
 // The words of a program behind a fault whose frame has images: MOVEQ #1,D2 to D5 at w, w + 2, ... (4 of them); the
 // images of the first two, if given, are MOVEQ #5. The long word at bad cannot be read (0: none). In the handler: RTE
 // and the words, the CPU's state saved and loaded after each step. A word with an image is good although its long word
-// cannot be read, and the other word of that is not: $A when it is next. Then the cause is removed, and the rest runs
+// cannot be read, and the other word of that is not: $A when it is next ($B on the 68030, at 4n + 2). Then the
+// cause is removed, and the rest runs
 void runWords(const char* name, uint32_t w, bool c, bool b, uint32_t bad) {
     static m68k::CpuState s;
     int first = 4; // the first word that cannot be had
@@ -1269,9 +1270,10 @@ void runWords(const char* name, uint32_t w, bool c, bool b, uint32_t bad) {
             cpu.step();
         }
         if (first == 4 || part) break;
-        const uint32_t f = inHandler(name, 2, 0xa);
+        const uint32_t failed = w + 2 * (uint32_t)first;
+        const uint32_t f = inHandler(name, 2, cpu.model() == m68k::Model::M68030 && (failed & 2) ? 0xb : 0xa);
         if (!f) return;
-        check(name, "stacked PC of the second fault", mem.get(f + 2, 4), w + 2 * (uint32_t)first);
+        check(name, "stacked PC of the second fault", mem.get(f + 2, 4), failed);
         mem.badCode = 0;
         cpu.step(); // RTE
     }
