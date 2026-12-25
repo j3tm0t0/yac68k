@@ -71,7 +71,8 @@ public:
     // NULL one, as after an instruction; but writing the values that are there changes nothing.
     void getRegisters(M68060FpuRegisters& r) const;
     YAC68K_NODISCARD bool setRegisters(const M68060FpuRegisters& r);
-    // The vector of the exception that waits for the next FP instruction, 48 to 55, or 0 (README, "CPU model")
+    // The vector of the exception that waits for the next FP instruction: 48 to 55, or 0 if none waits
+    // (README, "The FPU of the 68060")
     int pendingException() const { return fpu_.pendingException(); }
     // The whole state. Also not from a callback of the Bus. Load it after Cpu::loadState(), which resets the FPU if it
     // changes the model. loadState() returns false and changes nothing for another VERSION, bits that FPCR or FPSR does

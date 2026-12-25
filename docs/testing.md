@@ -275,7 +275,7 @@ cd build && ctest
   of misaligned operands, CAS, CAS2, MOVES and BKPT
 - `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
   the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
-  which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
+  which `loadState()` keeps on the 68040 and 68060 and refuses on the 68000, as `setCacheDisabled()` does.
 - `m68060_lc_ec_test` (with `YAC68K_WITH_68060`): the MC68LC060 and MC68EC060, in a program without the library of the
   FPU: setModel(), the registers, the PCR and the saved state, frame `$4` of every kind of FP instruction in both modes,
   RTE, a bus error on the pointer of an operand, and reset. `m68060_lc_ec_compare_test`: the two against a 68060 with
@@ -430,15 +430,15 @@ cd build && ctest
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
-  `m68040_example`, and with the 68010 `m68010_paging`: the examples.
+  `m68040_example`, `m68060_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|short
   [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
   with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or 68060.
-  `68020c`, `68030c` and `68040c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm` and `68040cm`
-  both (the 68060 has no caches yet). Do not compare the forms of one model with each other by `fixed`: their cycles per
+  `68020c`, `68030c`, `68040c` and `68060c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm`,
+  `68040cm` and `68060cm` both. Do not compare the forms of one model with each other by `fixed`: their cycles per
   instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).

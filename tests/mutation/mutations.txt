@@ -1295,8 +1295,8 @@
 @ m68020/bitfield_test
 
 [68020: bit fields: an offset in a register counts modulo 32]
-- const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
-+ const int32_t offset = ((ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : ext >> 6) & 31;
+- const int32_t offset = (ext & 0x0800) ? (int32_t)offsetReg : (ext >> 6) & 31;
++ const int32_t offset = ((ext & 0x0800) ? (int32_t)offsetReg : ext >> 6) & 31;
 @ m68020/bitfield_test
 
 [68020: bit fields: a negative offset is rounded towards zero]
@@ -8299,8 +8299,8 @@
 @ m68020/fault_test
 
 [68020 faults: MOVES writes its operand again through the fast pages]
-- return gateWrite020<FAST>(S, addr, fc);
-+ return gateWrite020(S, addr, fc);
+- return gateWrite020<FAST>(addr, fc);
++ return gateWrite020(addr, fc);
 @ m68020/fault_test
 
 [68020 faults: a failed write to the coprocessor has no data output buffer]
@@ -8365,9 +8365,9 @@
 @ m68030/fault_recovery_test
 
 [68030 fault: a write of MOVES made again in the space of DFC]
-- const int rest = size - skip;
+- const int skip = faultSkip_, rest = faultSize_ - skip;
 - if (MODEL == 3) fc = faultSsw_ & 7;
-+ const int rest = size - skip;
++ const int skip = faultSkip_, rest = faultSize_ - skip;
 @ m68030/fault_recovery_test
 
 [68030 fault: FB not set for two words of the failed long word]
@@ -8967,6 +8967,16 @@
 [68020 faults: a write made again by RTE sends the instruction's value, not the data output buffer]
 - writeRest020<FAST>(rest, faultAddr_, faultOut_, fc);
 + writeRest020<FAST>(rest, faultAddr_, d_[1], fc);
+@ m68020/fault_test
+
+[68020 faults: a bit field made again by RTE has the width that the handler left in Dn]
+- widthReg = latch020(widthReg);
++ latch020(widthReg);
+@ m68020/fault_test
+
+[68020 faults: a bit field made again by RTE has the offset that the handler left in Dn]
+- offsetReg = latch020(offsetReg);
++ latch020(offsetReg);
 @ m68020/fault_test
 
 [68020 faults: a second fault in a write made again by RTE stacks the instruction's value in the data output buffer]

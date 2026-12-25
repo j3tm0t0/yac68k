@@ -804,7 +804,8 @@ int main() {
         if (back.failedFetch != 0x1007) { printf("  version 6: mark %x\n", back.failedFetch); fails++; }
     }
     // Frames that a handler made up: the rest of the operand (skip) not below the size of the operand that the run
-    // again makes (here a byte: the whole operand at the fault address); stage C to fetch again (RC) with stage B's
+    // again makes (here a byte: a read makes the whole operand at the fault address, a write is the frame's, three
+    // bytes of the data output buffer); stage C to fetch again (RC) with stage B's
     // image kept (RB clear)
     {
         const Test ts[] = {{"MOVE.B D0,(A0)", {0x1080}, 0, 0}, {"MOVE.B (A0),D0", {0x1010}, 0, 0}};
@@ -820,7 +821,7 @@ int main() {
             cpu.step();
             cpu.getRegisters(q);
             const bool write = t.code[0] == 0x1080;
-            const bool done = write ? b.m[0x20000] == (uint8_t)q.d[0] : (uint8_t)q.d[0] == b.m[0x20000];
+            const bool done = write ? b.r32(0x20000) >> 8 == (q.d[0] & 0xff) : (uint8_t)q.d[0] == b.m[0x20000];
             if (q.pc != CODE + 2 || q.ssp != gSspHigh + 0x8000 || !done) { printf("  made-up skip, %s: pc %x\n", t.name, q.pc); fails++; }
         }
         Test t = {"MOVE.L D0,(d16,A0)", {0x2140, 0x0010}, 0, 0};
@@ -1898,6 +1899,40 @@ int main() {
                 }
             }
         gModel = Model::M68020;
+        // The supervisor check in user mode: AB, then the privilege violation, whose frame fails. RTE takes the
+        // privilege violation again without a second AB
+        {
+            Test t = {"cpGEN supervisor check", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x0700, 32);
+            b.resp = {0x8400};
+            b.failAt = 4; b.dataCalls = 0; // the command, the response, AB, the frame
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || (b.r16(sp + 8) & 7) != 7 || b.r16(sp + 0x40) != 1) {
+                printf("  cop AB in user mode: pc %x internal %04x steps %d\n", q.pc, b.r16(sp + 8), b.r16(sp + 0x40));
+                fails++;
+            } else {
+                b.log.clear();
+                cpu.step();
+                cpu.getRegisters(q);
+                int abs = 0;
+                for (const B::Call& c : b.log) abs += c.fc == 7 && c.w && (c.a & 0x1f) == 2;
+                if (q.pc != HANDLER + 8 * 16 || abs) { printf("  cop AB in user mode, RTE: pc %x, AB %d times\n", q.pc, abs); fails++; }
+            }
+        }
+        // Kind 6 is the 68030's (a failed opcode): on the 68020 its RTE is a format error
+        {
+            const uint32_t sp = frame();
+            cases++;
+            if (sp) {
+                b.w16(sp + 8, (uint16_t)((b.r16(sp + 8) & ~7) | 6));
+                cpu.step();
+                Registers q; cpu.getRegisters(q);
+                if (q.pc != HANDLER + 14 * 16) { printf("  kind 6 on the 68020: pc %x\n", q.pc); fails++; }
+            }
+        }
         // A cpRESTORE frame whose position says that the restore register answered not ready after the last step (the
         // prefetch: +$54 is then the next opcode): RTE waits, in a state that loadState() takes (IRD the operation word)
         for (Model m : {Model::M68020, Model::M68030}) {
@@ -1929,14 +1964,25 @@ int main() {
         // several positions in the dialog, the coprocessor's answers after RTE also at random: after RTE and each of up
         // to 8 steps, the state that saveState() gives is one that loadState() takes, and no step hangs. Both models
         {
-            struct Base { Test t; std::vector<uint16_t> resp; long failAt; uint32_t failProg; int steps; };
+            // (reg: the CPU space register's value, which the first access of cpSAVE reads; -1: as setup() leaves it)
+            struct Base { Test t; std::vector<uint16_t> resp; long failAt; uint32_t failProg; int steps; long reg; };
             const Base bases[] = {
-                {{"cpGEN operation word", {0xf200, 0x1234}, 0, 0}, {0x8700, 0x0802}, 3, 0, 1},
-                {{"cpGEN wait", {0xf200, 0x0000}, 0, 0}, {0x8900, 0x0802}, 2, 0, 1},
-                {{"cpRESTORE (A0)", {0xf350}, 0, 0}, {}, 3, 0, 1},
-                {{"cpGEN D3", {0xf200, 0x1234}, 0, 0}, {0x8c03, 0x0802}, 3, 0, 1},
-                {{"cpGEN (A0) end", {0x4e71, 0xf210, 0x0000}, 0, 0}, {0x0802}, -1, 0x1008, 2},
-                {{"cpBcc.W", {0xf280, 0x0010}, 0, 0}, {0x0801}, -1, 0x1010, 1},
+                {{"cpGEN operation word", {0xf200, 0x1234}, 0, 0}, {0x8700, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN wait", {0xf200, 0x0000}, 0, 0}, {0x8900, 0x0802}, 2, 0, 1, -1},
+                {{"cpRESTORE (A0)", {0xf350}, 0, 0}, {}, 3, 0, 1, -1},
+                {{"cpGEN D3", {0xf200, 0x1234}, 0, 0}, {0x8c03, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN (A0) end", {0x4e71, 0xf210, 0x0000}, 0, 0}, {0x0802}, -1, 0x1008, 2, -1},
+                {{"cpBcc.W", {0xf280, 0x0010}, 0, 0}, {0x0801}, -1, 0x1010, 1, -1},
+                // Evaluate effective address and transfer data: D0, an immediate byte, (A0)+ (its address, the read,
+                // the write, A0 moved), three bytes at (A0); the control register primitive; cpSAVE (A0)
+                {{"cpGEN D0", {0xf200, 0x1234}, 0, 0}, {0x9504, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN #imm byte", {0xf23c, 0x1234, 0x00ab}, 0, 0}, {0x9501, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN #imm byte, next response", {0xf23c, 0x1234, 0x00ab}, 0, 0}, {0x9501, 0x0802}, 4, 0, 1, -1},
+                {{"cpGEN (A0)+", {0xf218, 0x1234}, 0, 0}, {0x9504, 0x0802}, 4, 0, 1, -1},
+                {{"cpGEN (A0) 3 bytes", {0xf210, 0x1234}, 0, 0}, {0x9503, 0x0802}, 4, 0, 1, -1},
+                {{"cpGEN control register", {0xf200, 0x1234}, 0, 0}, {0x8d00, 0x0802}, 4, 0, 1, 0x0801},
+                {{"cpSAVE (A0)", {0xf310}, 0, 0}, {}, 2, 0, 1, 0},
+                {{"cpSAVE (d16,A0)", {0xf328, 0x0010}, 0, 0}, {}, 2, 0, 1, 0},
             };
             const uint16_t answers[] = {0x0802, 0x0801, 0x0800, 0x8900, 0x0900, 0x8700, 0x8c03, 0xac03, 0x9504,
                                         0x8104, 0x1e30, 0x0100, 0x0000, 0x1c08, 0x8e00, 0xc700};
@@ -1956,6 +2002,7 @@ int main() {
                     b.resp = base.resp;
                     b.failAt = base.failAt; b.dataCalls = 0;
                     b.failProg = base.failProg;
+                    if (base.reg >= 0) b.cpuReg = (uint32_t)base.reg;
                     for (int i = 0; i < base.steps; i++) cpu.step();
                     Registers q; cpu.getRegisters(q);
                     const uint32_t sp = q.ssp;
@@ -1982,7 +2029,8 @@ int main() {
                         // The words of the position, often with values that they have in other frames (so that the
                         // changes fit together more often than at random), else any value
                         static const uint16_t ops[] = {0xf200, 0xf210, 0xf350, 0xf310, 0xf280, 0xf2c0, 0xf248,
-                                                       0xf27a, 0xf240, 0xf250, 0x4e71, 0xf201};
+                                                       0xf27a, 0xf240, 0xf250, 0x4e71, 0xf201, 0xf300, 0xf338,
+                                                       0xf23c, 0xf218};
                         const int words = 2 + (int)rnd(3);
                         for (int i = 0; i < words; i++) {
                             static const uint8_t offs[] = {0x08, 0x1e, 0x38, 0x3a, 0x3c, 0x3e, 0x40, 0x42, 0x44, 0x46,

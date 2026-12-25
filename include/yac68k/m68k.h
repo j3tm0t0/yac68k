@@ -134,20 +134,20 @@ public:
         (void)fc;
         return 32;
     }
-    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
-    // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
-    // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
-    // 68030, 68040 and 68060 also lock some accesses of a table search. On the 68060, L in the BUSCR locks the bus from
-    // an operand access to the end of a later write (README, "CPU model"): over several instructions, whose fetches
+    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first read,
+    // busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make ordinary
+    // calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The 68030, 68040
+    // and 68060 also lock some accesses of a table search. On the 68060, L in the BUSCR locks the bus from an operand
+    // access to the end of a later write (README, "Bus lock of the 68060"): over several instructions, whose fetches
     // come in between. The 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
-    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 (TCI): true if the data at addr is
-    // not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address and
-    // function code of that cycle: on the 68040 the first read32() of a line (a write with copyback reads such a line
-    // too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address of the read
-    // call if the answer is true), and before each further read32() of a burst (BusClass::termination). Not for other
-    // writes, for accesses that the MMU makes noncachable, for an access through a fast page, or if the page's bus
-    // class decides (BusClass::cacheInhibit). By default everything is cachable
+    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 and 68060 (TCI): true if the data at
+    // addr is not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address
+    // and function code of that cycle: on the 68040 and 68060 the first read32() of a line (a write with copyback reads
+    // such a line too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address
+    // of the read call if the answer is true), and before each further read32() of a burst (BusClass::termination). Not
+    // for other writes, for accesses that the MMU makes noncachable, for an access through a fast page, or if the
+    // page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
     virtual bool cacheInhibit(uint32_t addr, int fc) {
         (void)addr;
         (void)fc;
@@ -179,7 +179,7 @@ struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
 // A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
-// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); an access
+// cacheInhibit (68030, 68040, 68060): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); an access
 // through a fast page is cachable then.
 // termination: how the devices end a bus cycle. 0 (the default): asynchronous, as on the 68020 (68030: DSACKx);
 // 1: synchronous (68030: STERM); 2: synchronous, and the device can burst (68030: STERM and CBACK; 68040: TBI negated).
@@ -234,12 +234,12 @@ enum class Model : uint8_t {
     M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
-    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress
+    M68030 = 4,   // in builds with YAC68K_WITH_68030; in no release yet
     M68EC030 = 5, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
-    M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
+    M68040 = 6,   // in builds with YAC68K_WITH_68040; in no release yet. Needs Cpu::set68040()
     M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 8, // the same without paged translation too, with access control registers
-    M68060 = 9,   // in builds with YAC68K_WITH_68060; still in progress. Needs Cpu::set68060()
+    M68060 = 9,   // in builds with YAC68K_WITH_68060; in no release yet. Needs Cpu::set68060()
     M68LC060 = 10, // in builds with YAC68K_WITH_68060: the 68060 without its FPU. Needs Cpu::set68060(), no M68060Fpu
     M68EC060 = 11, // the same without paged translation too
 };
@@ -845,7 +845,8 @@ public:
     // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
     // data input buffer (DF clear on a read)
     uint32_t faultPart_ = 0, faultData_ = 0;
-    // and its SSW bits 8-0 (DF RM RW SIZE FC), data output buffer and size, for a later frame before it is reached
+    // and its SSW bits 8-0 (DF RM RW SIZE FC), data output buffer (what a write made again sends) and size, also for a
+    // later frame before it is reached
     uint32_t faultOut_ = 0;
     uint16_t faultSsw_ = 0;
     uint8_t faultSize_ = 0;
@@ -1398,7 +1399,7 @@ public:
     // A fast page, page 0 to 65535: below 256 as setFastPage() (true, also without an extension block); above, it takes
     // the detail block of its 16 MB area. Unmapping (read and write nullptr) in an area without a detail block takes no
     // block. False for page 65536 and above, or above 255 without an extension block or with no detail block left.
-    // Fast pages above 16 MB are used by the 68020, 68030 and 68040 only. (A Cpu is not copied; saveState() and
+    // Fast pages above 16 MB are used by the 68020, 68030, 68040 and 68060 only. (A Cpu is not copied; saveState() and
     // loadState() do not carry the block, which belongs to the Cpu it was given to.)
     bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
         return core()->setFastPage32(supervisor, page, read, write);

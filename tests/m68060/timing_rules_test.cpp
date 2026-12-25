@@ -21,6 +21,7 @@
 // - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the four entries
 // - stalls of 1, 2 and 3 clocks before instructions that wait for the bus, a full store buffer, a line fill or the FPU:
 //   examples, and random programs against a model with one time line, ESS on and off
+// - PULSE, which section 10 has no row for, by the README: 1 clock, no wait and no pair
 //
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
@@ -4195,6 +4196,28 @@ void testStallExamples() {
     m->waits(0);
 }
 
+// PULSE: 1 clock in the pOEP only, and it waits for nothing (README: section 10 has no row for it)
+void testPulse() {
+    const uint16_t kPulse = 0x4acc, kMoveq = 0x7200, kWrite = 0x2280; // MOVEQ #0,D1; MOVE.L D0,(A1)
+    stallSetup();
+    resetRegisters();
+    for (int base = 1; base < 5; base++) m->start.a[base] = StallWriter::pointer(base, 0);
+    m->waits(10);
+    check("PULSE", "clocks after a NOP", lastOf({kNop, kPulse}, 2), 1);
+    check("PULSE", "clocks after a buffered write", lastOf({kNop, kWrite, kPulse}, 3), 1);
+    check("PULSE", "clocks after a line miss", lastOf({kNop, 0x2c13, kPulse}, 3), 1);
+    check("PULSE", "clocks after FSQRT", lastOf(join(kFsqrt, {kPulse}), 2), 1);
+    check("NOP", "clocks after FSQRT and PULSE", lastOf(join(kFsqrt, {kPulse, kNop}), 3),
+          lastOf(join(kFsqrt, {kMoveq, kNop}), 3));
+    m->superscalar(true);
+    check("MOVEQ", "clocks beside MOVEQ #0,D2", lastOf({kNop, 0x7400, kMoveq}, 3), 0);
+    check("PULSE", "clocks after MOVEQ, ESS", lastOf({kNop, kMoveq, kPulse}, 3), 1);
+    check("MOVEQ", "clocks after PULSE, ESS", lastOf({kNop, kPulse, kMoveq}, 3), 1);
+    check("PULSE", "clocks after FSQRT, ESS", lastOf(join(kFsqrt, {kPulse}), 2), 1);
+    m->superscalar(false);
+    m->waits(0);
+}
+
 void testStallAndWaits(int count, uint32_t seed) {
     int shown = 0;
     static const int kWaits[] = {0, 1, 3, 10};
@@ -4313,6 +4336,7 @@ int main(int argc, char** argv) {
     testAccessErrors();
     if (argc > 3) stallMovesOperands = atoi(argv[3]) != 0;
     testStallExamples();
+    testPulse();
     testStallAndWaits(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);

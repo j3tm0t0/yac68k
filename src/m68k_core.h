@@ -320,15 +320,14 @@ public:
             rerunDepth_ = 0;
             if (t020_.counting) finishTiming020();
         }
-        // The fetch of a coprocessor's post-instruction exception handler failed and is marked (deferFetch020(); a
-        // fault taken at once clears copTraceTake_ in fault020()). Not after a double fault, which halts
+        // The fetch of a coprocessor's post-instruction exception handler failed and is marked (deferFetch020(): no
+        // frame is written, so no double fault). A fault taken at once clears copTraceTake_ in fault020() before its
+        // frame
         if (HAS_COP && copTraceTake_) {
             copTraceTake_ = false;
-            if (!halted_) {
-                beginTrace020();
-                exception(9, pc_, 4);
-                if (t020_.counting) finishTiming020();
-            }
+            beginTrace020();
+            exception(9, pc_, 4);
+            finishTiming020();
         }
         endStep020();
     }
@@ -563,7 +562,8 @@ public:
     template <bool FAST = true> uint32_t readRest020(int n, uint32_t addr, int fc);
     template <bool FAST = true> void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     template <bool FAST = true> uint32_t gateRead020(int size, uint32_t addr, int fc);
-    template <bool FAST = true> void gateWrite020(int size, uint32_t addr, int fc);
+    template <bool FAST = true> void gateWrite020(uint32_t addr, int fc);
+    uint32_t latch020(uint32_t v);
     bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
     bool lockStart020();

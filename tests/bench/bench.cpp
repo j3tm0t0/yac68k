@@ -6,9 +6,10 @@
 //   yac68k_bench [seconds per measurement, default 1] [model]
 //   yac68k_bench fixed bus|fast|step|short [million cycles, default 300] [model]
 // model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030, 68040 or 68060, if the
-// build has it. The 68030 and 68040 can have c (both caches on), m (address translation on, with pages of 4 KB) or cm
-// after it; the 68060 only m, as its caches are not there yet.
-// The 68040's pages are write-through, as all of the memory is without translation, so that c and cm do the same work.
+// build has it. The 68030, 68040 and 68060 can have c (both caches on), m (address translation on, with pages of 4 KB)
+// or cm after it.
+// The pages of the 68040 and 68060 are write-through, as all of the memory is without translation, so that c and cm do
+// the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
 // cycles per instruction differ with the caches and between versions. The bus error measurement is for the
 // 68000 and 68010, and for the 68020 and 68030 without cache and translation.
@@ -169,15 +170,12 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
     } else if (strcmp(name, "68020") == 0 || strcmp(name, "68020c") == 0) {
         model = m68k::Model::M68020;
         cache = name[5] == 'c';
-    } else if (strncmp(name, "68030", 5) == 0 || strncmp(name, "68040", 5) == 0) {
+    } else if (strncmp(name, "68030", 5) == 0 || strncmp(name, "68040", 5) == 0 || strncmp(name, "68060", 5) == 0) {
         const char* after = name + 5;
         if (*after == 'c') cache = true, after++;
         if (*after == 'm') mmu = true, after++;
         if (*after) return false;
-        model = name[3] == '3' ? m68k::Model::M68030 : m68k::Model::M68040;
-    } else if (strcmp(name, "68060") == 0 || strcmp(name, "68060m") == 0) { // no c: it has no caches yet
-        model = m68k::Model::M68060;
-        mmu = name[5] == 'm';
+        model = name[3] == '3' ? m68k::Model::M68030 : name[3] == '4' ? m68k::Model::M68040 : m68k::Model::M68060;
     } else {
         return false;
     }
@@ -221,8 +219,8 @@ void startCacheAndMmu(m68k::Cpu& cpu) {
     if (!gCache) return;
     m68k::ControlRegisters c;
     cpu.getControlRegisters(c);
-    // DE and IE; ED and EI; the 68020's E
-    c.cacr = cpu.model() == m68k::Model::M68040 ? 0x80008000 : m68030 ? 0x101 : 1;
+    // DE and IE (68040), EDC and EIC (68060); ED and EI; the 68020's E
+    c.cacr = cpu.model() == m68k::Model::M68040 || cpu.model() == m68k::Model::M68060 ? 0x80008000 : m68030 ? 0x101 : 1;
     if (!cpu.setControlRegisters(c)) fprintf(stderr, "setControlRegisters() failed\n");
 }
 
@@ -344,8 +342,8 @@ int main(int argc, char** argv) {
         const bool modelName = (n == 5 || (n > 5 && v[5] >= 'a' && v[5] <= 'z')) && strncmp(v, "680", 3) == 0 &&
                                v[3] >= '0' && v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
-            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030 or 68040 (c, m or cm after it), "
-                            "68060 or 68060m\n",
+            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030, 68040 or 68060 (c, m or cm after "
+                            "it)\n",
                     argv[i]);
             return 2;
         }
