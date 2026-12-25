@@ -121,7 +121,7 @@ template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint
     if (MODEL == 1) cycleKind_ = (uint8_t)(CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0) | (prog ? CYCLE_PROG : 0));
     // 68040 and 68060: operands are data references (UM40 8-28; UM60 4-2: the instruction MMU is for prefetches)
     int fc = prog && MODEL < 4 ? fcProg() : fcData();
-    if (MODEL >= 2) return readCycles<S>(addr, fc);
+    if (MODEL >= 2) return readOp020<S>(addr, fc); // src/m68020_fault.inc (the 68040, 68060: readCycles())
     if (S == 1) return readByteRaw(addr, fc);
     // 68010: a replayed word, or one run again at the frame's fault address (checked there), is not checked here
     if ((addr & 1) && !replaying()) addressError(addr, false, prog);
@@ -139,7 +139,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_
         cycleValue_ = (uint16_t)(S == 4 ? v >> 16 : v); // for an address error
     }
     if (MODEL >= 2) {
-        writeCycles<S>(addr, v, fcData());
+        writeOp020<S>(addr, v, fcData()); // src/m68020_fault.inc
         return;
     }
     if (S == 1) {
@@ -235,6 +235,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
     if (MODEL >= 4) forgetFetch040();
+    if (FAULT020) istate_ |= IS_REFETCH;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -245,6 +246,7 @@ template <int MODEL> void Core<MODEL>::refetch() {
 // already changed
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
+    if (FAULT020 && (addr & 1)) return oddTarget020(addr); // src/m68020_fault.inc
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
     flowChanged(); // 68020: empties the holding register (README: our choice), T0 traces
@@ -258,7 +260,7 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
 // target - 4 with I/N = 1 (not an instruction). If even and the first fetch of the handler gives a bus error, the
 // stacked PC is the target (not the PC set during the exception processing)
 template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
-    if (addr & 1) {
+    if ((addr & 1) && (!FAULT020 || inGroup0_)) { // 68020: taken at the boundary, unless a bus or address error halts
         setFaultPc(addr - 4);
         faultNotInstr_ = true;
         noteCycle(0); // an instruction fetch
@@ -330,10 +332,12 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
 
 template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
+    if (FAULT020) dropRerun020(); // src/m68020_fault.inc
     exception(8, pc_, 4);
 }
 template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
     pageEnd040();
+    if (FAULT020) dropRerun020();
     exception(4, pc_, 4);
 }
 
@@ -390,13 +394,14 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
             t020_.counting = false; // a halted CPU's time is that of attend()
             t020_.carry = 0;
         }
-        if (MODEL == 1) endContinuation();
+        if (MODEL >= 1) endContinuation();
         YAC68K_LONGJMP(abort_, 1);
     }
     inGroup0_ = true;
-    if (MODEL >= 2) faultTiming020(vector);
     uint16_t old = getSR();
     if (MODEL == 1) frame8(vector, addr, write, fc, old); // does not return
+    if (FAULT020) fault020(vector, addr, write, fc, old); // src/m68020_fault.inc; does not return (its timing there)
+    if (MODEL >= 2) faultTiming020(vector); // the 68040: the 68000's frame until its own (src/m68040_core.inc)
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
     // The stacked PC is pc_ + 2 by default (instruction start + 2 + extension words read). Where effective address
     // calculation and the like change it, the value is in faultPc_
@@ -489,7 +494,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // start SSP, modulo 2^32: SSP can wrap
     if (wasSuper && superNow) {
         if ((int32_t)(a_[7] - startSsp) > 0) a_[7] = startSsp;
-        const uint32_t pushed = predecA7Bytes(op, snapIrc_);
+        const uint32_t pushed = predecA7Bytes(op, snapIrc_, false);
         if (startSsp - a_[7] < pushed) a_[7] = startSsp - pushed;
     }
     if (frameKind != 4) {
@@ -600,21 +605,23 @@ template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     return true;
 }
 
-// 68010: the start of an instruction, or of the exception processing between two
+// 68010 to 68030: the start of an instruction, or of the exception processing between two. The 68060: only what it
+// needs (beginSnap020())
 template <int MODEL> void Core<MODEL>::beginInstruction() {
     instrPc_ = pc_;
-    instrOp_ = ird_;
     // A plain copy measures as well as keeping only the registers an instruction can change, or those it writes
     for (int i = 0; i < 8; i++) {
         snapD_[i] = d_[i];
         snapA_[i] = a_[i];
     }
-    snapInactiveSp_ = inactiveSp_;
     snapFlags_[0] = flagX_;
     snapFlags_[1] = flagN_;
     snapFlags_[2] = flagZ_;
     snapFlags_[3] = flagV_;
     snapFlags_[4] = flagC_;
+    if (MODEL == 6) return;
+    snapInactiveSp_ = inactiveSp_;
+    instrOp_ = ird_;
     snapIrc_ = irc_;
     istate_ = 0;
 }
@@ -771,7 +778,10 @@ template <int MODEL> void Core<MODEL>::reset() {
     writeFaults_ = 0; // these two: of an instruction that a C++ exception out of a Bus callback has ended
     inIack_ = false;
     inGroup0_ = false;
-    if (MODEL == 1) endContinuation();
+    if (MODEL >= 1) endContinuation();
+    if (MODEL >= 2) {
+        clearFaults020();
+    }
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
@@ -845,8 +855,9 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4); 68060: Table 8-3
     if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
-    // A fetch that failed on the 68040, before a change of the model: the new model fetches the instruction again
-    if (MODEL < 4 && failedFetch_) {
+    // A fetch that failed on the 68040 or 68060, before a change to the 68000 or 68010: that model fetches the
+    // instruction again (the 68020 and 68030 take it as their mark: clearMissing(), src/m68k.cpp)
+    if (MODEL < 2 && failedFetch_) {
         failedFetch_ = 0;
         failedFetchAtc_ = false;
         updateAttention();
@@ -908,9 +919,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
         t020_.op = copOp_;
         copResume();
-        finishTiming020();
+        if (t020_.counting) finishTiming020(); // (a trace in it has ended this unit and begun its own)
         return ATTEND_DONE;
     }
+    if (FAULT020 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
     return ATTEND_EXECUTE;
 }
 
@@ -919,12 +931,16 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 #ifdef YAC68K_CHECK_ATTENTION
     if (attention_ != computeAttention()) attentionMismatch();
+    if (FAULT020 && pipeOdd_) attentionMismatch(); // endStep020() takes an odd target in the step that made it
 #endif
     // 68010: the frame of a fault records the instruction (or, for an interrupt taken before it, where it is)
     if (MODEL == 1) beginInstruction();
     if (attention_) {
         int r = attend();
-        if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
+        if (r != ATTEND_EXECUTE) {
+            endStep020();
+            return r == ATTEND_DONE;
+        }
     }
     bool trace = MODEL >= 2 ? tflag_ || t0flag_ : tflag_; // 68020: T1 or T0 (beginInstr020())
     uint16_t op = ird_;
@@ -956,6 +972,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         exception(9, pc_, 4); // the trace exception takes 34 cycles (68000)
         if (MODEL >= 2) finishTiming020();
     }
+    endStep020();
     return true;
 }
 
@@ -1061,8 +1078,10 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     }
 }
 
-// JMP/JSR: the first extension word is taken from IRC without the refill read ((xxx).L fetches its second word)
+// JMP/JSR of the 68000 and 68010 (the 68020 and later read the words as ea() does): the first extension word is taken
+// from IRC without the refill read ((xxx).L fetches its second word)
 template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
+    if (mode != 2) useIrc();
     switch (mode) {
     case 2:
         return a_[reg];
@@ -1079,7 +1098,8 @@ template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
             return (uint32_t)(int32_t)(int16_t)irc_;
         case 1: {
             uint32_t hi = irc_;
-            return (hi << 16) | fetch(pc_ + 4);
+            const uint32_t lo = fetch(pc_ + 4);
+            return (hi << 16) | lo;
         }
         case 2:
             idle(2);
@@ -1234,6 +1254,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68030_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
+#include "m68020_fault.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68040_timing.inc"

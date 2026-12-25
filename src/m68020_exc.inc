@@ -7,7 +7,8 @@
 //   - $1, 4 words: the throwaway frame of an interrupt taken with M = 1.
 //   - $2, 6 words: CHK, CHK2, TRAPcc, TRAPV (and cpTRAPcc), trace, zero divide. +$08 is the address of the
 //     instruction that caused the exception.
-//   - $9 (coprocessor mid-instruction) is in src/m68020_cop.inc; $A and $B (bus and address errors) do not exist yet.
+//   - $9 (coprocessor mid-instruction) is in src/m68020_cop.inc; $A and $B (bus and address errors) in
+//     src/m68020_fault.inc.
 // - Write order: UM 6-26 says the processor uses long-word transfers wherever possible and does not necessarily
 //   write the frame in sequential order; UM 6-1 that the order of the bus cycles is not guaranteed. Here every frame
 //   is written as long words in ascending address order (SP, SP + 4, SP + 8), and RTE reads the first two long words
@@ -23,11 +24,29 @@ namespace detail {
 // change of flow, so traceFlow_ is left clear for it here, while the opcode is known (curOp_ may be changed later in
 // the instruction)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
-    instrPc_ = frameInstr_ = pc_;
+    frameInstr_ = pc_;
     flow_ = false;
     if (MODEL == 4) undo040_ = 0; // src/m68040_fault.inc
-    if (MODEL == 6) rememberRegisters060(); // src/m68060_fault.inc
+    if (MODEL == 6) undo040_ = UNDO_REGISTERS; // those of beginSnap020() (src/m68060_fault.inc)
     traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
+    beginSnap020(); // (instrPc_ too)
+    if (FAULT020) setInInstr(IS_INSTR);
+}
+
+// The snapshot for a bus error (src/m68020_fault.inc), at the start of an instruction or of exception processing
+// between two: the registers, the flags, IRC and the address (beginInstruction(), shared with the 68010) and the third
+// stack pointer. T1, T0, S, M and the mask are saved only when they change (saveSys(); startSR()).
+// The 68040 uses only the address: it notes what an instruction changes (src/m68040_fault.inc). The 68060 uses the
+// registers and the flags (undoRegisters060())
+template <int MODEL> void Core<MODEL>::beginSnap020() {
+    if (MODEL == 4) {
+        instrPc_ = pc_;
+        return;
+    }
+    beginInstruction();
+    if (MODEL == 6) return;
+    snapOtherSsp_ = otherSsp_;
+    copDialog_ = false;
 }
 
 // Whether op writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE
@@ -76,6 +95,11 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     if (MODEL >= 4 && vector != 9) noTrace_ = true; // and the 68060 (UM60 8-11)
     if (MODEL == 6 && writeFaults_) restart060(); // src/m68060_fault.inc
     if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
+    // A bus error on the frame of a trap runs the instruction again; on that of a trace, RTE goes to the next one
+    if (vector == 9) {
+        beginSnap020();
+        setInInstr(IS_TRACE);
+    }
     if (MODEL >= 4) { // a bus error on the frame (src/m68040_fault.inc)
         if (vector == 9) undo040_ = UNDO_TRACE;
         rememberSystem040(vector == 9 ? pc_ : frameInstr_);
@@ -84,6 +108,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
     const uint16_t old = getSR();
+    saveSys();
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(idleBefore);
@@ -105,8 +130,11 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         undo040_ = UNDO_INTERRUPT;
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
+    beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
+    copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
     setFaultPc(pc_);
     const uint16_t old = getSR();
+    saveSys();
     if (MODEL == 6) mflag_ = false; // the 68060: M cleared, no throwaway frame (UM60 11-1)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
@@ -145,7 +173,9 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         if (MODEL == 4) sr = (uint16_t)((sr & ~0x0700) | level << 8);
         writeFrame020(1, vec, sr, cop ? pc_ + 2 : pc_); // frame $9: the scanPC
     }
-    jumpVector(readVector(vec));
+    const uint32_t handler = readVector(vec);
+    copDialog_ = false; // frame $9 is written: the dialog is in it
+    jumpVector(handler);
 }
 
 // RTE on the 68020 (UM 6.1.12, Figure 6-7), in supervisor mode. Reads the SR, PC and format word as two long words.
@@ -157,8 +187,10 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // - $7, on the 68040 only: rteAccess040() (src/m68040_fault.inc).
 // - $3, on the 68040 only: as $2, unless another floating-point post-instruction exception is pending.
 // - $4, on the 68LC040 and 68EC040 only: SR and PC, SP + 16 (UM40 A-7, B-11).
-// - Any other format, and $A, $B until the bus fault frames exist: the format error
-//   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
+// - $A and $B: rteA020() and rteB020() (src/m68020_fault.inc). Format errors on the 68040 until its access error
+//   frame exists.
+// - Any other format: the format error exception (vector 14, frame $0 with the address of the RTE) below the frame,
+//   which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
 // forged chain (memory full of $1 frames) would otherwise never end (a choice). The format error is in priority group
 // 2 with the traps (UM Table 6-4), so a traced RTE that takes it is followed by the trace exception, as TRAP is; not
@@ -168,6 +200,7 @@ static const uint8_t RTE_FORMAT_ERROR = 16; // t020_.var after RTE took the form
 template <int MODEL> void Core<MODEL>::rte020() {
     if (MODEL == 6) return rte060(); // src/m68060_core.inc
     if (MODEL == 4) rememberSystem040(frameInstr_); // src/m68040_fault.inc
+    istate_ |= IS_RESTART; // a bus error whose log does not fit (a chain of frames): RTE runs again from its start
     for (int depth = 0;; depth++) {
         const uint32_t sp = a_[7];
         const uint32_t hi = read<4>(sp);     // SR, PC high word
@@ -182,6 +215,8 @@ template <int MODEL> void Core<MODEL>::rte020() {
             continue;
         }
         if (HAS_COP && format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
+        if (FAULT020 && format == 0xa) return rteA020(sp, hi, lo); // src/m68020_fault.inc
+        if (FAULT020 && format == 0xb) return rteB020(sp, hi, lo);
         if (MODEL == 4 && format == 7) return rteAccess040(sp, hi, lo); // src/m68040_fault.inc
         // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
         if (MODEL == 4 && format == 3 && fpRte040(sp, sr, hi << 16 | lo >> 16)) return; // src/m68040_fp.inc

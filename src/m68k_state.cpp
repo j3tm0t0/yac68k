@@ -38,12 +38,19 @@ void CpuCore::getRegisters(Registers& r) const {
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
 
+// The models whose failed fetches are the 68020's marks (pfMark_, src/m68020_fault.inc), not failedFetch_ (68040)
+static bool marksModel(Model m) { return CpuCore::hasMarks(m); }
+
 // 68040: whether a failed fetch (failedFetch_) is that of a long word with the opcode at pc or the word after it
 static bool prefetched(uint32_t failed, uint32_t pc) {
     return !((failed ^ pc) & ~3u) || !((failed ^ (pc + 2)) & ~3u);
 }
 
 void CpuCore::setRegisters(const Registers& r) {
+    // 68020 and 68030: the failed fetches (the marks) stay if the PC, the two words and S are those of getRegisters()
+    const bool same = r.pc == pc_ && r.prefetch[0] == ird_ && r.prefetch[1] == irc_ && ((r.sr & 0x2000) != 0) == sflag_;
+    const uint32_t mark0 = same ? pfMark_[0] : 0, mark1 = same ? pfMark_[1] : 0;
+    const uint8_t low = same ? pfLow_ : (uint8_t)0;
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
     tflag_ = (r.sr & 0x8000) != 0;
@@ -79,7 +86,13 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
-    forgetXlat(); // to be safe: no register here changes a translation
+    clearFaults020(); // no odd target or failed fetch of the old PC is left
+    pfMark_[0] = mark0;
+    pfMark_[1] = mark1;
+    pfLow_ = low;
+    fetchHook_ = pipeFault_ = mark0 != 0;
+    clearRerun();
+    forgetXlat();     // to be safe: no register here changes a translation
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
@@ -345,7 +358,9 @@ void CpuCore::saveState(CpuState& s) const {
     s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
-    s.failedFetch = failedFetch_;
+    s.failedFetch = marksModel(model_) ? pfMark_[0] : failedFetch_; // (the other one is 0 on each model)
+    s.failedFetchNext = pfMark_[1];
+    s.failedFetchLow = pfLow_;
     s.failedFetchAtc = failedFetchAtc_;
     s.interruptHeld = interruptHeld_;
 }
@@ -384,14 +399,24 @@ bool CpuCore::validState(const CpuState& s) {
     // exception
     if (is060(s.model) && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
     if (s.version >= 6 && s.interruptHeld && !is060(s.model)) return false;
-    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
-    // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
-    if (s.version >= 6) {
+    // Bit 0 is set in every value but 0. 68040 and 68060: bits 31-2 are those of the opcode or of the word after it;
+    // after a double fault, of any word of the instruction. The 68000 and 68010 have it after a change from the 68040,
+    // until their next step. 68020 and 68030 (their marks, which may be ahead in the stream): failedFetchNext only
+    // after failedFetch, and no failedFetchAtc
+    const bool marks = marksModel(s.model);
+    if (s.version >= 6 && !marks) {
         if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
         if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
         // failedFetchAtc also on the 68EC060, which has no table search: setModel() from the 68060 keeps a failed fetch
         if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
+    if (s.version >= 6 && marks && ((s.failedFetch != 0 && !(s.failedFetch & 1)) || s.failedFetchAtc)) return false;
+    if (s.version >= 6) {
+        const int lowBits = !marks || !s.failedFetch ? 0 : s.failedFetchNext ? 3 : 1;
+        if ((s.failedFetchLow & ~lowBits) != 0) return false;
+    }
+    if (s.version >= 6 && s.failedFetchNext != 0 && (!marks || !(s.failedFetchNext & 1) || !s.failedFetch))
+        return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if (s.cacheDisabled && !cacheDisableOf(s.model)) return false; // as setCacheDisabled()
@@ -423,6 +448,8 @@ bool CpuCore::validState(const CpuState& s) {
 }
 
 void CpuCore::assignState(const CpuState& s) {
+    clearFaults020(); // the failed fetches are set below; nothing else of a fault is pending between instructions
+    clearRerun();
     for (int i = 0; i < 8; i++) {
         d_[i] = s.d[i];
         a_[i] = s.a[i];
@@ -470,6 +497,11 @@ void CpuCore::assignState(const CpuState& s) {
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
+    const bool v6 = s.version >= 6, marks = marksModel(s.model); // version 5 has no failed fetch
+    pfMark_[0] = v6 && marks ? s.failedFetch : 0;
+    pfMark_[1] = v6 && marks ? s.failedFetchNext : 0;
+    pfLow_ = v6 && marks ? s.failedFetchLow : 0;
+    fetchHook_ = pipeFault_ = pfMark_[0] != 0;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;
     copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
@@ -480,8 +512,8 @@ void CpuCore::assignState(const CpuState& s) {
     copFormat_ = v5 ? s.copFormat : 0;
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
-    failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
-    failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    failedFetch_ = v6 && !marks ? s.failedFetch : 0;
+    failedFetchAtc_ = v6 && !marks && s.failedFetchAtc;
     writeFaults_ = 0; // as in Core::reset()
     if (unit060_) unit060_->fetchFault_ = 0; // not in the state: loadMmu060State() has it. Without: faultStatus060()
     interruptHeld_ = s.version >= 6 && s.interruptHeld;

@@ -153,13 +153,14 @@ template <int MODEL> void Core<MODEL>::beginTrace020() {
 }
 
 // A group 0 exception: the unit becomes its exception processing. What the ended instruction did is not counted,
-// other than the wait states already added
-template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
+// other than the wait states already added. frameB: the $B frame (Bus Cycle Fault (Long)), else $A (Short)
+template <int MODEL> void Core<MODEL>::faultTiming020(int vector, bool frameB) {
     Timing020& t = t020_;
     t.data = t.fetchLongs = t.fetchCycles = 0;
     t.carryNext = 0;
     t.fetching = false;
     t.exc = (int16_t)vector;
+    t.row = frameB ? (int16_t)R_BUS_CYCLE_FAULT_LONG : (int16_t)-1;
     t.bkpt = false;
     t.special = t.counting = true;
     if (MODEL == 3) begin030();
@@ -221,8 +222,8 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
     if (MODEL == 4) return finishTiming040();
     const Timing020& t = t020_;
     uint64_t v;
-    if (t.exc == 2 || t.exc == 3) {
-        v = instr020[R_BUS_CYCLE_FAULT_SHORT];
+    if (t.exc == 2 || t.exc == 3) { // $B: the long row (fault020()), $A the short one
+        v = instr020[t.row == R_BUS_CYCLE_FAULT_LONG ? R_BUS_CYCLE_FAULT_LONG : R_BUS_CYCLE_FAULT_SHORT];
     } else if (t.row >= 0) {
         v = instr020[t.row];
     } else if (t.exc >= 0) {

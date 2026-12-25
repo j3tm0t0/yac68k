@@ -236,7 +236,9 @@
 
 [Privilege violation: is traced]
 - noTrace_ = true;
+- if (FAULT020) dropRerun020();
 - exception(8, pc_, 4);
++ if (FAULT020) dropRerun020();
 + exception(8, pc_, 4);
 
 [STOP: an exception does not end it]
@@ -306,8 +308,9 @@
 @ m68020/registers_test
 
 [68020: MOVE to SR ignores T0 and M]
-- if (MODEL >= 2) setSR68020(sr);
-+ if (MODEL >= 3) setSR68020(sr);
+- saveSys();
+- setSR68020(sr);
++ saveSys();
 @ m68020/registers_test
 
 [68020: 24 address bits]
@@ -458,14 +461,14 @@
 @ m68020/registers_test
 
 [A version 5 state takes the fields of version 6 as they are]
-- failedFetch_ = s.version >= 6 ? s.failedFetch : 0;
-+ failedFetch_ = s.failedFetch;
+- const bool v6 = s.version >= 6, marks = marksModel(s.model);
++ const bool v6 = true, marks = marksModel(s.model);
 @ cpu_api_test
 
 [A version 5 state is checked for the fields of version 6]
-- if (s.version >= 6) {
+- if (s.version >= 6 && !marks) {
 - if (s.failedFetch != 0 &&
-+ {
++ if (!marks) {
 + if (s.failedFetch != 0 &&
 @ cpu_api_test
 
@@ -1234,46 +1237,42 @@
 @ m68020/instruction_test
 
 [68020: MOVES has 24 address bits]
-- const uint32_t a = addr & busMask();
+- const uint32_t a = addr;
 - const uint32_t mask =
 + const uint32_t a = addr & 0xffffff;
 + const uint32_t mask =
 @ m68020/instruction_test
 
 [68EC020: MOVES in CPU space has 32 address bits]
-- const uint32_t a = addr & busMask();
-- const uint32_t mask =
-+ const uint32_t a = addr;
-+ const uint32_t mask =
+- if (!bus_->cpuSpaceRead(addr & busMask(), n, v))
++ if (!bus_->cpuSpaceRead(addr, n, v))
 @ m68020/instruction_test
 
 [68020: MOVES reads through the fast pages]
-- v = readCycles<S, false>(a, fc);
-+ v = readCycles<S, true>(a, fc);
+- readOp020<S, false>(a, fc)
++ readOp020<S, true>(a, fc)
 @ m68020/instruction_test
 
 [68020: MOVES writes through the fast pages]
-- writeCycles<S, false>(a, v, fc);
-+ writeCycles<S, true>(a, v, fc);
+- writeOp020<S, false>(a, v, fc)
++ writeOp020<S, true>(a, v, fc)
 @ m68020/instruction_test
 
 [68020: MOVES to An does not extend a byte]
-- v &= mask;
-- }
+- cpuRead020(a, S);
 - if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) :
-+ v &= mask;
-+ }
++ cpuRead020(a, S);
 + if (ext & 0x8000) a_[r] = S == 1 ? v :
 @ m68020/instruction_test
 
 [68020: MOVES ignores a refused read in CPU space]
-- if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
-+ bus_->cpuSpaceRead(a, S, v);
+- if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
++ bus_->cpuSpaceRead(addr & busMask(), n, v);
 @ m68020/instruction_test
 
 [68020: MOVES ignores a refused write in CPU space]
-- if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
-+ bus_->cpuSpaceWrite(a, S, v);
+- if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
++ bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n));
 @ m68020/instruction_test
 
 [68020: BKPT: the cycle has no number]
@@ -1423,7 +1422,7 @@
 @ m68020/module_test
 
 [68020: modules: the arguments are not copied]
-- for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
+- write<1>(sp + i, read<1>(oldSp + i));
 +
 @ m68020/module_test
 
@@ -1542,10 +1541,10 @@
 @ m68030/translation_test
 
 [68030: a prefetch counts as a data cycle in its time]
-- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
+- fetchLa_ = addr;
 + t020_.fetching = MODEL == 2;
++ fetchLa_ = addr;
 @ m68030/pmmu_test
 
 [68030: the overlap is not in the state]
@@ -2144,16 +2143,16 @@
 - const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 - t020_.fetching = false;
 - t020_.fetchLongs++;
-- if (fill) {
+- return v;
 + const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
-+ if (fill) {
++ return v;
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
+- fetchLa_ = addr;
++ fetchLa_ = addr;
 @ m68030/icache_test
 
 [68030: the 68020's instruction cache when its own is off]
@@ -3640,6 +3639,16 @@
 + if (MODEL >= 4 && failedFetch_) needOpcode040();
 @ m68040/access_error_test
 
+[MC68060: an opcode whose fetch failed on the 68040 is run]
+- if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040();
++ if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040();
+@ m68060/state_test
+
+[MC68060: an extension word whose fetch failed on the 68040 is used]
+- if (MODEL >= 4 && failedFetch_) needWord040(addr);
++ if (MODEL == 4 && failedFetch_) needWord040(addr);
+@ m68060/state_test
+
 [MC68040 access error: another model fetches behind STOP]
 - if (!stopped_) {
 - setFaultPc(pc_);
@@ -3832,7 +3841,7 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: loadState() forgets that a fetch had an ATC fault]
-- failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+- failedFetchAtc_ = v6 && !marks && s.failedFetchAtc;
 @ m68040/mmu_test
 
 [MC68040 MMU: the pages of TAS, CAS and CAS2 are checked for a read]
@@ -3856,7 +3865,9 @@
 
 [MC68040 MMU: ILLEGAL at the end of a page]
 - pageEnd040();
+- if (FAULT020) dropRerun020();
 - exception(4, pc_, 4);
++ if (FAULT020) dropRerun020();
 + exception(4, pc_, 4);
 @ m68040/mmu_test
 
@@ -4793,11 +4804,11 @@
 @ m68060/exceptions_test
 
 [MC68060: SR bit 12 of an instruction does not reach M]
-- if (MODEL == 6)
+- if (MODEL == 6) {
 -     mflag_ = (sr & 0x1000) != 0;
-- else if (MODEL >= 2)
+- } else if (MODEL >= 2) {
 + if (MODEL == 6) {
-+ } else if (MODEL >= 2)
++ } else if (MODEL >= 2) {
 @ m68060/registers_test
 
 [MC68060: a trace exception after a trap]
@@ -5439,8 +5450,10 @@
 @ m68030/dcache_test
 
 [68030 burst: the second part of an operand is read again after CIIN]
-- if (kept) part = held >> (8 * (4 - n));
-+ if (false) part = held >> (8 * (4 - n));
+- if (kept) {
+- part = held >> (8 * (4 - n));
++ if (false) {
++ part = held >> (8 * (4 - n));
 @ m68030/dcache_test
 
 [68030 burst: data fills ignore DBE]
@@ -5713,6 +5726,20 @@
 - noTrace_ = true;
 + noTrace_ = true;
 @ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: an exception that the coprocessor starts does not save S, M and the trace bits]
+- const uint16_t old = getSR();
+- saveSys();
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- if (format == 9) {
++ const uint16_t old = getSR();
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ idle(4);
++ if (format == 9) {
+@ m68020/fault_sweep_test
 
 [68020 coprocessor: supervisor check lets the user state through]
 - if (!sflag_) {
@@ -7885,6 +7912,83 @@
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
 
+[68020 faults: the $B frame of a write has the bytes of an earlier read at +$30]
+- const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : (data || cir) && !opWrite_ ? opPart_ : 0;
++ const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
+@ m68020/fault_sweep_test
+
+[68020 faults: MOVES reads its operand again through the fast pages]
+- return gateRead020<FAST>(S, addr, fc);
++ return gateRead020(S, addr, fc);
+@ m68020/fault_test
+
+[68020 faults: MOVES writes its operand again through the fast pages]
+- return gateWrite020<FAST>(S, addr, v, fc);
++ return gateWrite020(S, addr, v, fc);
+@ m68020/fault_test
+
+[68020 faults: a failed write to the coprocessor has no data output buffer]
+- uint32_t out = (data || cir) && opWrite_ ?
++ uint32_t out = data && opWrite_ ?
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the value written before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opPart_ = 0;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the bytes of an operand read before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opWrite_ = false;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
+[68020 faults: a fetch of the handler after copTake() is one in the dialog]
+- copDialog_ = false;
+- setInInstr(0);
+- jumpVector(handler);
++ setInInstr(0);
++ jumpVector(handler);
+@ m68020/fault_sweep_test
+
+[68020 faults: a fetch of the handler after copTake() runs the instruction again]
+- copDialog_ = false;
+- setInInstr(0);
+- jumpVector(handler);
++ copDialog_ = false;
++ jumpVector(handler);
+@ m68020/fault_sweep_test
+
+[68020 faults: a data fault stacks a failed stage C as valid]
+- if (noStageC) ssw |= 0x2000;
++ (void)noStageC;
+@ m68020/fault_test
+
+[68020 faults: a failed stage C behind a data fault is looked for in supervisor space only]
+- (startSR() & 0x2000) ? 6 : 2);
++ 6);
+@ m68020/fault_test
+
+[68020 faults: RTE of $A fetches stage C again when FC is set]
+- imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
++ imgKey_[0] = (ssw & 0xa000) ? 0 : ((stageB - 2) & busMask()) | 1;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A ignores stage B]
+- imgKey_[1] = (ssw & 0x1000) ? 0 : (stageB & busMask()) | 1;
++ imgKey_[1] = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A loses stage B in the next long word]
+- if (!(pc & 3) && imgKey_[1] == (((pc + 4) & busMask()) | 1)) (void)fetch(pc + 4);
++ (void)0;
+@ m68020/fault_test
+
 # The saved state of the 68060 and translate() on it (#197)
 [MC68060 Mmu060State: the reason of a failed fetch is not saved]
 - s.fetchFault = failedFetch_ ? u.fetchFault_ : 0;
@@ -8075,6 +8179,161 @@
 - unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 + unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 @ m68060/saved_state_fields_test
+
+[68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
+- clearRerun();
+- forgetXlat();
++ forgetXlat();
+@ m68020/fault_test
+
+[68020 faults: a run by RTE that a callback has left goes on after loadState()]
+- clearRerun();
+- for (int i = 0; i < 8; i++) {
++ for (int i = 0; i < 8; i++) {
+@ m68020/fault_test
+
+[68020 faults: MOVEM goes on where a run that a callback has left stood]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
+- movemResume_ = false;
++ rerunDepth_ = replayLeft_ = 0;
++ faultMode_ = FAULT_NONE;
+@ m68020/fault_test
+
+[68020 faults: a read gets the value from the log of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
++ rerunDepth_ = 0;
+@ m68020/fault_test
+
+[68020 faults: a read goes to the fault address of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
++ rerunDepth_ = replayLeft_ = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $B of a locked instruction that the handler did ignores the images]
+- setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
+- jumpImages020(instr + w[0x34 / 2]);
++ jump(instr + w[0x34 / 2]);
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that has an image, too]
+- (low ? 1 << slot : 0)
++ 0
+@ m68020/fault_test
+
+[68020 faults: a word with an image is read again in the run with the mark]
+- v = hi && (lo || noLow) ? 0 :
++ v = hi && lo ? 0 :
+@ m68020/fault_test
+
+[68020 faults: the image in the holding register is dropped at the instruction boundary]
+- if (!pfMarked020(pc_ + 2, fc) && !heldImage020(pc_ + 4)) {
++ if (!pfMarked020(pc_ + 2, fc)) {
+@ m68020/fault_test
+
+[68020 faults: RTE to the second word of a long word reads it although that word has an image]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (pfMarked020(addr, fc)) return image;
+@ m68020/fault_test
+
+[68020 faults: a mark for the second word stays one when the first word fails]
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (n && pfMark_[n] == key && (pfLow_ & (1 << n)));
+@ m68020/fault_test
+
+[68020 faults: a second mark for the second word stays one when the first word fails]
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (!n && pfMark_[n] == key && (pfLow_ & (1 << n)));
+@ m68020/fault_test
+
+[68020 faults: a jump to a failed second word reads its long word again]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (image020(addr, image)) return image;
+@ m68020/fault_test
+
+[68020 faults: the images of $B are there for the trace handler after a run with a failed fetch]
+- dropImages020();
+- if (trace && !noTrace_ && traced020()) {
+-     beginTrace020();
+-     exception(9, pc_, 4);
+-     finishTiming020();
+- }
++ if (trace && !noTrace_ && traced020()) {
++     beginTrace020();
++     exception(9, pc_, 4);
++     finishTiming020();
++ }
++ dropImages020();
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the operand's size]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(size);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: the bytes read before the fault have bits above the operand's size]
+- v = (skip ? faultPart_ << (8 * rest) | low : low) & bytesMask(size);
++ v = skip ? faultPart_ << (8 * rest) | low : low;
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the size of CAS]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(S);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: a failed fetch of a long word that is marked whole is deferred again and again]
+- (pfMark_[n] == key && (pfLow_ & (1 << n)))
++ pfMark_[n] == key
+@ m68020/fault_test
+
+[68020 faults: a word that refetch() reads again counts as in the pipe]
+- !(istate_ & IS_REFETCH) &&
++
+@ m68020/fault_test
+
+[68020 faults: a failed fetch may mark nothing new, and the instruction runs again for ever]
+- !(istate_ & IS_REFETCH) &&
+- la == ((instrPc_ + 2) & busMask());
+- const bool low = !again && (pipe ||
++ la == ((instrPc_ + 2) & busMask());
++ const bool low = (pipe ||
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that is in the pipe already]
+- const bool low = !again && (pipe || imgKey_
++ const bool low = !again && (imgKey_
+@ m68020/fault_test
+
+[68020 faults: a mark that is not in the pipe keeps the marks when the next long word is held]
+- && pfMarked020(addr | 2, fc);
++ ;
+@ m68020/fault_test
+
+[68020 faults: setRegisters() drops the failed fetches]
+- const uint32_t mark0 = same ? pfMark_[0] : 0,
++ const uint32_t mark0 = 0,
+@ m68020/fault_test
+
+[68020 faults: setRegisters() keeps the failed fetches of another S]
+- && ((r.sr & 0x2000) != 0) == sflag_;
++ ;
+@ m68020/fault_test
+
+[CALLM: many arguments overflow the counters of the operands]
+- if (readNo() >= 96) istate_ -= 32 * IS_READ + 64 * IS_CYCLE;
++ (void)0;
+@ m68020/fault_gaps_test
+
+[CpuState: failedFetchLow is not loaded]
+- pfLow_ = v6 && marks ? s.failedFetchLow : 0;
++ pfLow_ = 0;
+@ m68020/fault_test
+
+[CpuState: loadState() takes a failedFetchLow without its failed fetch]
+- if ((s.failedFetchLow & ~lowBits) != 0) return false;
++ (void)lowBits;
+@ m68020/fault_test
 
 [MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
 - if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
