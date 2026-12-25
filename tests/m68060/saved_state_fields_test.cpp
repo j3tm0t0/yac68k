@@ -1,12 +1,16 @@
 // MC68060, MC68LC060 and MC68EC060: Mmu060State, Cache060State and Fpu060State field by field: which values the load
 // functions accept, that a refused state changes nothing and an accepted one is saved again as it was, and that a load
-// alone brings back everything. The programs that are saved and loaded after each step are in saved_state_test.cpp.
+// alone brings back everything. Programs that are saved and loaded after each step are in saved_state_test.cpp; here
+// only those for the clocks of pairs and stalls.
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 
 #include <initializer_list>
+#include <memory>
 #include <vector>
 
+#include "yac68k/m68040.h"
 #include "yac68k/m68060.h"
 #include "yac68k/m68060_fpu.h"
 #include "yac68k/m68k.h"
@@ -31,6 +35,8 @@ public:
     uint8_t bytes[0x10000] = {};
     m68k::Cpu* cpu = nullptr;
     uint32_t fail = 1; // an access to it is a bus error
+    uint32_t leaveAt = 1; // a read of it leaves step()
+    jmp_buf left;
     uint32_t changeAt = 1, changeTo = 0; // a read of this long word gives its value, and the next ones changeTo
     uint32_t get(uint32_t a, int n) const {
         uint32_t v = 0;
@@ -42,6 +48,7 @@ public:
     }
     uint32_t in(uint32_t a, int n, int fc) {
         if (a == fail) cpu->busError(a, false, fc);
+        if (a == leaveAt) longjmp(left, 1);
         const uint32_t v = get(a, n);
         if (a == changeAt) put(a, 4, changeTo), changeAt = 1;
         return v;
@@ -98,9 +105,20 @@ void add(Fields& f, const m68k::Cache060State::Lines& l) {
     for (const auto& line : l.data) f.insert(f.end(), line, line + 4);
     f.push_back(l.counter);
 }
+void add(Fields& f, const m68k::Cache060State::Timing& t) {
+    for (uint16_t v : {t.busBusy, t.lineBusy, t.changed, t.quick, t.loaded, t.prevChanged, t.prevQuick, t.prevLoaded,
+                       t.lastExec, t.lastAddr})
+        f.push_back(v);
+    for (uint8_t v : {t.fpuBusy, t.pairable, t.lastStall, t.lastMem, t.lastMoveL, t.lastOpL}) f.push_back(v);
+}
+Fields fields(const m68k::Cache060State::Timing& t) {
+    Fields f;
+    add(f, t);
+    return f;
+}
 Fields fields(const m68k::Cache060State& s) {
     Fields f = {s.version, (uint64_t)s.model};
-    add(f, s.inst), add(f, s.data);
+    add(f, s.inst), add(f, s.data), add(f, s.timing);
     return f;
 }
 Fields fields(const m68k::Fpu060State& s) {
@@ -250,6 +268,61 @@ void testCaches(Model model) {
     CACHE(false, s.inst.tag[4 * 127] = 0x12345801);
     CACHE(true, s.inst.tag[4 * 63] = 0x12345801);
 
+    // What the last instruction left for the clocks of the next
+    typedef m68k::Cache060State::Timing Timing;
+    CACHE(true, s.timing.busBusy = 30000; s.timing.lineBusy = 30000);
+    CACHE(false, s.timing.busBusy = 30001);
+    CACHE(false, s.timing.busBusy = 5; s.timing.lineBusy = 6);
+    CACHE(model == Model::M68060, s.timing.fpuBusy = 74); // the others have no FPU
+    CACHE(model == Model::M68060, s.timing.fpuBusy = 1);
+    CACHE(false, s.timing.fpuBusy = 75);
+    CACHE(true, s.timing.changed = 0xffff; s.timing.quick = 0xffff; s.timing.loaded = 0xff00);
+    CACHE(false, s.timing.changed = 0xfffe; s.timing.quick = 1);
+    CACHE(false, s.timing.changed = 0x7fff; s.timing.loaded = 0x8000);
+    CACHE(false, s.timing.changed = 0xffff; s.timing.loaded = 0x80);
+    CACHE(false, s.timing.pairable = 2);
+    Timing p = Timing();
+    p.pairable = p.lastMem = 1;
+    p.prevChanged = p.prevQuick = p.changed = p.lastExec = 0xffff;
+    p.prevLoaded = p.quick = p.loaded = p.lastAddr = 0xff00;
+    p.lastStall = p.lastMoveL = p.lastOpL = 255;
+    CACHE(true, s.timing = p);
+    CACHE(false, s.timing = p; s.timing.changed = 0xfffe);  // without a result of the last instruction
+    CACHE(false, s.timing = p; s.timing.lastExec = 0xff; s.timing.changed = 0x7fff; s.timing.quick = 0x7f00;
+          s.timing.loaded = 0);                             // without an An of its addresses
+    CACHE(false, s.timing = p; s.timing.quick = 0x7f00);    // which is always quick
+    CACHE(false, s.timing = p; s.timing.lastExec = 0); // a register that it did not change
+    CACHE(false, s.timing = p; s.timing.lastExec = s.timing.lastAddr = 0; s.timing.quick = 0);
+    // MOVE.L to Rx or <op>.L to Dx, which is its one result
+    p.lastExec = 0x8000;
+    p.changed = 0xff00;
+    CACHE(true, s.timing = p; s.timing.lastMoveL = 15);
+    CACHE(false, s.timing = p; s.timing.lastMoveL = 14);
+    p.lastExec = 0x80;
+    p.changed = 0xff80;
+    CACHE(true, s.timing = p; s.timing.lastMoveL = 7);
+    CACHE(true, s.timing = p; s.timing.lastOpL = 7);
+    CACHE(false, s.timing = p; s.timing.lastOpL = 6);
+    CACHE(false, s.timing = p; s.timing.lastMoveL = s.timing.lastOpL = 7);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0x100; s.timing.changed = 0xff00;
+          s.timing.lastOpL = 8);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.changed = 0xff00;
+          s.timing.lastMoveL = 16);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.changed = 0xff00;
+          s.timing.lastOpL = 32);
+    CACHE(false, s.timing = p; s.timing.prevChanged = 0xfffe);
+    CACHE(false, s.timing = p; s.timing.prevLoaded = 0xff80);
+    CACHE(false, s.timing = p; s.timing.lastAddr = 0x80);
+    CACHE(false, s.timing = p; s.timing.lastMem = 2);
+    static m68k::Cache060State unused, saved; // without pairable the rest of it is ignored
+    clear(saved);
+    memcpy(static_cast<void*>(&unused), &s0, sizeof unused);
+    unused.timing = p;
+    unused.timing.changed = unused.timing.quick = unused.timing.loaded = 0;
+    unused.timing.pairable = 0;
+    unused.timing.lastMem = 2;
+    CHECK(load(m, unused) && save(m, saved) && fields(saved) == fields(s0), "the history without pairable");
+
     // Each line counts for hasDirtyCacheLines(), also the last one alone
     for (int line : {0, 255, 256, 511}) {
         static m68k::Cache060State s;
@@ -270,6 +343,204 @@ void testCaches(Model model) {
     CHECK(load(m, s0) && m.cpu.cacheSnoopRead(0x12345400, 0x800) && !m.cpu.hasDirtyCacheLines(), "cacheSnoopRead()");
     CHECK(m.memory.get(0x5490, 4) == 0x01020304 && m.memory.get(0x549c, 4) == 0x04080c10, "the line in memory");
     CHECK(m.cpu.setModel(Model::M68000) && !save(m, s0) && !load(m, s0), "a state of the 68060 on a 68000");
+}
+
+// A Cpu whose step() a callback has left in the middle of an instruction: nothing of its clocks is in those of a state
+// that is loaded then, also if its first step is the access error of a fetch that has failed
+bool leaves(Machine& m) {
+    if (setjmp(m.memory.left)) return true;
+    m.cpu.step();
+    return false;
+}
+void testLeftStep() {
+    static Machine from(Model::M68060), to(Model::M68060);
+    m68k::CpuState cpu;
+    from.memory.fail = CODE + 0x10;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch) break;
+    }
+    for (int i = 0; i < 20 && from.cpu.pc() != CODE + 0x10; i++) from.cpu.step();
+    from.cpu.saveState(cpu);
+    static m68k::Cache060State cache;
+    m68k::Mmu060State mmu;
+    CHECK(cpu.failedFetch && save(from, cache) && save(from, mmu), "no failed fetch that waits");
+    m68k::Registers r;
+    to.cpu.getRegisters(r);
+    r.a[0] = 0x5000;
+    r.prefetch[0] = 0x4cd0; // MOVEM.L (A0),D0-D7
+    r.prefetch[1] = 0x00ff;
+    to.cpu.setRegisters(r);
+    to.memory.leaveAt = 0x501c;
+    CHECK(leaves(to), "the callback did not leave step()");
+    CHECK(to.cpu.loadState(cpu) && load(to, mmu) && load(to, cache), "the state is refused");
+    from.cpu.step();
+    to.cpu.step();
+    CHECK(from.cpu.cycles() == to.cpu.cycles(), "%lu clocks, %lu after a step that was left",
+          (unsigned long)(from.cpu.cycles() - cpu.cycles), (unsigned long)(to.cpu.cycles() - cpu.cycles));
+}
+
+// Whatever clears what the last instruction left leaves nothing, also when the counter of clocks is near its end
+void testCounterEnd(Model model) {
+    static Machine m(model), to(model);
+    static m68k::Cache060State s, again;
+    m68k::CpuState cpu;
+    m68k::Registers r;
+    for (uint64_t left : {9, 1000}) {
+        for (int how = 0; how < 4; how++) {
+            m.cpu.setCycles(UINT64_MAX - left);
+            if (how == 0) {
+                m.cpu.getRegisters(r);
+                m.cpu.setRegisters(r);
+            } else if (how == 1) {
+                m.cpu.saveState(cpu);
+                CHECK(m.cpu.loadState(cpu), "loadState()");
+            } else if (how == 2) {
+                CHECK(m.cpu.setModel(Model::M68000) && m.cpu.setModel(model), "setModel()");
+            } else {
+                m.cpu.reset(); // it takes clocks
+            }
+            m.cpu.saveState(cpu);
+            CHECK((how == 3 || cpu.cycles == UINT64_MAX - left) && save(m, s), "saveCache060State()");
+            CHECK(s.timing.busBusy == 0 && s.timing.lineBusy == 0 && s.timing.fpuBusy == 0,
+                  "model %d, way %d, %d clocks before the end: busy for %d, %d, %d", (int)model, how, (int)left,
+                  s.timing.busBusy, s.timing.lineBusy, s.timing.fpuBusy);
+            CHECK(to.cpu.loadState(cpu) && load(to, s) && save(to, again) && fields(again) == fields(s),
+                  "model %d, way %d: its own state", (int)model, how);
+        }
+    }
+}
+
+// The longest time that the FPU works beside the integer unit is saved and accepted: FSQRT.L ([A0]),FP0
+void testLongestFp() {
+    static Machine m(Model::M68060);
+    m.memory.put(0x5000, 4, 0x5100);
+    m.memory.put(0x5100, 4, 2);
+    m.memory.put(CODE + 4, 2, 0x0151);
+    m68k::Registers r;
+    m.cpu.getRegisters(r);
+    r.a[0] = 0x5000;
+    r.prefetch[0] = 0xf230;
+    r.prefetch[1] = 0x4004;
+    m.cpu.setRegisters(r);
+    m.cpu.step();
+    static m68k::Cache060State s;
+    CHECK(m.cpu.pc() == CODE + 6 && save(m, s) && s.timing.fpuBusy == 74 && load(m, s), "PC %x, the FPU works for %d",
+          (unsigned)m.cpu.pc(), s.timing.fpuBusy);
+}
+
+// A change from the 68040 to the 68060 while a failed fetch waits: the access error takes the same clocks as after a
+// load, without the operand of the last instruction of the 68040
+void testFrom68040() {
+    if (!m68k::Cpu::modelAvailable(Model::M68LC040)) return;
+    static Machine from(Model::M68060), to(Model::M68060);
+    static m68k::M68040Unit unit;
+    CHECK(from.cpu.setModel(Model::M68000) && from.cpu.set68040(&unit, nullptr) && from.cpu.setModel(Model::M68LC040),
+          "setModel()");
+    from.cpu.reset();
+    for (uint32_t a = CODE; a < CODE + 0x10; a += 2) from.memory.put(a, 2, 0x2010); // MOVE.L (A0),D0
+    m68k::Registers r;
+    from.cpu.getRegisters(r);
+    r.a[0] = 0x5000;
+    r.prefetch[0] = r.prefetch[1] = 0x2010;
+    from.cpu.setRegisters(r);
+    from.memory.fail = CODE + 0x10;
+    m68k::CpuState cpu;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch && from.cpu.pc() == CODE + 0x10) break;
+    }
+    CHECK(cpu.failedFetch && from.cpu.pc() == CODE + 0x10, "no failed fetch that waits, PC %x", (unsigned)from.cpu.pc());
+    CHECK(from.cpu.setModel(Model::M68060), "setModel()");
+    static m68k::Cache060State cache;
+    m68k::Mmu060State mmu;
+    from.cpu.saveState(cpu);
+    CHECK(save(from, cache) && save(from, mmu) && to.cpu.loadState(cpu) && load(to, mmu) && load(to, cache),
+          "the state is refused");
+    from.cpu.step();
+    to.cpu.step();
+    CHECK(from.cpu.cycles() == to.cpu.cycles(), "%lu clocks, %lu after a load",
+          (unsigned long)(from.cpu.cycles() - cpu.cycles), (unsigned long)(to.cpu.cycles() - cpu.cycles));
+}
+
+// Instructions that the next one can go beside or has to wait for (UM 10.1, 10.2), and traps, in random order with
+// PCR.ESS set: a Cpu that is saved and loaded into another one after each step takes the same clocks as one that runs
+// without a break
+void testClocks(Model model) {
+    const uint32_t HANDLER = 0x3000, AREA = 0x5000, WORDS = 48; // each long word at AREA is an address there
+    uint32_t seed = 1;
+    const auto rnd = [&seed](uint32_t n) {
+        seed = seed * 1664525 + 1013904223;
+        return (seed >> 16) % n;
+    };
+    std::unique_ptr<Machine> whole(new Machine(model)), parts[2];
+    for (std::unique_ptr<Machine>& p : parts) p.reset(new Machine(model));
+    static m68k::Cache060State cache;
+    long pairable = 0, loaded = 0, traps = 0;
+    for (int program = 0; program < 200 && !failures; program++) {
+        Memory& m = whole->memory;
+        for (uint32_t v = 32; v < 48; v++) m.put(4 * v, 4, HANDLER);
+        const uint16_t handler[3] = {(uint16_t)(rnd(2) ? 0x2200 : 0x2250), 0x2410, 0x4e73}; // the last one: RTE
+        for (uint32_t i = 0; i < 3; i++) m.put(HANDLER + 2 * i, 2, handler[i]);
+        for (uint32_t a = AREA; a < AREA + 0x400; a += 4) m.put(a, 4, AREA + 4 * rnd(0x100));
+        for (uint32_t i = 0; i < WORDS; i++) {
+            // MOVEA.L (Ax),Ay twice; MOVE.L (Ax),Dy; MOVE.L Ax,(Ay); ADD.L Dx,Dy; MOVE.L Dx,Dy;
+            // LEA (Ax),Ay; MOVEA.L Ax,Ay
+            static const uint16_t ops[8] = {0x2050, 0x2050, 0x2010, 0x2088, 0xd080, 0x2000, 0x41d0, 0x2048};
+            const uint32_t yx = rnd(4) << 9 | rnd(4), n = rnd(19);
+            if (n >= 17 && i + 1 < WORDS) { // MOVE.L Dx,($6000).W
+                m.put(CODE + 2 * i++, 2, 0x21c0 | (yx & 3));
+                m.put(CODE + 2 * i, 2, 0x6000);
+            } else {
+                m.put(CODE + 2 * i, 2, n < 16 ? ops[n % 8] | yx : 0x4e40u); // or TRAP #0
+            }
+        }
+        m68k::Registers r;
+        whole->cpu.getRegisters(r);
+        for (uint32_t i = 0; i < 4; i++) r.a[i] = AREA + 4 * rnd(0x100), r.d[i] = rnd(0x10000);
+        r.sr = 0x2700;
+        r.ssp = STACK;
+        r.pc = CODE;
+        r.prefetch[0] = (uint16_t)m.get(CODE, 2);
+        r.prefetch[1] = (uint16_t)m.get(CODE + 2, 2);
+        m68k::ControlRegisters c;
+        whole->cpu.getControlRegisters(c);
+        c.cacr = (rnd(2) ? 0x80000000 : 0) | (rnd(2) ? 0x8000 : 0) | (rnd(2) ? 0x20000000 : 0); // DE, IE, ESB
+        m68k::Control060Registers k;
+        whole->cpu.getControl060Registers(k);
+        k.pcr |= 1;
+        for (Machine* x : {whole.get(), parts[0].get()}) {
+            CHECK(x->cpu.setControlRegisters(c) && x->cpu.setControl060Registers(k), "the registers");
+            x->cpu.setRegisters(r);
+        }
+        m68k::CpuState cpu;
+        m68k::Mmu060State mmu;
+        whole->cpu.saveState(cpu);
+        CHECK(whole->cpu.loadState(cpu) && parts[0]->cpu.loadState(cpu), "loadState()"); // no lines
+        memcpy(parts[0]->memory.bytes, m.bytes, sizeof m.bytes);
+        for (int step = 0, now = 0; step < 70 && whole->cpu.pc() != CODE + 2 * WORDS; step++, now ^= 1) {
+            Machine &from = *parts[now], &to = *parts[now ^ 1];
+            const uint32_t pc = whole->cpu.pc();
+            whole->cpu.step();
+            from.cpu.step();
+            CHECK(whole->cpu.pc() == from.cpu.pc() && whole->cpu.cycles() == from.cpu.cycles(),
+                  "model %d, program %d, step %d, %04x at %lx: %ld clocks more after a load", (int)model, program, step,
+                  (unsigned)m.get(pc, 2), (unsigned long)pc, (long)(from.cpu.cycles() - whole->cpu.cycles()));
+            static m68k::Cache060State other;
+            CHECK(save(from, cache) && save(*whole, other) && fields(cache.timing) == fields(other.timing),
+                  "model %d, program %d, step %d: another state", (int)model, program, step);
+            from.cpu.saveState(cpu);
+            memcpy(to.memory.bytes, from.memory.bytes, sizeof m.bytes);
+            CHECK(save(from, mmu) && to.cpu.loadState(cpu) && load(to, mmu) && load(to, cache),
+                  "model %d, program %d, step %d: a state is refused", (int)model, program, step);
+            pairable += cache.timing.pairable;
+            loaded += cache.timing.loaded != 0;
+            traps += whole->cpu.pc() == HANDLER;
+        }
+    }
+    CHECK(pairable > 1000 && loaded > 1000 && traps > 100, "too few: %ld, %ld, %ld", pairable, loaded, traps);
 }
 
 void testFpu() {
@@ -486,7 +757,15 @@ int main() {
         printf("SKIP: no MC68060 in this build\n");
         return 0;
     }
-    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testMmu(model), testCaches(model);
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) {
+        testMmu(model);
+        testCaches(model);
+        testClocks(model);
+        testCounterEnd(model);
+    }
+    testLeftStep();
+    testLongestFp();
+    testFrom68040();
     testFpu();
     testLoad(Model::M68060);
     testLoad(Model::M68LC060);

@@ -19,6 +19,8 @@
 // - bit fields of one and two parts with buffered writes
 // - buffered writes during a line fill, and a double fault after FDIV and buffered writes
 // - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the four entries
+// - stalls of 1, 2 and 3 clocks before instructions that wait for the bus, a full store buffer, a line fill or the FPU:
+//   examples, and random programs against a model with one time line, ESS on and off
 //
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
@@ -31,6 +33,8 @@
 //   stall
 // - the second instruction of a pair takes what its stall is longer than that of the first (10-10 gives no rule for a
 //   pair)
+// - a stall overlaps what the instruction waits because of those before it, and only what is longer counts.
+//   What it waits for is the difference from a machine with nothing under way; so not the waits for its own writes
 // - an access error takes the time of the cycle that failed, and 19 (a cycle of an interrupt's frame or vector that
 //   fails only its wait states, and 19); PLPA with an ATC miss 28 and the wait states
 // If both instructions of a pair change a register in ways with different stalls, each of the two is accepted.
@@ -113,6 +117,9 @@ Class classOf(const char* name) {
         if (!strcmp(c.name, name)) return c.c;
     }
     for (const Classification& c : PRIVILEGED) {
+        if (!strcmp(c.name, name)) return c.c;
+    }
+    for (const Classification& c : FLOATING_POINT) {
         if (!strcmp(c.name, name)) return c.c;
     }
     printf("no class %s\n", name);
@@ -3795,6 +3802,463 @@ void testMisses() {
 
 } // namespace
 
+// --- A change/use stall and the waits for the bus, the store buffer, a line fill and the FPU (README): the stall lies
+// before the operands of the instruction, so it overlaps each wait for what was there before, and only what is longer
+// counts. It does not overlap the waits for the instruction's own writes. Programs that mix them all, against a model
+// with one time line. Where the README leaves a clock open the model has more than one state, and each step has to
+// fit one of them
+
+// Whether a stall that counts also moves the instruction's own bus cycles and buffered writes (the third argument). The
+// operation of the FPU comes after the stall in any case
+bool stallMovesOperands = true;
+
+enum Bus060 { NO_BUS, HIT, FILL, UNCACHED, BUFFERED, LOCKED_BUS };
+
+struct Step : Ins {
+    Bus060 bus = NO_BUS;
+    int writes = 0;            // BUFFERED: how many
+    int line = -1;             // the line that may not be in the cache
+    bool isFpu = false, synchronizes = false;
+    int fpuClocks = 0;         // that the FPU is busy
+};
+
+struct TimeLine {
+    int now = 0, bus = 0, fill = 0, fpu = 0; // the end of the last step; when each is free
+    bool operator==(const TimeLine& o) const {
+        return now == o.now && bus == o.bus && fill == o.fill && fpu == o.fpu;
+    }
+};
+
+// One step that starts at `start`, with `own` clocks and no stall
+TimeLine advance(const Step& i, bool misses, const TimeLine& s, int start, int own, int waits) {
+    const int w = 2 + waits;
+    TimeLine e = s;
+    int now = start;
+    const auto until = [&](int when) { now = std::max(now, when); };
+    if (i.isFpu || i.synchronizes) until(s.fpu);
+    if (i.synchronizes) until(std::max(s.bus, s.fill));
+    int cycles = 0;
+    switch (i.bus) {
+    case NO_BUS: break;
+    case HIT: until(s.fill); break;
+    case FILL: case UNCACHED:
+        until(s.fill);
+        if (i.bus == UNCACHED || misses) {
+            until(s.bus);
+            cycles = 2 + w;
+        }
+        break;
+    case BUFFERED:
+        until(s.fill);
+        for (int k = 0; k < i.writes; k++) {
+            now += k;
+            until(e.bus - 3 * w); // more than three writes wait: some of them may be its own
+            e.bus = std::max(now, e.bus) + w;
+            now -= k;
+        }
+        break;
+    case LOCKED_BUS: cycles = 2 * waits; break;
+    }
+    if (i.isFpu) e.fpu = now + i.fpuClocks;
+    e.now = now + own + cycles;
+    return e;
+}
+
+struct StallWriter {
+    Random& r;
+    uint32_t a[6], d[3]; // the values of A1 to A5 (from 1) and of D1 and D2
+    Step i;
+
+    // (An), (An)+, (d16,An) or (0,An,Dn*scale); A1: write-through, A2: hits, A3: lines that come, A4: noncachable
+    Ea address(int base, int extWords, uint32_t at, uint32_t& where) {
+        const int k = r.below(6), xi = 1 + r.below(2), scale = r.below(4);
+        const bool isLong = r.below(3) != 0;
+        const Mode e = k < 3 ? IND : k == 3 ? POST : k == 4 ? D16 : INDEX;
+        const Ea x = ea(e, base, at + 2 + 2 * (uint32_t)extWords, 4, xi, scale, isLong, 0);
+        where = a[base] + (e == INDEX ? d[xi] << scale : 0);
+        if (e == POST) a[base] += 4;
+        i.addresses.push_back(x);
+        i.memory = true;
+        return x;
+    }
+    void op(const char* name, const char* c, int code, const Words& ext, int clocks) {
+        i.name = name;
+        i.c = classOf(c);
+        i.words = join({(uint16_t)code}, ext);
+        i.clocks = clocks;
+        for (const Ea& e : i.addresses) {
+            i.name += std::string(" ") + kModeNames[e.mode];
+            if (e.base >= 0) i.name += " A" + std::to_string(e.base - 8);
+        }
+    }
+    static uint32_t pointer(int base, int k) {
+        static const uint32_t kFrom[] = {0, 0x01000000 + kFar, kData + 0x200, kMiss, 0x02000000 + kData + 0x600};
+        return kFrom[base] + (base == 3 ? 20u : 12u) * (uint32_t)k;
+    }
+
+    Step make(uint32_t at) {
+        i = Step();
+        const int kind = r.below(24);
+        uint32_t where = 0;
+        if (kind < 5) { // MOVE.L D0,<mem> to the store buffer
+            const Ea e = address(1, 0, at, where);
+            op("write", "MOVE Ry,", 0x2000 | (e.field & 7) << 9 | (e.field & 0x38) << 3, e.ext,
+               cell(row(MOVE_L, "Dn"), DESTINATIONS, e.mode));
+            i.bus = BUFFERED;
+            i.writes = 1;
+            i.a = 0;
+            i.storesLong = true;
+        } else if (kind == 5) { // MOVEM.L <list>,(A1)
+            i.writes = 1 + r.below(12);
+            i.addresses.push_back(ea(IND, 1, at));
+            i.memory = true;
+            op("MOVEM.L to", "MOVEM", 0x48d1, {(uint16_t)((1 << i.writes) - 1)},
+               clocksOf(row(LEA_PEA_MOVEM, "MOVEM Reg->Mem").cells[0], i.writes));
+            i.name += ", " + std::to_string(i.writes);
+            i.bus = BUFFERED;
+        } else if (kind < 11) { // MOVE.L <mem>,D6: a hit, a line that may have to come, or not in the cache
+            const int base = kind < 7 ? 2 : kind < 9 ? 3 : 4;
+            const Ea e = address(base, 0, at, where);
+            op(base == 2 ? "hit" : base == 3 ? "line" : "uncached read", "MOVE,Rx", 0x2c00 | e.field, e.ext,
+               clocksOf(row(MOVE_L, kModeNames[e.mode]).cells[0]));
+            i.bus = base == 2 ? HIT : base == 3 ? FILL : UNCACHED;
+            if (base == 3) i.line = (int)(where - kMiss) / 16;
+            i.result = 6;
+            i.bypass = i.longResult = true;
+        } else if (kind < 15) { // ADDQ.L #4,An or Dn
+            const int g = r.below(6);
+            if (g < 4) {
+                a[1 + g] += 4;
+                op("ADDQ.L An", "ADDQ", 0x5889 + g, {}, 1);
+                i.b = i.result = 9 + g;
+                i.name += " A" + std::to_string(1 + g);
+            } else {
+                const int x = g - 3;
+                if (d[x] >= 12) d[x] = 0; // only 0 to 12: MOVEQ then
+                else d[x] += 4;
+                if (d[x]) {
+                    op("ADDQ.L Dn", "ADDQ", 0x5880 | x, {}, 1);
+                    i.b = x;
+                } else {
+                    op("MOVEQ", "MOVEQ", 0x7000 | x << 9, {}, 1);
+                    i.writer = OPTIMIZED;
+                }
+                i.result = x;
+                i.longResult = true;
+                i.name += " D" + std::to_string(x);
+            }
+        } else if (kind < 17) { // MOVEA.L (xxx).W,An
+            const int base = 1 + r.below(4), k = r.below(8);
+            a[base] = pointer(base, k);
+            Ea e;
+            e.mode = ABSW;
+            e.field = 0x38;
+            e.ext = {(uint16_t)(kPointers + 32 * (base - 1) + 4 * k)};
+            i.addresses.push_back(e);
+            i.memory = true;
+            op("MOVEA.L", "MOVEA", 0x2040 | base << 9 | e.field, e.ext, clocksOf(row(MOVE_L, "(xxx).W").cells[1]));
+            i.name += " to A" + std::to_string(base);
+            i.bus = HIT;
+            i.result = 8 + base;
+            i.writer = LOAD_OF_AN;
+            i.bypass = true;
+        } else if (kind == 17) {
+            op("FSQRT.X", "FSQRT", 0xf200, {0x0404}, 1);
+            i.isFpu = true;
+            i.fpuClocks = clocksOf(row(FPU, "FSQRT").cells[0]);
+        } else if (kind == 18) {
+            op("FADD.X", "FADD, FDADD, FSADD", 0xf200, {0x0522}, 1);
+            i.isFpu = true;
+            i.fpuClocks = clocksOf(row(FPU, "FADD").cells[0]);
+        } else if (kind < 21) { // FADD.S <mem>,FP3
+            const Ea e = address(2, 1, at, where);
+            op("FADD.S", "FADD, FDADD, FSADD", 0xf200 | e.field, join({0x45a2}, e.ext), 1);
+            i.isFpu = true;
+            i.fpuClocks = clocksOf(row(FPU, "FADD").cells[columnOf(FPU_COLUMNS, 10, e.mode)]);
+            i.bus = HIT;
+        } else if (kind == 21) {
+            i.synchronizes = true;
+            if (r.below(2)) {
+                op("NOP", "NOP", kNop, {}, clocksOf(row(MISCELLANEOUS, "NOP").cells[0]));
+            } else {
+                // Not cachable: a locked access takes its line out of the cache
+                i.addresses.push_back(ea(IND, 4, at));
+                i.memory = true;
+                op("TAS", "TAS", 0x4ad4, {}, clocksOf(row(SINGLE, "TAS").cells[1]));
+                i.bus = LOCKED_BUS;
+            }
+        } else { // ADD.L D6,D7
+            op("ADD.L D6,D7", "ADD", 0xde86, {}, 1);
+            i.a = 6;
+            i.b = i.result = 7;
+            i.longResult = true;
+        }
+        return i;
+    }
+};
+
+struct Seen {
+    long absorbed = 0, counted = 0, partly = 0, beside = 0;
+} seen;
+
+void add(std::vector<TimeLine>& to, const TimeLine& e) {
+    if (std::find(to.begin(), to.end(), e) == to.end()) to.push_back(e);
+}
+
+// What a step waits because of the instructions before it: the clocks that it would not take on a free machine
+int waitsForOthers(const Step& i, bool misses, const TimeLine& s, int waits) {
+    TimeLine idle;
+    idle.now = s.now;
+    return advance(i, misses, s, s.now, i.clocks, waits).now - advance(i, misses, idle, s.now, i.clocks, waits).now;
+}
+
+// The step at a time line, with a stall: all time lines after it
+void advanceAll(const Step& i, bool misses, const TimeLine& s, int stall, int waits, bool beside,
+                std::vector<TimeLine>& to) {
+    // Beside another one it takes no clock of its own. Its operand comes in the clock of the first one, or after it
+    for (int early = 0; early < (beside ? 2 : 1); early++) {
+        const int own = beside ? early : i.clocks, start = s.now - early;
+        TimeLine e = advance(i, misses, s, start + (stallMovesOperands ? stall : 0), own, waits);
+        int counts = 0; // the part of the stall that the operands do not know of
+        if (!stallMovesOperands) {
+            TimeLine idle;
+            idle.now = start;
+            counts = std::max(0, advance(i, misses, idle, start, own, waits).now + stall - e.now);
+        }
+        const int end = e.now;
+        e.now = std::max(e.now + counts, s.now);
+        if (i.isFpu) e.fpu += counts; // the operation itself comes after the stall in any case
+        if (i.bus == FILL && misses) {
+            e.fill = e.bus = end + 3 * (1 + waits);
+            add(to, e);
+            e.fill = e.bus = e.fill - 1; // its first clock may be the last one of the instruction
+        }
+        add(to, e);
+    }
+}
+
+bool followsTimeLine(const std::vector<Step>& p, const std::vector<int>& t, bool ess, int waits, std::string& why) {
+    std::vector<TimeLine> states(1);
+    Changes c;
+    std::vector<bool> valid(64, false);
+    int now = 0;
+    for (size_t i = 0; i < p.size(); i++) {
+        const auto missesOf = [&](const Step& x) { return x.line >= 0 && !valid[(size_t)x.line]; };
+        const auto fits = [&](std::vector<TimeLine>& all, size_t k) {
+            std::vector<TimeLine> good;
+            std::string wanted;
+            for (const TimeLine& e : all) {
+                if (e.now == now + t[k]) add(good, e);
+                const std::string x = std::to_string(e.now - now);
+                if (wanted.find(" " + x + ",") == std::string::npos) wanted += " " + x + ",";
+            }
+            if (good.empty()) {
+                why = "instruction " + std::to_string(k) + " takes " + std::to_string(t[k]) + ", want" + wanted;
+            }
+            all = good;
+            now += t[k];
+            return !good.empty();
+        };
+        const Stalls stalls = c.stall(p[i]);
+        std::vector<TimeLine> next;
+        const int from = now;
+        for (const TimeLine& s : states) {
+            for (int n = 0; n < 4; n++) {
+                if (stalls >> n & 1) advanceAll(p[i], missesOf(p[i]), s, n, waits, false, next);
+            }
+        }
+        if (stalls & ~1u) {
+            // How often a stall does not count, or only a part of it
+            const int before = waitsForOthers(p[i], missesOf(p[i]), states[0], waits);
+            const int n = stalls & 8 ? 3 : stalls & 4 ? 2 : 1;
+            (before >= n ? seen.absorbed : before ? seen.partly : seen.counted)++;
+        }
+        if (!fits(next, i)) return false;
+        states = next;
+        if (p[i].line >= 0) valid[(size_t)p[i].line] = true;
+        Changes after;
+        after.add(p[i]);
+        if (ess && i + 1 < p.size() && pairs(p[i], p[i + 1])) {
+            const Step& q = p[i + 1];
+            const Stalls own = c.stall(q);
+            const int late = now - from - p[i].clocks; // what the first one has waited or stalled
+            std::vector<TimeLine> pair;
+            bool alone = false;
+            for (const TimeLine& s : states) {
+                // Not beside while a line comes, if it has an operand in memory
+                if (q.memory && s.fill > s.now) {
+                    alone = true;
+                    continue;
+                }
+                for (int n = 0; n < 4; n++) {
+                    if (own >> n & 1) advanceAll(q, missesOf(q), s, std::max(0, n - late), waits, true, pair);
+                }
+            }
+            const int again = now;
+            if (!pair.empty() && fits(pair, i + 1)) {
+                states = pair;
+                if (q.line >= 0) valid[(size_t)q.line] = true;
+                after.add(q);
+                seen.beside++;
+                i++;
+            } else if (!alone) {
+                return false;
+            } else {
+                now = again;
+            }
+        }
+        c = after;
+    }
+    return true;
+}
+
+void stallSetup() {
+    resetRegisters();
+    restoreData(0x40404040); // 3.0 in single precision
+    for (int base = 1; base < 5; base++) {
+        for (int k = 0; k < 8; k++) {
+            m->bus.put(kPointers + 32 * (uint32_t)(base - 1) + 4 * (uint32_t)k, 4, StallWriter::pointer(base, k));
+        }
+    }
+    m->control(kCaches);
+    m68k::Mmu060Registers page;
+    page.tc = 1 << 8;
+    page.dtt0 = 0x0100c000; // $01xxxxxx is write-through, $02xxxxxx noncachable and precise, the rest copyback
+    page.dtt1 = 0x0200c040;
+    if (!m->cpu.setMmu060Registers(page)) check("DTT0", "accepted", 0, 1);
+    m->warm();
+}
+
+// Clocks of the last of `count` instructions
+int lastOf(const Words& w, int count) {
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t line = 0; line < 32; line++) invalidate(0xf448, kMiss + 16 * line);
+        resetFpu();
+        m->load(w);
+        m->begin();
+        int last = 0;
+        for (int i = 0; i < count; i++) last = m->cpu.step();
+        if (pass) return last;
+    }
+    return 0;
+}
+
+void testStallExamples() {
+    stallSetup();
+    resetRegisters();
+    for (int base = 1; base < 5; base++) m->start.a[base] = StallWriter::pointer(base, 0);
+    const uint16_t kMoveq = 0x7200, kWrite = 0x2280; // MOVEQ #0,D1; MOVE.L D0,(A1)
+    const auto addq = [](int an) { return (uint16_t)(0x5888 | an); };
+    const Words four = {kWrite, kWrite, kWrite, kWrite}, sqrt = {0xf200, 0x0404}, add = {0xf200, 0x0522};
+    const Words fadd = {0xf212, 0x45a2}; // FADD.S (A2),FP3
+    const int op = clocksOf(row(FPU, "FADD").cells[0]);
+    struct Example {
+        const char* name;
+        int waits;
+        Words first;
+        int count, an;
+        Words last;
+        int stalled, free; // clocks of the last one after ADDQ.L #4,An and after MOVEQ
+    };
+    const std::vector<Example> kExamples = {
+        // 4 x 12 clocks of bus from clock 0; at 5 the fifth write waits until 36 are left, at 12
+        {"a full store buffer", 10, four, 4, 1, {kWrite}, 8, 8},
+        {"a store buffer with room", 10, {kWrite}, 1, 1, {kWrite}, 3, 1},
+        // The write has the bus until 12; from 2 on 10 clocks, 1 and 2 + 12
+        {"the bus", 10, {kWrite}, 1, 4, {0x2c14}, 25, 25},
+        {"a free bus", 10, {kNop}, 1, 4, {0x2c14}, 17, 15},
+        // The FPU is busy until 68, or 3; from 2 on
+        {"the FPU", 0, sqrt, 1, 2, fadd, 67, 67},
+        {"the FPU for one clock", 0, add, 1, 2, fadd, std::max(1 + op - 2, 3), 1 + op - 2},
+        {"a free FPU", 0, {kNop}, 1, 2, fadd, 3, 1},
+        // 25 clocks for 16 writes through a buffer of 4 at 2 clocks each: all of the waits are for its own writes
+        {"MOVEM.L D0-A7,(A1)", 0, {kNop}, 1, 1, {0x48d1, 0xffff}, 27, 25},
+    };
+    for (const Example& e : kExamples) {
+        m->waits(e.waits);
+        check(e.name, "clocks after ADDQ.L #4,An", lastOf(join(join(e.first, {addq(e.an)}), e.last), e.count + 2),
+              e.stalled);
+        check(e.name, "clocks after MOVEQ", lastOf(join(join(e.first, {kMoveq}), e.last), e.count + 2), e.free);
+    }
+    // A line fill: the rest of the line is longer than any stall
+    m->waits(10);
+    const int with = lastOf({0x2c13, addq(2), 0x2c12}, 3), without = lastOf({0x2c13, kMoveq, 0x2c12}, 3);
+    check("a line fill", "clocks after ADDQ.L #4,An as after MOVEQ", with, without);
+    check("a line fill", "more than a stall", without > 3, 1);
+    // A stall that no wait holds moves what the instruction leaves on the bus: the next one waits as long as without it
+    if (stallMovesOperands) {
+        check("NOP after a buffered write", "clocks with a stall before the write as without",
+              lastOf({kNop, addq(1), kWrite, kNop}, 4), lastOf({kNop, kMoveq, kWrite, kNop}, 4));
+        check("a hit after a miss", "clocks with a stall before the miss as without",
+              lastOf({kNop, addq(3), 0x2c13, 0x2c12}, 4), lastOf({kNop, kMoveq, 0x2c13, 0x2c12}, 4));
+    }
+    m->waits(0);
+}
+
+void testStallAndWaits(int count, uint32_t seed) {
+    int shown = 0;
+    static const int kWaits[] = {0, 1, 3, 10};
+    for (int n = 0; n < count; n++) {
+        Random r = {(seed + (uint32_t)n) * 2654435761u | 1};
+        for (int i = 0; i < 10; i++) r.next();
+        const bool ess = n & 1;
+        const int waits = kWaits[r.below(4)];
+        StallWriter x = {r, {0, 0, 0, 0, 0, 0}, {0, 4, 8}, Step()};
+        resetRegisters();
+        for (int base = 1; base < 5; base++) m->start.a[base] = x.a[base] = StallWriter::pointer(base, r.below(8));
+        m->start.d[0] = 0x40404040;
+        m->start.d[1] = 4;
+        m->start.d[2] = 8;
+        m->superscalar(ess);
+        std::vector<Step> p;
+        Words w;
+        const int length = 3 + r.below(12);
+        for (int i = 0; i < length; i++) {
+            p.push_back(x.make(Machine::kAt + 2 * (uint32_t)w.size()));
+            w = join(w, p.back().words);
+        }
+        Step nop; // waits for all that is left
+        nop.name = "NOP";
+        nop.words = {kNop};
+        nop.c = classOf("NOP");
+        nop.synchronizes = true;
+        nop.clocks = clocksOf(row(MISCELLANEOUS, "NOP").cells[0]);
+        p.push_back(nop);
+        w = join(w, nop.words);
+        m->waits(waits);
+        m->load(w);
+        std::vector<int> t;
+        for (int pass = 0; pass < 2; pass++) {
+            for (uint32_t line = 0; line < 32; line++) invalidate(0xf448, kMiss + 16 * line);
+            resetFpu();
+            m->begin();
+            t.clear();
+            for (size_t i = 0; i < p.size(); i++) t.push_back(m->cpu.step());
+            if (!pass) m->cpu.step();
+        }
+        std::string why;
+        checks++;
+        if (!followsTimeLine(p, t, ess, waits, why)) {
+            failures++;
+            if (shown++ < 12) {
+                printf("  stall program %u, %d wait states%s: %s\n", seed + (uint32_t)n, waits, ess ? ", ESS" : "",
+                       why.c_str());
+                for (size_t i = 0; i < p.size(); i++) printf("    %2d  %s\n", t[i], p[i].name.c_str());
+            }
+        }
+    }
+    if (shown > 12) printf("  %d stall programs have failed\n", shown);
+    printf("  stalls: %ld inside a wait, %ld partly, %ld count in full; %ld pairs\n", seen.absorbed, seen.partly,
+           seen.counted, seen.beside);
+    check("stall programs", "stalls inside a wait, in part inside one, and outside, and pairs",
+          count < 1000 || (seen.absorbed && seen.partly && seen.counted && seen.beside), 1);
+    m->superscalar(false);
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
 int main(int argc, char** argv) {
     std::unique_ptr<Machine> machine(new Machine);
     m = machine.get();
@@ -3847,6 +4311,9 @@ int main(int argc, char** argv) {
     testSettings();
     testBitFieldWrites();
     testAccessErrors();
+    if (argc > 3) stallMovesOperands = atoi(argv[3]) != 0;
+    testStallExamples();
+    testStallAndWaits(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;

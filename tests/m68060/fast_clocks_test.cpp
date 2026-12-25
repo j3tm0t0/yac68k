@@ -1,11 +1,12 @@
-// Random programs on two MC68060s: the memory of one has fast pages, the other makes every access through the Bus. After
-// each instruction the registers and the clocks have to be the same, and at the end the memory. So the
-// reference for the ways past the Bus (fast pages, the fast path of translated accesses) is the core without them. It
-// says nothing about whether the clocks are right: that is in timing_test.cpp and timing_rules_test.cpp.
+// Random programs on two MC68060s: the memory of one has fast pages, the other makes every access through the Bus.
+// After each instruction the registers and the clocks have to be the same, and at the end the memory. So the reference
+// for the ways past the Bus (fast pages, the fast path of translated accesses) is the core without them. It says
+// nothing about whether the clocks are right: that is in timing_test.cpp and timing_rules_test.cpp.
 //
-// Each program has its own translation (or none), cache modes, CACR bits, wait states and PCR.ESS, and uses L and LE of
-// the BUSCR. The second 64 Kbytes are a device in half of the programs: no fast page, and a part of it gives a bus
-// error. An exception goes to a handler that does nothing; then the test goes on with the next instruction, in user or
+// Each program has its own translation (or none), with pages of 4 or 8 Kbytes, cache modes, CACR bits, wait states and
+// PCR.ESS, and uses L and LE of the BUSCR. The second 64 Kbytes are a device in half of the programs: no fast page, and
+// a part of it gives a bus error. Interrupts come between the instructions, and some instructions run with trace. An
+// exception goes to a handler that does nothing; then the test goes on with the next instruction, in user or
 // supervisor mode.
 //
 // Arguments: the number of programs, and the first one
@@ -137,16 +138,16 @@ struct Program {
         word(b);
     }
     // The memory: random operands, all vectors to kHandler, the tables, the instructions
-    void make() {
+    void make(bool large) { // large: pages of 8 Kbytes
         for (uint8_t& b : image) b = (uint8_t)rnd(256);
         for (uint32_t v = 0; v < 256; v++) put(4 * v, 4, kHandler);
         for (uint32_t a = kHandler; a < kHandler + 32; a += 2) put(a, 2, 0x4e71);
         put(kRoot, 4, kPointers | 2);
         put(kPointers, 4, kPages | 2);
-        for (uint32_t i = 0; i < 64; i++) { // 4 Kbytes each, mapped to itself
+        for (uint32_t i = 0; i < 64; i++) { // each page is mapped to itself
             const uint32_t mode = rnd(4) << 5;
-            uint32_t d = i << 12 | mode | 0x19; // U, M, resident
-            if (i >= 9 && i < 32) {
+            uint32_t d = i << (large ? 13 : 12) | mode | 0x19; // U, M, resident
+            if (i >= (large ? 5u : 9u) && i < 32) {
                 if (oneIn(4)) d &= ~0x18u;      // not used yet
                 if (oneIn(12)) d |= 4;          // write protected
                 if (oneIn(12)) d |= 0x80;       // supervisor only
@@ -169,7 +170,7 @@ struct Program {
 Program program;
 Machine fast, slow;
 struct {
-    unsigned long steps, exceptions, saved;
+    unsigned long steps, exceptions, traces, interrupts, saved;
 } n;
 
 m68k::Registers registers(const m68k::Cpu& cpu) {
@@ -192,7 +193,7 @@ void go(uint32_t pc) {
     r.d[4] = 0;
     r.d[6] = 0x80000000;
     r.d[7] = 0xa0000000;
-    r.sr = oneIn(4) ? 0x0700 : 0x2700;
+    r.sr = (uint16_t)((oneIn(4) ? 0 : 0x2000) | (oneIn(16) ? 0x8000 : 0) | rnd(8) << 8); // S, T, the interrupt mask
     r.ssp = kStack;
     r.usp = kUserStack;
     r.pc = pc;
@@ -206,10 +207,12 @@ void go(uint32_t pc) {
 // Program i. What is wrong, or a null pointer; pc: the instruction
 const char* run(uint32_t i, uint32_t& pc) {
     seed = 0x9e3779b9u * i | 1;
-    program.make();
+    const bool large = oneIn(3);
+    program.make(large);
     m68k::Mmu060Registers mmu;
     mmu.urp = mmu.srp = kRoot;
-    if (!oneIn(4)) mmu.tc = 0x8000 | (oneIn(8) ? 0x2000 : 0) | (oneIn(8) ? 0x1000 : 0); // NAD, NAI
+    if (!oneIn(4)) // E, P, NAD, NAI
+        mmu.tc = 0x8000 | (large ? 0x4000 : 0) | (oneIn(8) ? 0x2000 : 0) | (oneIn(8) ? 0x1000 : 0);
     else if (oneIn(2)) mmu.dtt0 = 0x0000e000 | rnd(4) << 5;
     m68k::ControlRegisters control;
     slow.cpu.getControlRegisters(control);
@@ -261,6 +264,8 @@ const char* run(uint32_t i, uint32_t& pc) {
     }
     pc = kCode;
     for (int k = 0; k < 600 && pc < program.end; k++, n.steps++) {
+        const int level = oneIn(20) ? 1 + (int)rnd(7) : 0;
+        for (Machine* m : {&fast, &slow}) m->cpu.setIPL(level);
         fast.cpu.step();
         slow.cpu.step();
         const m68k::Registers r = registers(slow.cpu);
@@ -268,6 +273,10 @@ const char* run(uint32_t i, uint32_t& pc) {
         if (slow.cpu.halted() || fast.cpu.halted()) break;
         if (r.pc >= kHandler && r.pc < kHandler + 32) {
             n.exceptions++;
+            const uint8_t* const frame = slow.memory.ram + r.ssp;
+            const uint32_t vector = (frame[6] & 15u) << 8 | frame[7]; // its offset
+            n.traces += vector == 4 * 9;
+            n.interrupts += vector >= 4 * 24 && vector < 4 * 32;
             go(program.next(pc));
         }
         pc = slow.cpu.pc();
@@ -292,8 +301,10 @@ int main(int argc, char** argv) {
             failures++;
         }
     }
-    printf("  %lu instructions, %lu exceptions, %lu calls of the Bus saved\n", n.steps, n.exceptions, n.saved);
-    if (argc == 1 && !failures && (n.steps < 20000 || n.exceptions < 1000 || n.saved < 50000)) {
+    printf("  %lu instructions, %lu exceptions, %lu of them trace, %lu interrupts, %lu calls of the Bus saved\n",
+           n.steps, n.exceptions, n.traces, n.interrupts, n.saved);
+    if (argc == 1 && !failures &&
+        (n.steps < 20000 || n.exceptions < 1000 || n.traces < 500 || n.interrupts < 500 || n.saved < 50000)) {
         printf("  too few of a kind\n");
         failures++;
     }

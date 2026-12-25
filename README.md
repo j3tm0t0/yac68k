@@ -1781,7 +1781,10 @@ bool start060(m68k::Cpu& cpu) {
     10-9) as an operand. Test 1 always passes (10.2, 2.: the words are there).
   - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2, 3.):
     2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and none for
-    a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The registers
+    a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The stall lies
+    before the operands: inside what the instruction waits for the bus, the store buffer, a fill or the FPU because of
+    the instructions before it, but not inside a wait for its own writes. The part of it that
+    is not inside a wait moves the buffered writes and fills of the instruction too (an estimate). The registers
     used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and (Ay)+,(Ax)+ (ABCD,
     ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack: PEA, JSR, BSR, RTS, RTR
     and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD use it too but add to it, so a later use of A7
@@ -1798,7 +1801,8 @@ bool start060(m68k::Cpu& cpu) {
   - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
     is busy with buffered writes, the time the FPU is busy) is not in `CpuState`: `loadState()`, `setRegisters()`,
     `reset()`, a halt, a change of model and every exception clear it, so the clocks after them depend only on the
-    state. `setCycles()` moves the times the bus and the FPU are busy with the counter.
+    state. `Cache060State` has it, so that a load can put it back ([saving and restoring
+    state](#saving-and-restoring-state)). `setCycles()` moves the times the bus and the FPU are busy with the counter.
   - Choices where the tables are open: "<= k" is k; tables without columns for the PC-relative modes take those of
     An; a memory indirect mode takes the column of (bd,An,Xi) and 2; a bit field in Dn takes the row "< 5 Bytes".
     Where 10.1 and 10.2 are open: only MOVE.L (not MOVEQ) is the "move long to register" of the first exception of
@@ -2084,16 +2088,17 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
   | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, the state of LOCK, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
-  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines; about 20 Kbytes |
+  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines, and what one instruction leaves for the clocks of the next; about 20 Kbytes |
   | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 
   With them, a 68030, 68040 or 68060 continues exactly as without the interruption: the same bus cycles, table searches
-  and clocks (on the 68060 not yet the clocks: what one instruction leaves for the next in its timing is not saved). Call `loadState()` first, because it selects the model and empties the caches, then the others in any
+  and clocks. Call `loadState()` first, because it selects the model and empties the caches, then the others in any
   order, and nothing after them that flushes (`setMmuRegisters()`, `setMmu040Registers()`, `setMmu060Registers()`). If
   you leave them out, a `Cpu` that had another model before has its MMU off and its FPU as after a reset; one that had
   the same model keeps its MMU registers, ATC and FPU, which may not fit the memory that you restore. Each function of
   `Cpu` returns false and changes nothing on another model than its own. A load function does so for another `VERSION`,
-  for a state of another model, and for contents that no program can reach (the header lists them). Each checks only its
+  for a state of another model, and for contents that no program can reach (the header lists them; of the 68060's timing in `Cache060State` only values
+  out of range or that contradict each other). Each checks only its
   own struct, but `loadMmu060State()` also compares the reason of a failed fetch with `CpuState::failedFetch`, and the
   revision in PCR with that of the `M68060Unit`. Of the 68030's replacement history only a full ATC without any history
   bit is refused; other combinations that this library never reaches are accepted and only change which entry is

@@ -127,7 +127,7 @@ cd build && ctest
   not the instructions. Arguments: the number of programs and the first one.
 - `m68060_fast_clocks_test` (with `YAC68K_WITH_68060`): random programs on two `Cpu`s, one with fast pages, the other with
   every access on the Bus: the same registers, memory and clocks. With translation, cache modes, wait states, the lock of
-  BUSCR and bus errors. It says nothing about whether the clocks are right. Arguments: the number of programs and the
+  BUSCR, bus errors, interrupts and trace. It says nothing about whether the clocks are right. Arguments: the number of programs and the
   first one.
 - `m68060_timing_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 by its author: rows and footnotes of the
   tables with hits, the misses of 10.3, misaligned operands, pairs and stalls, the bus and the FPU beside the
@@ -144,9 +144,11 @@ cd build && ctest
   address register, and before TST.L with the registers that they change), buffered writes,
   double faults, synchronizing and FP instructions while the FPU or the bus is busy, caches, translation and fast pages
   on and off,
-  the FPU beside the integer unit, and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
+  the FPU beside the integer unit, stalls together with waits for the bus, the store buffer, a line fill and the FPU
+  (examples and random programs against a model of the time line), and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
   `loadState()`, `setRegisters()` and `setCycles()` between two instructions. The choices that it takes from the README
-  are in its first lines. Arguments: the number of programs and the first one.
+  are in its first lines. Arguments: the number of programs and the first one, and 0 if a stall
+  that counts is not to move the instruction's own bus cycles (default 1).
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -307,7 +309,8 @@ cd build && ctest
   states of the MMU, the caches and the FPU are saved and loaded with them.
 - `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State`, `Cache060State` and `Fpu060State`
   field by field: which values are accepted and refused, that a refused state changes nothing, and that a load alone
-  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. The first two also on the MC68LC060 and MC68EC060;
+  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. Programs of pairs, stalls and traps, saved and
+  loaded after each step, take the same clocks. The first two also on the MC68LC060 and MC68EC060;
   the latter refuses each ATC entry.
 - `m68060_translate_test` (with `YAC68K_WITH_68060`): `Cpu::translate()` for reads and writes with each function code on
   random trees with random bits in TC, against the reference model of the MMU, and against the accesses of MOVES and
