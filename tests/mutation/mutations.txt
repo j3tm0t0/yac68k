@@ -8990,17 +8990,11 @@
 + const uint64_t slack = m.slack;
 @ m68060/timing_test
 
-[MC68060 timing: the operand of TAS does not wait for a fill]
-- if (MODEL == 6) operand060();
-- noteAccess040(addr, 1, 0, fcData(), false);
-+ noteAccess040(addr, 1, 0, fcData(), false);
-@ m68060/timing_rules_test
-
 [MC68060 timing: the source of MOVE16 does not wait for a fill]
 - if (MODEL == 6) operand060();
 - noteAccess040(from, 16, 0, fc, false);
 + noteAccess040(from, 16, 0, fc, false);
-@ m68060/timing_rules_test
+@ m68060/timing_test
 
 [MC68060 timing: EXTB.L is LEA]
 - if ((op & 0xf1c0) == 0x41c0 && mode >= 2) {

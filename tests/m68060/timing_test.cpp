@@ -1359,6 +1359,29 @@ void testStallInWait() {
     check("the fill ends later", fill[1], fill[0]);
 }
 
+// The source of MOVE16 waits for the fill of a data line as every operand does (10.3.4), before the table search for it:
+// TST.L (A3) for the ATC, ADD.L (A0),D0 that misses or ADD.L D1,D0, then MOVE16 (A1)+,(A2)+ from a page that is not in
+// the ATC. With 10 wait states on reads the rest of the line takes 3 x 11, of which ADD.L leaves all but its 1
+void testMove16InFill() {
+    uint64_t t[2];
+    for (int miss = 0; miss < 2; miss++) {
+        program(miss ? "TST.L (A3), ADD.L (A0),D0, MOVE16 (A1)+,(A2)+" : "TST.L (A3), ADD.L D1,D0, MOVE16 (A1)+,(A2)+",
+                {0x4a93, (uint16_t)(miss ? 0xd090 : 0xd081), 0xf621, 0xa000});
+        mmu(0x18);
+        setCacr(EDC | EIC);
+        waitStates(10, 0);
+        first.a[2] = A + 0x500;
+        first.a[3] = A + 0x600;
+        measure(true, 3);
+        first.a[0] = A + 0x700; // a line not in the cache
+        first.a[1] = 0x9000;    // a page not in the ATC
+        t[miss] = measure(false, 3);
+        waitStates(0, 0);
+    }
+    title = "MOVE16 (A1)+,(A2)+ during a fill";
+    check("the search begins after the fill", t[1] - t[0], 3 * 11 - 1);
+}
+
 // The fourth review of #200 (astra's six): the classes of one time line, one place for every operand, the registers of
 // every effective address
 void testReview4() {
@@ -1503,6 +1526,7 @@ int main() {
     testReview3();
     testReview4();
     testStallInWait();
+    testMove16InFill();
     testReview5();
     testReview6();
     if (failures) {

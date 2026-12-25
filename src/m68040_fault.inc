@@ -206,9 +206,9 @@ template <int MODEL> template <int S> void Core<MODEL>::writeRestart(uint32_t ad
     writeRest040(addr, v, S, fcData(), true);
 }
 
-// Before the bus cycles of TAS: the physical address of its operand
+// Before the bus cycles of TAS: the physical address of its operand. (68060: no operand060(). It is the only operand,
+// and TAS has waited for the bus, so for any fill of a line too: sync060())
 template <int MODEL> uint32_t Core<MODEL>::tasTranslate040(uint32_t addr) {
-    if (MODEL == 6) operand060(); // its operand: the time line (src/m68060_timing.inc)
     noteAccess040(addr, 1, 0, fcData(), false);
     if (MODEL != 6 && !translate040_) return addr;
     checkLocked040(addr, 1);
