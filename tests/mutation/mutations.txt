@@ -6861,6 +6861,11 @@
 +
 @ m68060/access_error_test
 
+[MC68060 caches: LK of a failed fetch is that of the time when its word is used]
+- uint32_t why = u.fetchFault_;
++ uint32_t why = (u.fetchFault_ & ~FSLW_LK) | (locked040() ? FSLW_LK : 0);
+@ m68060/saved_state_fields_test
+
 [MC68060 caches: the vector of an FP exception makes a line in the data cache]
 - if (format == 4) write<4>(sp + 12, frameInstr_);
 - jumpVector(readVector(vector));

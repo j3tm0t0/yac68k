@@ -61,7 +61,7 @@ struct Mmu040State {
 
 // The contents of the 68040's caches (Cpu::saveCache040State() / loadCache040State()), apart from CpuState: about 10
 // Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
-// loadCache040State() ignores what is in them. Also for the 68LC040 and 68EC040
+// loadCache040State() ignores what is in them, but refuses one that is dirty. Also for the 68LC040 and 68EC040
 struct Cache040State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveCache040State() writes VERSION; loadCache040State() accepts only it
