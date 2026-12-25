@@ -258,6 +258,8 @@ public:
     void walkAbort030();
     void begin030();
     void charge030(uint64_t pre, uint64_t ea, uint64_t op, unsigned how);
+    YAC68K_HOT void chargeAlone030(uint64_t op);
+    YAC68K_HOT int64_t prefetchTime030(int extra, int fetches) const;
     void chargeUnknown030();
     void endInstr030();
     void finishTiming030();
