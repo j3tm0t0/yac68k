@@ -1162,7 +1162,7 @@ template <int MODEL> template <int S> void Core<MODEL>::setD(int r, uint32_t v) 
 
 // Whether condition cc holds. For each cc, a 16-bit table of which of the 16 NZVC combinations satisfy it
 template <int MODEL> bool Core<MODEL>::cond(int cc) const {
-    // BRA and DBRA need no flags.
+    // Conditions T and F (0 and 1) need no flags, including BRA, DBRA, ST and SF.
     if ((cc & 15) < 2) return (cc & 1) == 0;
     static const uint16_t kTable[16] = {
         0xffff, 0x0000, // T, F

@@ -19,6 +19,11 @@
 + a_[7] = a_[an] + 4;
 + a_[an] = v + 4;
 
+[Condition codes: F always true in the fast path]
+- if ((cc & 15) < 2) return (cc & 1) == 0;
++ if ((cc & 15) < 2) return true;
+@ cpu_test
+
 [DBcc: ends one iteration early]
 - if (cnt != 0xffff) {
 + if (cnt != 0) {
