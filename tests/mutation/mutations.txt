@@ -4923,12 +4923,12 @@
 
 [MC68060: BKPT takes the time of ILLEGAL]
 - if (MODEL != 4) t020_.bkpt = t020_.special = true;
-@ m68060/exceptions_test
+= equivalent: since the 68060 has clocks of its own (src/m68060_timing.inc) it does not look at bkpt, and the exception sets special itself
 
 [MC68060: RTE of a frame $3 has no time]
 - rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, R_RTE_SIX_WORD,
 + rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, 0,
-@ m68060/exceptions_test
+= equivalent: since the 68060 has clocks of its own (src/m68060_timing.inc) no model that has frame $3 uses this table
 
 [MC68060: BKPT runs the word of the answer]
 - if (MODEL >= 4) return bkpt040(op);
@@ -5022,7 +5022,7 @@
 [MC68060 caches: CINV and CPUSH of a line look into one set]
 - const int next = scope == 1 ? 256 :
 + const int next = scope == 1 ? 512 :
-@ m68060/cache_test
+@ m68060/timing_rules_test
 
 [MC68060 caches: CINV and CPUSH are line F words]
 - if ((op & 0xffb8) == 0xf588) return opPlpa060(op);
@@ -8105,7 +8105,7 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a later bus error undoes an exception with an odd vector]
-- fpu060_->undo_ = false;
+- if (hasFp060()) fpu060_->undo_ = false;
 - const uint16_t old = getSR();
 - inGroup0_ = true;
 + const uint16_t old = getSR();
