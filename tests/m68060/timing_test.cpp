@@ -1228,6 +1228,34 @@ void testReview3() {
         check("clocks", movem, 25);
         check("as 16 x MOVE.L D0,(A1)+", movem, moves);
     }
+    // The stall of a register used for an address lies inside the wait for a fill (10.2, 3.; 10.3.4): ADD.L (A0),D0
+    // misses with 3 wait states on each read, ADDQ.L #1,A1 or ADDQ.L #1,D3, then MOVE.L (A1),D1 hits another line and
+    // waits as long with its stall of 2 as without
+    {
+        uint64_t t[2] = {0, 0};
+        alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+        for (int stall = 0; stall < 2; stall++) {
+            program(stall ? "ADDQ.L #1,A1, MOVE.L (A1),D1 after a miss" : "ADDQ.L #1,D3, MOVE.L (A1),D1 after a miss",
+                    {0xd090, (uint16_t)(stall ? 0x5289 : 0x5283), 0x2211});
+            setCacr(EDC | EIC);
+            copyback(true);
+            expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+            m68k::BusClass slow;
+            slow.portWidth = 32;
+            slow.waits.read32 = 3;
+            expect("setBusClass() refused", cpu.setBusClass(1, slow));
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 1));
+            first.a[1] = B - 1; // (A1) at B after the ADDQ, or B - 1: the same line
+            if (!stall) first.a[1] = B;
+            measure(true, 3);
+            first.a[0] = A + 0xe00; // a line not in the cache
+            t[stall] = measure(false, 3);
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 0));
+        }
+        title = "MOVE.L (A1),D1 during a fill";
+        expect("it waits for the fill", t[0] > 2);
+        check("with a stall of 2 as without", t[1], t[0]);
+    }
 }
 
 int main() {
