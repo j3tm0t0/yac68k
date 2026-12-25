@@ -129,8 +129,10 @@ uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL == 3 && XLATE && FAST && hostRead_) {
         if (const uint8_t* p = hostOperand<S>(addr, fc, false)) { // src/m68030_mmu.inc
             for (int i = 0; i < S; i++) v = (v << 8) | p[i];
-            opDone_ = (uint8_t)(opDone_ + S); // (as in the cycles below: the data cache's long words come here too)
-            opPart_ = S == 4 ? v : (opPart_ << (8 * S)) | v;
+            if (!DATA) { // (as in the cycles below)
+                opDone_ = (uint8_t)(opDone_ + S);
+                opPart_ = S == 4 ? v : (opPart_ << (8 * S)) | v;
+            }
             return v;
         }
     }
@@ -152,7 +154,9 @@ uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
             part = busReadCycle(a, n, fc);
         }
         v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole long, when v is still 0
-        if (FAULT020 && XLATE) { // for a bus error on the next cycle (src/m68020_fault.inc); not a table search's
+        // For a bus error on the operand's next cycle (src/m68020_fault.inc), so not after its last one. But with
+        // DATA = false this can be a part of an operand (plainRead()). Not a table search's
+        if (FAULT020 && XLATE && (left > n || (MODEL == 3 && !DATA))) {
             opDone_ = (uint8_t)(opDone_ + n);
             opPart_ = n == 4 ? part : (opPart_ << (8 * n)) | part;
         }
@@ -173,7 +177,7 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     if (MODEL == 3 && XLATE && FAST && hostWrite_) {
         if (uint8_t* p = hostOperand<S>(addr, fc, true)) {
             for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
-            opDone_ = (uint8_t)(opDone_ + S); // (as in readCycles())
+            if (!DATA) opDone_ = (uint8_t)(opDone_ + S); // (as in readCycles())
             return;
         }
     }
@@ -194,7 +198,8 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
         } else {
             busWriteCycle(a, n, part, fc);
         }
-        if (FAULT020 && XLATE) opDone_ = (uint8_t)(opDone_ + n); // (as in readCycles())
+        if (FAULT020 && XLATE && (left > n || (MODEL == 3 && !DATA)))
+            opDone_ = (uint8_t)(opDone_ + n); // (as in readCycles())
         addr += (uint32_t)n;
         left -= n;
     }
