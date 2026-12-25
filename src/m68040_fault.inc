@@ -88,6 +88,7 @@ template <int MODEL> void Core<MODEL>::noteAccess040(uint32_t addr, int size, ui
 }
 
 template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles040(uint32_t addr, int fc) {
+    if (MODEL == 6) operand060(); // every operand, on every path (src/m68060_timing.inc)
     if (slow040_) return readTranslated040(addr, S, fc, FAST); // src/m68040_mmu.inc
     uint32_t v = 0;
     uint32_t at = addr;
@@ -172,6 +173,7 @@ template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint
 }
 
 template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles040(uint32_t addr, uint32_t v, int fc) {
+    if (MODEL == 6) operand060(); // every operand, on every path (src/m68060_timing.inc)
     if (slow040_) return writeSlow040(addr, v, S, fc, FAST); // src/m68040_mmu.inc
     CycleClass c;
     uint8_t* p = FAST ? cyclePage(addr, fc, true, c) : nullptr;
@@ -187,7 +189,10 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles04
     if (MODEL == 6) { // the instruction starts again after RTE
         noteAccess040(addr, S, v, fc, true);
         if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST); // src/m68060_fault.inc
-        return writeRest040(addr, v, S, fc, FAST);
+        unit060_->time_.kind = Timing060::PRECISE; // the instruction waits for it (src/m68060_timing.inc)
+        writeRest040(addr, v, S, fc, FAST);
+        unit060_->time_.kind = Timing060::NONE;
+        return;
     }
     if (!tryWrite040(addr, v, S, fc, FAST)) addWrite040(addr, S, v, fc);
 }
@@ -201,7 +206,8 @@ template <int MODEL> template <int S> void Core<MODEL>::writeRestart(uint32_t ad
     writeRest040(addr, v, S, fcData(), true);
 }
 
-// Before the bus cycles of TAS: the physical address of its operand
+// Before the bus cycles of TAS: the physical address of its operand. (68060: no operand060(). It is the only operand,
+// and TAS has waited for the bus, so for any fill of a line too: sync060())
 template <int MODEL> uint32_t Core<MODEL>::tasTranslate040(uint32_t addr) {
     noteAccess040(addr, 1, 0, fcData(), false);
     if (MODEL != 6 && !translate040_) return addr;
@@ -300,7 +306,6 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uin
     t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     chargeCycle(c, 4, false);
     t020_.fetching = false;
-    if (MODEL == 6) t020_.fetchLongs++; // it has the 68020's times for now, as in fetchLong020()
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];

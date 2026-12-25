@@ -279,13 +279,16 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
     # interrupts; the instructions of vector 61, LPSTOP; the FP instructions; programs with software for vector 61,
-    # against other models; the caches; the lock of BUSCR; saving and loading the state after every step
+    # against other models; the caches; the lock of BUSCR; saving and loading the state after every step; the timing
     foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test lock_test
-            saved_state_test saved_state_fields_test)
+            saved_state_test saved_state_fields_test timing_test timing_rules_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)
         target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::fpu_040) # M68040Fpu, to compare with a 68040
+      endif()
+      if(t STREQUAL "timing_rules_test")
+        target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::fpu_060)
       endif()
       add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
     endforeach()
@@ -453,6 +456,10 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_m68060_mmu_model_test tests/m68040/mmu060_model_test.cpp)
   target_compile_features(yac68k_m68060_mmu_model_test PRIVATE cxx_std_11)
   add_test(NAME m68060_mmu_model_test COMMAND yac68k_m68060_mmu_model_test)
+  # The copy of the MC68060's timing tables for the tests, against the rules and examples of the manual. No library code
+  add_executable(yac68k_m68060_timing_tables_test tests/m68060/timing_tables_test.cpp)
+  target_compile_features(yac68k_m68060_timing_tables_test PRIVATE cxx_std_11)
+  add_test(NAME m68060_timing_tables_test COMMAND yac68k_m68060_timing_tables_test)
   if(YAC68K_WITH_68020)
     # The coprocessor interface of the MC68020 with a scripted coprocessor (tests/m68020/coprocessor_bus.h): the first
     # access of all line F words, and the dialogs of each primitive, frames, RTE, trace, interrupts and the saved state
@@ -552,6 +559,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_fast_path_test tests/m68060/fast_path_test.cpp)
     target_link_libraries(yac68k_m68060_fast_path_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_fast_path_test COMMAND yac68k_m68060_fast_path_test)
+    # Random programs on two MC68060s, one with fast pages: the same clocks
+    add_executable(yac68k_m68060_fast_clocks_test tests/m68060/fast_clocks_test.cpp)
+    target_link_libraries(yac68k_m68060_fast_clocks_test PRIVATE yac68k::yac68k yac68k::fpu_060)
+    add_test(NAME m68060_fast_clocks_test COMMAND yac68k_m68060_fast_clocks_test)
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)

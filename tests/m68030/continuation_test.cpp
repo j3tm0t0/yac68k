@@ -330,10 +330,12 @@ void failOne(const Program& p, const Variant& v, int n, int mode) {
         left = q.end - at;
         const int fc = p.flags & SUPER ? 1 : c.fc;
         if (!checkDataFrame(name, m, frame, at, (int)left, c.write, fc, rmw)) return;
-        if (fetchWaits) { // a stage without its word, which nothing has tried to use (UM30 8-28)
-            const uint32_t ssw = m.word(frame + SSW);
-            check(name, "FC and FB for a word that was not used yet", ssw & (FC | FB), 0);
-            expect(name, "neither RC nor RB is set for the failed fetch", (ssw & (RC | RB)) != 0);
+        if (fetchWaits) {
+            // The instruction is in stage D, its extension word in C, and the word that failed, 4 bytes after the
+            // opcode, in B (UM30 11-2, 8-27). Nothing has tried to use that one: RB without FB. C is good (8-28)
+            check(name, "FC, FB, RC and RB: only stage B has no word", m.word(frame + SSW) & (FC | FB | RC | RB), RB);
+            check(name, "stacked PC, of the instruction", m.offset(m.longWord(frame + 2)), v.code);
+            check(name, "address of the stage B word", m.stageAddress(frame, true), wanted);
         }
         if (c.write) {
             const uint32_t mask = left == 4 ? 0xffffffffu : (1u << 8 * left) - 1;

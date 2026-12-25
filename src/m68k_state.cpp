@@ -97,6 +97,7 @@ void CpuCore::setRegisters(const Registers& r) {
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
     t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
+    clearTiming060();
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -507,6 +508,8 @@ void CpuCore::assignState(const CpuState& s) {
     fetchHook_ = pipeFault_ = pfMark_[0] != 0;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;
+    t020_.data = 0; // of a step() that a callback has left: faultTiming020() keeps it on the 68060
+    clearTiming060(); // the 68060: loadCache060State() has it
     copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
     copInterrupts_ = v5 && s.copInterrupts;
     copOp_ = v5 ? s.copOp : 0;
@@ -1068,6 +1071,47 @@ void CpuCore::saveCache060State(Cache060State& s) const {
     s.version = Cache060State::VERSION;
     s.model = model_;
     saveLines(static_cast<const CacheUnit040<128>&>(*unit060_), s);
+    // Timing060: every other field is set or cleared before the next instruction uses it
+    const Timing060& m = unit060_->time_;
+    Cache060State::Timing& t = s.timing;
+    const uint64_t bus = m.busFree - cycles_, line = m.lineFree - cycles_, fpu = m.fpFree - cycles_;
+    t.busBusy = bus <= M68060Unit::BUS_AHEAD ? (uint16_t)bus : 0;
+    t.lineBusy = line <= t.busBusy ? (uint16_t)line : 0;
+    t.fpuBusy = fpu <= M68060Unit::FPU_AHEAD ? (uint8_t)fpu : 0;
+    t.changed = m.changed;
+    t.quick = m.quick & m.changed; // an exception clears only changed
+    t.loaded = m.loaded & m.changed;
+    const bool p = m.pairable;
+    t.pairable = p;
+    t.prevChanged = p ? m.prevChanged : 0;
+    t.prevQuick = p ? m.prevQuick & m.prevChanged : 0;
+    t.prevLoaded = p ? m.prevLoaded & m.prevChanged : 0;
+    t.lastExec = p ? m.lastExec : 0;
+    t.lastAddr = p ? m.lastAddr : 0;
+    t.lastStall = p ? m.lastStall : 0;
+    t.lastMem = p && m.lastMem;
+    t.lastMoveL = p ? m.lastMoveL : 0;
+    t.lastOpL = p ? m.lastOpL : 0;
+}
+
+// Registers loaded from memory are An, and quick and loaded are among those that changed
+static bool validRegisters060(uint16_t changed, uint16_t quick, uint16_t loaded) {
+    return !((quick | loaded) & ~changed) && !(loaded & 0xff);
+}
+
+static bool validTiming060(const Cache060State::Timing& t, bool fpu) {
+    if (t.lineBusy > t.busBusy || (t.fpuBusy != 0 && !fpu)) return false;
+    if (t.pairable > 1 || !validRegisters060(t.changed, t.quick, t.loaded)) return false;
+    if (!t.pairable) return true;
+    if (!validRegisters060(t.prevChanged, t.prevQuick, t.prevLoaded) || (t.lastAddr & 0xff) || t.lastMem > 1)
+        return false;
+    // The last instruction went alone (dispatch060()): what changed is its registers, and an An that its addresses
+    // changed is always in quick
+    if (t.changed != (t.lastExec | t.lastAddr) || (t.lastAddr & ~t.quick)) return false;
+    // It is a MOVE.L to Rx, an <op>.L to Dx, or neither; that register is its one result
+    if (t.lastMoveL != 0xff && t.lastOpL != 0xff) return false;
+    if (t.lastMoveL != 0xff) return t.lastMoveL < 16 && t.lastExec == 1u << t.lastMoveL;
+    return t.lastOpL == 0xff || (t.lastOpL < 8 && t.lastExec == 1u << t.lastOpL);
 }
 
 // A line of the 68060 has one D bit
@@ -1077,10 +1121,34 @@ bool CpuCore::validCache060State(const Cache060State& s) {
         const uint32_t dirty = s.data.tag[i] & M68060Unit::LINE_DIRTY;
         if (dirty != 0 && dirty != M68060Unit::LINE_DIRTY) return false;
     }
-    return validLines<128>(s);
+    if (s.timing.busBusy > M68060Unit::BUS_AHEAD) return false;
+    if (s.timing.fpuBusy > M68060Unit::FPU_AHEAD) return false;
+    return validLines<128>(s) && validTiming060(s.timing, s.model == Model::M68060);
 }
 
-void CpuCore::assignCache060State(const Cache060State& s) { assignLines(static_cast<CacheUnit040<128>&>(*unit060_), s); }
+void CpuCore::assignCache060State(const Cache060State& s) {
+    assignLines(static_cast<CacheUnit040<128>&>(*unit060_), s);
+    clearTiming060();
+    Timing060& m = unit060_->time_;
+    const Cache060State::Timing& t = s.timing;
+    m.busFree = cycles_ + t.busBusy;
+    m.lineFree = cycles_ + t.lineBusy;
+    m.fpFree = cycles_ + t.fpuBusy;
+    m.changed = t.changed;
+    m.quick = t.quick;
+    m.loaded = t.loaded;
+    if (!t.pairable) return; // the rest may have any value, or none
+    m.pairable = true;
+    m.prevChanged = t.prevChanged;
+    m.prevQuick = t.prevQuick;
+    m.prevLoaded = t.prevLoaded;
+    m.lastExec = t.lastExec;
+    m.lastAddr = t.lastAddr;
+    m.lastStall = t.lastStall;
+    m.lastMem = t.lastMem != 0;
+    m.lastMoveL = t.lastMoveL;
+    m.lastOpL = t.lastOpL;
+}
 #endif
 
 bool CpuCore::dirtyLines040() const {
@@ -1143,5 +1211,25 @@ constexpr uint32_t Cache040State::VERSION;
 constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
+
+void detail::CpuCore::clearTiming060() {
+#ifdef YAC68K_WITH_68060
+    if (!unit060_) return;
+    detail::Timing060& m = unit060_->time_;
+    m = detail::Timing060();
+    m.busFree = m.lineFree = m.lineWait = m.fpFree = cycles_; // not 0, which can be ahead of a counter near its end
+#endif
+}
+
+void detail::CpuCore::moveTiming060(uint64_t by) {
+#ifdef YAC68K_WITH_68060
+    unit060_->time_.busFree += by;
+    unit060_->time_.lineFree += by;
+    unit060_->time_.lineWait += by;
+    unit060_->time_.fpFree += by;
+#else
+    (void)by;
+#endif
+}
 
 } // namespace m68k
