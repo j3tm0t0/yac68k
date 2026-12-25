@@ -363,16 +363,21 @@ struct CpuState {
     bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;
-    // Version 6, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
-    // yet (README, "MC68040"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
-    // loadState() takes it for every model: on another one the next instruction is fetched again, and that clears it.
-    // It refuses a value that is not the long word of the word at pc or at pc + 2, unless halted is set.
-    // Cpu::setRegisters() drops such a value
+    // Version 6: a long word of the instruction stream whose fetch had a bus error that has not been taken yet (README,
+    // "MC68020", "MC68040"): the address (a multiple of 4) | 1 | FC2 << 1, or 0. The 68040 has one; the 68020 and 68030 up to
+    // two, the second in failedFetchNext (only after failedFetch; 0 for the other models). loadState() takes
+    // failedFetch for every model: on the 68000 and 68010 the next instruction is fetched again, and that clears it.
+    // For the 68040, the 68000 and the 68010 it refuses a value that is not the long word of the word at pc or at
+    // pc + 2, unless halted is set. Cpu::setRegisters() drops such a value
     uint32_t failedFetch;
-    bool failedFetchAtc; // it was an ATC fault, not a bus error; false if failedFetch is 0
+    uint32_t failedFetchNext;
+    bool failedFetchAtc; // 68040: it was an ATC fault, not a bus error; false if failedFetch is 0, and on the 68020/030
     // Also version 6, the 68060: an exception has started a handler whose first instruction has not run yet, so that
     // no interrupt is taken before it (UM60 8-3). loadState() refuses true for another model
     bool interruptHeld;
+    // Also version 6, the 68020 and 68030: bit 0 (failedFetch) and bit 1 (failedFetchNext): only the second word of the
+    // long word is missing: the first is in the pipe, or the handler of an earlier fault has given it. 0 for the others
+    uint8_t failedFetchLow;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -542,8 +547,8 @@ public:
     bool endRequest_ = false; // endRun() was called in this run()
     uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_ ||
-               failedFetch_ || interruptHeld_;
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || pipeFault_ ||
+               copState_ || failedFetch_ || interruptHeld_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
@@ -622,29 +627,51 @@ public:
     static constexpr int FRAME8_LOG = 7; // words of read data in the frame
     uint32_t snapD_[8] = {}, snapA_[8] = {}, snapInactiveSp_ = 0; // registers at the start of the instruction
     uint32_t snapFlags_[5] = {};                                   // X N Z V C at the start (getSR() costs more)
-    uint32_t snapSys_ = 0; // T, S and the interrupt mask at the start, kept when they first change (ISTATE_SYS)
+    uint32_t snapSys_ = 0; // T1, T0, S, M and the mask at the start, kept when they first change (ISTATE_SYS)
     uint16_t snapIrc_ = 0, instrOp_ = 0; // instrOp_: its first word (curOp_ may change in MOVE)
     // The state of the instruction, reset with one store: bits 7-0 the bus cycles completed, 15-8 the reads among them
     // (their data in readLog_), 23-16 1 an instruction handler is running, 0 exception processing between
     // instructions, 2 the trace exception; bit 24 restart (nothing changed yet that a run from the start would not
     // redo: RTE reading its frame); bit 25 MOVEM to registers; bit 26 snapSys_ holds T, S and the mask at the start;
     // bit 27 an interrupt taken out of STOP (IRD and IRC are STOP's, not those of the instruction at the PC); bit 28 a
-    // level 7 interrupt (taken on the edge: with the mask at 7, its request is gone once it is taken)
+    // level 7 interrupt (taken on the edge: with the mask at 7, its request is gone once it is taken); bit 29 refetch()
+    // reads the word in IRC again (68020 and 68030)
     uint32_t istate_ = 0;
     static constexpr uint32_t ISTATE_SYS = 1u << 26;
     uint16_t readLog_[64] = {};
-    uint32_t sysBits() const { return (tflag_ ? 0x8000u : 0) | (sflag_ ? 0x2000u : 0) | (uint32_t)imask_ << 8; }
-    void saveSys() { // 68010: before T, S or the mask change in an instruction (the 68000 runs it, unused)
+    // T1, T0, S, M and the mask (T0 and M are 0 on the 68000 and 68010)
+    uint32_t sysBits() const {
+        return (tflag_ ? 0x8000u : 0) | (t0flag_ ? 0x4000u : 0) | (sflag_ ? 0x2000u : 0) | (mflag_ ? 0x1000u : 0) |
+               (uint32_t)imask_ << 8;
+    }
+    // The SR at the start of the instruction (68010 and 68020): the system byte as saved, the flags of the snapshot
+    uint16_t startSR() const {
+        const uint32_t sys = istate_ & ISTATE_SYS ? snapSys_ : sysBits();
+        return (uint16_t)(sys | snapFlags_[0] << 4 | snapFlags_[1] << 3 | snapFlags_[2] << 2 | snapFlags_[3] << 1 |
+                          snapFlags_[4]);
+    }
+    void saveSys() { // 68010, 68020: before T, S, M or the mask change in an instruction (the 68000 runs it, unused)
         if (!(istate_ & ISTATE_SYS)) {
             snapSys_ = sysBits();
             istate_ |= ISTATE_SYS;
         }
     }
     uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
+    // 68020: RTE of $B's whole timing record but its counts (src/m68020_timing.inc), kept while it runs the
+    // instruction again: that instruction's handler (MOVES, MOVEM, BKPT, an exception) sets its own. One for each
+    // depth of RTE in RTE (rerunDepth_ < 8); the outermost is the step's unit
+    struct TimeCase020 {
+        uint16_t op = 0, n = 0;
+        int16_t exc = -1, row = -1;
+        uint8_t var = 0;
+        bool bkpt = false, special = false;
+    } rteCase_[8];
+    bool rteUnitDone_ = false; // the step's unit, the outermost RTE's, has ended (endRteUnit020())
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t replayPos_ = 0, replayN_ = 0;
-    uint16_t replayLog_[FRAME8_LOG] = {};
+    static constexpr int REPLAY_LOG = 64; // words: FRAME8_LOG for the 68010, up to 32 long words for the 68020
+    uint16_t replayLog_[REPLAY_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     // 68010 loop mode (CpuState::loopActive and the others)
     bool loopActive_ = false;
@@ -701,6 +728,8 @@ public:
     // The 68030 and 68EC030 are one core. The 68EC030's AC0, AC1 and ACUSR are tt0_, tt1_ and mmusr_; its tc_ stays 0
     static bool is030(Model m) { return m == Model::M68030 || m == Model::M68EC030; }
     bool hasMmu() const { return is030(model_); }
+    // The cores with the 68020's bus error frames ($A, $B) and marks of failed fetches (Core<2>, Core<3>)
+    static bool hasMarks(Model m) { return m == Model::M68020 || m == Model::M68EC020 || is030(m); }
     // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
     static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
     bool hasFp040() const { return model_ == Model::M68040; }
@@ -795,6 +824,56 @@ public:
     static bool validCache030State(const Cache030State& s); // except the model
     void assignCache030State(const Cache030State& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 and later)
+    // 68020 bus faults (src/m68020_fault.inc). The data operand in progress: where it starts, its size, the bytes
+    // done (opPart_ holds those read), the value written and its function code. opActive_ is clear for an
+    // instruction fetch. opLock_: the state when a locked (read-modify-write) sequence began, else 0xffff
+    uint32_t opAddr_ = 0, opPart_ = 0, opValue_ = 0;
+    uint8_t opSize_ = 0, opDone_ = 0, opFc_ = 0;
+    uint16_t opLock_ = 0xffff; // bits 7-0 the operands completed, 15-8 the reads among them
+    bool opActive_ = false, opWrite_ = false;
+    // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
+    // data input buffer (DF clear on a read)
+    uint32_t faultPart_ = 0, faultData_ = 0;
+    // and its SSW bits 8-0 (DF RM RW SIZE FC), data output buffer and size, for a later frame before it is reached
+    uint32_t faultOut_ = 0;
+    uint16_t faultSsw_ = 0;
+    uint8_t faultSize_ = 0;
+    uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
+    uint8_t faultSkip_ = 0;
+    // An odd branch target (pipeOdd_): the address error is taken at the instruction boundary, as a $A frame. Marked
+    // long words of the instruction stream whose fetch had a bus error (pfMark_, src/m68020_fault.inc). pipeFault_:
+    // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
+    bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
+    bool mmuDone_ = false; // 68030: an MMU instruction has done all but its last prefetch (src/m68030_fault.inc)
+    uint32_t pfMark_[2] = {}, pfWord_ = 0;
+    // The logical address of the long word being fetched from the Bus (the 68030's Bus sees the physical one), for its
+    // mark if the fetch fails
+    uint32_t fetchLa_ = 0;
+    // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
+    // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
+    uint32_t imgKey_[2] = {};
+    uint16_t imgVal_[2] = {};
+    // pfLow_, bit n: pfMark_[n] is for the second word of its long word only: the first came from an image, or was
+    // in the pipe already
+    uint8_t pfLow_ = 0;
+    bool fetchHook_ = false;
+    // No bus fault in progress or pending (setRegisters(), loadState(), reset())
+    void clearFaults020() {
+        pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = mmuDone_ = opActive_ = fetchHook_ = false;
+        pfMark_[0] = pfMark_[1] = imgKey_[0] = imgKey_[1] = 0;
+        pfLow_ = 0;
+        opLock_ = 0xffff;
+        rerunDepth_ = 0;
+        copDialog_ = false;
+    }
+    // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
+    // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
+    // from clearFaults020(), as fault020() needs these for the frame of a second fault
+    void clearRerun() {
+        rerunDepth_ = replayLeft_ = 0;
+        faultMode_ = FAULT_NONE;
+        movemResume_ = false;
+    }
     // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
     // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
@@ -809,6 +888,7 @@ public:
     static bool copRestoreOp(uint16_t op);
     // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
     bool copInterrupts_ = false;
+    bool copDialog_ = false; // in the dialog of the instruction now (a bus fault there: src/m68020_fault.inc)
     uint8_t writeFaults_ = 0; // 68040, below
     bool failedFetchAtc_ = false, translate040_ = false, slow040_ = false;
     // 68060: exception processing has ended and the first instruction of the handler has not run yet; no interrupt
@@ -851,6 +931,9 @@ public:
     static bool tcValid(uint32_t tc); // the consistency check of a TC with E = 1 (UM 9-54)
     void getMmuRegisters(MmuRegisters& r) const;
     bool setMmuRegisters(const MmuRegisters& r);
+    // The 68060: nothing of the instructions before is left for the timing of the next (src/m68060_timing.inc)
+    void clearTiming060();
+    void moveTiming060(uint64_t by); // before cycles_ moves by (modulo 2^64): the times in M68060Unit too
     void clearMmu() {
         tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
         flushAtc();
@@ -901,7 +984,8 @@ public:
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
     // 68060: EDC and EIC are the same bits. NAD, ESB, DPI, FOC, NAI and FIC (UM60 5-5, 5-6)
     enum : uint32_t { CACR060_NAD = 0x40000000u, CACR060_ESB = 0x20000000u, CACR060_DPI = 0x10000000u,
-                      CACR060_FOC = 0x08000000u, CACR060_NAI = 0x4000u, CACR060_FIC = 0x2000u };
+                      CACR060_FOC = 0x08000000u, CACR060_EBC = 0x00800000u, CACR060_NAI = 0x4000u,
+                      CACR060_FIC = 0x2000u };
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
     void updateSlow040() {
@@ -1048,6 +1132,9 @@ public:
     // README, "CPU model"). A change of model also clears the MMU registers (MmuRegisters, Mmu040Registers,
     // Mmu060Registers), empties the instruction cache and ends the overlap (CpuState::overlap). The 68060 has one
     // supervisor stack: a change to it keeps the SSP that M selected and drops the other one.
+    // A failed instruction fetch that is not taken yet (CpuState::failedFetch): from the 68020 or 68030 to another
+    // model, it is dropped (the words in the prefetch queue stay as they are, 0: reset() after it); from the 68040, the
+    // 68020 and 68030 take it when its word is used, the 68000 and 68010 fetch again.
     // The 68040 also needs its two objects: without a call of set68040() with both, setModel(Model::M68040) returns
     // false, and so does loadState() of a 68040's state. The 68LC040 and 68EC040, in the same builds, need only the
     // M68040Unit. The same for the 68060 and set68060(). modelAvailable() tells about the build only.
@@ -1221,6 +1308,7 @@ public:
     void setCycles(uint64_t c) {
         if (core()->is040(core()->model_)) core()->moveBusy040(c);
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
+        if (core()->is060(core()->model_)) core()->moveTiming060(c - core()->cycles_);
         core()->cycles_ = c;
     }
     bool halted() const { return core()->halted_; }

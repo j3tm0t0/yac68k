@@ -24,7 +24,52 @@ namespace m68k {
 
 namespace detail {
 template <int MODEL> class Core;
-}
+
+// What the 68060's timing keeps between the bus cycles of a unit and from one unit to the next
+// (src/m68060_timing.inc)
+struct Timing060 {
+    enum : uint8_t { NONE, LINE_FIRST, LINE_REST, PUSH, BUFFERED, PRECISE }; // kind: the bus cycle to come
+    uint64_t busFree = 0; // when the buffered writes, the pushes and the rest of a line of data are done
+    uint32_t misRead = 0; // the last misaligned read of the unit, if misReadSet
+    uint8_t kind = NONE;
+    uint8_t walkReads = 0, walks = 0; // the reads of the table search in progress; the searches of the unit
+    uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
+    uint16_t ownBase = 0; // their clocks without the wait states, for an access error that stops the unit
+    // The time line of the unit (now060()): the clocks of its row that have passed before the operand under way (1 for
+    // each operand before it), whether it has had an operand, and what it waited for the fill of a data line
+    uint16_t passed = 0, fillWaited = 0;
+    bool operand = false;
+    bool synced = false; // it has waited for the FPU and the bus (sync060())
+    bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
+    bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())
+    // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or
+    // scaled by 2 or 8, whether its base register is suppressed
+    uint8_t ixReg[2] = {0xff, 0xff};
+    bool ixSlow[2] = {false, false}, ixNoBase[2] = {false, false};
+    // From the last dispatch (one instruction, or two at once), as masks of registers (bit 0-7 Dn, 8-15 An): those it
+    // changed, of them those a next address calculation uses without a stall, and the An it loaded from memory
+    uint16_t changed = 0, quick = 0, loaded = 0;
+    // The same of the dispatch before the last one, and the stall of the last: for a second instruction beside it
+    uint16_t prevChanged = 0, prevQuick = 0, prevLoaded = 0;
+    uint8_t lastStall = 0;
+    uint16_t ext = 0;                    // the first extension word of the instruction
+    uint64_t lineFree = 0, lineWait = 0; // the end of the fill of a data line; its value when the instruction began
+    // The last instruction, if it went to the primary pipeline and a next one may go beside it: its results, whether
+    // it had a memory operand, the Rx of MOVE.L to Rx and the Dx of <op>.L to Dx (0xff: none)
+    uint16_t lastExec = 0, lastAddr = 0;
+    uint8_t lastMoveL = 0xff, lastOpL = 0xff;
+    bool pairable = false, lastMem = false;
+    // The FPU (10-8): when it has done the instruction that runs beside the integer unit; of the unit's FP instruction
+    // the clocks after its one in the OEP, and whether its exception is that of an FMOVE to memory or Dn (frame $3)
+    uint64_t fpFree = 0;
+    uint8_t fpRest = 0;
+    bool fpPost = false;
+    // An operand of the FPU of 8 or 12 bytes in memory, while it is read or written: misaligned by its own size
+    uint8_t fpLen = 0;
+    bool fpCounted = false;
+    uint32_t fpAddr = 0;
+};
+} // namespace detail
 
 // The registers of the MC68060's memory management units (Cpu::getMmu060Registers(), setMmu060Registers()), in the
 // layouts of the M68060 User's Manual 4.1 (Figures 4-3 to 4-5). Bits that the manual shows as 0 are 0. There is no
@@ -121,6 +166,10 @@ private:
     uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
     // The first buffered write or push of the instruction that had a bus error (CpuCore::writeFaults_)
     uint32_t lostAddr_ = 0, lostStatus_ = 0;
+    detail::Timing060 time_;
+    // More than any buffered cycles (each up to 3 + 255 clocks, without a limit on how many are pending): a busFree
+    // further ahead is not right. Below 32768, so that t020_.data (16 bits) holds a wait for it
+    static constexpr uint64_t BUS_AHEAD = 30000;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 

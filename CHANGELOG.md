@@ -12,6 +12,23 @@ the changes listed under "Unreleased".
 - The README has a section for the 68060 ([MC68060](README.md#mc68060)): how to switch it on, its `Bus`, what is exact
   and what approximate, access errors, and all choices in one table. `examples/m68060.cpp` shows the MMU with a page on
   demand, a copyback page and the snoop functions (#201).
+- The 68030's bus errors: $B has a version of its own (2), so the 68020 and the 68030 refuse each other's frame with the
+  format error; a failed opcode at 4n + 2 takes $B, whose stage C address is that of the opcode; FB is set with FC when
+  both stages are in the long word that failed; RTE makes an access of MOVES again in the space that the frame has; the
+  prefetch of the long word after that of a bus error handler's first word no longer halts; PMOVE, PFLUSH, PLOAD and
+  PTEST are not run twice when their last prefetch fails. `sizeof(Cpu)` does not change
+  ([README](README.md#mc68030), #140).
+- 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
+  illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
+  instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.
+- 68060 timing (UM60 section 10): the times of the tables of 10.4 to 10.16 in place of those of the 68020, with what
+  10.3 adds for misses in the ATCs and caches, the bus beside the instructions for buffered writes and pushes,
+  misaligned operands, the pipeline synchronization, two instructions at once with ESS in the PCR (dispatch tests 2 to
+  6 of 10.1), the change/use stalls of 10.2, the branch columns by EBC in the CACR (an estimate without the branch
+  cache's state), and the FPU beside the integer unit (10-8). `sizeof(M68060Unit)` grows by 88 bytes, `sizeof(Cpu)`
+  does not change ([README](README.md#mc68060), #200). What an instruction leaves for the next (the pair, the
+  changed registers, the busy bus and FPU) is not saved:
+  `loadState()`, `setRegisters()`, `reset()`, a halt, a change of model and every exception clear it.
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
   copies L and LE to SL and SLE and ends the lock before its frame, and a change of model and `loadState()` end it
@@ -164,6 +181,16 @@ the changes listed under "Unreleased".
   the 68020. The bus cycles do not change. `sizeof(Cpu)` stays; `M68040Unit` grows by 16 bytes.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
+- The 68020's bus and address errors: the $A and $B frames, RTE of them continuing the instruction without making a
+  completed bus access again, bus errors on instruction fetches taken only when the word is used, and the address
+  error of an odd branch target at the end of the instruction. The 68030 takes the same frames;
+  the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
+  with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
+- 68020 and 68030: the exception processing that ends in a double fault takes time, 3 clocks for each of its bus
+  cycles on the 68020 and 2 on the 68030, plus wait states. It took no clocks but the wait states (README,
+  [68020](README.md#time-of-the-68020) and [68030](README.md#time-of-the-68030)).
+- `CpuState` version 6 also adds `failedFetchNext` and `failedFetchLow`, and `failedFetch` holds the first failed fetch
+  of the 68020 and 68030 as well (#40).
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,
   what is exact and what is approximate, and a list of its choices. `examples/m68020.cpp` runs a program with the
   instruction cache off and on; `yac68k_bench` takes a model (`68010`, `68020`, `68020c`) as its last argument (#45).
@@ -327,5 +354,5 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
 - Version 4 to 5 (#33, 1.1.0): `loadState()` does it. The fields that version 5 adds (`t0flag`, `mflag`, `otherSsp`,
   `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
   68010; a version 4 state of another model does not exist.
-- Version 5 to 6 (#165): `loadState()` does it. The fields that version 6 adds (`failedFetch`) are 0; a version 5 state
-  of a 68030 or 68040 does not exist.
+- Version 5 to 6 (#165, #40): `loadState()` does it. The fields that version 6 adds (`failedFetch`,
+  `failedFetchNext`, `failedFetchLow`) are 0; a version 5 state of a 68030 or 68040 does not exist.

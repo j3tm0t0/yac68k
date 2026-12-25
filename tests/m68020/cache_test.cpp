@@ -163,8 +163,9 @@ void putOther() {
     mem.put(OTHER + 4, 2, 0x5282);
 }
 // Steps up to n instructions until one reads the long word at failAddr (mem.failAddr set: that read fails). The bus
-// error is taken at once (README, "MC68020"): right after that step the PC is the handler's. Returns whether it
-// happened
+// error is taken when a word of that long word is used (MC68020 User's Manual 6.1.2; README, "Bus and address
+// errors"): here the next instruction runs, and its end needs the opcode at failAddr, so the step after the one with
+// the failed fetch ends at the handler, with a $A frame. Returns whether it happened
 bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name) {
     for (int i = 0; i < n; i++) {
         mem.count = 0;
@@ -172,7 +173,18 @@ bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name)
         if (codeReads(failAddr, failAddr + 4) == 0) continue;
         m68k::Registers r;
         cpu.getRegisters(r);
-        check(name, "PC right after the step with the failed fetch (the bus error at once)", r.pc, handler(2));
+        if (r.pc != handler(2)) {
+            steps(cpu, 1);
+            cpu.getRegisters(r);
+        }
+        check(name, "PC after the step that needs the failed long word", r.pc, handler(2));
+        check(name, "frame format", (unsigned long)(mem.get(r.ssp + 6, 2) >> 12), 0xa);
+        // Taken when the word is used, not before (UM 5-55): the instructions before failAddr all ran (the callers
+        // start the loop from CODE with D1 = 0 and fail CODE + 4: ADDQ.L #1,D1 at CODE + 2 is done), the stacked PC is
+        // the one at failAddr (decision 1 on #40); the SSW has FC, RC and RB (README, "Bus and address errors")
+        check(name, "D1 (ADDQ.L #1,D1 before the failed long word ran)", r.d[1], 1);
+        check(name, "stacked PC (the instruction at the failed long word)", mem.get(r.ssp + 2, 4), failAddr);
+        check(name, "SSW: FC, RC and RB", mem.get(r.ssp + 0x0a, 2) & 0xb000, 0xb000);
         return true;
     }
     expect(name, "the long word to fail was not read", false);

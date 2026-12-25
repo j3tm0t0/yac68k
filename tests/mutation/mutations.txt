@@ -236,7 +236,9 @@
 
 [Privilege violation: is traced]
 - noTrace_ = true;
+- if (FAULT020) dropRerun020();
 - exception(8, pc_, 4);
++ if (FAULT020) dropRerun020();
 + exception(8, pc_, 4);
 
 [STOP: an exception does not end it]
@@ -306,8 +308,9 @@
 @ m68020/registers_test
 
 [68020: MOVE to SR ignores T0 and M]
-- if (MODEL >= 2) setSR68020(sr);
-+ if (MODEL >= 3) setSR68020(sr);
+- saveSys();
+- setSR68020(sr);
++ saveSys();
 @ m68020/registers_test
 
 [68020: 24 address bits]
@@ -458,14 +461,14 @@
 @ m68020/registers_test
 
 [A version 5 state takes the fields of version 6 as they are]
-- failedFetch_ = s.version >= 6 ? s.failedFetch : 0;
-+ failedFetch_ = s.failedFetch;
+- const bool v6 = s.version >= 6, marks = marksModel(s.model);
++ const bool v6 = true, marks = marksModel(s.model);
 @ cpu_api_test
 
 [A version 5 state is checked for the fields of version 6]
-- if (s.version >= 6) {
+- if (s.version >= 6 && !marks) {
 - if (s.failedFetch != 0 &&
-+ {
++ if (!marks) {
 + if (s.failedFetch != 0 &&
 @ cpu_api_test
 
@@ -1234,46 +1237,42 @@
 @ m68020/instruction_test
 
 [68020: MOVES has 24 address bits]
-- const uint32_t a = addr & busMask();
+- const uint32_t a = addr;
 - const uint32_t mask =
 + const uint32_t a = addr & 0xffffff;
 + const uint32_t mask =
 @ m68020/instruction_test
 
 [68EC020: MOVES in CPU space has 32 address bits]
-- const uint32_t a = addr & busMask();
-- const uint32_t mask =
-+ const uint32_t a = addr;
-+ const uint32_t mask =
+- if (!bus_->cpuSpaceRead(addr & busMask(), n, v))
++ if (!bus_->cpuSpaceRead(addr, n, v))
 @ m68020/instruction_test
 
 [68020: MOVES reads through the fast pages]
-- v = readCycles<S, false>(a, fc);
-+ v = readCycles<S, true>(a, fc);
+- readOp020<S, false>(a, fc)
++ readOp020<S, true>(a, fc)
 @ m68020/instruction_test
 
 [68020: MOVES writes through the fast pages]
-- writeCycles<S, false>(a, v, fc);
-+ writeCycles<S, true>(a, v, fc);
+- writeOp020<S, false>(a, v, fc)
++ writeOp020<S, true>(a, v, fc)
 @ m68020/instruction_test
 
 [68020: MOVES to An does not extend a byte]
-- v &= mask;
-- }
+- cpuRead020(a, S);
 - if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) :
-+ v &= mask;
-+ }
++ cpuRead020(a, S);
 + if (ext & 0x8000) a_[r] = S == 1 ? v :
 @ m68020/instruction_test
 
 [68020: MOVES ignores a refused read in CPU space]
-- if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
-+ bus_->cpuSpaceRead(a, S, v);
+- if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
++ bus_->cpuSpaceRead(addr & busMask(), n, v);
 @ m68020/instruction_test
 
 [68020: MOVES ignores a refused write in CPU space]
-- if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
-+ bus_->cpuSpaceWrite(a, S, v);
+- if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
++ bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n));
 @ m68020/instruction_test
 
 [68020: BKPT: the cycle has no number]
@@ -1423,7 +1422,7 @@
 @ m68020/module_test
 
 [68020: modules: the arguments are not copied]
-- for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
+- write<1>(sp + i, read<1>(oldSp + i));
 +
 @ m68020/module_test
 
@@ -1542,10 +1541,10 @@
 @ m68030/translation_test
 
 [68030: a prefetch counts as a data cycle in its time]
-- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
+- fetchLa_ = addr;
 + t020_.fetching = MODEL == 2;
++ fetchLa_ = addr;
 @ m68030/pmmu_test
 
 [68030: the overlap is not in the state]
@@ -1666,9 +1665,17 @@
 + copState_ = COP_NONE;
 @ m68020/timing_test
 
+[68020 timing: a double fault takes no time]
+- if ((MODEL == 2 || MODEL == 3) && t020_.counting) endHalted020();
+@ cpu_api_test
+
+[68030 timing: a double fault takes the clocks of the 68020]
+- if (MODEL == 3) return chargeUnknown030(); // src/m68030_timing.inc
+@ cpu_api_test
+
 [68020 clocks: a unit without a row does not count the program cycles]
-- int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
-+ int64_t total = 3 * (int64_t)(t020_.data);
+- endUnit020(3 * (int64_t)(t020_.data + t020_.fetchCycles));
++ endUnit020(3 * (int64_t)(t020_.data));
 @ m68020/timing_test
 
 [68020 clocks: Bcc not taken takes the time of a branch]
@@ -2144,16 +2151,16 @@
 - const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 - t020_.fetching = false;
 - t020_.fetchLongs++;
-- if (fill) {
+- return v;
 + const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
-+ if (fill) {
++ return v;
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
+- fetchLa_ = addr;
++ fetchLa_ = addr;
 @ m68030/icache_test
 
 [68030: the 68020's instruction cache when its own is off]
@@ -2265,8 +2272,8 @@
 
 [68030 PFLUSHA: flushes nothing]
 - flushAtc();
-- return prefetch();
-+ return prefetch();
+- return prefetchMmu();
++ return prefetchMmu();
 
 [68030 PFLUSH: the mask not used]
 - (((tag >> 1) ^ fc) & mask) != 0
@@ -2961,7 +2968,9 @@
 - if (len == 1) data[0] = read<1>(addr) << 24;
 - if (len == 2) data[0] = read<2>(addr) << 16;
 - if (MODEL == 6 && isDouble) beginDouble060(addr);
+- if (MODEL == 6 && !control) fpOperand060(addr, len);
 - for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+- if (MODEL == 6) fpOperand060(0, 0);
 - if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
 - fpFinishAn040(op, len);
 + fpFinishAn040(op, len);
@@ -3640,6 +3649,16 @@
 + if (MODEL >= 4 && failedFetch_) needOpcode040();
 @ m68040/access_error_test
 
+[MC68060: an opcode whose fetch failed on the 68040 is run]
+- if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040();
++ if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040();
+@ m68060/state_test
+
+[MC68060: an extension word whose fetch failed on the 68040 is used]
+- if (MODEL >= 4 && failedFetch_) needWord040(addr);
++ if (MODEL == 4 && failedFetch_) needWord040(addr);
+@ m68060/state_test
+
 [MC68040 access error: another model fetches behind STOP]
 - if (!stopped_) {
 - setFaultPc(pc_);
@@ -3832,7 +3851,7 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: loadState() forgets that a fetch had an ATC fault]
-- failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+- failedFetchAtc_ = v6 && !marks && s.failedFetchAtc;
 @ m68040/mmu_test
 
 [MC68040 MMU: the pages of TAS, CAS and CAS2 are checked for a read]
@@ -3856,7 +3875,9 @@
 
 [MC68040 MMU: ILLEGAL at the end of a page]
 - pageEnd040();
+- if (FAULT020) dropRerun020();
 - exception(4, pc_, 4);
++ if (FAULT020) dropRerun020();
 + exception(4, pc_, 4);
 @ m68040/mmu_test
 
@@ -4267,11 +4288,12 @@
 @ m68040/cache_test
 
 [MC68040 caches: each bus cycle of a push takes the time of two]
-- v = u.push_[(a >> 2) & 3];
+- else
 - lineCycle040(c, true, n == 0);
-+ v = u.push_[(a >> 2) & 3];
++ else {
 + lineCycle040(c, true, n == 0);
 + lineCycle040(c, true, n == 0);
++ }
 @ m68040/cache_test
 
 [MC68030 caches: loadState() keeps the entries]
@@ -4338,6 +4360,7 @@
 [MC68040 cache instructions: CPUSH does not fetch the next words again]
 - t020_.fetchCycles = 0;
 - }
+- if (MODEL == 6) unit060_->time_.ownFetch = true;
 - refetch();
 + t020_.fetchCycles = 0;
 + }
@@ -4349,8 +4372,8 @@
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: $F628 is a MOVE16]
-- if (op >= 0xf600 && op < 0xf628)
-+ if (op >= 0xf600 && op < 0xf629)
+- if (op >= 0xf600 && op < 0xf628) return &C
++ if (op >= 0xf600 && op < 0xf629) return &C
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 does not see the data cache]
@@ -4793,11 +4816,11 @@
 @ m68060/exceptions_test
 
 [MC68060: SR bit 12 of an instruction does not reach M]
-- if (MODEL == 6)
+- if (MODEL == 6) {
 -     mflag_ = (sr & 0x1000) != 0;
-- else if (MODEL >= 2)
+- } else if (MODEL >= 2) {
 + if (MODEL == 6) {
-+ } else if (MODEL >= 2)
++ } else if (MODEL >= 2) {
 @ m68060/registers_test
 
 [MC68060: a trace exception after a trap]
@@ -5439,8 +5462,10 @@
 @ m68030/dcache_test
 
 [68030 burst: the second part of an operand is read again after CIIN]
-- if (kept) part = held >> (8 * (4 - n));
-+ if (false) part = held >> (8 * (4 - n));
+- if (kept) {
+- part = held >> (8 * (4 - n));
++ if (false) {
++ part = held >> (8 * (4 - n));
 @ m68030/dcache_test
 
 [68030 burst: data fills ignore DBE]
@@ -5714,6 +5739,20 @@
 + noTrace_ = true;
 @ m68020/coprocessor_dialog_test
 
+[68020 coprocessor: an exception that the coprocessor starts does not save S, M and the trace bits]
+- const uint16_t old = getSR();
+- saveSys();
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- if (format == 9) {
++ const uint16_t old = getSR();
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ idle(4);
++ if (format == 9) {
+@ m68020/fault_sweep_test
+
 [68020 coprocessor: supervisor check lets the user state through]
 - if (!sflag_) {
 -     copWrite(0x02, 2, 1);
@@ -5970,7 +6009,7 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: LE ends the lock after the first long word of an FP double]
-- const bool held = MODEL == 6 && one && holdLock060();
+- const bool held = MODEL == 6 && !control && holdLock060();
 + const bool held = false;
 @ m68060/lock_test
 
@@ -6047,8 +6086,8 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: FMOVEM of control registers holds the lock over all of them]
-- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
-+ fpWrite040(op, c.length, addr, data, true);
+- fpWrite040(op, c.length, addr, data, control);
++ fpWrite040(op, c.length, addr, data, false);
 @ m68060/lock_test
 
 [MC68060 BUSCR: LE ends the lock after the first byte of UNPK]
@@ -6507,6 +6546,198 @@
 + hostWrite_ |= xlatWrite_ & bit;
 @ m68030/fast_path_test
 
+[MC68060 timing: a table search costs no clocks of its own]
+- t.data = (uint16_t)(t.data + (unit ? 10 : 8));
++ (void)unit;
+@ m68060/timing_test
+
+[MC68060 timing: the first long word of a data line is w, not 2 + w]
+- t.data = (uint16_t)(t.data + (t.fetching ? 2 : 4));
++ t.data = (uint16_t)(t.data + 2);
+@ m68060/timing_test
+
+[MC68060 timing: a write not buffered takes as long as a read]
+- t.data = (uint16_t)(t.data + (write ? 5 : 4));
++ t.data = (uint16_t)(t.data + 4);
+@ m68060/timing_test
+
+[MC68060 timing: a buffered write holds up the instruction]
+- case Timing060::BUFFERED:
+- bufferWait060(2 + waits);
+- busBeside060(2 + waits);
+- return;
++ case Timing060::BUFFERED:
++ break;
+@ m68060/timing_test
+
+[MC68060 timing: the next instruction does not wait for the write buffer before NOP]
+- if ((flags & T60F_SYNC) && bus <= M68060Unit::BUS_AHEAD && bus > end - now) end = m.busFree;
+@ m68060/timing_test
+
+[MC68060 timing: two instructions of no clocks in a row]
+- if (time == 0 && (t.carry & 1)) time = 1;
++ (void)0;
+@ m68060/timing_test
+
+[MC68060 timing: a misaligned read costs nothing]
+- m.misReadSet = true;
+- t.data = (uint16_t)(t.data + 1);
++ m.misReadSet = true;
+@ m68060/timing_test
+
+[MC68060 timing: memory indirect as (bd,An,Xi*SF)]
+- k--;
+- more = 2;
++ k--;
+@ m68060/timing_test
+
+[MC68060 timing: MOVEM without the registers]
+- clocks = (c & 0x1fff) + (c >> 13) * t.n;
++ clocks = c & 0x1fff;
+@ m68060/timing_test
+
+[MC68060 timing: no instruction goes beside another]
+- paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
++ paired = false;
+@ m68060/timing_test
+
+[MC68060 timing: test 6 without the MOVE.L to Rx exception]
+- paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 ||
++ paired = !(r.ab & m.lastExec) ||
+@ m68060/timing_test
+
+[MC68060 timing: test 4 lets two operands in memory go together]
+- !(m.lastMem && r.mem) &&
++ true &&
+@ m68060/timing_test
+
+[MC68060 timing: test 3 lets the PC-relative modes into the sOEP]
+- if (mode == 7) r.secondary = false;
++ (void)0;
+@ m68060/timing_test
+
+[MC68060 timing: test 5 sees no conflict]
+- !(uses & (m.lastExec | m.lastAddr))) {
++ true) {
+@ m68060/timing_test
+
+[MC68060 timing: an index .W does not stall 3]
+- const int s = (slow & bit) ? 3 :
++ const int s =
+@ m68060/timing_test
+
+[MC68060 timing: MOVEQ is not one of the instructions without a stall]
+- r.exec = dn;
+- r.quick = true;
++ r.exec = dn;
+@ m68060/timing_test
+
+[MC68060 timing: no stall after MOVE.L <mem>,An]
+- (loaded & bit) ? 1 : 2;
++ 2;
+@ m68060/timing_test
+
+[MC68060 timing: superscalar dispatch without PCR ESS]
+- m.pairable = (unit060_->pcr_ & 1) && r.cls != Res060::PO;
++ m.pairable = r.cls != Res060::PO;
+@ m68060/timing_test
+
+[MC68060 timing: the second of a pair waits for nothing]
+- clocks = stall > m.lastStall ? stall - m.lastStall : 0;
++ clocks = 0;
+@ m68060/timing_test
+
+[MC68060 timing: setCycles() leaves the bus busy time where it was]
+- unit060_->time_.busFree += by;
++ (void)by;
+@ m68060/timing_test
+
+[MC68060 timing: setCycles() leaves the FPU busy time where it was]
+- unit060_->time_.fpFree += by;
+@ m68060/timing_test
+
+[MC68060 timing: no FP instruction goes on beside the integer unit]
+- clocks = beside ? 1 : time;
++ clocks = time;
+@ m68060/timing_test
+
+[MC68060 timing: the FPU is never busy after its instruction]
+- if (flags & T60F_FP) m.fpFree = cycles_ + m.fpRest;
+@ m68060/timing_test
+
+[MC68060 timing: NOP does not wait for the FPU]
+- if (fp > M68060Unit::BUS_AHEAD) end = now;
++ if (fp > M68060Unit::BUS_AHEAD || !(flags & T60F_FP)) end = now;
+@ m68060/timing_test
+
+[MC68060 timing: no 3 clocks for an FP operand of a byte, word or long]
+- int time = eaCell060(fp060[row], fpColumnEa, k);
+- if (format == 0 || format == 4 || format == 6) time += 3;
++ int time = eaCell060(fp060[row], fpColumnEa, k);
++ if (format == 2) time += 2;
++ if (format == 5 && k == EA060_IMM) time++;
+@ m68060/timing_test
+
+[MC68060 timing: no clock more for a double immediate]
+- if (format == 5 && k == EA060_IMM) time++;
+@ m68060/timing_test
+
+[MC68060 timing: an FP source in Dn goes on beside the integer unit]
+- beside = k != EA060_DN && k != EA060_IMM && format != 2;
++ beside = k != EA060_IMM && format != 2;
+@ m68060/timing_test
+
+[MC68060 timing: the exception of FMOVE to memory without its time]
+- clocks += rowTime060(op, flags) - 1;
+@ m68060/timing_test
+
+[MC68060 timing: an FP double is misaligned as a long word]
+- if (m.fpAddr & (m.fpLen == 8 ? 7u : 3u)) t020_.data = (uint16_t)(t020_.data + (write ? 2 : 1));
++ if (m.fpAddr & 3u) t020_.data = (uint16_t)(t020_.data + (write ? 2 : 1));
+@ m68060/timing_test
+
+[MC68060 timing: FBcc is never backward]
+- t020_.var = (int32_t)(target - pc_) <= 0;
+- bool result = false;
++ t020_.var = 0;
++ bool result = false;
+@ m68060/timing_rules_test
+
+[MC68060 timing: FMOVEM without the registers]
+- for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
+@ m68060/timing_test
+
+[MC68060 timing: no instruction goes beside an FP instruction]
+- if (beside || opclass == 3) r.cls = Res060::AS;
+@ m68060/timing_rules_test
+
+[MC68060 timing: each long word of FMOVEM is misaligned on its own]
+- fpOperand060(addr + 12 * (uint32_t)i, 12);
+@ m68060/timing_test
+
+[MC68060 timing: FPIAR from An has no column]
+- k == EA060_AN ? EA060_DN : k);
++ k);
+@ m68060/timing_test
+
+[MC68060 timing: FNOP does not wait for the FPU]
+- R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, T60F_FP)
++ R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, 0)
+@ m68060/timing_rules_test
+
+[MC68060 timing: loadState() keeps what the instructions before left]
+- t020_.counting = false;
+- clearTiming060();
+- copState_
++ t020_.counting = false;
++ copState_
+@ m68060/timing_test
+
+[MC68060 timing: shifts of a register as of memory]
+- clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0) : r.cells[r.a];
++ clocks = r.cells[r.b] + eaTime060(f, 0);
+@ m68060/timing_test
+
 # The access errors of the 68060 (M14.8)
 [MC68060 access error: a buffered write restarts its instruction]
 - if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
@@ -6871,19 +7102,14 @@
 + (ird_ == 0xf800 ? 6 : 4)
 @ m68060/state_test
 
-[MC68060: vector 61 takes the time of the instruction]
-- case 61: return instr020[R_ILLEGAL_INSTRUCTION]; // the 68060's: not executed, so nothing of its own row
-@ m68060/unimplemented_test
+[MC68060 timing: vector 61 takes the time of a format error]
+- case 61: return exception060[T60_EXCEPTION_UNIMPLEMENTED_INTEGER][0];
++ case 61: return exception060[T60_EXCEPTION_FORMAT_ERROR][0];
+@ m68060/timing_test
 
-[MC68060: LPSTOP without a row]
-- t020_.row = R_STOP; // the unit's time (src/m68020_timing.inc)
-@ m68060/unimplemented_test
-
-[MC68060: the broadcast cycle of LPSTOP costs nothing]
-- plainCycle(true);
-- bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
-+ bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
-@ m68060/unimplemented_test
+[MC68060 timing: LPSTOP without a row]
+- if (op == 0xf800) return C60_LPSTOP;
+@ m68060/timing_rules_test
 
 [MC68040 time: a packed operand takes the time of the number that was there before]
 - const int s = packed ? (int)kTagNan : state_.stag,
@@ -7601,13 +7827,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
+- fpWrite040(op, c.length, addr, data, control);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + {
 + f.undo_ = true;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
++ fpWrite040(op, c.length, addr, data, control);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of control registers ends NULL]
@@ -7616,13 +7842,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
+- fpWrite040(op, c.length, addr, data, control);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
++ fpWrite040(op, c.length, addr, data, control);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of FP registers ends NULL]
@@ -7711,12 +7937,17 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: FRESTORE has no format error]
-- if (!f.calls_->frameLength(frame[0])) return exception(14, frameInstr_, 4);
+- if (!f.calls_->frameLength(frame[0])) {
+- fpOperand060(0, 0);
+- return exception(14, frameInstr_, 4);
+- }
 @ m68060/fpu_core_test
 
 [MC68060 core FP: FRESTORE restores before it has read the whole frame]
 - for (int i = 1; i < fpu::Fpu060::kFrameLength; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
+- fpOperand060(0, 0);
 - f.calls_->restoreFrame(f, frame);
++ fpOperand060(0, 0);
 + f.calls_->restoreFrame(f, frame);
 + for (int i = 1; i < fpu::Fpu060::kFrameLength; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
 @ m68060/fpu_core_test
@@ -7751,8 +7982,8 @@
 
 [MC68060 core FP: a bus error on the frame of an exception keeps the FPU's changes]
 - fpu060_->undo_ = true;
-- if (format) fpException060(format, vector, pc_ + 2, address);
-+ if (format) fpException060(format, vector, pc_ + 2, address);
+- unit060_->time_.fpPost = format == 3;
++ unit060_->time_.fpPost = format == 3;
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a later bus error undoes an exception that was taken]
@@ -7884,6 +8115,275 @@
 - a_[7] = sp + 12;
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
+
+# The review of #200: fetches of the rows with their bus cycles, a fill and a pair, an access error after the unit, bit
+# operations, FMOVEM
+
+[MC68060 timing: an instruction fetch of MOVE16 is in its row]
+- if (m.own && (!t.fetching || m.ownFetch)) {
++ if (m.own) {
+@ m68060/timing_test
+
+[MC68060 timing: the fetch again after CINV and CPUSH costs]
+- if (MODEL == 6) unit060_->time_.ownFetch = true;
++ if (MODEL == 6) unit060_->time_.ownFetch = false;
+@ m68060/timing_rules_test
+
+[MC68060 timing: a pair while a data line fills]
+- if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
++ if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) &&
+@ m68060/timing_test
+
+[MC68060 timing: an access error after the unit counts its bus time again]
+- cycles_ += (uint64_t)time;
+- t.data = 0;
++ cycles_ += (uint64_t)time;
+@ m68060/timing_test
+
+[MC68060 timing: BTST changes its register]
+- if (sz != 0) r.exec = rn;
++ r.exec = rn;
+@ m68060/timing_test
+
+[MC68060 timing: bit operations without their effective address]
+- if (!(op & 0x0100)) r.cls = Res060::UL;
+- eaRes060(f, 0, r);
++ if (!(op & 0x0100)) r.cls = Res060::UL;
+@ m68060/timing_test
+
+[MC68060 timing: FMOVEM.X written as long words]
+- fpOperand060(a, 12);
++ fpOperand060(0, 0);
+@ m68060/timing_test
+
+[MC68060 timing: FMOVEM.X read as long words]
+- fpOperand060(addr + 12 * (uint32_t)i, 12);
++ fpOperand060(0, 0);
+@ m68060/timing_test
+
+[MC68060 timing: FMOVEM of two control registers as a double]
+- const bool control = c.transfer == fpu::kControlIn || c.transfer == fpu::kControlOut;
++ const bool control = false;
+@ m68060/timing_test
+
+[MC68060 timing: FSAVE written as long words]
+- fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength);
+- const bool held = holdLock060();
++ const bool held = holdLock060();
+@ m68060/timing_test
+
+[MC68060 timing: a double fault takes no time]
+- if (MODEL == 6 && t020_.counting) endHalted060();
+@ m68060/timing_test
+
+[68020 faults: the $B frame of a write has the bytes of an earlier read at +$30]
+- const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : (data || cir) && !opWrite_ ? opPart_ : 0;
++ const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
+@ m68020/fault_sweep_test
+
+[68020 faults: MOVES reads its operand again through the fast pages]
+- return gateRead020<FAST>(S, addr, fc);
++ return gateRead020(S, addr, fc);
+@ m68020/fault_test
+
+[68020 faults: MOVES writes its operand again through the fast pages]
+- return gateWrite020<FAST>(S, addr, v, fc);
++ return gateWrite020(S, addr, v, fc);
+@ m68020/fault_test
+
+[68020 faults: a failed write to the coprocessor has no data output buffer]
+- uint32_t out = (data || cir) && opWrite_ ?
++ uint32_t out = data && opWrite_ ?
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the value written before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opPart_ = 0;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the bytes of an operand read before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opWrite_ = false;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
+[68020 faults: a fetch of the handler after copTake() is one in the dialog]
+- copDialog_ = false;
+- setInInstr(0);
+- jumpVector(handler);
++ setInInstr(0);
++ jumpVector(handler);
+@ m68020/fault_sweep_test
+
+[68020 faults: a fetch of the handler after copTake() runs the instruction again]
+- copDialog_ = false;
+- setInInstr(0);
+- jumpVector(handler);
++ copDialog_ = false;
++ jumpVector(handler);
+@ m68020/fault_sweep_test
+
+# The 68030's bus errors (src/m68030_fault.inc, src/m68020_fault.inc)
+
+[68030 fault: $B has the version of the 68020]
+- FRAME_B_VERSION = MODEL == 3 ? 2 : 1;
++ FRAME_B_VERSION = 1;
+@ m68030/fault_recovery_test
+
+[68030 fault: a failed opcode at 4n + 2 takes $A]
+- if (MODEL == 3 && (pc_ & 2)) {
++ if (false) {
+@ m68030/fault_recovery_test
+
+[68030 fault: a read of MOVES made again in the space of SFC]
+- if (MODEL == 3) fc = faultSsw_ & 7; // the SSW's space: a handler may have changed SFC (UM30 8-29)
+- opAddr_ = operandAddr020(addr, skip);
+- opSize_ = (uint8_t)size;
+- opDone_ = (uint8_t)skip;
+- opPart_ = faultPart_;
++ opAddr_ = operandAddr020(addr, skip);
++ opSize_ = (uint8_t)size;
++ opDone_ = (uint8_t)skip;
++ opPart_ = faultPart_;
+@ m68030/fault_recovery_test
+
+[68030 fault: a write of MOVES made again in the space of DFC]
+- const int rest = size - skip;
+- if (MODEL == 3) fc = faultSsw_ & 7;
++ const int rest = size - skip;
+@ m68030/fault_recovery_test
+
+[68030 fault: FB not set for two words of the failed long word]
+- if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
++
+@ m68030/fault_recovery_test
+
+[68030 fault: FB set when stage B is in the next long word]
+- if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
++ if (MODEL == 3) ssw |= 0x4000;
+@ m68030/fault_recovery_test
+
+[68030 fault: a fetch fault in a dialog names the words after the opcode]
+- stageB = (fetchAddr & ~3u) + 2;
++
+@ m68030/fault_recovery_test
+
+[68030 fault: a fetch fault in a dialog has the word after the opcode as stage C]
+- stageB = (fetchAddr & ~3u) + 2;
+- w[0x0c / 2] = 0;
++ stageB = (fetchAddr & ~3u) + 2;
+@ m68030/fault_recovery_test
+
+[68030 fault: a fault on the frame of a failed opcode does not halt]
+- inGroup0_ = true; // a fault on this frame halts (UM30 8-8)
+- const uint16_t old = getSR();
+- const uint32_t pc = pc_, stageB = pc + 2;
++ const uint16_t old = getSR();
++ const uint32_t pc = pc_, stageB = pc + 2;
+@ m68030/fault_recovery_test
+
+[68030 fault: the frame of a failed opcode with the wrong stage B address]
+- const uint32_t pc = pc_, stageB = pc + 2;
++ const uint32_t pc = pc_, stageB = pc + 4;
+@ m68030/fault_recovery_test
+
+[68030 fault: RTE does not take the opcode from stage C]
+- setImages020(pc + 2, ssw, w[0x0c / 2], w[0x0e / 2]);
+- jump(pc);
++ setImages020(pc + 2, ssw | 0x2000, w[0x0c / 2], w[0x0e / 2]);
++ jump(pc);
+@ m68030/fault_recovery_test
+
+[68030 fault: RTE does not take the word after the opcode from stage B]
+- setImages020(pc + 2, ssw, w[0x0c / 2], w[0x0e / 2]);
+- jump(pc);
++ setImages020(pc + 2, ssw | 0x1000, w[0x0c / 2], w[0x0e / 2]);
++ jump(pc);
+@ m68030/fault_recovery_test
+
+[68030 fault: the images of a failed opcode stay after RTE]
+- jump(pc);
+- dropImages020();
++ jump(pc);
+@ m68030/fault_recovery_test
+
+[68030 fault: the prefetch after the first word of a bus error handler halts]
+- idle(2);
+- inGroup0_ = false;
+- irc_ = fetch(addr + 2);
++ idle(2);
++ irc_ = fetch(addr + 2);
+@ m68030/fault_recovery_test
+
+[68030 fault: the first word of a bus error handler does not halt]
+- ird_ = fetch(pc_ = addr);
+- idle(2);
+- inGroup0_ = false;
++ inGroup0_ = false;
++ ird_ = fetch(pc_ = addr);
++ idle(2);
+@ m68030/fault_recovery_test
+
+[68030 fault: an MMU instruction runs again when its last prefetch fails]
+- mmuDone_ = true;
++
+@ m68030/fault_recovery_test
+
+[68030 timing: $B takes the time of the short frame]
+- s.op = instr030[t.row == R_BUS_CYCLE_FAULT_LONG ? R30_BUS_CYCLE_FAULT_LONG : R30_BUS_CYCLE_FAULT_SHORT];
++ s.op = instr030[R30_BUS_CYCLE_FAULT_SHORT];
+@ m68030/timing_test
+
+[68030 fault: an MMU instruction whose last prefetch fails is not traced]
+- if ((tflag_ || t0flag_) && traced020()) {
++ if (false) {
+@ m68030/fault_recovery_test
+
+[68030 fault: T0 traces an MMU instruction whose last prefetch fails]
+- if ((tflag_ || t0flag_) && traced020()) {
++ if (tflag_ || t0flag_) {
+@ m68030/fault_recovery_test
+
+[68030 fault: a failed fetch in exception processing named by its long word]
+- if (MODEL == 3 && !data && !cir && !used && inInstr) {
++ if (MODEL == 3 && !data && !cir && !used) {
+@ m68030/fault_recovery_test
+
+[68030 fault: a bus error on a $A frame that RTE loads does not halt]
+- end -= 2;
+- inGroup0_ = true;
++ end -= 2;
+@ m68030/fault_recovery_test
+
+[68020 faults: a data fault stacks a failed stage C as valid]
+- if (noStageC) ssw |= 0x2000;
++ (void)noStageC;
+@ m68020/fault_test
+
+[68020 faults: a failed stage C behind a data fault is looked for in supervisor space only]
+- (startSR() & 0x2000) ? 6 : 2);
++ 6);
+@ m68020/fault_test
+
+[68020 faults: RTE of $A fetches stage C again when FC is set]
+- imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
++ imgKey_[0] = (ssw & 0xa000) ? 0 : ((stageB - 2) & busMask()) | 1;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A ignores stage B]
+- imgKey_[1] = (ssw & 0x1000) ? 0 : (stageB & busMask()) | 1;
++ imgKey_[1] = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A loses stage B in the next long word]
+- if (!(pc & 3) && imgKey_[1] == (((pc + 4) & busMask()) | 1)) (void)fetch(pc + 4);
++ (void)0;
+@ m68020/fault_test
 
 # The saved state of the 68060 and translate() on it (#197)
 [MC68060 Mmu060State: the reason of a failed fetch is not saved]
@@ -8076,6 +8576,161 @@
 + unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 @ m68060/saved_state_fields_test
 
+[68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
+- clearRerun();
+- forgetXlat();
++ forgetXlat();
+@ m68020/fault_test
+
+[68020 faults: a run by RTE that a callback has left goes on after loadState()]
+- clearRerun();
+- for (int i = 0; i < 8; i++) {
++ for (int i = 0; i < 8; i++) {
+@ m68020/fault_test
+
+[68020 faults: MOVEM goes on where a run that a callback has left stood]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
+- movemResume_ = false;
++ rerunDepth_ = replayLeft_ = 0;
++ faultMode_ = FAULT_NONE;
+@ m68020/fault_test
+
+[68020 faults: a read gets the value from the log of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
++ rerunDepth_ = 0;
+@ m68020/fault_test
+
+[68020 faults: a read goes to the fault address of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
++ rerunDepth_ = replayLeft_ = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $B of a locked instruction that the handler did ignores the images]
+- setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
+- jumpImages020(instr + w[0x34 / 2]);
++ jump(instr + w[0x34 / 2]);
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that has an image, too]
+- (low ? 1 << slot : 0)
++ 0
+@ m68020/fault_test
+
+[68020 faults: a word with an image is read again in the run with the mark]
+- v = hi && (lo || noLow) ? 0 :
++ v = hi && lo ? 0 :
+@ m68020/fault_test
+
+[68020 faults: the image in the holding register is dropped at the instruction boundary]
+- if (!pfMarked020(pc_ + 2, fc) && !heldImage020(pc_ + 4)) {
++ if (!pfMarked020(pc_ + 2, fc)) {
+@ m68020/fault_test
+
+[68020 faults: RTE to the second word of a long word reads it although that word has an image]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (pfMarked020(addr, fc)) return image;
+@ m68020/fault_test
+
+[68020 faults: a mark for the second word stays one when the first word fails]
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (n && pfMark_[n] == key && (pfLow_ & (1 << n)));
+@ m68020/fault_test
+
+[68020 faults: a second mark for the second word stays one when the first word fails]
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (!n && pfMark_[n] == key && (pfLow_ & (1 << n)));
+@ m68020/fault_test
+
+[68020 faults: a jump to a failed second word reads its long word again]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (image020(addr, image)) return image;
+@ m68020/fault_test
+
+[68020 faults: the images of $B are there for the trace handler after a run with a failed fetch]
+- dropImages020();
+- if (trace && !noTrace_ && traced020()) {
+-     beginTrace020();
+-     exception(9, pc_, 4);
+-     finishTiming020();
+- }
++ if (trace && !noTrace_ && traced020()) {
++     beginTrace020();
++     exception(9, pc_, 4);
++     finishTiming020();
++ }
++ dropImages020();
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the operand's size]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(size);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: the bytes read before the fault have bits above the operand's size]
+- v = (skip ? faultPart_ << (8 * rest) | low : low) & bytesMask(size);
++ v = skip ? faultPart_ << (8 * rest) | low : low;
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the size of CAS]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(S);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: a failed fetch of a long word that is marked whole is deferred again and again]
+- (pfMark_[n] == key && (pfLow_ & (1 << n)))
++ pfMark_[n] == key
+@ m68020/fault_test
+
+[68020 faults: a word that refetch() reads again counts as in the pipe]
+- !(istate_ & IS_REFETCH) &&
++
+@ m68020/fault_test
+
+[68020 faults: a failed fetch may mark nothing new, and the instruction runs again for ever]
+- !(istate_ & IS_REFETCH) &&
+- la == ((instrPc_ + 2) & busMask());
+- const bool low = !again && (pipe ||
++ la == ((instrPc_ + 2) & busMask());
++ const bool low = (pipe ||
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that is in the pipe already]
+- const bool low = !again && (pipe || imgKey_
++ const bool low = !again && (imgKey_
+@ m68020/fault_test
+
+[68020 faults: a mark that is not in the pipe keeps the marks when the next long word is held]
+- && pfMarked020(addr | 2, fc);
++ ;
+@ m68020/fault_test
+
+[68020 faults: setRegisters() drops the failed fetches]
+- const uint32_t mark0 = same ? pfMark_[0] : 0,
++ const uint32_t mark0 = 0,
+@ m68020/fault_test
+
+[68020 faults: setRegisters() keeps the failed fetches of another S]
+- && ((r.sr & 0x2000) != 0) == sflag_;
++ ;
+@ m68020/fault_test
+
+[CALLM: many arguments overflow the counters of the operands]
+- if (readNo() >= 96) istate_ -= 32 * IS_READ + 64 * IS_CYCLE;
++ (void)0;
+@ m68020/fault_gaps_test
+
+[CpuState: failedFetchLow is not loaded]
+- pfLow_ = v6 && marks ? s.failedFetchLow : 0;
++ pfLow_ = 0;
+@ m68020/fault_test
+
+[CpuState: loadState() takes a failedFetchLow without its failed fetch]
+- if ((s.failedFetchLow & ~lowBits) != 0) return false;
++ (void)lowBits;
+@ m68020/fault_test
+
 [MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
 - if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
 + {}
@@ -8085,3 +8740,321 @@
 - const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
 + const int n = (int)M68040Unit::LINES;
 @ m68060/saved_state_fields_test
+
+# The clocks of fast pages against those of the Bus (issue146's comparison)
+
+[MC68060 timing: a write after the lock of BUSCR counts as buffered on a fast page]
+- if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040()) {
++ if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !busLocked_) {
+@ m68060/timing_test
+
+[MC68060 timing: a write of a fast precise page counts as buffered]
+- if (precise) unit060_->time_.kind = Timing060::PRECISE;
+@ m68060/fast_clocks_test
+
+# The second review of #200
+
+[MC68060 timing: a wait does not move the time line on]
+- return cycles_ + t020_.data + unit060_->time_.passed;
++ return cycles_ + unit060_->time_.passed;
+@ m68060/timing_test
+
+[MC68060 timing: the store buffer has no end]
+- waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks);
+@ m68060/timing_test
+
+[MC68060 timing: an access error in an interrupt takes the interrupt's row]
+- if (MODEL == 6) {
+- t.row = -1;
++ if (MODEL == 6) {
+@ m68060/timing_test
+
+[MC68060 timing: an access error of CAS loses its failed cycle]
+- if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase);
+@ m68060/timing_test
+
+# The third review of #200
+
+[MC68060 timing: an operand does not wait for a fill]
+- m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
+@ m68060/timing_test
+
+[MC68060 timing: a read of the Bus path is no operand]
+- if (MODEL == 6) operand060();
+- if (slow040_) return readTranslated040(addr, S, fc, FAST);
++ if (slow040_) return readTranslated040(addr, S, fc, FAST);
+@ m68060/timing_test
+
+[MC68060 timing: a write is no operand]
+- if (MODEL == 6) operand060();
+- if (slow040_) return writeSlow040(addr, v, S, fc, FAST);
++ if (slow040_) return writeSlow040(addr, v, S, fc, FAST);
+@ m68060/timing_test
+
+[MC68060 timing: no clocks of the row pass between the operands of an instruction]
+- if (m.operand) m.passed++;
+@ m68060/timing_test
+
+[MC68060 timing: the stall and the wait for a fill add up]
+- clocks += stall > fill ? stall - fill : 0;
++ clocks += stall;
+@ m68060/timing_test
+
+[MC68060 timing: the operand of TAS does not wait for a fill]
+- if (MODEL == 6) operand060();
+- noteAccess040(addr, 1, 0, fcData(), false);
++ noteAccess040(addr, 1, 0, fcData(), false);
+@ m68060/timing_rules_test
+
+[MC68060 timing: the source of MOVE16 does not wait for a fill]
+- if (MODEL == 6) operand060();
+- noteAccess040(from, 16, 0, fc, false);
++ noteAccess040(from, 16, 0, fc, false);
+@ m68060/timing_rules_test
+
+[MC68060 timing: EXTB.L is LEA]
+- if ((op & 0xf1c0) == 0x41c0 && mode >= 2) {
++ if ((op & 0xf1c0) == 0x41c0) {
+@ m68060/timing_test
+
+[MC68060 timing: a double fault does not wait for the FPU]
+- charge060(exceptionTime060(t020_.exc, t020_.op), T60F_SYNC);
++ charge060(exceptionTime060(t020_.exc, t020_.op), 0);
+@ m68060/timing_test
+
+[MC68060 timing: a hit waits for a push as for a fill]
+- if (!write) m.lineFree = m.busFree;
++ m.lineFree = m.busFree;
+@ m68060/timing_test
+
+# The fourth review of #200
+
+[MC68060 timing: an instruction synchronizes at its end]
+- m.lineWait = m.lineFree;
+- sync060(flags);
++ m.lineWait = m.lineFree;
+@ m68060/timing_test
+
+[MC68060 timing: MOVE16 does not wait for the bus]
+- if (!t.fetching) busWait060();
+@ m68060/timing_test
+
+[MC68060 timing: an instruction without an EA field has one]
+- if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
++ if (!r.ea) eaRes060(f, 0, r);
+@ m68060/timing_test
+
+[MC68060 timing: no address registers of the other instructions with an EA]
+- if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
+@ m68060/timing_test
+
+# The registers used for an address outside an effective address (issue159t's tests of #200)
+
+[MC68060 timing: CMPM does not use its registers for an address]
+- r.cls = Res060::UL;
+- r.mem = true;
+- r.base = r.addr = (uint16_t)(an | 0x100u << reg);
++ r.cls = Res060::UL;
++ r.mem = true;
++ r.addr = (uint16_t)(an | 0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: ADDX -(Ay),-(Ax) does not use its registers for an address]
+- } else if (mode == 1) {
+- r.mem = true;
+- r.base = r.addr = (uint16_t)(an | 0x100u << reg);
++ } else if (mode == 1) {
++ r.mem = true;
++ r.addr = (uint16_t)(an | 0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: CINV, CPUSH, PFLUSH and PLPA do not use their An]
+- (op & 0xffb8) == 0xf588) {
+- r.base = (uint16_t)(0x100u << reg);
++ (op & 0xffb8) == 0xf588) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: CINVA and CPUSHA use their An]
+- } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
++ } else if ((op & 0xff00) == 0xf400 || (op & 0xfff0) == 0xf500 ||
+@ m68060/timing_rules_test
+
+[MC68060 timing: PFLUSHA uses its An]
+- } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
++ } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xffe0) == 0xf500 ||
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE16 with an absolute address does not use its An]
+- } else if ((op & 0xffe0) == 0xf600) {
+- r.base = (uint16_t)(0x100u << reg);
++ } else if ((op & 0xffe0) == 0xf600) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE16 (Ay)+ is no address result]
+- if (!(op & 0x10)) r.addr = r.base;
+@ m68060/timing_test
+
+[MC68060 timing: MOVE16 (Ax)+,(Ay)+ does not use Ay]
+- r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
++ r.base = r.addr = (uint16_t)(0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: a push of the stack is no address result]
+- if (push) r.addr |= 0x8000;
+@ m68060/timing_test
+
+[MC68060 timing: the stack is no address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: LINK does not use A7 for an address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
++ if (push || op == 0x4e74) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: UNLK uses A7 for an address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
++ if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff0) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: RTD does not use A7 for an address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
++ if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: PEA does not push]
+- const bool push = ((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
++ const bool push = (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+@ m68060/timing_rules_test
+
+[MC68060 timing: RTS, RTR and RTE do not pull]
+- op == 0x4e75 || op == 0x4e77 || op == 0x4e73;
++ false;
+@ m68060/timing_rules_test
+
+[MC68060 timing: UNLK does not use its An]
+- if ((op & 0xfff8) == 0x4e58) r.base |= (uint16_t)(0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: FSAVE and FRESTORE have no effective address]
+- return (op & 0xff80) == 0xf300;
++ return false;
+@ m68060/timing_rules_test
+
+# The fifth review of #200 (astra's three at 78b1b806)
+
+[MC68060 timing: BKPT does not synchronize before its exception]
+- case 0x4848: return C60_SYNC_NONE;
++ case 0x4848: return C60_NONE;
+@ m68060/timing_test
+
+[MC68060 timing: HALT does not synchronize before its exception]
+- case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE;
++ case 0x4ac8: return op == 0x4acc ? C60_PULSE : C60_NONE;
+@ m68060/timing_rules_test
+
+[MC68060 timing: the write of a bit field of 5 bytes with the caches on is no operand]
+- const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+- operand060();
++ const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+@ m68060/timing_test
+
+[MC68060 timing: the second part of a bit field write with the caches on is no operand]
+- operand060();
+- if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
++ if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
+@ m68060/timing_test
+
+[MC68060 timing: BFCHG, BFCLR and BFSET read their field once]
+- if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);
+@ m68060/timing_test
+
+[MC68060 timing: BFCHG, BFCLR and BFSET of 5 bytes read their field again as one operand]
+- if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);
++ if (MODEL == 6 && kind != 7) readAgain060(1);
+@ m68060/timing_test
+
+[MC68060 timing: BFINS reads its field twice]
+- if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);
++ if (MODEL == 6) readAgain060(n < 5 ? 1 : 2);
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE USP,An names no result]
+- } else if ((op & 0xfff8) == 0x4e68) {
+- r.exec = (uint16_t)(0x100u << reg);
++ } else if ((op & 0xfff8) == 0x4e68) {
+@ m68060/timing_test
+
+[MC68060 timing: CAS names no Dc]
+- r.exec = (uint16_t)(1u << (ext & 7));
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVES names no register]
+- if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
+@ m68060/timing_rules_test
+
+[MC68060 timing: a write to SR names no A7]
+- if (op & 0x40) r.exec = 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: NBCD, MOVE from SR and TAS Dn name no result]
+- r.exec = rn;
+- } else if ((op & 0xfff8) == 0x4e68) {
++ } else if ((op & 0xfff8) == 0x4e68) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: UNLK names no result]
+- r.exec = (uint16_t)(0x100u << reg | 0x8000);
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE to SR names no A7]
+- } else if ((op & 0xffc0) == 0x46c0) {
+- r.exec = 0x8000;
++ } else if ((op & 0xffc0) == 0x46c0) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: RTD names no A7]
+- } else if (op == 0x4e74) {
+- r.exec = 0x8000;
++ } else if (op == 0x4e74) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: DBcc names no counter]
+- if (mode == 1) {
+- r.exec = (uint16_t)(1u << reg);
++ if (mode == 1) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: PLPA names no An]
+- if ((op & 0xffb8) == 0xf588) r.exec = r.base;
+@ m68060/timing_rules_test
+
+[MC68060 timing: an empty list of FP control registers has no effective address]
+- r.ea = opclass == 0;
++ r.ea = opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00));
+@ m68060/timing_rules_test
+
+# ---- The MC68060: PULSE and HALT (#299) ----
+
+[MC68060: PULSE is an illegal instruction]
+- if (MODEL == 6 && op == 0x4acc) return &C::template thunk<&C::opNop>;
+@ m68060/unimplemented_test
+
+[MC68060 timing: PULSE has no row of its own]
+- case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE;
++ case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE;
+@ m68060/unimplemented_test
+
+[MC68060: HALT is an illegal instruction]
+- if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>;
+@ m68060/unimplemented_test
+
+[MC68060: HALT in user mode is an illegal instruction]
+- if (!sflag_) return privilegeViolation(); opIllegal(op);
++ opIllegal(op);
+@ m68060/unimplemented_test
+
+[MC68060: HALT in supervisor mode does nothing]
+- if (!sflag_) return privilegeViolation(); opIllegal(op);
++ if (!sflag_) return privilegeViolation(); prefetch();
+@ m68060/unimplemented_test

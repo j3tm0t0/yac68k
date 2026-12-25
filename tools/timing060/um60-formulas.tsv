@@ -1,0 +1,18 @@
+page	section	name	expression	reads	writes	note
+10-12	10.3.1	instruction ATC miss, U set	10+3*w	3	0	single C-index level search
+10-12	10.3.1	instruction ATC miss, U to set	18+5*w	4	1	
+10-13	10.3.2	data ATC miss, U and M right	8+3*w	3	0	
+10-13	10.3.2	data ATC miss, M only or U and M to set	14+4*w	3	1	
+10-13	10.3.2	data ATC miss, U only to set	16+5*w	4	1	
+10-13	10.3.3	instruction cache miss (line fill)	w+x+y+z			estimate, instruction buffer empty
+10-13	10.3.4	data cache miss, copyback (line fill)	2+w			plus a stall until the line is in the cache if a later operand reference comes during x+y+z
+10-13	10.3.4	data cache miss, noncachable read	2+w			
+10-13	10.3.4	data cache miss, noncachable write, precise or no write buffer	3+w			
+10-10	10.2	change/use stall, base register	2			maximum
+10-10	10.2	change/use stall, index Xi.l*2, Xi.l*8, Xi.w	3			maximum
+10-10	10.2	change/use stall, index Xi.l*1, Xi.l*4	2			
+10-10	10.2	change/use stall after lea, move.l #imm,Rn, moveq, clr.l Dn, op (An)+, op -(An): base, or index Xi.l*1/*4	0			
+10-11	10.2	change/use stall, An loaded from memory then used in an address	1			
+10-11	10.2	misaligned read, copyback or writethrough page	+1			
+10-11	10.2	misaligned write or read-modify-write	+2			
+10-14	10.4	memory indirect address	+3	1	0	one cycle full format, two the pointer

@@ -67,10 +67,7 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     // Invalid until the read is complete (a bus error leaves it so); with CBREQ the whole line: "If the bus error
     // occurs during the first cycle of a burst ..., the entire associated cache line is marked 'invalid'" (UM30 6-19)
     if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
-    t020_.fetching = true; // as in fetchLong020()
-    const uint32_t v = readCycles<4, true, true, false>(addr, fc);
-    t020_.fetching = false;
-    t020_.fetchLongs++;
+    const uint32_t v = busFetch020(addr, fc); // src/m68020_cache.inc
     if (fill) {
         c.store(addr, tag, v);
         if (cbreq) burst(c, addr, pa, fc, true, nullptr);
@@ -140,13 +137,26 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
         int n = 4 - (int)(la & 3);
         if (n > size) n = size;
         uint32_t part;
-        if (kept) part = held >> (8 * (4 - n)); // the rest starts at byte 0 of its long word
-        else part = dcReadPart(la, n, fc, fast, size > n, kept, held, noCbreq);
+        if (kept) { // the rest starts at byte 0 of its long word
+            part = held >> (8 * (4 - n));
+            opDone_ = (uint8_t)(opDone_ + n); // (as dcReadPart() counts; this is the operand's last part)
+            opPart_ = (opPart_ << (8 * n)) | part;
+        } else {
+            part = dcReadPart(la, n, fc, fast, size > n, kept, held, noCbreq);
+        }
         v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole aligned long, when v is still 0
         addr += (uint32_t)n;
         size -= n;
     }
     return v;
+}
+
+// The first k of the n bytes at la that the entry of slot s holds are done: for a bus error after them, the operand's
+// bytes done (src/m68020_fault.inc), from done and part (opDone_ and opPart_ before these n bytes)
+template <int MODEL> void Core<MODEL>::dcDone(int s, uint32_t la, int k, uint8_t done, uint32_t part) {
+    const uint32_t e = cache_.c030.data.data[s] >> (8 * (4 - (int)(la & 3) - k));
+    opDone_ = (uint8_t)(done + k);
+    opPart_ = k == 4 ? e : (part << (8 * k)) | (e & ((1u << (8 * k)) - 1));
 }
 
 // n bytes at la, inside one long word. more: the operand goes on in the next long word; kept and held: as burst();
@@ -158,8 +168,11 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
     const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
     const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (4 - off - n);
     const uint32_t mask = n == 4 ? 0xffffffffu : (1u << (8 * n)) - 1;
+    const uint8_t done = opDone_; // (plainRead() counts its bus cycles itself; a hit or a fill here)
+    const uint32_t part = opPart_;
     // The read of TAS, CAS and CAS2 always misses (UM30 6-10)
     if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
+        dcDone(s, la, n, done, part);
         hitRead030(); // for the timing (src/m68030_timing.inc)
         return (c.data[s] >> shift) & mask;
     }
@@ -180,7 +193,10 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
     const uint64_t entry = (uint64_t)1 << s, lineBits = (uint64_t)0xf << (s & ~3), before = c.valid;
     c.valid &= ~(cbreq ? lineBits : entry);
     uint8_t got = 0;                // bit i: byte i of the long word is in the entry
-    for (int i = off; i < off + n;) i = (int)chunkRead(la, i, fc, fast, got);
+    for (int i = off; i < off + n;) { // per bus cycle: a bus error in the next one has these bytes done
+        i = (int)chunkRead(la, i, fc, fast, got);
+        dcDone(s, la, (i < off + n ? i : off + n) - off, done, part);
+    }
     if (cbreq) c.valid |= before & lineBits & ~entry;
     if (got == 0xf || fillRest(la, fc, fast, got)) {
         const int line = s / 4;
@@ -272,7 +288,7 @@ template <int MODEL> void Core<MODEL>::dcWrite(uint32_t addr, int size, uint32_t
                 else c.valid &= ~bit; // smaller or misaligned: invalid (with the same tag it is invalid already)
             }
         }
-        plainWrite(la, n, part, fc, fast);
+        plainWrite(la, n, part, fc, fast); // (it counts the bytes done for a bus error: src/m68020_fault.inc)
         addr += (uint32_t)n;
         size -= n;
     }

@@ -103,7 +103,12 @@ template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
                 t020_.var = 3;
                 t020_.n = (uint16_t)count;
                 sp -= count;
-                for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
+                for (uint32_t i = 0; i < count; i++) {
+                    write<1>(sp + i, read<1>(oldSp + i));
+                    // The 8-bit counters of the instruction's operands must not overflow. The log holds 32 reads: with
+                    // 64 of them left it does not fit, as with all
+                    if (readNo() >= 96) istate_ -= 32 * IS_READ + 64 * IS_CYCLE;
+                }
             }
         }
     }

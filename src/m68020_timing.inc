@@ -1,5 +1,6 @@
-// The MC68020's instruction timing (M10.10): Core<MODEL> with MODEL >= 2 (included from m68k_core.inc). The 68030 and
-// the 68040 have their own, in m68030_timing.inc and m68040_timing.inc; here only the start of a unit is for them too.
+// The MC68020's instruction timing (M10.10): Core<MODEL> with MODEL >= 2 (included from m68k_core.inc). The 68030,
+// 68040 and 68060 have their own, in m68030_timing.inc, m68040_timing.inc and m68060_timing.inc; here only the start
+// of a unit is for them too.
 //
 // The manual gives no exact times (UM 8-1, 8-11, 8-12): for each instruction a best case (in the cache, with the
 // most overlap), a cache case (in the cache, no overlap) and a worst case (not in the cache, no overlap), with the
@@ -41,10 +42,6 @@
 //   (UM section 8 has no row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a
 //   frame format that has no row (and its format error). RTE takes the row of the frame that ends it, plus RTE
 //   (Throwaway) for each throwaway frame before it (the footnote of UM 8-40).
-// - The 68060 takes these times until it has its own (#200). An instruction that it leaves to software (vector 61)
-//   takes the row of the illegal instruction, whatever it is; LPSTOP that of STOP and its broadcast cycle. Its FP
-//   instructions have no row, nor have their exceptions but vector 11, which takes that of the line F exception with
-//   each of its frames.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -84,6 +81,7 @@ static const uint64_t* const eaTables020[6][2] = {
 template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext, bool pc) {
     if (MODEL == 3) return noteIndexed030(ext); // src/m68030_timing.inc
     if (MODEL == 4) return noteIndexed040(ext, pc); // src/m68040_timing.inc
+    if (MODEL == 6) return noteIndexed060(ext); // src/m68060_timing.inc
     uint8_t k;
     if (!(ext & 0x0100)) {
         k = EK_IX8;
@@ -107,15 +105,11 @@ template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext, bool pc) {
 template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
     if (MODEL == 3) return busCycle030(waits, write); // src/m68030_timing.inc
     if (MODEL == 4) return busCycle040(waits, write, 2, false); // src/m68040_timing.inc
+    if (MODEL == 6) return busCycle060(waits, write); // src/m68060_timing.inc
     Timing020& t = t020_;
     cycles_ += (uint64_t)waits;
     if (!t.counting) {
         cycles_ += 4;
-        return;
-    }
-    if (MODEL >= 3 && inWalk_) { // a table search of the MMU, for a prefetch or a data cycle: its own time
-        cycles_ += 3;
-        t.carryNext = 0; // the write before it has ended
         return;
     }
     if (t.fetching) {
@@ -137,6 +131,7 @@ template <int MODEL> void Core<MODEL>::beginTiming020() {
     t.carryNext = 0;
     t.special = t.bkpt = t.fetching = false;
     t.counting = true;
+    if (MODEL == 6) beginUnit060();
     if (MODEL == 3) begin030();
 }
 
@@ -153,15 +148,24 @@ template <int MODEL> void Core<MODEL>::beginTrace020() {
 }
 
 // A group 0 exception: the unit becomes its exception processing. What the ended instruction did is not counted,
-// other than the wait states already added
-template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
+// other than the wait states already added. frameB: the $B frame (Bus Cycle Fault (Long)), else $A (Short)
+template <int MODEL> void Core<MODEL>::faultTiming020(int vector, bool frameB) {
     Timing020& t = t020_;
-    t.data = t.fetchLongs = t.fetchCycles = 0;
+    // 68060: the bus cycles of the unit that it stops, the failed one too, took their time (README); after a unit that
+    // ended, charge060() cleared t.data
+    if (MODEL != 6) t.data = 0;
+    if (MODEL == 6) {
+        t.row = -1; // an access error on the frame or vector of an interrupt or trace takes its own row
+        if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase); // CAS, TAS, MOVE16
+    }
+    t.fetchLongs = t.fetchCycles = 0;
     t.carryNext = 0;
     t.fetching = false;
     t.exc = (int16_t)vector;
+    t.row = frameB ? (int16_t)R_BUS_CYCLE_FAULT_LONG : (int16_t)-1;
     t.bkpt = false;
     t.special = t.counting = true;
+    if (MODEL == 6) beginUnit060();
     if (MODEL == 3) begin030();
 }
 
@@ -173,9 +177,15 @@ template <int MODEL> void Core<MODEL>::chargeUnit020(uint64_t v) {
         chargeRow020(v);
         return;
     }
-    int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles); // no row: the bus cycles alone
-    if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
-    endUnit020(total);
+    // No row: the bus cycles alone (there are some: the coprocessor's registers, RTE's frame)
+    endUnit020(3 * (int64_t)(t020_.data + t020_.fetchCycles));
+}
+
+// A double fault ends the unit (group0()): the tables have no row for that, so its bus cycles so far count, 3 clocks
+// each (68030: 2), and at least 1 clock: time goes on in every step
+template <int MODEL> void Core<MODEL>::endHalted020() {
+    if (MODEL == 3) return chargeUnknown030(); // src/m68030_timing.inc
+    chargeUnit020(UNKNOWN_T);
 }
 
 // The end of a unit with a row, whose cells sum to v
@@ -209,6 +219,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endUnit020(int64_t t
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
     if (MODEL == 3) return endInstr030(); // src/m68030_timing.inc
     if (MODEL == 4) return endInstr040();
+    if (MODEL == 6) return endInstr060();
     uint64_t v;
     if (t020_.special || !quickTime020(t020_.op, v))
         finishTiming020();
@@ -219,10 +230,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
     if (MODEL == 3) return finishTiming030();
     if (MODEL == 4) return finishTiming040();
+    if (MODEL == 6) return finishTiming060();
     const Timing020& t = t020_;
     uint64_t v;
-    if (t.exc == 2 || t.exc == 3) {
-        v = instr020[R_BUS_CYCLE_FAULT_SHORT];
+    if (t.exc == 2 || t.exc == 3) { // $B: the long row (fault020()), $A the short one
+        v = instr020[t.row == R_BUS_CYCLE_FAULT_LONG ? R_BUS_CYCLE_FAULT_LONG : R_BUS_CYCLE_FAULT_SHORT];
     } else if (t.row >= 0) {
         v = instr020[t.row];
     } else if (t.exc >= 0) {
@@ -241,7 +253,6 @@ template <int MODEL> uint64_t Core<MODEL>::exceptionTime020(int vector, uint16_t
     case 8: return instr020[R_PRIVILEGE_VIOLATION];
     case 10: return instr020[R_A_LINE_TRAP];
     case 11: return instr020[R_F_LINE_TRAP];
-    case 61: return instr020[R_ILLEGAL_INSTRUCTION]; // the 68060's: not executed, so nothing of its own row
     case 7:
         if (op >= 0xf000) return UNKNOWN_T; // cpTRAPcc: a coprocessor instruction, without a row
         if (op == 0x4e76) return instr020[R_TRAPV_TRAP];
@@ -285,6 +296,7 @@ static_assert(S_UNKNOWN < 256, "rows and codes fit a byte");
 template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
     if (MODEL == 3) return classify030(op);
     if (MODEL == 4) return classify040(op);
+    if (MODEL == 6) return classify060(op);
     const int mode = (op >> 3) & 7, reg = op & 7;
     const int sz = (op >> 6) & 3;
     const bool mem = mode >= 2;
@@ -568,6 +580,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
 template <int MODEL> void Core<MODEL>::noteEntry020(int entry, uint16_t code) {
     if (MODEL == 3) return noteEntry030(entry, code);
     if (MODEL == 4) return noteEntry040(entry, code);
+    if (MODEL == 6) return noteEntry060(entry, code);
     timeRows_[entry] = code;
     const int row = code & 0xff;
     int sel = SEL_SLOW;

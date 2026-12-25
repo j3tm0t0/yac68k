@@ -37,6 +37,7 @@ namespace {
 int failures = 0;
 
 const uint32_t HANDLER = 0x3000, STACK = 0x8000, CODE = 0x1000;
+const uint32_t FRAME_B = 0x5c; // the $B frame that a bus error stacks
 
 struct Call {
     uint32_t address, value;
@@ -508,31 +509,30 @@ void runOne(uint64_t seed, Counts& n) {
         for (size_t e = 0; ok && e < want.size(); e++) ok = same(got[e], want[e]);
         if (ok && fault) {
             // The lock released if it was held, then the frame with the logical address of the cycle and the vector.
-            // The 68030 stacks the 68000's 14-byte frame for now (README, the 68030's "Not yet"; its own frames come
-            // later): the access address at +2
+            // $B (92 bytes): the logical address of the cycle at +$10, the data cycle fault address
             ok = faulted && !bus.locked;
             size_t q = want.size();
             if (heldAtFault) ok = ok && q < got.size() && got[q].size == 0 && !got[q].write;
             if (heldAtFault) q++;
             bool vector = false;
-            int frameBytes[14] = {0};
+            int frameBytes[FRAME_B] = {0};
             for (; ok && q < got.size(); q++) {
                 const Call& c = got[q];
                 ok = c.size != 0 && c.fc == 5 && !c.locked &&
-                     (c.address == 8 || (c.address >= STACK - 14 && c.address < STACK));
+                     (c.address == 8 || (c.address >= STACK - FRAME_B && c.address < STACK));
                 vector = vector || (c.size > 0 && !c.write && c.address == 8);
                 if (c.size > 0 && c.write) {
                     for (int b = 0; b < c.size; b++) {
-                        const uint32_t at = c.address + (uint32_t)b - (STACK - 14);
-                        if (at < 14) frameBytes[at]++;
+                        const uint32_t at = c.address + (uint32_t)b - (STACK - FRAME_B);
+                        if (at < FRAME_B) frameBytes[at]++;
                         else ok = false; // a write past the frame
                     }
                 }
             }
             m68k::Registers h;
             cpu.getRegisters(h);
-            for (int b = 0; b < 14; b++) ok = ok && frameBytes[b] == 1; // each byte of the frame written once
-            ok = ok && vector && h.ssp == STACK - 14 && bus.b.get(h.ssp + 2, 4) == faultLa;
+            for (uint32_t b = 0; b < FRAME_B; b++) ok = ok && frameBytes[b] == 1; // each byte of the frame written once
+            ok = ok && vector && h.ssp == STACK - FRAME_B && bus.b.get(h.ssp + 0x10, 4) == faultLa;
         } else if (ok) {
             ok = !faulted && got.size() == want.size();
         }

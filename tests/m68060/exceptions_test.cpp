@@ -344,7 +344,8 @@ void testBreakpoint() {
         }
 }
 
-// The 68060 has the times of the 68020 for now: BKPT that of its row and of the exception, RTE of the frame $3 that of $2
+// UM60 Table 10-26 has no row for BKPT: it takes that of the illegal instruction, with its cycle in CPU space (a choice
+// of the README). RTE of the frame $3 takes the time of $2
 void testTimes() {
     fill(mem);
     int clocks[4];
@@ -360,7 +361,7 @@ void testTimes() {
         clocks[i] = cpu.step();
         mem.undo();
     }
-    expect("BKPT", "no longer than ILLEGAL", clocks[1] > clocks[0] + 3); // more than its cycle in CPU space
+    check("BKPT", "clocks of ILLEGAL", (unsigned long long)clocks[1], (unsigned long long)clocks[0]);
     check("RTE, format $3", "clocks", (unsigned long long)clocks[3], (unsigned long long)clocks[2]);
 }
 
@@ -1114,6 +1115,8 @@ void testOpcodeMap() {
                     if (op >= 0xf000) e = lineF(op, (sr & S) != 0);
                     else if (op >= 0xa000 && op <= 0xafff) e = Expected{kException, 10};
                     else if (unimplementedInteger(op, ext, odd != 0)) e = Expected{kException, 61};
+                    else if (op == 0x4ac8) e = Expected{kException, sr & S ? 4 : 8}; // HALT (UM 9-30; a choice)
+                    else if (op == 0x4acc) continue; // PULSE: NOP's handler, unimplemented_test.cpp
                     if (e.rule == kLater) {
                         later++;
                         if ((sr & S) && op >= 0xf000 && lineF(op, false).vector == 8) {
