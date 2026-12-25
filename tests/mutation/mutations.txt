@@ -8870,7 +8870,7 @@
 [68020 coprocessor: RTE of $B kind 7 takes a step opcode (+$54) that is not the instruction's]
 - if (!prefetched && w[0x54 / 2] != op) return false;
 + (void)prefetched;
-@ m68020/fault_sweep_test
+@ m68020/coprocessor_fault_test
 
 [68020 coprocessor: a wait that RTE of $B kind 7 starts with IRD not the operation word]
 - ird_ = copOp_;
@@ -9089,7 +9089,7 @@
 - if (MODEL == 6) {
 - t.row = -1;
 + if (MODEL == 6) {
-@ m68060/timing_test
+= equivalent: t.row is set again below, for every vector (the $B frame is of the 68020 and 68030 only)
 
 [MC68060 timing: an access error of CAS loses its failed cycle]
 - if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase);
@@ -9234,7 +9234,7 @@
 
 [MC68060 timing: MOVE16 (Ay)+ is no address result]
 - if (!(op & 0x10)) r.addr = r.base;
-@ m68060/timing_test
+@ m68060/timing_rules_test
 
 [MC68060 timing: MOVE16 (Ax)+,(Ay)+ does not use Ay]
 - r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
@@ -9385,7 +9385,7 @@
 [MC68060 timing: PULSE has no row of its own]
 - case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE;
 + case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE;
-@ m68060/unimplemented_test
+@ m68060/timing_rules_test
 
 [MC68060: HALT is an illegal instruction]
 - if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>;

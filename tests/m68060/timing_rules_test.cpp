@@ -4205,6 +4205,8 @@ void testPulse() {
     for (int base = 1; base < 5; base++) m->start.a[base] = StallWriter::pointer(base, 0);
     m->waits(10);
     check("PULSE", "clocks after a NOP", lastOf({kNop, kPulse}, 2), 1);
+    for (uint16_t next : {0x9481, 0xb481, 0xd481, 0xc481, 0x2401}) // SUB.L, CMP.L, ADD.L, AND.L, MOVE.L D1,D2
+        check("PULSE", "clocks before an instruction", lastOf({kNop, kPulse, next}, 2), 1);
     check("PULSE", "clocks after a buffered write", lastOf({kNop, kWrite, kPulse}, 3), 1);
     check("PULSE", "clocks after a line miss", lastOf({kNop, 0x2c13, kPulse}, 3), 1);
     check("PULSE", "clocks after FSQRT", lastOf(join(kFsqrt, {kPulse}), 2), 1);
