@@ -15,14 +15,15 @@ The MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and
 and MC68EC060 are complete: the rules of [docs/compatibility.md](docs/compatibility.md) hold for them and for the API
 that only they use. Each is in the library only when that is built with its option (`YAC68K_WITH_68020`, `_68030`,
 `_68040`, `_68060`, all off by default). The 68040 and 68060 need two objects from the program (`set68040()`,
-`set68060()`), and their FPU is a library of its own (`yac68k::fpu_040`, `yac68k::fpu_060`). `CpuState` version 6 is
-fixed with this release; `loadState()` also accepts 4 and 5. The states of the caches, MMUs and FPUs of these models
-start with `VERSION` 1.
+`set68060()`), their LC and EC forms only the first, as they have no FPU; the FPU is a library of its own
+(`yac68k::fpu_040`, `yac68k::fpu_060`). `CpuState` version 6 is fixed with this release; `loadState()` also accepts 4
+and 5. The states of the caches, MMUs and FPUs of these models start with `VERSION` 1.
 
-A program for 1.1 that uses none of them builds and runs as before, but has to be compiled with this library again:
-`sizeof(Cpu)` grows from 9,656 to 10,672 bytes on a 64-bit host. The 68000 and the 68010 make the same bus cycles and
-take the same clocks, the 68000 with 4 to 7% fewer host instructions, the 68010 with up to 3% fewer
-([docs/platforms.md](docs/platforms.md#size-and-speed-of-the-models)). A `static_assert(m68k::CpuState::VERSION == 5)`
+A program for 1.1 that uses none of them builds as before, but has to be compiled with this library again: `sizeof(Cpu)`
+grows from 9,656 to 10,672 bytes on a 64-bit host. The 68000 and the 68010 make the same bus cycles and take the same
+clocks, the 68000 with 3 to 7% fewer host instructions, the 68010 with up to 3% fewer
+([docs/platforms.md](docs/platforms.md#size-and-speed-of-the-models)). The MC68881 and MC68882 give other condition
+codes after an enabled SNAN, OPERR or DZ ("Emulated behaviour" below). A `static_assert(m68k::CpuState::VERSION == 5)`
 next to the code that stores states stops the build, as it should: version 6 adds fields that only the 68020 and later
 use, so write them too (they are 0 on the 68000 and 68010). A state saved by 1.1 loads; one saved by 1.2 does not load
 into 1.1.
@@ -75,10 +76,6 @@ into 1.1.
   `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #194).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
-- Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
-  the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
-  result that is not stored. The register stays unchanged, as before; until now the condition codes did too. FCMP and
-  FTST change in the same way ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
@@ -114,7 +111,7 @@ into 1.1.
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
   two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
   `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
-  `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#mc68060), #186).
+  `sizeof(Cpu)` grows by 16 bytes. The other parts are in the entries of this release ([README](README.md#mc68060), #186).
 - The same fast path for the 68060 as for the 68040 (below), also with the store buffer on. `M68060Unit` grows by 1,184
   bytes with 64-bit pointers and 672 with 32-bit ones, to about 22,900 bytes; the other sizes stay (#196).
 - A fast path for translated accesses of the 68040, as on the 68030: straight to the host memory of a fast page while the
@@ -195,12 +192,12 @@ into 1.1.
   except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (its instructions take a privilege violation in
   user mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
   `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`.
-  `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#mc68030), #136).
+  `sizeof(Cpu)` grows by 32 bytes. The other parts are in the entries of this release ([README](README.md#mc68030), #136).
 - The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
   the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
   supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
   `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
-  `sizeof(Cpu)` grows by two pointers. Not complete yet ([README](README.md#mc68040), #158).
+  `sizeof(Cpu)` grows by two pointers. The other parts are in the entries of this release ([README](README.md#mc68040), #158).
 - Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
   ATCs are in `M68040Unit` (#163).
 - PFLUSH and PTEST of the 68040 (#164).
@@ -240,6 +237,11 @@ into 1.1.
 - The 68020: a bus error while a long word is read for the instruction cache marks its entry invalid (UM 5-56), as on
   the 68030. Before, the entry kept the long word of another address, which still hit. With F = 1, E = 0 or CDIS the
   entry stays as it was ([README](README.md#mc68020)).
+- MC68881 and MC68882: the condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as
+  destination are now those of the result without the trap. The register stays unchanged, as before; until now the
+  condition codes did too. FCMP and FTST change in the same way. The MC68040 and MC68060 do the same, the MC68060 also
+  after an inexact result that is not stored
+  ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 
 ## 1.1.0 (2026-12-24)
 
@@ -393,4 +395,5 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
   `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
   68010; a version 4 state of another model does not exist.
 - Version 5 to 6 (#165, #40, 1.2.0): `loadState()` does it. The fields that version 6 adds (`failedFetch`,
-  `failedFetchNext`, `failedFetchLow`) are 0; a version 5 state of a 68030 or 68040 does not exist.
+  `failedFetchNext`, `failedFetchAtc`, `interruptHeld`, `failedFetchLow`) are 0; a version 5 state of a 68030, 68040 or
+  68060 does not exist.

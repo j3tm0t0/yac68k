@@ -356,7 +356,7 @@
 - if (MODEL >= 2) t0flag_ = false;
 - idle(8);
 + idle(8);
-= equivalent: only the 68000 comes here: the frames of the others are in frame8(), fault020() and restart040(), which clear T0 themselves
+= equivalent: only the 68000 comes here: the frames of the others are in frame8(), fault020() and restart040(), which do not return
 
 [68020: an interrupt keeps T0]
 - tflag_ = t0flag_ = false;
@@ -8262,7 +8262,7 @@
 - if (!(op & 0x0100)) r.cls = Res060::UL;
 - eaRes060(f, 0, r);
 + if (!(op & 0x0100)) r.cls = Res060::UL;
-= equivalent: the end of resources060() adds the effective address of an instruction whose case has not
+= equivalent: the end of resources060() adds the effective address of an instruction whose case has not added it
 
 [MC68060 timing: FMOVEM.X written as long words]
 - fpOperand060(a, 12);
