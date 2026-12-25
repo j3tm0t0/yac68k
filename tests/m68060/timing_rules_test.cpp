@@ -2838,6 +2838,9 @@ void testSynchronizing() {
         {"RESET", {0x4e70}, true},
         {"RTE", {0x4e73}, true},
         {"STOP #$2700", {0x4e72, 0x2700}, true},
+        {"LPSTOP #$2700", {0xf800, 0x01c0, 0x2700}, true},
+        {"BKPT #0", {0x4848}, true},
+        {"HALT, here an illegal instruction", {0x4ac8}, true},
         {"CINVL DC,(A3)", {0xf44b}, true},
         {"CINVA DC", {0xf458}, true},
         {"CPUSHL DC,(A3)", {0xf46b}, true},
@@ -3013,8 +3016,6 @@ void testSettings() {
                 const bool eic = caches & 1, edc = caches & 2, esb = caches & 4;
                 for (const auto& x : kOps) {
                     const bool isWrite = x.kind == WRITES || x.kind == FP_WRITES;
-                    // What a write does in a copyback page with the data cache off, the README does not say
-                    if (isWrite && mode == 1 && !edc) continue;
                     const bool cached = edc && mode != 3;
                     int least = x.own, most = x.own, bus = 0, beside = 0;
                     if (x.kind == LOCKED) {
@@ -3023,8 +3024,8 @@ void testSettings() {
                         least = most = cached ? 11 + 4 * waits : 18 + 8 * waits;
                     } else if (!isWrite) {
                         if (!cached) least = most = x.own + x.cycles * (2 + w);
-                    } else if (mode != 1) {
-                        if (esb) {
+                    } else if (mode != 1 || !edc) {
+                        if (esb) { // README: all pages but the noncachable precise ones, copyback without the cache too
                             const int extra = x.own - x.cycles; // FMOVEM.X: before or after the writes
                             least = most = writesUntil(x.cycles, waits, extra, bus);
                             least = std::min(least, writesUntil(x.cycles, waits, 0, bus) + extra);
