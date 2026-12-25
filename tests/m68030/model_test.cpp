@@ -726,8 +726,6 @@ void testMmuState() {
     }
 }
 
-// ---- The 68030 and the 68020's cache functions (README: CDIS works) ----
-
 // ---- Running a 68030: run(), a bus error, 32 address bits (README: as the 68020) ----
 
 void testRunning() {
@@ -804,6 +802,8 @@ void testRunning() {
 // 68030 has no coprocessor 0) ----
 
 void testModelChangeInDialog();
+
+// ---- The 68030 and the 68020's cache functions (README: CDIS works) ----
 
 void testNoCache() {
     static Mem mem;
