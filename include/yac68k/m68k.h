@@ -834,7 +834,8 @@ public:
     // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
     // data input buffer (DF clear on a read)
     uint32_t faultPart_ = 0, faultData_ = 0;
-    // and its SSW bits 8-0 (DF RM RW SIZE FC), data output buffer and size, for a later frame before it is reached
+    // and its SSW bits 8-0 (DF RM RW SIZE FC), data output buffer (what a write made again sends) and size, also for a
+    // later frame before it is reached
     uint32_t faultOut_ = 0;
     uint16_t faultSsw_ = 0;
     uint8_t faultSize_ = 0;

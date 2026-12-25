@@ -17,7 +17,8 @@ the changes listed under "Unreleased".
   ([README](README.md#mc68030), #140).
 - 68020 and 68030: a data write that RTE of a $B frame makes again (DF set) sends the frame's data output buffer (+$18),
   not the value that the instruction has in that run, so a register that the bus error handler has changed does not
-  change it. TAS, CAS and CAS2 run again whole, as before ([README](README.md#mc68020), #222).
+  change it; nor does one with the offset or width of a bit field. TAS, CAS and CAS2 run again whole, as before
+  ([README](README.md#mc68020), #222).
 - 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
   illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
   instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.

@@ -50,7 +50,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
     if (!FAULT020) return writeCycles<S, FAST>(addr, v, fc);
-    if (replaying()) return gateWrite020<FAST>(S, addr, fc);
+    if (replaying()) return gateWrite020<FAST>(addr, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -83,7 +83,7 @@ template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
 
 template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint32_t v) {
     if (!FAULT020) return writeRest020(size, addr, v, 7);
-    if (replaying()) return gateWrite020(size, addr, 7);
+    if (replaying()) return gateWrite020(addr, 7);
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
     opDone_ = 0;
@@ -145,6 +145,20 @@ template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int ski
     return ((frame ^ addr) & busMask()) == 0 ? addr : frame;
 }
 
+// A register that says which operands an instruction has (the offset and width of a bit field): in the log as a read
+// that is completed, so that a rerun has the same operands, and in the same number, as the run that the frame is of,
+// also if the handler has changed the register
+template <int MODEL> uint32_t Core<MODEL>::latch020(uint32_t v) {
+    if (!FAULT020) return v;
+    if (replayLeft_) {
+        replayLeft_--;
+        const int p = replayPos_++;
+        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+    }
+    noteRead020(v);
+    return v;
+}
+
 // The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
 // one made again at the frame's fault address; a read returns its value. The values are the frame's, which a handler
 // may have changed: only the bytes of the operand count, as a program could not have read more
@@ -182,8 +196,8 @@ template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int 
 
 // The faulted write made again sends the frame's data output buffer (the bytes still to do, right-justified), not the
 // value that the instruction has in this run: RTE runs the faulted access again (UM30 8-29, 8-31), and the handler may
-// have changed a register, or the buffer (UM30 8-30 advises against the latter; README)
-template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int size, uint32_t addr, int fc) {
+// have changed a register, or the buffer (UM30 8-30 advises against the latter; README). Its size is the frame's too
+template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(uint32_t addr, int fc) {
     if (replayLeft_) {
         replayLeft_--;
         istate_ += IS_CYCLE;
@@ -192,11 +206,10 @@ template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int siz
     const uint8_t mode = faultMode_;
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_RERUN) {
-        const int skip = faultSkip_ < size ? faultSkip_ : 0;
-        const int rest = size - skip;
+        const int skip = faultSkip_, rest = faultSize_ - skip; // (checked in rteB020(): 1 to 4)
         if (MODEL == 3) fc = faultSsw_ & 7; // the SSW's space: a handler may have changed DFC (UM30 8-29)
         opAddr_ = operandAddr020(addr, skip);
-        opSize_ = (uint8_t)size;
+        opSize_ = faultSize_;
         opDone_ = (uint8_t)skip;
         opPart_ = 0;
         opValue_ = faultOut_;
