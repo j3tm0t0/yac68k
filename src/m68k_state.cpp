@@ -97,6 +97,7 @@ void CpuCore::setRegisters(const Registers& r) {
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
     t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
+    clearTiming060();
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -504,6 +505,7 @@ void CpuCore::assignState(const CpuState& s) {
     fetchHook_ = pipeFault_ = pfMark_[0] != 0;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;
+    clearTiming060(); // the 68060: not saved (README, "MC68060")
     copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
     copInterrupts_ = v5 && s.copInterrupts;
     copOp_ = v5 ? s.copOp : 0;
@@ -1140,5 +1142,25 @@ constexpr uint32_t Cache040State::VERSION;
 constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
+
+void detail::CpuCore::clearTiming060() {
+#ifdef YAC68K_WITH_68060
+    if (!unit060_) return;
+    detail::Timing060& m = unit060_->time_;
+    m = detail::Timing060();
+    m.busFree = m.lineFree = m.lineWait = m.fpFree = cycles_; // not 0, which can be ahead of a counter near its end
+#endif
+}
+
+void detail::CpuCore::moveTiming060(uint64_t by) {
+#ifdef YAC68K_WITH_68060
+    unit060_->time_.busFree += by;
+    unit060_->time_.lineFree += by;
+    unit060_->time_.lineWait += by;
+    unit060_->time_.fpFree += by;
+#else
+    (void)by;
+#endif
+}
 
 } // namespace m68k

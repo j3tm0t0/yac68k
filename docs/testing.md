@@ -125,6 +125,28 @@ cd build && ctest
   with cache modes and CACR bits that change while it runs, with bus errors, also on pushes and buffered writes, and
   with a device beside it (the snoop functions). The reference is the same core without caches, so it tests the caches,
   not the instructions. Arguments: the number of programs and the first one.
+- `m68060_fast_clocks_test` (with `YAC68K_WITH_68060`): random programs on two `Cpu`s, one with fast pages, the other with
+  every access on the Bus: the same registers, memory and clocks. With translation, cache modes, wait states, the lock of
+  BUSCR and bus errors. It says nothing about whether the clocks are right. Arguments: the number of programs and the
+  first one.
+- `m68060_timing_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 by its author: rows and footnotes of the
+  tables with hits, the misses of 10.3, misaligned operands, pairs and stalls, the bus and the FPU beside the
+  instructions, branches with EBC off and on, exceptions, reset, and that nothing an instruction leaves for the next
+  survives `loadState()`, `setRegisters()`, a change of model or `reset()`, while `setCycles()` moves it.
+- `m68060_timing_tables_test` (in every build; `tests/m68060/`): the copy of the MC68060's instruction timing for the
+  tests (`timing_tables.h`, every row of Table 10-1 to 10-26 of its User's Manual, the stalls and the misses) checked
+  against itself, the manual's examples and the exception frames. It has no code of the library and does not test it.
+  The rows that look like misprints of the manual are listed in the test.
+- `m68060_timing_rules_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 core against these tables and the
+  rules of section 10, written without reading the core: each row and addressing mode with hits, the misses of 10.3 with
+  0 to 3 wait states, misaligned operands, exceptions, all operation words (with the time of their kind, or a bound;
+  those with a memory operand also during a line fill; all after ADDQ to each
+  address register, and before TST.L with the registers that they change), buffered writes,
+  double faults, synchronizing and FP instructions while the FPU or the bus is busy, caches, translation and fast pages
+  on and off,
+  the FPU beside the integer unit, and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
+  `loadState()`, `setRegisters()` and `setCycles()` between two instructions. The choices that it takes from the README
+  are in its first lines. Arguments: the number of programs and the first one.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code

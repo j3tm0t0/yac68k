@@ -16,8 +16,8 @@
 // - The broadcast cycle ends the same way whether the Bus answers, does not, or calls busError() (7-38: "either TA or
 //   TEA").
 // - A misaligned CAS with a memory indirect mode has read the pointer: the address is known only then.
-// - PULSE only drives the PSTx pins, which a Bus does not see: it does what NOP does, in both modes, and in NOP's
-//   clocks until the 68060 has its own times (#200). HALT in supervisor mode would wait for the debug port, which the
+// - PULSE only drives the PSTx pins, which a Bus does not see: it does what NOP does, in both modes, in 1 clock of
+//   the pOEP without NOP's synchronization (the clocks of EXG D0,D0; README). HALT in supervisor mode would wait for the debug port, which the
 //   core does not have: the illegal instruction exception, vector 4.
 //
 // Clocks: they must not depend on the instruction before (testTime()); LPSTOP takes those that the README says.
@@ -461,7 +461,8 @@ void testStopState() {
 // ---- Time ----
 
 // The same word at the same address takes the same clocks after any instruction of 4 bytes without a write, and also in a
-// new Cpu that has loaded the state between the two
+// new Cpu that has loaded the state between the two. The clocks themselves (the rows of UM60 section 10, here with the
+// caches off) are those of m68060_timing_rules_test
 void testTime() {
     static Mem mem2;
     static Storage storage2;
@@ -516,7 +517,6 @@ void testTime() {
                 expect(name, "stopped, or not", c.stopped() == timed.lpstop);
                 if (!want) want = clocks;
                 check(name, "clocks", clocks, want);
-                if (timed.lpstop) check(name, "clocks: those of STOP (8) and one bus cycle (3)", clocks, 11);
                 mem.undo();
             }
         }
@@ -542,7 +542,8 @@ void testPulseHalt() {
         for (uint16_t sr : kSr) {
             char name[96];
             snprintf(name, sizeof name, "%s: PULSE, SR %04x", names[i], sr);
-            const uint16_t pulse[] = {0x4acc, NOP, NOP, NOP}, nops[] = {NOP, NOP, NOP, NOP};
+            // As EXG D0,D0: 1 clock in the pOEP only, no synchronization (README: UM60 9-30, no row in section 10)
+            const uint16_t pulse[] = {0x4acc, NOP, NOP, NOP}, nops[] = {0xc140, NOP, NOP, NOP};
             program(mem, pulse, 4);
             program(other, nops, 4);
             start(cpu, mem, sr);
@@ -555,15 +556,15 @@ void testPulseHalt() {
                 Registers ra, rb;
                 cpu.getRegisters(ra);
                 nop.getRegisters(rb);
-                expect(name, "registers differ from NOP's",
+                expect(name, "registers differ from EXG's",
                        sameRegisters(ra, rb) && ra.ssp == rb.ssp && ra.sr == rb.sr);
                 check(name, step ? "PC, a step later" : "PC", ra.pc, rb.pc);
-                check(name, "clocks: those of NOP", cpu.cycles() - a, nop.cycles() - b);
+                check(name, "clocks: those of EXG D0,D0", cpu.cycles() - a, nop.cycles() - b);
                 check(name, "data accesses", (unsigned long long)mem.count, (unsigned long long)other.count);
                 check(name, "CPU space cycles", (unsigned long long)(mem.cpuReads + mem.cpuWrites), 0);
                 bool same = mem.jN - j0 == other.jN - k0;
                 for (int j = j0; j < mem.jN && same; j++) same = mem.m[mem.jAddr[j]] == other.m[mem.jAddr[j]];
-                expect(name, "memory differs from NOP's", same);
+                expect(name, "memory differs from EXG's", same);
             }
             expect(name, "halted or stopped", !cpu.halted() && !cpu.stopped());
             mem.undo();
@@ -572,13 +573,14 @@ void testPulseHalt() {
             snprintf(name, sizeof name, "%s: HALT, SR %04x", names[i], sr);
             const int vector = sr & S ? 4 : 8;
             program(mem, 0x4ac8, NOP);
-            program(other, 0x4afc, NOP);
+            program(other, sr & S ? 0x4afc : 0x4e72, NOP); // ILLEGAL; STOP, privileged and synchronizing as HALT
             start(cpu, mem, sr);
             start(nop, other, sr);
             const unsigned long long a = cpu.cycles(), b = nop.cycles();
             checkUntouched(name, sr, vector);
             nop.step();
-            if (sr & S) check(name, "clocks: those of ILLEGAL", cpu.cycles() - a, nop.cycles() - b);
+            check(name, sr & S ? "clocks: those of ILLEGAL" : "clocks: those of STOP's privilege violation",
+                  cpu.cycles() - a, nop.cycles() - b);
             expect(name, "halted", !cpu.halted());
             cpu.step();
             check(name, "PC after the handler's first instruction", pcOf(), handler(vector) + 2);
