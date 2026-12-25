@@ -3,7 +3,7 @@
 #   cmake -S tests/consumer/find_package -B build-fp -DCMAKE_PREFIX_PATH=<prefix>
 cmake_minimum_required(VERSION 3.14...3.31)
 project(yac68k_consumer_find_package CXX)
-set(YAC68K_REQUIRED_VERSION 1.1 CACHE STRING "version given to find_package (run.sh checks that 2.0 and 0.1 are rejected)")
+set(YAC68K_REQUIRED_VERSION 1.2 CACHE STRING "version given to find_package (run.sh checks that 2.0 and 0.1 are rejected)")
 find_package(yac68k ${YAC68K_REQUIRED_VERSION} REQUIRED)
 add_executable(consumer ../../../examples/hello.cpp)
 target_link_libraries(consumer PRIVATE yac68k::yac68k)

@@ -9,6 +9,24 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+## 1.2.0 (DATE)
+
+The MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and MC68EC040, and the MC68060, MC68LC060
+and MC68EC060 are complete: the rules of [docs/compatibility.md](docs/compatibility.md) hold for them and for the API
+that only they use. Each is in the library only when that is built with its option (`YAC68K_WITH_68020`, `_68030`,
+`_68040`, `_68060`, all off by default). The 68040 and 68060 need two objects from the program (`set68040()`,
+`set68060()`), and their FPU is a library of its own (`yac68k::fpu_040`, `yac68k::fpu_060`). `CpuState` version 6 is
+fixed with this release; `loadState()` also accepts 4 and 5. The states of the caches, MMUs and FPUs of these models
+start with `VERSION` 1.
+
+A program for 1.1 that uses none of them builds and runs as before, but has to be compiled with this library again:
+`sizeof(Cpu)` grows from 9,656 to 10,656 bytes on a 64-bit host. The 68000 and the 68010 make the same bus cycles and
+take the same clocks, the 68000 with 3 to 6% fewer host instructions, the 68010 with 2% fewer to 1% more
+([docs/platforms.md](docs/platforms.md#size-and-speed-of-the-models)). A `static_assert(m68k::CpuState::VERSION == 5)`
+next to the code that stores states stops the build, as it should: version 6 adds fields that only the 68020 and later
+use, so write them too (they are 0 on the 68000 and 68010). A state saved by 1.1 loads; one saved by 1.2 does not load
+into 1.1.
+
 - The README has a section for the 68060 ([MC68060](README.md#mc68060)): how to switch it on, its `Bus`, what is exact
   and what approximate, access errors, and all choices in one table. `examples/m68060.cpp` shows the MMU with a page on
   demand, a copyback page and the snoop functions (#201).
@@ -357,5 +375,5 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
 - Version 4 to 5 (#33, 1.1.0): `loadState()` does it. The fields that version 5 adds (`t0flag`, `mflag`, `otherSsp`,
   `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
   68010; a version 4 state of another model does not exist.
-- Version 5 to 6 (#165, #40): `loadState()` does it. The fields that version 6 adds (`failedFetch`,
+- Version 5 to 6 (#165, #40, 1.2.0): `loadState()` does it. The fields that version 6 adds (`failedFetch`,
   `failedFetchNext`, `failedFetchLow`) are 0; a version 5 state of a 68030 or 68040 does not exist.

@@ -2,11 +2,11 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off by
-default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on `main`
-after 1.1 the 68030, 68040 and 68060, are in the sources, off by default, and in progress: outside the rules until a
-release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020) to [MC68060](#mc68060)). The API
-follows the rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Status: 1.2: the MC68000; in builds with their CMake options (off by default, [CPU model](#cpu-model)) the MC68010
+([docs/m68010.md](docs/m68010.md)), the MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and
+MC68EC040, and the MC68060, MC68LC060 and MC68EC060 ([MC68020](#mc68020) to [MC68060](#mc68060)); the MC68881 and
+MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The API follows the rules in
+[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -20,10 +20,9 @@ follows the rules in [docs/compatibility.md](docs/compatibility.md). Changes are
 - An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)): all instructions
   and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
-Not supported: bus arbitration (BR / BG). The 68010 is complete, and off by default (see
-[CPU model](#cpu-model)). The 68020, 68030, 68040 and 68060 are in progress, and off by default; the 68020 runs FPU
-instructions through its coprocessor interface, with an FPU that your Bus answers in CPU space (for example
-`Mc68881`).
+Not supported: bus arbitration (BR / BG). The models after the 68000 are off by default (see [CPU model](#cpu-model)).
+The 68020 and 68030 run FPU instructions through their coprocessor interface, with an FPU that your Bus answers in CPU
+space (for example `Mc68881`); the 68040 and 68060 have their FPU on the chip, in a library of its own.
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -122,7 +121,7 @@ cmake --install build-yac68k --prefix /path/to/prefix
 ```
 
 ```cmake
-find_package(yac68k 1.1 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+find_package(yac68k 1.2 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
@@ -241,9 +240,9 @@ with the 68000 only (`run()` checks once per call and is unchanged).
 
 ### MC68020
 
-The 68020 and the 68EC020 are in the build with `YAC68K_WITH_68020` ([CPU model](#cpu-model)). They are not finished
-(#14); what is missing is listed under [Not yet](#not-yet-on-the-68020). Choose the model before `reset()`, and check
-the result:
+The 68020 and the 68EC020 are in the build with `YAC68K_WITH_68020` ([CPU model](#cpu-model)). They are complete since
+1.2: the rules of [docs/compatibility.md](docs/compatibility.md) hold for them. Choose the model before `reset()`, and
+check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -736,11 +735,10 @@ The sections above give the details.
 
 ### MC68030
 
-The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). No release has them yet:
-until one declares them complete, the rules of [docs/compatibility.md](docs/compatibility.md) do not hold for them, and
-their interface can still change. The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and
-RTM, so [MC68020](#mc68020) holds for it too, also what is missing there, except where this section says otherwise.
-Choose the model before `reset()`, and check the result:
+The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are complete since
+1.2: the rules of [docs/compatibility.md](docs/compatibility.md) hold for them. The 68030 is the 68020 with an MMU and a
+data cache on the chip, without CALLM and RTM, so [MC68020](#mc68020) holds for it too, except where this section says
+otherwise. Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -1127,12 +1125,12 @@ details.
 
 ### MC68040
 
-The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)). No release
-has them yet: until one declares them complete, the rules of [docs/compatibility.md](docs/compatibility.md) do not hold
-for them, and their interface can still change. The 68040 is the 68020 with two MMUs, two larger caches and an FPU on
-the chip, without CALLM, RTM and the coprocessor interface, so [MC68020](#mc68020) holds for it too, except where this
-section says otherwise. The MMUs, the caches and the FPU are large, so a `Cpu` does not contain them: the program
-supplies two objects, which have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
+The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)). They are
+complete since 1.2: the rules of [docs/compatibility.md](docs/compatibility.md) hold for them. The 68040 is the 68020
+with two MMUs, two larger caches and an FPU on the chip, without CALLM, RTM and the coprocessor interface, so
+[MC68020](#mc68020) holds for it too, except where this section says otherwise. The MMUs, the caches and the FPU are
+large, so a `Cpu` does not contain them: the program supplies two objects, which have to exist as long as the `Cpu` uses
+them. Without them `setModel()` returns false:
 
 ```cpp
 #include "yac68k/m68040.h"     // M68040Unit: the MMUs and the caches
@@ -1546,12 +1544,12 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 
 ### MC68060
 
-The 68060 is in the build with `YAC68K_WITH_68060` ([CPU model](#cpu-model)). No release has it yet: until one declares
-it complete, the rules of [docs/compatibility.md](docs/compatibility.md) do not hold for it, and its interface can still
-change. To a program it is a 68040 with larger caches, one supervisor stack, other exception frames, and more
-instructions that are left to software, so [MC68040](#mc68040) and [MC68020](#mc68020) hold for it too, except where
-this section says otherwise. As for the 68040, the MMUs, the caches and the FPU are not in the `Cpu`: the program
-supplies two objects, which have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
+The 68060 is in the build with `YAC68K_WITH_68060` ([CPU model](#cpu-model)). It is complete since 1.2: the rules of
+[docs/compatibility.md](docs/compatibility.md) hold for it. To a program it is a 68040 with larger caches, one
+supervisor stack, other exception frames, and more instructions that are left to software, so [MC68040](#mc68040) and
+[MC68020](#mc68020) hold for it too, except where this section says otherwise. As for the 68040, the MMUs, the caches
+and the FPU are not in the `Cpu`: the program supplies two objects, which have to exist as long as the `Cpu` uses them.
+Without them `setModel()` returns false:
 
 ```cpp
 #include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches, BUSCR and PCR
