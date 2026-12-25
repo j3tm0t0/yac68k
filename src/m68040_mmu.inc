@@ -139,10 +139,15 @@ YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc,
     if (i < 0 || offset + (uint32_t)size > pageSize040()) return nullptr;
     u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
     const CycleClass c = {32, extMem_ ? ext()->classWaits[u.known_[unit][i] >> 4] : nullptr, 0, 0};
+    // 68060: a write that the store buffer does not take (a noncachable precise page) is precise, as on the Bus
+    const bool precise =
+        MODEL == 6 && need == M68040Unit::HOST_WRITE && !buffered060(fc, (uint8_t)((u.atcData_[unit][i] >> 5) & 3));
+    if (precise) unit060_->time_.kind = Timing060::PRECISE;
     for (int left = size, n; left > 0; left -= n) {
         n = pieceBytes040(addr + (uint32_t)(size - left), left);
         chargeCycle(c, n, need == M68040Unit::HOST_WRITE);
     }
+    if (precise) unit060_->time_.kind = Timing060::NONE;
     return u.host_[unit][i] + offset;
 }
 
@@ -384,7 +389,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         const uint32_t v = readTranslated040(addr, n, fc, fast);
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
-    if (fast && translate040_ && !dataCache040()) {
+    if (fast && translate040_ && !dataCache040() && !(MODEL == 6 && lock060_)) { // the lock of BUSCR: on the Bus
         if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
             uint32_t v = 0;
             for (int i = 0; i < size; i++) v = v << 8 | p[i];

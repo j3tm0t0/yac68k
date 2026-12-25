@@ -8222,3 +8222,14 @@
 - const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
 + const int n = (int)M68040Unit::LINES;
 @ m68060/saved_state_fields_test
+
+# The clocks of fast pages against those of the Bus (issue146's comparison)
+
+[MC68060 timing: a write after the lock of BUSCR counts as buffered on a fast page]
+- if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040() && !inGroup0_) {
++ if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !busLocked_ && !inGroup0_) {
+@ m68060/timing_test
+
+[MC68060 timing: a write of a fast precise page counts as buffered]
+- if (precise) unit060_->time_.kind = Timing060::PRECISE;
+@ m68060/fast_path_test

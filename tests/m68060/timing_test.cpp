@@ -966,6 +966,37 @@ void testReview() {
         check("double fault: as without", t[1], t[0]);
         check("an access error: 19 and the failed read (2 + w)", t[0], 19 + 4);
     }
+    // A write after the lock of BUSCR has ended (L stays set, UM60 7-5) is not buffered (buffered060()), also through
+    // a fast page: the same clocks with and without fast pages. MOVE.L D0,(A1) twice with BUSCR L and LE; the store
+    // buffer on, the caches off, no translation
+    {
+        uint64_t t[2][3] = {};
+        for (int fast = 0; fast < 2; fast++) {
+            program(fast ? "writes after the lock, fast pages" : "writes after the lock", {0x2280, 0x2280, NOP});
+            setCacr(ESB);
+            if (fast) {
+                cpu.setFastPage(true, 0, mem.m, mem.m);
+                cpu.setFastPage(false, 0, mem.m, mem.m);
+            }
+            m68k::Control060Registers r;
+            cpu.getControl060Registers(r);
+            r.buscr = 0xa0000000u; // L, LE
+            expect("setControl060Registers() refused", cpu.setControl060Registers(r));
+            cpu.setRegisters(first);
+            cpu.step();
+            for (int i = 0; i < 3; i++) {
+                const uint64_t c = cpu.cycles();
+                cpu.step();
+                t[fast][i] = cpu.cycles() - c;
+            }
+            cpu.getControl060Registers(r);
+            r.buscr = 0;
+            expect("setControl060Registers() refused", cpu.setControl060Registers(r));
+            cpu.clearFastPages();
+        }
+        title = "writes after the lock";
+        for (int i = 0; i < 3; i++) check("fast pages: as through the Bus", t[1][i], t[0][i]);
+    }
     cpu.setRegisters(first);
     // reset(): 45 clocks with the two reads and the first long word of instructions (Table 10-26); a PC of 2 mod 4
     // needs two long words
