@@ -82,6 +82,15 @@ template <int MODEL> void Core<MODEL>::unimplemented060() {
     exception(61, frameInstr_, 0);
 }
 
+// HALT (UM60 9-30, $4AC8): privileged, a privilege violation in user mode. In supervisor mode it would stop the
+// processor until the debug port restarts it; there is no debug port here, so it is the illegal instruction exception,
+// as on the other models (a choice). PULSE (UM60 9-30, $4ACC) only drives the PSTx pins, in both modes: it has NOP's
+// handler (src/m68k_decode.inc), and for now NOP's time
+template <int MODEL> void Core<MODEL>::opHalt060(uint16_t op) {
+    if (!sflag_) return privilegeViolation();
+    opIllegal(op);
+}
+
 // LPSTOP #imm (UM60 D-19, D-20, 7-38): $F800, $01C0, the immediate. With another second word it is a line F word, in
 // both modes (a choice: the line F exception, 2.1 in Table 8-3, comes before the privilege violation, 2.3). In user
 // mode, or with S clear in the immediate, a privilege violation, before the bus cycle (a choice). Otherwise the
