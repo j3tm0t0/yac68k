@@ -431,7 +431,7 @@ void testState() {
         cpu.setRegisters(first);
         cpu.step();
         cpu.step(); // ADDQ.L #4
-        expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
         expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
         setCacr(EDC | EIC);
         copyback(true);
@@ -691,7 +691,7 @@ void testFpu() {
             case 0: expect("loadState() refused", cpu.loadState(st)); break;
             case 1: cpu.setRegisters(r); break;
             case 2:
-                expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+                expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
                 expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
                 setCacr(EDC | EIC); // no setRegisters(): it would clear what is left as well
                 break;

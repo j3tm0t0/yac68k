@@ -16,8 +16,8 @@
 // - The broadcast cycle ends the same way whether the Bus answers, does not, or calls busError() (7-38: "either TA or
 //   TEA").
 // - A misaligned CAS with a memory indirect mode has read the pointer: the address is known only then.
-// - PULSE only drives the PSTx pins, which a Bus does not see: it does what NOP does, in both modes, and in NOP's
-//   clocks until the 68060 has its own times (#200). HALT in supervisor mode would wait for the debug port, which the
+// - PULSE only drives the PSTx pins, which a Bus does not see: it does what NOP does, in both modes, in 1 clock of
+//   the pOEP without NOP's synchronization (the clocks of EXG D0,D0; README). HALT in supervisor mode would wait for the debug port, which the
 //   core does not have: the illegal instruction exception, vector 4.
 //
 // Clocks: they must not depend on the instruction before (testTime()); LPSTOP takes those that the README says.
@@ -556,7 +556,7 @@ void testPulseHalt() {
                 Registers ra, rb;
                 cpu.getRegisters(ra);
                 nop.getRegisters(rb);
-                expect(name, "registers differ from NOP's",
+                expect(name, "registers differ from EXG's",
                        sameRegisters(ra, rb) && ra.ssp == rb.ssp && ra.sr == rb.sr);
                 check(name, step ? "PC, a step later" : "PC", ra.pc, rb.pc);
                 check(name, "clocks: those of EXG D0,D0", cpu.cycles() - a, nop.cycles() - b);
@@ -564,7 +564,7 @@ void testPulseHalt() {
                 check(name, "CPU space cycles", (unsigned long long)(mem.cpuReads + mem.cpuWrites), 0);
                 bool same = mem.jN - j0 == other.jN - k0;
                 for (int j = j0; j < mem.jN && same; j++) same = mem.m[mem.jAddr[j]] == other.m[mem.jAddr[j]];
-                expect(name, "memory differs from NOP's", same);
+                expect(name, "memory differs from EXG's", same);
             }
             expect(name, "halted or stopped", !cpu.halted() && !cpu.stopped());
             mem.undo();

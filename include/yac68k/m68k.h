@@ -932,7 +932,7 @@ public:
     bool setMmuRegisters(const MmuRegisters& r);
     // The 68060: nothing of the instructions before is left for the timing of the next (src/m68060_timing.inc)
     void clearTiming060();
-    void moveTiming060(uint64_t by); // the counter moves by (modulo 2^64): the bus busy time with it
+    void moveTiming060(uint64_t by); // before cycles_ moves by (modulo 2^64): the times in M68060Unit too
     void clearMmu() {
         tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
         flushAtc();
@@ -1307,7 +1307,7 @@ public:
     void setCycles(uint64_t c) {
         if (core()->is040(core()->model_)) core()->moveBusy040(c);
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
-        core()->moveTiming060(c - core()->cycles_); // the 68060's bus busy time is a cycle count
+        if (core()->is060(core()->model_)) core()->moveTiming060(c - core()->cycles_);
         core()->cycles_ = c;
     }
     bool halted() const { return core()->halted_; }

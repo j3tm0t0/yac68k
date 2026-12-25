@@ -1144,15 +1144,23 @@ constexpr int Cpu::FAST_PAGES;
 #endif
 
 void detail::CpuCore::clearTiming060() {
-    if (unit060_) unit060_->time_ = detail::Timing060();
+#ifdef YAC68K_WITH_68060
+    if (!unit060_) return;
+    detail::Timing060& m = unit060_->time_;
+    m = detail::Timing060();
+    m.busFree = m.lineFree = m.lineWait = m.fpFree = cycles_; // not 0, which can be ahead of a counter near its end
+#endif
 }
 
 void detail::CpuCore::moveTiming060(uint64_t by) {
-    if (!unit060_) return;
+#ifdef YAC68K_WITH_68060
     unit060_->time_.busFree += by;
     unit060_->time_.lineFree += by;
     unit060_->time_.lineWait += by;
     unit060_->time_.fpFree += by;
+#else
+    (void)by;
+#endif
 }
 
 } // namespace m68k
