@@ -8466,3 +8466,27 @@
 - const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
 + const int n = (int)M68040Unit::LINES;
 @ m68060/saved_state_fields_test
+
+# ---- The MC68060: PULSE and HALT (#299) ----
+
+[MC68060: PULSE is an illegal instruction]
+- if (MODEL == 6 && op == 0x4acc) return &C::template thunk<&C::opNop>;
+@ m68060/unimplemented_test
+
+[MC68060: PULSE takes the time of TAS Dn]
+- if (MODEL == 6 && op == 0x4acc) return R_NOP;
+@ m68060/unimplemented_test
+
+[MC68060: HALT is an illegal instruction]
+- if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>;
+@ m68060/unimplemented_test
+
+[MC68060: HALT in user mode is an illegal instruction]
+- if (!sflag_) return privilegeViolation(); opIllegal(op);
++ opIllegal(op);
+@ m68060/unimplemented_test
+
+[MC68060: HALT in supervisor mode does nothing]
+- if (!sflag_) return privilegeViolation(); opIllegal(op);
++ if (!sflag_) return privilegeViolation(); prefetch();
+@ m68060/unimplemented_test

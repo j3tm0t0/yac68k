@@ -1743,6 +1743,12 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
+- PULSE ($4ACC, UM60 9-30) only drives the PSTx pins, which a Bus does not see: it does nothing, in both modes, and
+  takes NOP's time for now. With the 68060's own times it is to take 1 clock in the pOEP only, without NOP's
+  synchronization: section 10 has no row for it, and 9-30 gives only the one clock of its PSTx code (a choice).
+  HALT ($4AC8) is privileged: a privilege violation in user mode. In supervisor mode the 68060 would stop until its
+  debug port restarts it; there is no debug port here, so it is the illegal instruction exception, vector 4 (a choice).
+  On the other models both words stay illegal instructions.
 - The MC68LC060 is the 68060 without the FPU, the MC68EC060 without the FPU and without paged translation (UM60 1-3,
   appendices A and B). They need only the first object, `cpu.set68060(&unit, nullptr)`, and no library of the FPU; one
   that is there is not used. `set68060()` and a change to the 68060 work as for the 68LC040 and 68040. What is above
