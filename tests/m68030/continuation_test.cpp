@@ -501,7 +501,7 @@ void testCached() {
                     check(name, "halted: no page for the frame", stop, Machine::HALTED);
                     continue;
                 }
-                std::vector<Call> writes, want;
+                std::vector<Call> writes, want, twice;
                 Trail trail;
                 if (stop == Machine::FAULTED) {
                     taken++;
@@ -530,14 +530,25 @@ void testCached() {
                 trail.take(p, v, false);
                 for (const Call& w : trail.calls)
                     if (w.write) writes.push_back(w);
-                for (const Call& w : log)
-                    if (w.write && !w.table()) want.push_back(w);
-                // A write of two calls runs again as a whole, or only the call that failed
+                // Every write once. Only a cycle at a 32-bit port that is two calls, of three bytes or of a word at
+                // 4n + 1, may run again as a whole when its second call failed: then the first one is there twice
+                size_t before = 0; // the writes before the call that failed
+                for (int i = 0; i < (int)log.size(); i++) {
+                    const Call& w = log[(size_t)i];
+                    if (!w.write || w.table()) continue;
+                    want.push_back(w);
+                    before += i < n;
+                }
                 bool same = writes == want;
-                for (size_t i = 1; !same && i < writes.size(); i++) {
-                    std::vector<Call> less = writes;
-                    less.erase(less.begin() + (long)i);
-                    same = f.write && less == want;
+                if (!same && f.write && !f.table() && before && (f.addr < D16 || f.addr >= D8 + 0x10000)) {
+                    const Call& first = want[before - 1];
+                    const int size = first.size + f.size;
+                    if (first.addr + (uint32_t)first.size == f.addr && first.addr / 4 == f.addr / 4 &&
+                        (size == 3 || (size == 2 && first.addr % 4 == 1))) {
+                        twice = want;
+                        twice.insert(twice.begin() + (long)before, first);
+                        same = writes == twice;
+                    }
                 }
                 expect(name, "the writes differ from the run without the fault", same);
                 compareEnd(m.registers(), clean->registers());

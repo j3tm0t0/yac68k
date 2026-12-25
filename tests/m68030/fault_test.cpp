@@ -5,6 +5,8 @@
 // 7-94 (bus errors, bursts, double bus fault), 12-38 (double bus fault up to the first instruction of the handler),
 // 9-14 to 9-19 (MMU faults), 9-82 to 9-85 (paging handler), and the README for the Bus.
 // Choices of yac68k (issues #16 and #40) are marked as such.
+#include <string>
+
 #include "fault_machine.h"
 
 using namespace fault030;
@@ -689,6 +691,7 @@ void testVersionOf68020() {
     const uint32_t frame = inHandler("version", m);
     if (!frame) return;
     const uint32_t version = m.word(frame + VERSION) >> 12;
+    check("version", "that of the 68030 (README)", version, 2);
     Mem mem;
     m68k::Cpu cpu(&mem);
     if (!cpu.setModel(m68k::Model::M68020)) return;
@@ -936,6 +939,133 @@ void testBurst() {
     }
 }
 
+// The Bus calls in the line at offset `line` since the last start of the log: their offsets in it, 'w' before a write,
+// '!' behind one that failed
+std::string callsIn(const Machine& m, uint32_t line) {
+    std::string s;
+    for (const Call& c : m.mem.log) {
+        if (c.addr / 16 != line / 16) continue;
+        if (!s.empty()) s += ' ';
+        if (c.write) s += 'w';
+        s += "0123456789abcdef"[c.addr & 15];
+        if (c.failed) s += '!';
+    }
+    return s;
+}
+void checkCalls(const char* name, const char* what, const Machine& m, uint32_t line, const char* want) {
+    const std::string got = callsIn(m, line);
+    if (got == want) return;
+    failures()++;
+    printf("  %s: %s: got \"%s\", want \"%s\"\n", name, what, got.c_str(), want);
+}
+// Which long words of a line are valid (bit 0: the first), for the tag of its address; 0 with another tag
+uint32_t validIn(const Machine& m, uint32_t line, bool data, int fc) {
+    m68k::Cache030State s;
+    if (!expect("saveCache030State()", "refused", m.cpu.saveCache030State(s))) return 0;
+    const m68k::Cache030State::Lines& lines = data ? s.data : s.inst;
+    const uint32_t n = line >> 4 & 15, address = m.base() + line;
+    const uint32_t tag = (address & ~0xffu) | (uint32_t)(data ? fc : fc >> 2 & 1);
+    return lines.tag[n] == tag ? (uint32_t)(lines.valid >> (4 * n)) & 15 : 0;
+}
+
+// The data cache in the handler and after RTE (UM30 6-19). The line has four valid long words of another tag before. A
+// bus error in the first cycle makes the whole line invalid, and RTE's cycle asks for the burst again; one in the
+// second cycle leaves the first long word valid, and only the second is read again. The line beside it stays. Then a
+// write that hits the entry that RTE's cycle filled, and a read of it: from the cache
+void testDataCacheAfter() {
+    static const Config burst = {"", m68k::Model::M68030, false, false, true, true};
+    const struct {
+        const char* name;
+        uint32_t address, fail;
+        int times;
+        uint32_t atFault;
+        const char *before, *after;
+        uint32_t atEnd;
+    } cases[] = {
+        {"data cache, first cycle", 4, 4, 1, 0x0, "4!", "4 8 c 0 w4", 0xf},
+        {"data cache, second cycle, twice", 6, 8, 2, 0x2, "4 8! 8!", "8 w6 w8", 0x6},
+    };
+    Machine& m = *machine;
+    m.setup(burst);
+    for (const auto& c : cases) {
+        m.mem.restore();
+        const uint32_t line = D32 + 0x140, other = line + 0x100, beside = line + 0x10;
+        // MOVE.L (A1),D3; MOVE.L (A2),D4; MOVE.L (A0),D0; MOVE.L D1,(A0); MOVE.L (A0),D2
+        const uint16_t code[] = {0x2611, 0x2812, 0x2010, 0x2081, 0x2410};
+        for (uint32_t i = 0; i < 5; i++) m.mem.put(CODE + 2 * i, 2, code[i]);
+        const uint32_t value = m.longWord(line + c.address);
+        m68k::Registers r = initial(m);
+        r.a[0] = m.base() + line + c.address;
+        r.a[1] = m.base() + other;
+        r.a[2] = m.base() + beside;
+        m.start(r);
+        if (!check(c.name, "the reads before", m.run(CODE + 4), Machine::END)) continue;
+        check(c.name, "the other tag's long words", validIn(m, other, true, 5), 0xf);
+        m.mem.log.clear();
+        m.mem.failFrom = line + c.fail;
+        m.mem.failBytes = 4;
+        m.mem.failTimes = c.times;
+        if (!check(c.name, "stopped", m.run(CODE + 10), Machine::FAULTED)) continue;
+        checkCalls(c.name, "calls before the exception", m, line, c.before);
+        check(c.name, "valid in the handler", validIn(m, line, true, 5), c.atFault);
+        check(c.name, "valid in the handler, the other tag", validIn(m, other, true, 5), 0);
+        check(c.name, "valid in the handler, the next line", validIn(m, beside, true, 5), 0xf);
+        m.mem.log.clear();
+        if (!finish(c.name, m, CODE + 10)) continue;
+        checkCalls(c.name, "calls of RTE and behind it", m, line, c.after);
+        check(c.name, "valid at the end", validIn(m, line, true, 5), c.atEnd);
+        check(c.name, "valid at the end, the next line", validIn(m, beside, true, 5), 0xf);
+        checkCalls(c.name, "calls in the next line", m, beside, "");
+        check(c.name, "D0", m.registers().d[0], value);
+        check(c.name, "the memory after the write", m.longWord(line + c.address), r.d[1]);
+        check(c.name, "D2, from the cache", m.registers().d[2], r.d[1]);
+    }
+}
+
+// The instruction cache, with the code that runs into the line. A failed prefetch waits until its word is used, then
+// $A. A bus error in the first cycle: the whole line invalid (UM30 6-19); in the second: the first long word valid, and
+// the second is fetched again alone (no CBREQ with a valid long word in the line), which fails too
+void testInstructionCacheAfter() {
+    static const Config burst = {"", m68k::Model::M68030, false, false, true, true};
+    const struct {
+        const char* name;
+        uint32_t fail;
+        int times;
+        uint32_t atFault;
+        const char *before, *after;
+    } cases[] = {
+        {"instruction cache, first cycle", 0, 1, 0x0, "0!", "0 4 8 c"},
+        {"instruction cache, second cycle, twice", 4, 2, 0x1, "0 4! 4!", "4 8 c"},
+    };
+    Machine& m = *machine;
+    m.setup(burst);
+    for (const auto& c : cases) {
+        m.mem.restore();
+        const uint32_t line = CODE + 0x40, other = line + 0x100, end = line + 10;
+        m68k::Registers r = initial(m);
+        r.pc = m.base() + other - 4;
+        m.start(r);
+        if (!check(c.name, "the code before", m.run(other + 10), Machine::END)) continue;
+        check(c.name, "the other tag's long words", validIn(m, other, false, 6), 0xf);
+        r.pc = m.base() + line - 4;
+        m.setRegisters(r);
+        m.mem.log.clear();
+        m.mem.failFrom = line + c.fail;
+        m.mem.failBytes = 4;
+        m.mem.failTimes = c.times;
+        if (!check(c.name, "stopped", m.run(end), Machine::FAULTED)) continue;
+        checkCalls(c.name, "calls before the exception", m, line, c.before);
+        check(c.name, "format", m.word(m.ssp() + FORMAT) >> 12, 0xa);
+        check(c.name, "stacked PC", m.offset(m.longWord(m.ssp() + 2)), line + c.fail);
+        check(c.name, "valid in the handler", validIn(m, line, false, 6), c.atFault);
+        check(c.name, "valid in the handler, the other tag", validIn(m, other, false, 6), 0);
+        m.mem.log.clear();
+        if (!finish(c.name, m, end)) continue;
+        checkCalls(c.name, "calls of RTE and behind it", m, line, c.after);
+        check(c.name, "valid at the end", validIn(m, line, false, 6), 0xf);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -969,6 +1099,8 @@ int main() {
     testLastWordOfPage(); // MMU-ONLY
     testHandlerProgram(); // MMU-ONLY
     testBurst(); // MMU-ONLY
+    testDataCacheAfter(); // MMU-ONLY
+    testInstructionCacheAfter(); // MMU-ONLY
     if (failures()) {
         printf("fault_test: %d failures\n", failures());
         return 1;

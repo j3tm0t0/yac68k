@@ -190,6 +190,7 @@ cd build && ctest
   fields of the frames $A and $B, with logical addresses; what the handler supplies in the input buffer and the stage
   images; skipped and used prefetch faults; which faults halt the processor and which are ordinary bus errors in another
   exception; RTE's checks of the frame; failed table searches; a paging handler as a program; bursts.
+  Also both caches in the handler and after RTE: which long words of a burst are valid, and which are read again.
 - `m68030_continuation_test` (with `YAC68K_WITH_68030`): each Bus call of 45 programs fails in turn, on every port width
   and alignment, with and without the MMU and the caches, and after RTE (the CPU runs the cycle again, or the handler
   did it) registers, memory and the later bus cycles are those of the run without the fault. Then all pages of the

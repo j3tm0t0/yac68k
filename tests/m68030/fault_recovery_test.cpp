@@ -117,6 +117,7 @@ struct Result {
     std::vector<uint32_t> exceptions;
     std::vector<Mem::Call> data;
     long calls = 0, faults = 0;
+    uint32_t failed = 0; // Mem::failed
     bool ended = false;
 };
 
@@ -154,7 +155,9 @@ static bool takeOver(std::unique_ptr<Cpu>& cpu, Mem& mem, Extension& ext, const 
 }
 
 // The handler of the bus error, but its RTE: the frame is all it knows. False: the frame names nothing to repair
-static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t broken, const char* what) {
+// lastPc: the stacked PC of the run's last fault on an instruction's words (1: none)
+static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t broken, uint32_t& lastPc,
+                   const char* what) {
     Registers r;
     cpu.getRegisters(r);
     const uint32_t f = r.ssp;
@@ -164,8 +167,8 @@ static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t bro
         printf("%s: format word %04x\n", what, mem.get(f + 6, 2));
         return false;
     }
-    if (format == 0xb && (mem.get(f + 0x36, 2) >> 12) == 1) {
-        printf("%s: the version of the 68020's frame\n", what);
+    if (format == 0xb && (mem.get(f + 0x36, 2) >> 12) != 2) {
+        printf("%s: the version of the frame is %x\n", what, mem.get(f + 0x36, 2) >> 12);
         return false;
     }
     const uint32_t stageB = format == 0xa ? pc + 4 : mem.get(f + 0x24, 4), stageC = stageB - 2;
@@ -195,7 +198,6 @@ static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t bro
     if (df && rm && cause == WRITE_PROTECT && (ssw & 0x40) == 0) printf("%s: RM, but not the read\n", what), fails++;
     // $A has no image of the opcode, and $B only two words of the instruction: when an instruction faults again on its
     // words, the page is repaired
-    static uint32_t lastPc = 1;
     const bool again = !df && pc == lastPc;
     lastPc = df ? 1 : pc;
     if (s.emulate && !(df && rm) && format == 0xb && !again) {
@@ -305,6 +307,7 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
     mem.failed = 0;
     mem.failAt = failAt;
     mem.data.clear();
+    uint32_t lastPc = 1;
     for (int step = 0; step < 3000; step++) {
         cpu->step();
         cpu->getRegisters(r);
@@ -328,7 +331,7 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
         if (r.pc == HANDLER + 32) {
             res.faults++;
             faults++;
-            if (!handle(*cpu, mem, s, cause, broken, what)) return res;
+            if (!handle(*cpu, mem, s, cause, broken, lastPc, what)) return res;
         } else if (r.pc >= HANDLER && r.pc < SAFE_END && (r.pc & 15) == 0) {
             for (uint32_t i = 0; i < 8; i += 2) res.exceptions.push_back(mem.get(r.ssp + i, 2));
         }
@@ -339,12 +342,14 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
     res.mem.assign(mem.m.begin() + PDATA, mem.m.end());
     res.data = mem.data;
     res.calls = mem.calls;
+    res.failed = mem.failed;
     return res;
 }
 
 static bool same(const Result& x, const Result& y, const Setup& s, const Program& p, Cause cause, const char* what) {
     if (!y.ended) return false;
-    const bool probe = cause == BERR && p.code[0] == 0x2014; // A6: PTEST reports a bus error of its search
+    // A6 and MMUSR: PTEST reports a bus error of its table search
+    const bool probe = cause == BERR && p.code[0] == 0x2014 && y.failed && y.failed < PCODE;
     bool ok = x.r.sr == y.r.sr && x.r.usp == y.r.usp && x.r.ssp == y.r.ssp;
     for (int i = 0; i < 8; i++) ok = ok && x.r.d[i] == y.r.d[i];
     for (int i = 0; i < (probe ? 6 : 7); i++) ok = ok && x.r.a[i] == y.r.a[i];
@@ -370,9 +375,10 @@ static bool same(const Result& x, const Result& y, const Setup& s, const Program
         return false;
     }
     std::vector<Mem::Call> d = y.data;
-    // A bus cycle of three bytes is two bus calls: both are made again if the second fails
+    // A bus cycle of three bytes, or of a word at 4n + 1, is two bus calls: both are made again if the second fails
     for (size_t i = 1; cause == BERR && d.size() > x.data.size() && i < d.size(); i++) {
-        if (d[i] == d[i - 1] && d[i].size < 4 && !(i < x.data.size() && d[i] == x.data[i]))
+        if (d[i] == d[i - 1] && d[i].size < 4 && (d[i].a & ~3u) == y.failed &&
+            !(i < x.data.size() && d[i] == x.data[i]))
             d.erase(d.begin() + (long)i);
     }
     if (!s.cacr && !s.emulate && !p.locked && !(x.data == d)) {
