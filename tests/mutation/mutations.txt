@@ -8279,9 +8279,9 @@
 
 [68020 faults: a failed fetch may mark nothing new, and the instruction runs again for ever]
 - !(istate_ & IS_REFETCH) &&
-- la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);
+- la == ((instrPc_ + 2) & busMask());
 - const bool low = !again && (pipe ||
-+ la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);
++ la == ((instrPc_ + 2) & busMask());
 + const bool low = (pipe ||
 @ m68020/fault_test
 

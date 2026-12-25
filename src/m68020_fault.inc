@@ -419,7 +419,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     // after a change of flow or refetch() it is wanted from memory). But not a second time for the same long word
     const bool again = pfMark_[slot] == key;
     const bool pipe = ((istate_ >> 16) & 0xff) == 1 && !flow_ && !(istate_ & IS_REFETCH) &&
-                      la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);
+                      la == ((instrPc_ + 2) & busMask());
     const bool low = !again && (pipe || imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1));
     keepMovem020();
     const uint32_t st = istate_;
