@@ -6785,9 +6785,9 @@
 @ m68040/fast_path_test
 
 [68040 fast path: reads pass the data cache]
-- if (fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040() && !(MODEL == 6 && lock060_)) {
 - if (const uint8_t* p
-+ if (fast && translate040_) {
++ if (fast && translate040_ && !(MODEL == 6 && lock060_)) {
 + if (const uint8_t* p
 @ m68040/fast_path_test
 
@@ -6818,9 +6818,9 @@
 @ m68040/fast_path_test
 
 [68040 fast path: MOVES uses the fast pages]
-- if (fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040() && !(MODEL == 6 && lock060_)) {
 - if (const uint8_t* p
-+ if (translate040_ && !dataCache040()) {
++ if (translate040_ && !dataCache040() && !(MODEL == 6 && lock060_)) {
 + if (const uint8_t* p
 @ m68040/fast_path_test
 
@@ -7023,16 +7023,16 @@
 @ m68060/fast_path_test
 
 [68060 fast path: writes pass the data cache]
-- if (fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040() && !lock060_) {
 - if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
-+ if (fast && translate040_) {
++ if (fast && translate040_ && !lock060_) {
 + if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
 @ m68060/fast_path_test
 
 [68060 fast path: MOVES writes to the fast pages]
-- if (fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040() && !lock060_) {
 - if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
-+ if (translate040_ && !dataCache040()) {
++ if (translate040_ && !dataCache040() && !lock060_) {
 + if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
 @ m68060/fast_path_test
 
