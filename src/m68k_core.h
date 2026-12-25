@@ -252,6 +252,7 @@ public:
     void charge060(int clocks, unsigned flags);
     void endInstr060();
     void finishTiming060();
+    void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
     void eaRes060(int f, int slot, Res060& r) const;
     void resources060(uint16_t op, Res060& r) const;

@@ -46,12 +46,14 @@ uint32_t handler(int v) { return 0x4000 + 0x10 * (uint32_t)v; }
 const uint32_t EDC = 1u << 31, ESB = 1u << 29, EBC = 1u << 23, EIC = 1u << 15; // CACR
 
 void writeError(uint32_t a, int fc);
+void readError(uint32_t a, int fc);
 
 class Mem : public m68k::Bus {
 public:
     uint8_t m[0x10000];
     int reads = 0, writes = 0;     // data and table search cycles (not instruction fetches)
-    uint32_t failAt = 0xffffffffu; // a write there ends with a bus error
+    uint32_t failAt = 0xffffffffu;     // a write there ends with a bus error
+    uint32_t readFailAt = 0xffffffffu; // and a read there
 
     uint32_t get(uint32_t a, int size) {
         uint32_t v = 0;
@@ -62,6 +64,7 @@ public:
         for (int i = size - 1; i >= 0; i--, v >>= 8) m[(a + (uint32_t)i) & 0xffff] = (uint8_t)v;
     }
     uint32_t in(uint32_t a, int size, int fc) {
+        if (a == readFailAt) readError(a, fc);
         if ((fc & 3) != 2) reads++;
         return get(a, size);
     }
@@ -83,6 +86,7 @@ m68k::Cpu cpu(&mem);
 m68k::M68060Unit unit;
 m68k::M68060Fpu fpu;
 void writeError(uint32_t a, int fc) { cpu.busError(a, true, fc); }
+void readError(uint32_t a, int fc) { cpu.busError(a, false, fc); }
 
 void setCacr(uint32_t v) {
     m68k::ControlRegisters c;
@@ -939,6 +943,30 @@ void testReview() {
         check("the time at the end", cpu.cycles() - c, times[steps - 1]);
         setPcr(0);
     }
+    // A double fault: the exception processing that halts takes the time it takes when it does not (a choice). An
+    // access error of MOVE.L $5000.W,D0, the vector odd or not. step() and run(1) agree
+    {
+        uint64_t t[2] = {0, 0};
+        for (int odd = 0; odd < 2; odd++) {
+            program(odd ? "MOVE.L $5000.W,D0, vector odd: double fault" : "MOVE.L $5000.W,D0", {0x2038, 0x5000});
+            setCacr(EIC);
+            if (odd) mem.put(8, 4, handler(2) + 1);
+            mem.readFailAt = 0x5000;
+            t[odd] = measure(true, 1);
+            expect("halted", cpu.halted() == (odd != 0));
+            cpu.setRegisters(first);
+            cpu.step();
+            const uint64_t c = cpu.cycles();
+            const int64_t ran = cpu.run(1);
+            check("run(1)", (unsigned long long)ran, t[odd]);
+            check("cycles of run(1)", cpu.cycles() - c, t[odd]);
+            mem.readFailAt = 0xffffffffu;
+        }
+        title = "MOVE.L $5000.W,D0";
+        check("double fault: as without", t[1], t[0]);
+        check("an access error: 19 and the failed read (2 + w)", t[0], 19 + 4);
+    }
+    cpu.setRegisters(first);
     // reset(): 45 clocks with the two reads and the first long word of instructions (Table 10-26); a PC of 2 mod 4
     // needs two long words
     for (int odd = 0; odd < 2; odd++) {

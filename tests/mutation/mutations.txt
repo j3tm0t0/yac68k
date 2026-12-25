@@ -7842,3 +7842,7 @@
 - for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>
 + for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>
 @ m68060/timing_test
+
+[MC68060 timing: a double fault takes no time]
+- if (MODEL == 6 && t020_.counting) endHalted060();
+@ m68060/timing_test

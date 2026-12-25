@@ -1065,6 +1065,15 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
     charge060(dispatch060(t.op, clocks), flags);
 }
 
+// A double fault ends the unit (group0()): the exception processing that was under way takes its row of Table 10-26
+// (an access error: 19), on top of the bus cycles before it, as when it does not halt (a choice: no row for it)
+template <int MODEL> void Core<MODEL>::endHalted060() {
+    const Timing020& t = t020_;
+    const int row = t.exc >= 0 ? exceptionTime060(t.exc, t.op) : exception060[T60_EXCEPTION_BUS_ERROR][0];
+    cycles_ += (uint64_t)row + t.data;
+    t020_.data = 0;
+}
+
 // Before the handler of op: whether its bus cycles are in its row (busCycle060())
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr060(uint16_t op) {
     Timing060& m = unit060_->time_;

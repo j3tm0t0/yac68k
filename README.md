@@ -1572,7 +1572,8 @@ bool start060(m68k::Cpu& cpu) {
     pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
-    each register of FMOVEM.X. FMOVEM of two or three control registers moves long words, aligned at a multiple of 4.
+    each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control
+    registers moves long words, each aligned at a multiple of 4 and else misaligned as any long word.
   - The FPU (Table 10-25 with its notes: 3 more for a byte, word or long operand, also in Dn and as a destination, 2
     for extended precision but in FMOVEM, 1 for a double immediate, 2 and the column (bd,An,Xi) for memory indirect).
     An FP instruction that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended
@@ -1619,7 +1620,8 @@ bool start060(m68k::Cpu& cpu) {
   - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
     their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An
     access error takes the 19 clocks on top of the bus cycles before it, the failed one included (a read that is not
-    cached: 2 + w, so 23 without wait states). PLPA with an ATC miss takes the 28 of its row,
+    cached: 2 + w, so 23 without wait states). Exception processing that ends in a double fault (a halt) takes its
+    row as if it did not, on top of the bus cycles before it (a choice: the tables have no row for it). PLPA with an ATC miss takes the 28 of its row,
     which hold the table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row
     ("<= 5394" for all lines), whatever it pushes. CINV and CPUSH, MOVE16, CAS and TAS hold the bus cycles of their
     operands in their rows (MOVE16: 18 when its source is not in the cache, else 11); their instruction fetches cost
