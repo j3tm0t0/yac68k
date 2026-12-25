@@ -736,10 +736,11 @@ The sections above give the details.
 
 ### MC68030
 
-The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
-(#16), so their interface can still change. The 68030 is the 68020 with an MMU and a data cache on the chip, without
-CALLM and RTM, so [MC68020](#mc68020) holds for it too, also what is missing there, except where this section says
-otherwise. Choose the model before `reset()`, and check the result:
+The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). No release has them yet:
+until one declares them complete, the rules of [docs/compatibility.md](docs/compatibility.md) do not hold for them, and
+their interface can still change. The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and
+RTM, so [MC68020](#mc68020) holds for it too, also what is missing there, except where this section says otherwise.
+Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -1126,10 +1127,11 @@ details.
 
 ### MC68040
 
-The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)). They are not
-finished (#17), so their interface can still change. The 68040 is the 68020 with two MMUs, two larger caches and an FPU
-on the chip, without CALLM, RTM and the coprocessor interface, so [MC68020](#mc68020) holds for it too, except where
-this section says otherwise. The MMUs, the caches and the FPU are large, so a `Cpu` does not contain them: the program
+The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)). No release
+has them yet: until one declares them complete, the rules of [docs/compatibility.md](docs/compatibility.md) do not hold
+for them, and their interface can still change. The 68040 is the 68020 with two MMUs, two larger caches and an FPU on
+the chip, without CALLM, RTM and the coprocessor interface, so [MC68020](#mc68020) holds for it too, except where this
+section says otherwise. The MMUs, the caches and the FPU are large, so a `Cpu` does not contain them: the program
 supplies two objects, which have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
 
 ```cpp
@@ -1756,7 +1758,9 @@ the instructions itself.
 | MOVEP, CHK2, CMP2, CAS2; MULU.L and MULS.L with a 64-bit product; DIVU.L and DIVS.L with a 64-bit dividend; CAS.W and CAS.L at an address that is not a multiple of the size (UM60 8-8, C-5) | Vector 61, frame $0 with the address of the instruction |
 | The transcendental functions, FGETEXP, FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc, FTRAPcc | Vector 11, frame $2 with the address of the next instruction and that of the operand |
 | FMOVEM.X with the list in Dn; FMOVEM.L of two or three control registers from an immediate; an immediate operand in extended or packed precision | Vector 60, frame $0 with the address of the instruction |
-| Packed operands, and denormalized and unnormalized ones of an instruction with an FP register as destination | Vector 55, frame $2 ([docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060)) |
+| Packed operands, in memory and as the destination of FMOVE | Vector 55 at once, frame $2 with the address of the next instruction; the operand is not read or written ([docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060)) |
+| Denormalized and unnormalized FP registers that FMOVE writes to memory or a data register | Vector 55 at once, frame $3 with the address of the next instruction; nothing is written |
+| Denormalized and unnormalized operands of an instruction with an FP register as destination | Vector 55 before the next FP instruction, frame $0 with the address of that instruction |
 
 - At vector 61, CAS undoes (An)+ and -(An), and a memory indirect mode has read its pointer. An addressing mode that
   the instruction does not have is still an illegal instruction.

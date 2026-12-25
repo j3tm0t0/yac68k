@@ -234,9 +234,9 @@ enum class Model : uint8_t {
     M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
-    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress
+    M68030 = 4,   // in builds with YAC68K_WITH_68030; in no release yet
     M68EC030 = 5, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
-    M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
+    M68040 = 6,   // in builds with YAC68K_WITH_68040; in no release yet. Needs Cpu::set68040()
     M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 8, // the same without paged translation too, with access control registers
     M68060 = 9,   // in builds with YAC68K_WITH_68060; in no release yet. Needs Cpu::set68060()
@@ -1365,7 +1365,7 @@ public:
     // A fast page, page 0 to 65535: below 256 as setFastPage() (true, also without an extension block); above, it takes
     // the detail block of its 16 MB area. Unmapping (read and write nullptr) in an area without a detail block takes no
     // block. False for page 65536 and above, or above 255 without an extension block or with no detail block left.
-    // Fast pages above 16 MB are used by the 68020, 68030 and 68040 only. (A Cpu is not copied; saveState() and
+    // Fast pages above 16 MB are used by the 68020, 68030, 68040 and 68060 only. (A Cpu is not copied; saveState() and
     // loadState() do not carry the block, which belongs to the Cpu it was given to.)
     bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
         return core()->setFastPage32(supervisor, page, read, write);

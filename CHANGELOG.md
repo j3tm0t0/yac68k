@@ -95,8 +95,9 @@ the changes listed under "Unreleased".
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
 - `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
-  without a change, on every model but the 68060. `Bus::peek32()`, with a default, reads the translation
-  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
+  without a change, on every model (on the 68060 with #197, below). `Bus::peek32()`, with a default, reads the
+  translation tables for it where there is no fast page
+  ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
 - The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
   `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`
   (`M68040Fpu::saveState()`, `loadState()`). They don't change `sizeof(Cpu)` or `M68040Unit` (#170).

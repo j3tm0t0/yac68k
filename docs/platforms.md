@@ -111,8 +111,9 @@ which a busy machine disturbs far less than the time: runs of the same build dif
 `run()` through the `Bus`, `fast` `run()` with fast pages, `step` `step()` with fast pages ([Tests](testing.md)).
 `fixed` runs a number of emulated cycles, so two builds can be compared by it only if the model has the same cycles per
 instruction in both; where they differ, the numbers are per emulated instruction. A plus is more host instructions,
-that is slower. They are of 33006767, the last commit of #304 (the saved timing state of the 68060, #295); later
-changes of a model's code change its numbers.
+that is slower. They are of the sources of 33006767, the last commit of #304 (the saved timing state of the 68060,
+#295), with the `yac68k_bench` of #201, which adds `68060c` and `68060cm`; later changes of a model's code change its
+numbers.
 
 ### The 68060 in a build
 
