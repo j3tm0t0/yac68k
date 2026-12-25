@@ -349,6 +349,14 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::operand060() {
     m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
 }
 
+// BFCHG, BFCLR and BFSET read their field twice (Table 10-16: (2/1) for less than 5 bytes, (4/2) for 5), the core
+// once: the operands of the second reading on the time line, before the writes (README). Not if operand060() did not
+// count the first (outside a unit or in exception processing)
+template <int MODEL> void Core<MODEL>::readAgain060(int parts) {
+    Timing060& m = unit060_->time_;
+    if (m.operand) m.passed = (uint16_t)(m.passed + parts);
+}
+
 // One bus cycle (busCycle020()); its wait states go to cycles_ at once if the instruction waits for it
 template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
     Timing020& t = t020_;

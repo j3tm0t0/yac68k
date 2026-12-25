@@ -260,7 +260,6 @@ template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) 
     }
     const int first = 4 - (int)(addr & 3);
     const uint64_t hi = bfReadPart(addr, first, fc);
-    if (MODEL == 6) unit060_->time_.operand = false; // the second part is the same operand (operand060())
     return hi << (8 * (5 - first)) | bfReadPart(addr + (uint32_t)first, 5 - first, fc);
 }
 template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v) {
@@ -273,7 +272,6 @@ template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v)
     const int first = 4 - (int)(addr & 3), rest = 5 - first;
     if (MODEL == 6 && slow040_) return writeField060(addr, v); // src/m68060_mmu.inc
     bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
-    if (MODEL == 6) unit060_->time_.operand = false; // the second part is the same operand (operand060())
     bfWritePart(addr + (uint32_t)first, rest, (uint32_t)v & (uint32_t)((1ull << (8 * rest)) - 1), fc);
 }
 
@@ -345,6 +343,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
             d_[reg] = off ? (rot >> off) | (rot << (32 - off)) : rot;
         } else {
             data = (data & ~((uint64_t)ones << shift)) | ((uint64_t)result << shift);
+            if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2); // src/m68060_timing.inc
             bfWrite(addr, n, data);
         }
     }

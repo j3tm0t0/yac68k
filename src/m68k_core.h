@@ -239,6 +239,7 @@ public:
     uint64_t now060() const;
     uint64_t waitUntil060(uint64_t end);
     void operand060();
+    void readAgain060(int parts);
     void sync060(unsigned flags);
     void busWait060();
     void busBeside060(int clocks);

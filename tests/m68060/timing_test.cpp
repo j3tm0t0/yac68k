@@ -1385,13 +1385,13 @@ void testReview6() {
         check("its wait states as alone", slow - fast, slowAlone - fastAlone);
     }
     {
-        // A bit field of 5 bytes is one operand in two parts on every path (README): with the caches on, its writes
-        // (writeField060()) start at row clock 1, after the read, as the one write of BFCHG (A0){0:32}. With ESB and 10
-        // wait states each is buffered and takes 2 + 10 of the bus, and the NOP after it waits for the bus to be free
+        // The operands of a bit field on the time line are those of its row in Table 10-16 (README): BFCHG of 5 bytes
+        // (4/2) writes from row clock 4, of 4 bytes (2/1) from row clock 2, also with the caches on (writeField060()).
+        // With ESB and 10 wait states each write is buffered and takes 2 + 10 of the bus; the NOP after waits for it
         const uint64_t five = clocksOf("BFCHG (A0){1:32}", {0xead0, 0x0040}, 1, EIC | EDC | ESB, 0, 10);
         const uint64_t four = clocksOf("BFCHG (A0){0:32}", {0xead0, 0x0000}, 1, EIC | EDC | ESB, 0, 10);
         title = "BFCHG (A0){1:32}, 10 wait states";
-        check("one more write of 2 + 10 than BFCHG (A0){0:32}", five - four, 12);
+        check("one more write of 2 + 10 than BFCHG (A0){0:32}, 2 clocks later", five - four, 12 + 2);
     }
     // MOVE USP,A0 names A0 as its result also when A0 keeps its value (MOVE A0,USP before it): MOVE.L (A0),D1 after it
     // stalls 2 clocks (10.2, 3.), MOVE.L (A1),D1 does not
