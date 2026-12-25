@@ -1648,15 +1648,17 @@ bool start060(m68k::Cpu& cpu) {
     line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache requests": each operand
     waits for the rest of the fill when it is read or written, the stack of PEA, JSR or BSR too, and such an instruction
     does not go beside the one before while the line fills), a read that is not cached 2 + w, a write that is not
-    buffered 3 + w (also one to a copyback page with the data cache off), a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads.
-    Buffered writes (ESB) and pushes use the bus beside the instructions; the store buffer holds four writes, so a write
-    that finds the bus busy for more than three of its own size waits (an estimate); a later cycle on the path, and an
-    instruction that synchronizes the pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them, but a hit does
-    not wait for a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when
-    in its row an operand comes): its start, 1 clock of its row for each operand before the one under way, and what it
-    has waited so far. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take. An instruction that
-    synchronizes (TAS and CAS too: 10.2, assumption 6) or an FP instruction waits for the bus and the FPU before its
-    first operand, an exception at its end; the bus cycles of MOVE16, which its row holds, wait for the bus first.
+    buffered 3 + w (also one to a copyback page with the data cache off), a table search 8 + 3w (data) or 10 + 3w
+    (instructions) and more for its writes and further reads. Buffered writes (ESB) and pushes use the bus beside the
+    instructions; the store buffer holds four writes, so a write that finds the bus busy for more than three of its own
+    size waits (an estimate); a later cycle on the path, and an instruction that synchronizes the pipeline (10.2, 6.:
+    NOP, MOVEC, RTE, ..., also BKPT and HALT before their exception), first waits for them, but a hit does not wait for
+    a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when in its row an
+    operand comes): its start, 1 clock of its row for each operand before the one under way (a bit field of 5 bytes is
+    one operand, in two parts), and what it has waited so far. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L
+    Dn,(An)+ take. An instruction that synchronizes (TAS and CAS too: 10.2, assumption 6) or an FP instruction waits for
+    the bus and the FPU before its first operand, an exception at its end; the bus cycles of MOVE16, which its row
+    holds, wait for the bus first.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
     each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control
@@ -1680,8 +1682,10 @@ bool start060(m68k::Cpu& cpu) {
     registers used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and
     (Ay)+,(Ax)+ (ABCD, ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack:
     PEA, JSR, BSR, RTS, RTR and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD too; UNLK uses only its
-    An. A register counts as changed if the instruction names it as its result (also in its extension word: MULx.L,
-    DIVx.L, MOVEM, MOVEC, the bit fields) or its value changed.
+    An. A register counts as changed if the instruction names it as its result, by its opcode and extension word and
+    whether or not its value changes: also MULx.L, DIVx.L, MOVEM, MOVEC, MOVES, the bit fields, DBcc, CAS (Dc),
+    MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after MOVE to SR, ANDI, EORI and ORI to SR and STOP,
+    whose new S may select the other stack pointer.
   - Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
     cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
     taken and one forward that is not; the others as predicted incorrectly.

@@ -93,6 +93,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
 // BUSCR both parts go to the Bus, and LE ends it after the second one
 template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) {
     const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+    operand060(); // one operand: it does not pass writeCycles040()
     noteAccess040(addr, 5, (uint32_t)v, fc, true);
     if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;

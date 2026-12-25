@@ -4,6 +4,8 @@
 
 // No row: MOVEP, CAS2, CHK2, CMP2 (vector 61), ILLEGAL, BKPT, TRAP, line A, the line F words that the 68060 has not
 R60(NONE, &exception060[T60_EXCEPTION_ILLEGAL_INSTRUCTION][0], nullptr, 0, 0, T60H_NONE, 0)
+// BKPT and HALT: no row either, but they synchronize the pipeline before their exception (10.2, 6.)
+R60(SYNC_NONE, &exception060[T60_EXCEPTION_ILLEGAL_INSTRUCTION][0], nullptr, 0, 0, T60H_NONE, T60F_SYNC)
 
 // Table 10-6, 10-7
 R60(MOVE, nullptr, nullptr, 0, 0, T60H_MOVE, 0)

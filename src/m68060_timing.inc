@@ -160,7 +160,8 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
         case 0x4e7b: return C60_MOVEC_TO;
         }
         switch (op & 0xfff8) {
-        case 0x4848: return C60_NONE; // BKPT: the illegal instruction exception
+        case 0x4848: return C60_SYNC_NONE; // BKPT: the illegal instruction exception
+        case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE; // HALT; no TAS An
         case 0x4808: return C60_LINK_L;
         case 0x4840: return C60_SWAP;
         case 0x4880: return C60_EXT_W;
@@ -758,6 +759,19 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             }
             break;
         }
+        const uint16_t ext = unit060_->time_.ext;
+        if (sz == 3 && mode >= 2 && (k == 5 || k == 6 || k == 7)) { // CAS: Dc, also when it compares equal (a choice)
+            r.exec = (uint16_t)(1u << (ext & 7));
+            break;
+        }
+        if (k == 7 && sz != 3) { // MOVES: Rn of the extension word when it is the destination
+            if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
+            break;
+        }
+        if ((op & 0xffbf) == 0x003c || (op & 0xffbf) == 0x023c || (op & 0xffbf) == 0x0a3c) { // to CCR, to SR
+            if (op & 0x40) r.exec = 0x8000; // a new S may select another A7
+            break;
+        }
         if (sz == 3 || k == 7 || (op & 0xbf) == 0x3c) break; // (MOVEP: vector 61)
         // ORI, ANDI, SUBI, ADDI, EORI, CMPI
         r.cls = mode <= 4 ? Res060::PS : Res060::UL;
@@ -833,6 +847,16 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 r.exec = rn;
             } else if ((op & 0xff00) == 0x4000 && sz != 3 && mode == 0) { // NEGX Dn
                 r.exec = rn;
+            } else if (mode == 0 && ((op & 0xffc0) == 0x4800 || (op & 0xfdc0) == 0x40c0 || (op & 0xffc0) == 0x4ac0)) {
+                r.exec = rn; // NBCD, MOVE from SR, MOVE from CCR, TAS Dn
+            } else if ((op & 0xfff8) == 0x4e68) { // MOVE USP,An
+                r.exec = (uint16_t)(0x100u << reg);
+            } else if ((op & 0xfff8) == 0x4e58) { // UNLK An
+                r.exec = (uint16_t)(0x100u << reg | 0x8000);
+            } else if ((op & 0xffc0) == 0x46c0 || op == 0x4e72) { // MOVE to SR, STOP: a new S may select another A7
+                r.exec = 0x8000;
+            } else if (op == 0x4e74) { // RTD
+                r.exec = 0x8000;
             } else if (op == 0x4e7a) { // MOVEC to Rn
                 r.exec = (uint16_t)(1u << (ext >> 12));
             }
@@ -840,7 +864,10 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         break;
     case 0x5:
         if (sz == 3) {
-            if (mode == 1) break; // DBcc
+            if (mode == 1) { // DBcc: its counter is a Dn
+                r.exec = (uint16_t)(1u << reg);
+                break;
+            }
             if (mode == 7 && reg >= 2) {
                 if (((op >> 8) & 15) == 1) r.cls = Res060::PS; // TRAPF
                 break;
@@ -933,7 +960,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             bool beside;
             fpTime060(op, beside);
             if (beside || opclass == 3) r.cls = Res060::AS;
-            r.ea = opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00)); // no operand in <ea>
+            r.ea = opclass == 0; // no operand in <ea> (an empty list of control registers is FPIAR)
             if (r.ea) break;
             eaRes060(f, 0, r);
             if (mode <= 1) {
@@ -943,6 +970,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
                    (op & 0xffb8) == 0xf588) {
             r.base = (uint16_t)(0x100u << reg); // CINV, CPUSH of a line or a page, PFLUSH(N) (An), PLPA (An)
+            if ((op & 0xffb8) == 0xf588) r.exec = r.base; // PLPA: the physical address in An
         } else if ((op & 0xffe0) == 0xf600) { // MOVE16 (Ay)+ or (Ay) with an absolute address
             r.base = (uint16_t)(0x100u << reg);
             if (!(op & 0x10)) r.addr = r.base;
@@ -1004,12 +1032,8 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
         paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
     }
-    // The registers changed: the results that the instruction names, and any other that has a new value
-    uint16_t changed = (uint16_t)(r.exec | r.addr);
-    for (int i = 0; i < 8; i++) {
-        if (d_[i] != snapD_[i]) changed |= (uint16_t)(1u << i);
-        if (a_[i] != snapA_[i]) changed |= (uint16_t)(0x100u << i);
-    }
+    // The registers changed: the results that the instruction names (by its opcode and extension word, not by value)
+    const uint16_t changed = (uint16_t)(r.exec | r.addr);
     if (paired) {
         // It waits with the first for a register that the dispatch before them changed (10.2, 3.)
         const int stall = stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded);

@@ -3249,13 +3249,15 @@ void testMisses() {
         for (int write = 0; write < 2; write++) {
             const std::string plpa = write ? "PLPAW" : "PLPAR";
             const uint16_t op = (uint16_t)(write ? 0xf589 : 0xf5c9);
-            m->load({op, op, kNop});
+            m->load({op, kNop, op, kNop}); // the NOP: PLPA names A1 as its result, the second would stall (10.2, 3.)
             m->bus.put(entry, 4, kFar | 0x39);
             for (int pass = 0; pass < 2; pass++) { // the first one fills the instruction cache
                 if (!m->cpu.setMmu060Registers(on)) check("MMU", "accepted", 0, 1);
                 m->start.a[1] = kFar;
                 m->begin();
-                const int miss1 = m->cpu.step(), hit = m->cpu.step();
+                const int miss1 = m->cpu.step();
+                m->cpu.step();
+                const int hit = m->cpu.step();
                 if (!pass) continue;
                 check(plpa + ", ATC miss" + n, "clocks", miss1,
                       clocksOf(row(MISCELLANEOUS, "PLPA (ATC miss)").cells[0]) + 3 * waits);

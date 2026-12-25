@@ -8541,3 +8541,88 @@
 - return (op & 0xff80) == 0xf300;
 + return false;
 @ m68060/timing_rules_test
+
+# The fifth review of #200 (astra's three at 78b1b806)
+
+[MC68060 timing: BKPT does not synchronize before its exception]
+- case 0x4848: return C60_SYNC_NONE;
++ case 0x4848: return C60_NONE;
+@ m68060/timing_test
+
+[MC68060 timing: HALT does not synchronize before its exception]
+- case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE;
++ case 0x4ac8: return C60_NONE;
+@ m68060/timing_rules_test
+
+[MC68060 timing: the write of a bit field of 5 bytes with the caches on is no operand]
+- const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+- operand060();
++ const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+@ m68060/timing_test
+
+[MC68060 timing: the second part of a bit field read is another operand]
+- const uint64_t hi = bfReadPart(addr, first, fc);
+- if (MODEL == 6) unit060_->time_.operand = false;
++ const uint64_t hi = bfReadPart(addr, first, fc);
+@ m68060/timing_test
+
+[MC68060 timing: the second part of a bit field write is another operand]
+- bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
+- if (MODEL == 6) unit060_->time_.operand = false;
++ bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE USP,An names no result]
+- } else if ((op & 0xfff8) == 0x4e68) {
+- r.exec = (uint16_t)(0x100u << reg);
++ } else if ((op & 0xfff8) == 0x4e68) {
+@ m68060/timing_test
+
+[MC68060 timing: CAS names no Dc]
+- r.exec = (uint16_t)(1u << (ext & 7));
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVES names no register]
+- if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
+@ m68060/timing_rules_test
+
+[MC68060 timing: a write to SR names no A7]
+- if (op & 0x40) r.exec = 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: NBCD, MOVE from SR and TAS Dn name no result]
+- r.exec = rn;
+- } else if ((op & 0xfff8) == 0x4e68) {
++ } else if ((op & 0xfff8) == 0x4e68) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: UNLK names no result]
+- r.exec = (uint16_t)(0x100u << reg | 0x8000);
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE to SR and STOP name no A7]
+- } else if ((op & 0xffc0) == 0x46c0 || op == 0x4e72) {
+- r.exec = 0x8000;
++ } else if ((op & 0xffc0) == 0x46c0 || op == 0x4e72) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: RTD names no A7]
+- } else if (op == 0x4e74) {
+- r.exec = 0x8000;
++ } else if (op == 0x4e74) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: DBcc names no counter]
+- if (mode == 1) {
+- r.exec = (uint16_t)(1u << reg);
++ if (mode == 1) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: PLPA names no An]
+- if ((op & 0xffb8) == 0xf588) r.exec = r.base;
+@ m68060/timing_rules_test
+
+[MC68060 timing: an empty list of FP control registers has no effective address]
+- r.ea = opclass == 0;
++ r.ea = opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00));
+@ m68060/timing_rules_test

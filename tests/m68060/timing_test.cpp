@@ -1371,6 +1371,38 @@ void testReview5() {
           clocksOf("MOVE16 (A0)+,$3200, MOVE.L (A1),D1", {0xf600, 0, 0x3200, 0x2211}, 2, EIC | EDC));
 }
 
+// The fifth review of #200 (astra's three at 78b1b806)
+void testReview6() {
+    // BKPT synchronizes before its exception (10.2, 6.): the wait states of its frame writes come after FSQRT's end,
+    // as alone (the steps: FSQRT, BKPT, the RTE of the handler)
+    {
+        const uint64_t slow = clocksOf("FSQRT, BKPT #0, 10 wait states", {0xf200, 0x0404, 0x4848}, 2, EIC, 0, 10);
+        const uint64_t fast = clocksOf("FSQRT, BKPT #0", {0xf200, 0x0404, 0x4848}, 2, EIC);
+        const uint64_t slowAlone = clocksOf("BKPT #0, 10 wait states", {0x4848}, 1, EIC, 0, 10);
+        const uint64_t fastAlone = clocksOf("BKPT #0", {0x4848}, 1, EIC);
+        title = "BKPT #0 after FSQRT";
+        expect("wait states cost", slowAlone > fastAlone);
+        check("its wait states as alone", slow - fast, slowAlone - fastAlone);
+    }
+    {
+        // A bit field of 5 bytes is one operand in two parts on every path (README): with the caches on, its writes
+        // (writeField060()) start at row clock 1, after the read, as the one write of BFCHG (A0){0:32}. With ESB and 10
+        // wait states each is buffered and takes 2 + 10 of the bus, and the NOP after it waits for the bus to be free
+        const uint64_t five = clocksOf("BFCHG (A0){1:32}", {0xead0, 0x0040}, 1, EIC | EDC | ESB, 0, 10);
+        const uint64_t four = clocksOf("BFCHG (A0){0:32}", {0xead0, 0x0000}, 1, EIC | EDC | ESB, 0, 10);
+        title = "BFCHG (A0){1:32}, 10 wait states";
+        check("one more write of 2 + 10 than BFCHG (A0){0:32}", five - four, 12);
+    }
+    // MOVE USP,A0 names A0 as its result also when A0 keeps its value (MOVE A0,USP before it): MOVE.L (A0),D1 after it
+    // stalls 2 clocks (10.2, 3.), MOVE.L (A1),D1 does not
+    {
+        const uint64_t a0 = clocksOf("USP, MOVE.L (A0),D1", {0x4e60, 0x4e68, 0x2210}, 3, EIC | EDC);
+        const uint64_t a1 = clocksOf("USP, MOVE.L (A1),D1", {0x4e60, 0x4e68, 0x2211}, 3, EIC | EDC);
+        title = "MOVE.L (A0),D1 after MOVE USP,A0 of the same value";
+        check("a stall of 2", a0 - a1, 2);
+    }
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -1385,6 +1417,7 @@ int main() {
     testReview3();
     testReview4();
     testReview5();
+    testReview6();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;
