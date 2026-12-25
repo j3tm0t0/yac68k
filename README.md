@@ -536,11 +536,15 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     replayed from the frame, not made again: reads give the logged value, writes are skipped. The faulted operand: with
     DF set its remaining bytes are made again at the frame's fault address; with DF clear the handler did them (a read
     takes them from the data input buffer, +$2C). A write made again sends the data output buffer (+$18), so a register
-    that the handler has changed does not change it. A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with
-    DF set, the bus locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on
-    after it with the SR of the frame (UM 6-25). With DF set the fault address and the data output buffer of a locked
-    sequence have no effect: every access of it is made again as the instruction has it (a choice). So every completed
-    read and write is on the bus once (the operands of a locked sequence, with DF set, are the exception).
+    that the handler has changed does not change it. The offset and width that a bit field in memory takes from Dn are
+    those of the first run too. A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set, the bus
+    locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on after it with the
+    SR of the frame (UM 6-25). With DF set the fault address and the data output buffer of a locked sequence have no
+    effect: every access of it is made again as the instruction has it (a choice). The same is true, with DF set or
+    clear, of a fault while the frame of an exception is written that takes the place of the instruction (illegal,
+    privilege violation, line A, line F, a reserved extension word): RTE takes that exception again from its start. So
+    every completed read and write is on the bus once (the operands of a locked sequence, with DF set, and the writes of
+    such an exception frame are the exceptions).
   - The frame goes on the supervisor stack below the SSP at the start of the instruction, less the bytes that the
     instruction pushes with -(A7) (all registers of MOVEM to -(A7), which moves A7 only at its end; 4 for any other
     push), as for the 68010: neither what it pushed nor what the handler pushed for it is overwritten, also by a second
@@ -723,7 +727,7 @@ The sections above give the details.
 | Cache | On the 68EC020 the tag keeps A31-A24 | UM 4-1 |
 | Bus error | A bus error on a prefetch is taken when a word of its long word is used, with $A at the instruction boundary for the next opcode | UM 6.1.2 (6-4) allows either |
 | Bus error | The internal words of $B (the log of completed reads, the state to continue) are the library's own, with a version; RTE refuses another version with the format error | UM 6-24 leaves them to the chip |
-| Bus error | RTE of $B with DF set makes the faulted write again with the data output buffer of the frame, at its fault address, also if the handler has changed them; for TAS, CAS and CAS2 it runs the whole instruction again, and neither has an effect | UM30 8-29, 8-30: the handler should change only the SR, the data input buffer, DF, RC, RB and the images; 8-31: RTE "reruns the entire instruction" |
+| Bus error | RTE of $B with DF set makes the faulted write again with the data output buffer of the frame, at its fault address, also if the handler has changed them; for TAS, CAS and CAS2 it runs the whole instruction again, and for the frame of an illegal instruction, privilege violation, line A or line F exception the whole exception, and neither has an effect | UM30 8-29, 8-30: the handler should change only the SR, the data input buffer, DF, RC, RB and the images; 8-31: RTE "reruns the entire instruction" |
 | Address error | An odd branch target is taken at the end of the instruction: $A, stacked PC the odd target, no bus cycle at it; DBcc whose count runs out reads the word at the even address below an odd target | UM 6.1.3, 6-22 |
 | Reset | SFC, DFC, CAAR, MSP and USP keep their values | not given |
 | Interrupt | The SR on the MSP is the SR before the interrupt, S as it was | UM 6-17 allows either |

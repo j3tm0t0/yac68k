@@ -804,7 +804,8 @@ int main() {
         if (back.failedFetch != 0x1007) { printf("  version 6: mark %x\n", back.failedFetch); fails++; }
     }
     // Frames that a handler made up: the rest of the operand (skip) not below the size of the operand that the run
-    // again makes (here a byte: the whole operand at the fault address); stage C to fetch again (RC) with stage B's
+    // again makes (here a byte: a read makes the whole operand at the fault address, a write is the frame's, three
+    // bytes of the data output buffer); stage C to fetch again (RC) with stage B's
     // image kept (RB clear)
     {
         const Test ts[] = {{"MOVE.B D0,(A0)", {0x1080}, 0, 0}, {"MOVE.B (A0),D0", {0x1010}, 0, 0}};
@@ -820,7 +821,7 @@ int main() {
             cpu.step();
             cpu.getRegisters(q);
             const bool write = t.code[0] == 0x1080;
-            const bool done = write ? b.m[0x20000] == (uint8_t)q.d[0] : (uint8_t)q.d[0] == b.m[0x20000];
+            const bool done = write ? b.r32(0x20000) >> 8 == (q.d[0] & 0xff) : (uint8_t)q.d[0] == b.m[0x20000];
             if (q.pc != CODE + 2 || q.ssp != gSspHigh + 0x8000 || !done) { printf("  made-up skip, %s: pc %x\n", t.name, q.pc); fails++; }
         }
         Test t = {"MOVE.L D0,(d16,A0)", {0x2140, 0x0010}, 0, 0};

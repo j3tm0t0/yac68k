@@ -551,7 +551,8 @@ public:
     template <bool FAST = true> uint32_t readRest020(int n, uint32_t addr, int fc);
     template <bool FAST = true> void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     template <bool FAST = true> uint32_t gateRead020(int size, uint32_t addr, int fc);
-    template <bool FAST = true> void gateWrite020(int size, uint32_t addr, int fc);
+    template <bool FAST = true> void gateWrite020(uint32_t addr, int fc);
+    uint32_t latch020(uint32_t v);
     bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
     bool lockStart020();
