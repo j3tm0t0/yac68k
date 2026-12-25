@@ -181,9 +181,9 @@ struct WaitStates {
 // through a fast page is cachable then.
 // termination: how the devices end a bus cycle. 0 (the default): asynchronous, as on the 68020 (68030: DSACKx);
 // 1: synchronous (68030: STERM); 2: synchronous, and the device can burst (68030: STERM and CBACK; 68040: TBI negated).
-// 1 and 2 need portWidth 32. The 68030 bursts cache fills with 2 (README); 1 has no effect yet besides that (the times
-// of the cycles come with the 68030's timing); the 68020 and 68040 ignore it for now (the 68040's Bus sees four read32()
-// calls for a line either way)
+// 1 and 2 need portWidth 32. The 68030 bursts cache fills with 2 (README), and times an asynchronous cycle 1 clock
+// longer than a synchronous one (README, "MC68030"); the 68020 and 68040 ignore it for now (the 68040's Bus sees four
+// read32() calls for a line either way)
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
@@ -238,6 +238,8 @@ enum class Model : uint8_t {
     M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 8, // the same without paged translation too, with access control registers
     M68060 = 9,   // in builds with YAC68K_WITH_68060; still in progress. Needs Cpu::set68060()
+    M68LC060 = 10, // in builds with YAC68K_WITH_68060: the 68060 without its FPU. Needs Cpu::set68060(), no M68060Fpu
+    M68EC060 = 11, // the same without paged translation too
 };
 
 // The registers of the MC68030's paged memory management unit (Cpu::getMmuRegisters(), setMmuRegisters()), in the
@@ -588,6 +590,17 @@ public:
         uint8_t var = 0;
         uint16_t n = 0;
         uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
+        // 68030 (src/m68030_timing.inc), set by the start of a unit: its data reads (bus cycles, and data cache hits,
+        // which make none), and of these the hits (hitBits030: bit i for read i < 8), the wait states of reads 0 to 3
+        // (with the clock of an asynchronous cycle), the sum over all reads of their wait states up to 2 (MOVEM), the
+        // data writes and the wait states of the last. walkClocks030: the clocks of the bus cycles of a table search
+        // since its last descriptor, walkFirst030 those of the first long word of a long one. tasByte030: the byte of
+        // TAS's operand while its fill reads the rest of the long word (src/m68030_cache.inc), 0xff otherwise
+        uint8_t reads030 = 0, hits030 = 0, hitBits030 = 0, writes030 = 0, writeWait030 = 0;
+        uint8_t readWait030[4] = {0, 0, 0, 0};
+        uint8_t tasByte030 = 0xff;
+        uint16_t capped030 = 0;
+        uint16_t walkClocks030 = 0, walkFirst030 = 0;
     } t020_;
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
@@ -681,18 +694,21 @@ public:
     // The 68020 and later models: SR bits T0 and M, ISP and MSP, CACR and CAAR. The 68060 has the M bit and CACR, but
     // one supervisor stack and no T0 (oneSsp())
     bool hasMaster() const { return model_ >= Model::M68020; }
-    bool oneSsp() const { return model_ == Model::M68060; }
+    bool oneSsp() const { return is060(model_); }
     // The 68030 and 68EC030 are one core. The 68EC030's AC0, AC1 and ACUSR are tt0_, tt1_ and mmusr_; its tc_ stays 0
     static bool is030(Model m) { return m == Model::M68030 || m == Model::M68EC030; }
     bool hasMmu() const { return is030(model_); }
     // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
     static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
     bool hasFp040() const { return model_ == Model::M68040; }
+    // The same for the 68060, 68LC060 and 68EC060, and fpu060_
+    static bool is060(Model m) { return m == Model::M68060 || m == Model::M68LC060 || m == Model::M68EC060; }
+    bool hasFp060() const { return model_ == Model::M68060; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
     // 68040: DE and IE, the enable bits of its two caches. 68060: EDC, NAD, ESB, DPI, FOC, EBC, EIC, NAI and FIC (UM60
     // 5-5, 5-6)
     static uint32_t cacrBits(Model m) {
-        return m == Model::M68060   ? 0xf880e000u
+        return is060(m)             ? 0xf880e000u
                : is040(m)           ? 0x80008000u
                : is030(m)           ? 0x3313u
                                     : 3u;
@@ -709,8 +725,9 @@ public:
         updateAttention();
         setCCR((uint8_t)sr);
     }
-    int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
-    int fcProg() const { return sflag_ ? FC_SUPER_PROG : FC_USER_PROG; }
+    // From sflag_ without a choice, so that the page tables are indexed with sflag_ itself (src/m68k_core.inc)
+    int fcData() const { return FC_USER_DATA | (int)sflag_ << 2; }
+    int fcProg() const { return FC_USER_PROG | (int)sflag_ << 2; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
     // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
@@ -738,7 +755,7 @@ public:
     bool hasCacheDisable() const { return cacheDisableOf(model_); }
     // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled
     static bool cacheDisableOf(Model m) {
-        return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m) || m == Model::M68060;
+        return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m) || is060(m);
     }
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
@@ -902,12 +919,13 @@ public:
     M68060Unit* unit060_ = nullptr;
     M68060Fpu* fpu060_ = nullptr;
     // The bits of the 68060's registers (UM60 Figures 4-3 to 4-5, 7-5 and 3-5). PCR060_ID: identification and revision,
-    // which no write changes; the MC68060's identification is $0430
+    // which no write changes; the MC68060's identification is $0430, that of the MC68LC060 and MC68EC060 $0431 (UM60
+    // A-1, B-1)
     enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, BUSCR_L = 0x80000000u, BUSCR_LE = 0x20000000u,
                       PCR060_BITS = 0x83u, PCR060_ID = 0xffffff00u,
-                      PCR060_MC68060 = 0x04300000u };
+                      PCR060_MC68060 = 0x04300000u, PCR060_MC68LC060 = 0x04310000u };
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) {
-        if (model_ == Model::M68060) return false;
+        if (is060(model_)) return false;
         unit060_ = unit;
         fpu060_ = fpu;
         return true;
@@ -1065,7 +1083,7 @@ public:
     // 68060, isp is its one SSP and msp is 0.
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The CDIS input of the 68020, 68030 and 68040 (README, "MC68020", "MC68030", "MC68040"): while true the caches
+    // The CDIS input from the 68020 on (README, the chapters of the models): while true the caches
     // are not used and keep their entries, those of the 68040 also data that is not in memory yet. Returns false, and
     // changes nothing, on another model. Not in a Bus callback
     bool setCacheDisabled(bool disabled);
@@ -1141,7 +1159,8 @@ public:
     bool saveCache040State(Cache040State& s) const;
     YAC68K_NODISCARD bool loadCache040State(const Cache040State& s);
     // The MMU and caches, and the FPU, of the MC68060 (yac68k/m68060.h, yac68k/m68060_fpu.h), as set68040(): call it
-    // before setModel(Model::M68060). Returns false, and changes nothing, while the model is the 68060.
+    // before setModel(Model::M68060). The 68LC060 and 68EC060 need no FPU: fpu may be nullptr for them. Returns false,
+    // and changes nothing, while the model is one of the three.
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) { return core()->set68060(unit, fpu); }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return

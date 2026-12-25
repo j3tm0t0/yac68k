@@ -159,7 +159,7 @@ YAC68K_NOINLINE bool Core<MODEL>::tryWrite040(uint32_t addr, uint32_t v, int lef
 // write
 template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint32_t v, int fc, uint8_t why) {
     M68040Unit& u = *unit040_;
-    M68040Unit::Access& a = u.writes_[writeFaults_];
+    M68040Unit::Access& a = u.writes_[writeFaults_ & 3];
     a.addr = addr;
     a.value = size >= 4 ? v : v & ((1u << (8 * size)) - 1);
     a.size = (uint8_t)size;
@@ -470,7 +470,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
     writeFaults_ = 0;
     updateSlow040();
     accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
-                   !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr, n > 1 ? &u.writes_[n - 1] : nullptr);
+                   !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr, n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
     finishTiming020();
 }
 

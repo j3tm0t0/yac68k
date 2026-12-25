@@ -752,6 +752,31 @@ void testEachAccess() {
         // The translation comes before the lock of TAS, and a write that sets U and M is a plain one (UM60 Table 4-1)
         t.frame(now, kCode, (k >= 4 ? kLk : 0) | kR1 | kW1 | 5u << 16 | (k < 4 ? kTw : k == 4 ? kRe : kWe), 0x20000);
     }
+    // CAS.L D1,D2,(A1), equal or not: it always writes, and the bus errors are those of TAS
+    for (int equal = 0; equal < 2; equal++) {
+        for (int k = 0;; k++) {
+            NAME("CAS.L D1,D2,(A1), %s, a bus error at access %d", equal ? "equal" : "not equal", k);
+            runWords({0x0ed1, 0x0081, 0x4e71}, 1, 0);
+            t.r.d[1] = equal ? 0x12345678 : 0x12345679;
+            t.r.d[2] = 0x9abcdef0;
+            onPages(0x20000, 0);
+            put(t.bus.ram, 0x20000, 4, 0x12345678);
+            t.bus.failData = k;
+            t.cpu.step();
+            t.bus.failData = -1;
+            t.cpu.getRegisters(now);
+            check("the lock is released", t.bus.locked, 0);
+            const bool done = now.pc != kHandler;
+            check("the operand", get(t.bus.ram, 0x20000, 4), done && equal ? 0x9abcdef0 : 0x12345678);
+            if (done) {
+                check("accesses: 3 of the search, 1 write of U and M, 2 of the operand", (unsigned long)k, 6);
+                check("D1", now.d[1], 0x12345678);
+                break;
+            }
+            t.frame(now, kCode, (k >= 4 ? kLk : 0) | kR1 | kW1 | 2u << 21 | 5u << 16 |
+                                    (k < 4 ? kTw : k == 4 ? kRe : kWe), 0x20000);
+        }
+    }
     // BFCHG (A1){4:32} on two pages, and on one. After RTE it has to change the field once
     for (int i = 0; i < 4; i++) {
         const uint32_t at = i & 1 ? 0x20100 : 0x20ffc, tc = i & 2 ? kTcNad : 0;
@@ -789,6 +814,53 @@ void testEachAccess() {
         check("bus errors after the first write", (unsigned long)lost, 1);
     }
     put(t.bus.ram, kHandler, 2, 0x4e71);
+    t.cpu.reset();
+}
+
+// An operand on two pages of which only one is in a fast page of the host: each half goes to its own memory, and only
+// the other one to the Bus. The pages at $20000 and $21000 are physical $20000 and $30000, as a fast page has 64 KB
+void testHalfFastPage() {
+    static uint8_t host[0x10000];
+    m68k::Registers now;
+    for (int fast = 0; fast < 2; fast++) { // the half in the fast page
+        const uint32_t base = fast ? 0x30000 : 0x20000;
+        for (int split = 1; split < 4; split++) {
+            for (int write = 0; write < 2; write++) {
+                NAME("MOVE.L %s, %d bytes on the first page, the %s half in a fast page", write ? "D1,(A1)" : "(A1),D1",
+                     split, fast ? "second" : "first");
+                runWords({write ? 0x2281u : 0x2211u, 0x4e71}, 1, 0);
+                onPages(0x21000 - (uint32_t)split, 0);
+                put(t.bus.ram, kPages + 4 * 33, 4, 0x30001);
+                uint32_t at[4]; // the physical address of each byte
+                for (int i = 0; i < 4; i++) {
+                    at[i] = i < split ? 0x21000 - (uint32_t)split + (uint32_t)i : 0x30000 + (uint32_t)(i - split);
+                    t.bus.ram[at[i]] = (uint8_t)(0xb0 + i);
+                    host[at[i] & 0xffff] = (uint8_t)(0xf0 + i);
+                }
+                t.r.d[1] = 0x12345678;
+                t.cpu.setRegisters(t.r);
+                t.cpu.setFastPage(true, (int)(base >> 16), host, host);
+                t.bus.bytes.clear();
+                t.cpu.step();
+                t.cpu.clearFastPages();
+                t.cpu.getRegisters(now);
+                check("PC", now.pc, kCode + 2);
+                Bytes want;
+                uint32_t value = 0;
+                for (int i = 0; i < 4; i++) {
+                    const bool here = (at[i] & ~0xffffu) == base;
+                    const uint32_t part = 0x12345678u >> (24 - 8 * i) & 0xff;
+                    if (!here) want.insert(Byte{at[i], write != 0, 5});
+                    value = value << 8 | (uint32_t)((here ? 0xf0 : 0xb0) + i);
+                    check("the byte on the Bus", t.bus.ram[at[i]], write && !here ? part : 0xb0u + (uint32_t)i);
+                    check("the byte in the fast page", host[at[i] & 0xffff],
+                          write && here ? part : 0xf0u + (uint32_t)i);
+                }
+                if (!write) check("D1", now.d[1], value);
+                check("the bytes on the Bus", t.bus.bytes == want, 1);
+            }
+        }
+    }
     t.cpu.reset();
 }
 
@@ -1212,6 +1284,7 @@ int main(int argc, char** argv) {
     testHandlerFetch();
     testHistory();
     testEachAccess();
+    testHalfFastPage();
     testBusErrors();
     testReadModifyWrite();
     testPrograms(1500, seed);

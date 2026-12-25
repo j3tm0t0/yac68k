@@ -153,7 +153,7 @@ int main(int argc, char**) {
         return 1;
     }
     Comparison c(soft, reference);
-    testLiterals(c);
+    c.check("literals", "results in a state frame compared", testLiterals(c) != 0, 1);
     testRoundedMinimum(c);
     testRandom(c, argc > 1 ? 1000 : 15000, false);
     testCoverage(c);
