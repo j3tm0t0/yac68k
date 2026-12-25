@@ -843,11 +843,12 @@ public:
     // mark if the fetch fails
     uint32_t fetchLa_ = 0;
     // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
-    // imgKey_ the word's address | 1, or 0; bit 0 clear: not now (a trap's handler is fetched). fetchHook_: a mark or an
-    // image is there (the fetch path looks)
+    // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
     uint16_t imgVal_[2] = {};
-    uint8_t pfLow_ = 0; // bit n: pfMark_[n] is for the second word of its long word only (the first came from an image)
+    // pfLow_, bit n: pfMark_[n] is for the second word of its long word only: the first came from an image, or was
+    // in the pipe already
+    uint8_t pfLow_ = 0;
     bool fetchHook_ = false;
     // No bus fault in progress or pending (setRegisters(), loadState(), reset())
     void clearFaults020() {

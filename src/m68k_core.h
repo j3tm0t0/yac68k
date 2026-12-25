@@ -293,7 +293,8 @@ public:
     uint32_t rerunAddress(bool word, bool write);
     enum : uint32_t { IS_CYCLE = 1, IS_READ = 0x100, IS_INSTR = 0x10000, IS_TRACE = 0x20000, IS_RESTART = 1u << 24,
                       IS_MOVEM = 1u << 25,
-                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28 };
+                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28,
+                      IS_REFETCH = 1u << 29 }; // refetch(): the word in IRC is read again
     void noteRead(uint16_t v) {
         if (MODEL == 1) {
             const uint32_t st = istate_;

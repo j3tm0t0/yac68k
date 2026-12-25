@@ -412,10 +412,12 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     if (slot < 0) return;
     const uint32_t la = addr & busMask() & ~3u;
     // The first word is good if it comes from an image, or if the instruction has it in the pipe since its start (IRC;
-    // after a change of flow it is wanted from memory)
-    const bool pipe = ((istate_ >> 16) & 0xff) == 1 && !flow_ && la == ((instrPc_ + 2) & busMask()) &&
-                      !pfMarked020(la, fc);
-    const bool low = pipe || imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1);
+    // after a change of flow or refetch() it is wanted from memory). But never a second time for the same long word:
+    // each failed fetch has to mark one word more, so that the runs come to an end
+    const bool again = pfMark_[slot] == key;
+    const bool pipe = ((istate_ >> 16) & 0xff) == 1 && !flow_ && !(istate_ & IS_REFETCH) &&
+                      la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);
+    const bool low = !again && (pipe || imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1));
     keepMovem020();
     const uint32_t st = istate_;
     if (((st >> 16) & 0xff) == 1) {
@@ -451,9 +453,6 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
         if (rerunDepth_) endRteUnit020(); // RTE of $B ends here, with its time: the run again is a unit of its own
-        // For the run again, also if this was a fetch of a trap's handler (jumpVector())
-        for (uint32_t& k : imgKey_)
-            if (k) k |= 1;
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
         movemSkip_ = movemDone_;
         pc_ = instrPc_;

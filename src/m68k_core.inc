@@ -235,6 +235,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
     if (MODEL >= 4) forgetFetch040();
+    if (FAULT020) istate_ |= IS_REFETCH;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -266,9 +267,6 @@ template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
         addressError(addr, false, true);
     }
     setFaultPc(addr);
-    // An instruction run by RTE of $B traps: the images of its frame are not for the handler. They stay (bit 0), as the
-    // instruction runs once more if a fetch of the handler fails (deferFetch020())
-    if (FAULT020 && fetchHook_) imgKey_[0] &= ~1u, imgKey_[1] &= ~1u;
     jump(addr, 2);
     if (MODEL == 6) { // no interrupt before the handler's first instruction (src/m68060_core.inc)
         interruptHeld_ = true;

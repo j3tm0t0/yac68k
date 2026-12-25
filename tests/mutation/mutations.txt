@@ -7979,19 +7979,37 @@
 + if (image020(addr, image)) return image;
 @ m68020/fault_test
 
-[68020 faults: the images of $B are there for the handler of a trap]
-- if (FAULT020 && fetchHook_) imgKey_[0] &= ~1u, imgKey_[1] &= ~1u;
-+ (void)0;
+[68020 faults: the images of $B are there for the trace handler after a run with a failed fetch]
+- dropImages020();
+- if (trace && !noTrace_ && traced020()) {
+-     beginTrace020();
+-     exception(9, pc_, 4);
+-     finishTiming020();
+- }
++ if (trace && !noTrace_ && traced020()) {
++     beginTrace020();
++     exception(9, pc_, 4);
++     finishTiming020();
++ }
++ dropImages020();
 @ m68020/fault_test
 
-[68020 faults: the images of $B are lost when a fetch of a trap's handler fails]
-- if (k) k |= 1;
-+ (void)k;
+[68020 faults: a word that refetch() reads again counts as in the pipe]
+- !(istate_ & IS_REFETCH) &&
++
+@ m68020/fault_test
+
+[68020 faults: a failed fetch may mark nothing new, and the instruction runs again for ever]
+- !(istate_ & IS_REFETCH) &&
+- la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);
+- const bool low = !again && (pipe ||
++ la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);
++ const bool low = (pipe ||
 @ m68020/fault_test
 
 [68020 faults: a failed long word marks the word that is in the pipe already]
-- const bool low = pipe || imgKey_
-+ const bool low = imgKey_
+- const bool low = !again && (pipe || imgKey_
++ const bool low = !again && (imgKey_
 @ m68020/fault_test
 
 [68020 faults: a mark that is not in the pipe keeps the marks when the next long word is held]

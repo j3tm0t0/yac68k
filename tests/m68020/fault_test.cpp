@@ -77,6 +77,8 @@ public:
     // A program read that includes this byte leaves step() with longjmp (while it is not 0)
     uint32_t leaveCode = 0;
     jmp_buf out_;
+    // After this many calls nothing fails any more (< 0: no limit), so that a step() that makes no progress ends
+    int guard = -1;
     // Every write that includes a byte of [badLo, badHi) fails (while badHi != 0)
     uint32_t badLo = 0, badHi = 0;
 
@@ -106,6 +108,8 @@ public:
         for (uint32_t b : badCodes)
             if (b && prog && kind == 'r' && touches(a, size, b, 4)) fail = true;
         if (badHi && kind == 'w' && touches(a, size, badLo, badHi - badLo)) fail = true;
+        if (guard > 0) guard--;
+        if (guard == 0) fail = false;
         if (fail) {
             log[count - 1].kind = kind == 'r' ? 'R' : 'W'; // a failed call: 'R' / 'W'
             cpu->busError(a, kind == 'w', fc);
@@ -1402,6 +1406,66 @@ void testRegistersWithMark() {
     if (!cpu.setModel(m68k::Model::M68020)) expect("setRegisters() with a failed fetch", "setModel back", false);
 }
 
+// Every opcode, with each long word of its stream unreadable for good: step() returns. A failed fetch runs the
+// instruction again from its start, and each time one word more must be known as failed
+void testStepReturns() {
+    const char* name = "an instruction with a long word that can never be read";
+    const uint16_t ext[][5] = {{0x0010, 0x0020, 0x0030, 0x0040, 0x0050}, {0x0933, 0x0000, 0x8000, 0x0000, 0x0010}};
+    for (int model = 0; model < 2; model++) {
+        if (model && !cpu.setModel(m68k::Model::M68030)) continue; // not in this build
+        fill();
+        const m68k::Registers r0 = regs();
+        for (uint32_t op = 0; op < 0x10000; op++) {
+            for (int i = 0; i < 16; i++) {
+                const uint32_t pc = CODE + (i & 1 ? 2 : 0);
+                cpu.reset();
+                m68k::Registers r = r0;
+                for (uint32_t& d : r.d) d = 4;
+                for (uint32_t& x : r.a) x = DATA;
+                r.sr = i & 8 ? 0xa700 : 0x2700;
+                r.usp = DATA + 0x100;
+                r.ssp = SSP;
+                r.pc = pc;
+                r.prefetch[0] = (uint16_t)op;
+                r.prefetch[1] = ext[i >> 3][0];
+                for (uint32_t n = 0; n < 5; n++) mem.put(pc + 2 + 2 * n, 2, ext[i >> 3][n]);
+                cpu.setRegisters(r);
+                mem.badCode = CODE + 4 * (uint32_t)((i >> 1) & 3);
+                mem.count = 0;
+                mem.guard = 2000; // bus cycles
+                cpu.step();
+                if (mem.guard == 0) {
+                    printf("  %s: %04x at %x, bad %x: step() does not end\n", name, op, pc, mem.badCode);
+                    failures++;
+                    mem.guard = -1;
+                    if (failures > 20) return;
+                }
+            }
+        }
+        mem.guard = -1;
+        // MOVE D0,CCR at 4n + 2 reads the words after it again: the first one is not in the pipe any more, so both
+        // words of the long word are marked at once
+        fill();
+        const uint16_t code[] = {0x6000, 0x44c0}; // (a word before it)
+        start(code, 2, 0x2700);
+        m68k::Registers r = regs();
+        r.pc = CODE + 2;
+        r.prefetch[0] = 0x44c0;
+        r.prefetch[1] = NOP;
+        cpu.setRegisters(r);
+        mem.badCode = CODE + 4;
+        mem.count = 0;
+        cpu.step();
+        int reads = 0;
+        for (int i = 0; i < mem.count; i++) reads += mem.log[i].addr == CODE + 4;
+        check("MOVE D0,CCR, the long word after it unreadable", "reads of it", (unsigned long)reads, 1);
+        if (regs().pc != handler(2)) cpu.step();
+        if (const uint32_t f = inHandler("MOVE D0,CCR, the long word after it unreadable", 2, 0xa))
+            check("MOVE D0,CCR, the long word after it unreadable", "stacked PC", mem.get(f + 2, 4), CODE + 4);
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect(name, "setModel back", false);
+}
+
 // Stage C filled with JMP (A1) to the word of stage B, whose long word (that of both) cannot be read: the failed word
 // is not read again before its fault
 void testJumpToMarked() {
@@ -1430,53 +1494,42 @@ void testJumpToMarked() {
     check(name, "reads of the long word", (unsigned long)reads, 1);
 }
 
-// The images of a $B frame are for the instruction that RTE runs, not for a handler at their address: that of TRAP #0
-// whose frame could not be written, and the trace handler after MOVE.L (A0),D1, in a run that a failed fetch starts
-// again. The handler's own fetch may fail, too: then the instruction still has its images
+void testImagesAndTrace() {
+    const char* name = "$B of a traced MOVE, its handler at the address of the image";
+    fill();
+    const uint32_t p = CODE + 8, w = p + 2; // the image is the second word at 4n
+    const uint16_t code[] = {0x6006};       // BRA.B p
+    start(code, 1, 0xa700);
+    mem.put(4 * 9, 4, CODE + 0x200); // (BRA is traced as well: a handler of its own, RTE)
+    mem.put(CODE + 0x200, 2, RTE);
+    mem.put(p, 2, 0x2210);
+    mem.put(w, 2, 0x7401); // MOVEQ #1,D2; the image: MOVEQ #5,D2
+    mem.put(DATA, 4, 0xcafef00d);
+    cpu.step(); // BRA
+    cpu.step(); // RTE of its trace
+    check(name, "PC at the instruction", regs().pc, p);
+    mem.put(4 * 9, 4, w);
+    mem.failKind = 'r';
+    mem.failAddr = DATA;
+    cpu.step();
+    const uint32_t f = inHandler(name, 2, 0xb);
+    if (!f) return;
+    mem.put(f + 0x0c, 2, 0x7405);
+    mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_RC);
+    mem.badCode = w + 2; // the fetch of stage B fails, and starts the run again
+    cpu.step();          // RTE, the instruction, its trace
+    if (regs().pc != w) cpu.step();
+    check(name, "PC (the handler)", regs().pc, w);
+    check(name, "D1", regs().d[1], 0xcafef00d);
+    cpu.step();
+    check(name, "D2 (the handler's word in memory)", regs().d[2], 1);
+}
+
+// The images of a $B frame are for the instruction that RTE runs, not for a trace handler at their address: after
+// MOVE.L (A0),D1, in a run that a failed fetch starts again. And a handler of a trap whose first fetch fails: the
+// instruction runs again, still with its images
 void testImagesAndHandlers() {
-    for (int i = 0; i < 3; i++) {
-        const bool trace = i == 1, bad = i == 2;
-        char name[128];
-        snprintf(name, sizeof name, "$B of %s, its handler at the address of the image%s",
-                 trace ? "a traced MOVE" : "TRAP", bad ? ", which cannot be read" : "");
-        fill();
-        const uint32_t p = CODE + (trace ? 8 : 10), w = p + 2; // (trace: the image is the second word at 4n)
-        const uint16_t code[] = {(uint16_t)(0x6000 | (p - CODE - 2))}; // BRA.B p
-        start(code, 1, trace ? 0xa700 : 0x2700);
-        mem.put(4 * 9, 4, trace ? CODE + 0x200 : handler(9)); // (BRA is traced as well: a handler of its own, RTE)
-        mem.put(CODE + 0x200, 2, RTE);
-        mem.put(4 * 32, 4, w);
-        mem.put(p, 2, trace ? 0x2210 : 0x4e40);
-        mem.put(w, 2, 0x7401);     // MOVEQ #1,D2; the image: MOVEQ #5,D2
-        mem.put(w + 2, 2, 0x4e71);
-        mem.put(DATA, 4, 0xcafef00d);
-        cpu.step(); // BRA
-        if (trace) cpu.step(); // RTE of its trace
-        check(name, "PC at the instruction", regs().pc, p);
-        mem.put(4 * 9, 4, w);
-        mem.failKind = trace ? 'r' : 'w';
-        mem.failAddr = trace ? DATA : SSP - 2;
-        cpu.step();
-        const uint32_t f = inHandler(name, 2, 0xb);
-        if (!f) continue;
-        mem.put(f + 0x0c, 2, 0x7405);
-        mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_RC);
-        mem.badCode = bad ? w : trace ? w + 2 : 0; // (trace: the fetch of stage B fails, and starts the run again)
-        cpu.step(); // RTE, the instruction, its handler
-        for (int n = 0; n < 2 && regs().pc != handler(2) && regs().pc != w; n++) cpu.step();
-        if (bad) {
-            if (regs().pc != handler(2)) cpu.step();
-            const uint32_t g = inHandler(name, 2, 0xa);
-            if (!g) continue;
-            check(name, "stacked PC", mem.get(g + 2, 4), w);
-            mem.badCode = 0;
-            cpu.step(); // RTE
-        }
-        check(name, "PC (the handler)", regs().pc, w);
-        check(name, "D1", regs().d[1], trace ? 0xcafef00d : 0x11223344);
-        cpu.step();
-        check(name, "D2 (the handler's word in memory)", regs().d[2], 1);
-    }
+    testImagesAndTrace();
     // CHK.L #<data>,D1 with an image of the second word of the data, whose frame could not be written, and then a
     // handler that cannot be read: the instruction runs again, still with the image (in memory is a bound that does not
     // trap)
@@ -2442,6 +2495,7 @@ int main() {
     testImages();
     testImageRefetched();
     testRegistersWithMark();
+    testStepReturns();
     testJumpToMarked();
     testImagesAndHandlers();
     testDataAndPrefetchFault();
