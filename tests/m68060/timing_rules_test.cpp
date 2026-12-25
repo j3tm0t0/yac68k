@@ -2581,7 +2581,9 @@ Results resultsOf(const Words& w) {
                     !(line == 15 && op < 0xf240 && w[1] >> 13 != 2 && w[1] >> 13 < 3);
     if (ea && (mode == 3 || mode == 4)) u.add(reg, OPTIMIZED);
     if (line >= 1 && line <= 3 && (opmode == 3 || opmode == 4)) u.add(other, OPTIMIZED);
-    if (line == 0 && (op & 0xff00) == 0x0e00 && !(w[1] & 0x800) && (w[1] & 0x8000)) u.add(w[1] >> 12 & 7, ANY_OTHER);
+    if (line == 0 && (op & 0xff00) == 0x0e00 && size != 3 && !(w[1] & 0x800) && (w[1] & 0x8000)) { // MOVES
+        u.add(w[1] >> 12 & 7, ANY_OTHER);
+    }
     if ((line == 2 || line == 3) && opmode == 1) { // MOVEA
         const bool isMemoryMode = mode >= 2 && !(mode == 7 && reg == 4);
         u.add(other, line == 3 || mode < 2 ? ANY_OTHER : isMemoryMode ? LOAD_OF_AN : OPTIMIZED);
@@ -2656,10 +2658,14 @@ bool stallsUser(const std::string& name, const Words& w) {
                     program.push_back(kNop);
                     for (size_t i = 0; i < program.size(); i++) m->bus.put(next + 2 * (uint32_t)i, 2, program[i]);
                     invalidate(0xf498, 0);
-                    for (int pass = 0; pass < 2; pass++) {
+                    // Until all operands are in the cache: the TST may have taken the place of the other line. (TAS,
+                    // CAS and MOVE16 always use the bus)
+                    for (int pass = 0; pass < 5; pass++) {
                         m->begin();
+                        m->bus.calls = 0;
                         for (int i = 0; i < 1 + apart; i++) m->cpu.step();
                         t[apart] = m->cpu.step();
+                        if (pass && !m->bus.calls) break;
                         if (!pass) m->cpu.step();
                     }
                 }
@@ -2725,7 +2731,7 @@ void testAddressResults() {
             m->start.usp = kData + 0x240;
             if (variant) { // results that the extension word names
                 if ((op & 0xff80) == 0x4c80) w[1] = 0x2500;              // MOVEM: A0, A2, A5
-                else if ((op & 0xff00) == 0x0e00) w[1] = 0xa000;         // MOVES to A2
+                else if ((op & 0xff00) == 0x0e00 && (op & 0xc0) != 0xc0) w[1] = 0xa000;         // MOVES to A2
                 else if (op == 0x4e7a) w[1] = 0xa801;                    // MOVEC VBR,A2
                 else if ((op & 0xfff8) == 0xf208) w = {op, 0xa400, 0};   // FMOVE.L FPIAR,An
                 else break;
@@ -3295,8 +3301,9 @@ void testSettings() {
     restoreData(0x00040004);
 }
 
-// A bit field in memory that is changed: its one or two parts are read, one clock each, and then written. So the first
-// write is handed to the store buffer after as many clocks as there are parts, and a NOP waits for the last one
+// A bit field in memory that is changed: Table 10-16 counts the reads and writes, (4/2) for BFCHG of five bytes, and
+// each takes a clock of the row (README). So the first write is handed to the store buffer after as many clocks as
+// there are reads, and a NOP waits for the last one
 void testBitFieldWrites() {
     static const struct {
         const char* name;
@@ -3314,12 +3321,14 @@ void testBitFieldWrites() {
                 const uint16_t field = (uint16_t)(parts == 2 ? 1 << 6 : 1 << 6 | 8); // {1:32} or {1:8}
                 const std::vector<int> t = m->measure({x.op, field, kNop}, 2);
                 const char* const size = parts == 2 ? "= 5 Bytes" : "< 5 Bytes";
-                const int own = cell(row(BIT_FIELD, x.name, size), DESTINATIONS, IND);
+                const Row& time = row(BIT_FIELD, x.name, size);
+                const int own = cell(time, DESTINATIONS, IND);
+                const int reads = atoi(strchr(time.cells[columnOf(DESTINATIONS, 9, IND)], '(') + 1);
                 const std::string name = std::string(x.name) + (parts == 2 ? " (A0){1:32}, " : " (A0){1:8}, ") +
                                          std::to_string(waits) + " wait states";
                 check(name, "bus cycles", m->bus.calls, parts);
                 check(name, "clocks", t[0], own);
-                check(name, "clocks with the NOP", t[0] + t[1], std::max(own, parts + parts * (2 + waits)) + nop);
+                check(name, "clocks with the NOP", t[0] + t[1], std::max(own, reads + parts * (2 + waits)) + nop);
             }
         }
     }
@@ -3502,7 +3511,7 @@ void testMisses() {
         for (int write = 0; write < 2; write++) {
             const std::string plpa = write ? "PLPAW" : "PLPAR";
             const uint16_t op = (uint16_t)(write ? 0xf589 : 0xf5c9);
-            m->load({op, kNop, op, kNop}); // the NOP: PLPA names A1 as its result, the second would stall (10.2, 3.)
+            m->load({op, kNop, op, kNop}); // the NOP, as the second one uses the An that the first one has changed
             m->bus.put(entry, 4, kFar | 0x39);
             for (int pass = 0; pass < 2; pass++) { // the first one fills the instruction cache
                 if (!m->cpu.setMmu060Registers(on)) check("MMU", "accepted", 0, 1);
