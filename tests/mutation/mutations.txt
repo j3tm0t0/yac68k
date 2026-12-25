@@ -6418,8 +6418,12 @@
 @ m68060/timing_test
 
 [MC68060 timing: a buffered write holds up the instruction]
-- case Timing060::BUFFERED: busBeside060(2 + waits); return;
-+ case Timing060::BUFFERED: break;
+- case Timing060::BUFFERED:
+- bufferWait060(2 + waits);
+- busBeside060(2 + waits);
+- return;
++ case Timing060::BUFFERED:
++ break;
 @ m68060/timing_test
 
 [MC68060 timing: the next instruction does not wait for the write buffer before NOP]
@@ -8233,3 +8237,24 @@
 [MC68060 timing: a write of a fast precise page counts as buffered]
 - if (precise) unit060_->time_.kind = Timing060::PRECISE;
 @ m68060/fast_path_test
+
+# The second review of #200
+
+[MC68060 timing: a misaligned hit counts as a wait for the fill]
+- const bool filling = r.mem && !m.busWaited && fill != 0 && fill <= M68060Unit::BUS_AHEAD;
++ const bool filling = r.mem && !t020_.data && fill != 0 && fill <= M68060Unit::BUS_AHEAD;
+@ m68060/timing_test
+
+[MC68060 timing: the store buffer has no end]
+- if (left <= M68060Unit::BUS_AHEAD && left > room) t.data = (uint16_t)(t.data + (left - room));
+@ m68060/timing_test
+
+[MC68060 timing: an access error in an interrupt takes the interrupt's row]
+- if (MODEL == 6) {
+- t.row = -1;
++ if (MODEL == 6) {
+@ m68060/timing_test
+
+[MC68060 timing: an access error of CAS loses its failed cycle]
+- if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase);
+@ m68060/timing_test

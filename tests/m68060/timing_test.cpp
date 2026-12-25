@@ -884,10 +884,64 @@ void testReview() {
           fpTime("FMOVEM.L (8,A1),FPCR/FPSR", {0xf229, 0x9800, 8}, 1));
     check("FMOVEM.L FPCR/FPSR,(4,A1)", fpTime("FMOVEM.L FPCR/FPSR,(4,A1)", {0xf229, 0xb800, 4}, 1),
           fpTime("FMOVEM.L FPCR/FPSR,(8,A1)", {0xf229, 0xb800, 8}, 1));
-    // Buffered writes of more than 4096 clocks: two MOVEM.L of 16 registers with 255 wait states on each long write,
-    // then NOP waits for all of them (2 + w each)
+    // The same with MOVE.L (2,A1),D1, a misaligned hit: its 1 more in t020_.data is no wait for the bus
     {
-        program("2 x MOVEM.L D0-A7,(A1) with 255 wait states, then NOP", {0x48d1, 0xffff, 0x48d1, 0xffff, NOP});
+        uint64_t t[2] = {0, 0};
+        for (int ess = 0; ess < 2; ess++) {
+            program("MOVE.L (2,A1),D1 after a miss", {0x3010, 0xd680, 0x2229, 0x0002});
+            setCacr(EDC | EIC);
+            copyback(true);
+            setPcr((uint32_t)ess);
+            check("all hits", measure(true, 3), ess ? 1 : 2);
+            first.a[0] = A + 0x600 + 0x40 * (uint32_t)ess; // a line not in the cache
+            t[ess] = measure(false, 3);
+            setPcr(0);
+        }
+        title = "MOVE.L (2,A1),D1 after a miss";
+        expect("it waits for the fill", t[0] > 2);
+        check("ESS: as without", t[1], t[0]);
+    }
+    // An access error of the read of CAS or TAS, whose rows hold their bus cycles: 19 and the failed read (2 + w), as
+    // for another instruction (README)
+    {
+        program("CAS.L D0,D1,(A0), the read fails", {0x0ed0, 0x0040});
+        setCacr(EIC);
+        mem.readFailAt = A;
+        check("clocks", measure(true, 1), 19 + 4);
+        program("TAS (A0), the read fails", {0x4ad0});
+        setCacr(EIC);
+        mem.readFailAt = A;
+        check("clocks", measure(true, 1), 19 + 4);
+        mem.readFailAt = 0xffffffffu;
+    }
+    // An access error of an interrupt's vector: the row of the access error (19), not that of the interrupt (23); the
+    // cycles of a vector add only their wait states
+    {
+        program("an interrupt whose vector fails", {NOP});
+        setCacr(EIC);
+        mem.readFailAt = 4 * 31; // the autovector of level 7
+        uint64_t c = 0;
+        for (int run = 0; run < 2; run++) { // the second with the handler in the instruction cache
+            cpu.setRegisters(first);
+            cpu.step();
+            cpu.setIPL(7);
+            c = cpu.cycles();
+            cpu.step();
+            cpu.setIPL(0);
+        }
+        mem.readFailAt = 0xffffffffu;
+        title = "an interrupt whose vector fails";
+        m68k::Registers q;
+        cpu.getRegisters(q);
+        expect("in the handler of the access error", q.pc == handler(2));
+        check("clocks", cpu.cycles() - c, 19);
+    }
+    // Buffered writes of more than 30000 clocks: eight MOVEM.L of 16 registers with 255 wait states on each long
+    // write, then NOP waits for all of them (2 + w each)
+    {
+        program("8 x MOVEM.L D0-A7,(A1) with 255 wait states, then NOP",
+                {0x48d1, 0xffff, 0x48d1, 0xffff, 0x48d1, 0xffff, 0x48d1, 0xffff, 0x48d1, 0xffff, 0x48d1, 0xffff,
+                 0x48d1, 0xffff, 0x48d1, 0xffff, NOP});
         setCacr(EDC | EIC | ESB);
         copyback(false);
         alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
@@ -897,11 +951,15 @@ void testReview() {
         slow.waits.write32 = 255;
         expect("setBusClass() refused", cpu.setBusClass(1, slow));
         expect("setPageClass() refused", cpu.setPageClass(0, 1, 1));
-        cpu.setRegisters(first);
-        cpu.step();
-        const uint64_t c = cpu.cycles();
-        for (int i = 0; i < 3; i++) cpu.step();
-        check("MOVEM, MOVEM and NOP", cpu.cycles() - c, 32 * (2 + 255) + 9);
+        uint64_t c = 0;
+        for (int run = 0; run < 2; run++) { // the second with the instructions in the cache
+            cpu.setRegisters(first);
+            cpu.step();
+            c = cpu.cycles();
+            for (int i = 0; i < 9; i++) cpu.step();
+        }
+        // The store buffer holds four writes: the MOVEMs wait for it, and the bus is busy all the time
+        check("8 x MOVEM and NOP", cpu.cycles() - c, 128 * (2 + 255) + 9);
         expect("setPageClass() refused", cpu.setPageClass(0, 1, 0));
     }
     // run(1) again and again goes through the states that step() does: pairs of 0 clocks, the FPU beside the integer

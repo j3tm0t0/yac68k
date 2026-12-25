@@ -305,6 +305,16 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busWait060() {
     Timing020& t = t020_;
     const uint64_t now = cycles_ + t.data, left = unit060_->time_.busFree - now;
     if (left <= M68060Unit::BUS_AHEAD) t.data = (uint16_t)(t.data + left);
+    unit060_->time_.busWaited = true;
+}
+
+// Before a write into the store buffer of four entries (UM60 section 5) that takes so many clocks on the bus: when it
+// is full, the instruction waits until the oldest entry is done (an estimate: the bus time ahead counts as entries of
+// this size)
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::bufferWait060(int clocks) {
+    Timing020& t = t020_;
+    const uint64_t now = cycles_ + t.data, left = unit060_->time_.busFree - now, room = 3 * (uint64_t)clocks;
+    if (left <= M68060Unit::BUS_AHEAD && left > room) t.data = (uint16_t)(t.data + (left - room));
 }
 
 // A cycle beside the instruction, of so many clocks
@@ -341,7 +351,9 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
     // fetch again after CINV and CPUSH, in the maxima of Table 10-24 (a choice)
     if (m.own && (!t.fetching || m.ownFetch)) {
         cycles_ += (uint64_t)waits;
+        if (t.fetching) return;
         if (!write) m.ownReads++;
+        m.ownBase = (uint16_t)(m.ownBase + (write ? 5 : 4)); // 3 + w, 2 + w: if an access error stops the unit
         return;
     }
     switch (m.kind) {
@@ -360,11 +372,15 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
         }
         return;
     case Timing060::PUSH: busBeside060(2 + waits); return; // its other long words: LINE_REST
-    case Timing060::BUFFERED: busBeside060(2 + waits); return;
+    case Timing060::BUFFERED:
+        bufferWait060(2 + waits);
+        busBeside060(2 + waits);
+        return;
     default: break;
     }
     if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040() && !inGroup0_) {
-        busBeside060(2 + waits); // a write of a fast page, without caches: through the store buffer
+        bufferWait060(2 + waits); // a write of a fast page, without caches: through the store buffer
+        busBeside060(2 + waits);
         return;
     }
     busWait060();
@@ -435,6 +451,8 @@ template <int MODEL> void Core<MODEL>::beginUnit060() {
     m.kind = Timing060::NONE;
     m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
+    m.ownBase = 0;
+    m.busWaited = false;
     m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
 }
@@ -941,7 +959,7 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     bool paired = false;
     // One with a memory operand while a data line fills is not beside the one before: it waits alone (10.3.4)
     const uint64_t fill = m.lineWait - cycles_;
-    const bool filling = r.mem && !t020_.data && fill != 0 && fill <= M68060Unit::BUS_AHEAD;
+    const bool filling = r.mem && !m.busWaited && fill != 0 && fill <= M68060Unit::BUS_AHEAD;
     if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
         !(uses & (m.lastExec | m.lastAddr))) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>

@@ -159,6 +159,10 @@ template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     // 68060: the bus cycles of the unit that it stops, the failed one too, took their time (README); after a unit that
     // ended, charge060() cleared t.data
     if (MODEL != 6) t.data = 0;
+    if (MODEL == 6) {
+        t.row = -1; // an access error on the frame or vector of an interrupt or trace takes its own row
+        if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase); // CAS, TAS, MOVE16
+    }
     t.fetchLongs = t.fetchCycles = 0;
     t.carryNext = 0;
     t.fetching = false;

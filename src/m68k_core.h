@@ -239,6 +239,7 @@ public:
     void noteIndexed060(uint16_t ext);
     void busWait060();
     void busBeside060(int clocks);
+    void bufferWait060(int clocks);
     void busCycle060(int waits, bool write);
     void plainCycle060();
     void walk060(int unit);

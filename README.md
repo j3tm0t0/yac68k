@@ -1640,10 +1640,11 @@ bool start060(m68k::Cpu& cpu) {
     operand hits another line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache
     requests"; an approximation: the wait is taken at the start of the instruction, by whether its opcode has a
     memory operand, and such an instruction does not go beside the one before while the line fills), a read that is
-    not cached 2 + w, a
-    write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes
-    and further reads. Buffered writes (ESB) and pushes use the bus beside the instructions; a later cycle on the path, and an instruction that synchronizes the
-    pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them.
+    not cached 2 + w, a write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and
+    more for its writes and further reads. Buffered writes (ESB) and pushes use the bus beside the instructions; the
+    store buffer holds four writes, so a write that finds the bus busy for more than three of its own size waits (an
+    estimate); a later cycle on the path, and an instruction that synchronizes the pipeline (10.2, 6.: NOP, MOVEC,
+    RTE, ...), first waits for them.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
     each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control
@@ -1694,9 +1695,11 @@ bool start060(m68k::Cpu& cpu) {
   - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
     their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An
     access error takes the 19 clocks on top of the bus cycles before it, the failed one included (a read that is not
-    cached: 2 + w, so 23 without wait states). Exception processing that ends in a double fault (a halt) takes its
-    row as if it did not, on top of the bus cycles before it (a choice: the tables have no row for it). PLPA with an ATC miss takes the 28 of its row,
-    which hold the table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row
+    cached: 2 + w, so 23 without wait states), also in CAS, TAS and MOVE16, whose rows hold their bus cycles. A failed
+    cycle of the vector or frame of an exception (an interrupt too) adds only its wait states, as those cycles do, and
+    the access error takes its own row, not that of the interrupt. Exception processing that ends in a double fault (a
+    halt) takes its row as if it did not, on top of the bus cycles before it (a choice: the tables have no row for
+    it). PLPA with an ATC miss takes the 28 of its row, which hold the table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row
     ("<= 5394" for all lines), whatever it pushes. CINV and CPUSH, MOVE16, CAS and TAS hold the bus cycles of their
     operands in their rows (MOVE16: 18 when its source is not in the cache, else 11); their instruction fetches cost
     as for another instruction, but for the fetch again after CINV and CPUSH, in their maxima.
