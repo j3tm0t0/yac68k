@@ -441,6 +441,19 @@ void testOtherPortWidths() {
         char name[64];
         snprintf(name, sizeof name, "portWidth() %d counts as 32", w);
         compareCalls(name, got, ngot, want, nwant);
+        // A long word at 4n is one bus cycle then
+        for (int write = 0; write < 2; write++) {
+            const uint16_t aligned[] = {write ? kMoveWrite[2] : kMoveRead[2]};
+            putCode(bus, CODE, aligned, 1);
+            su.a0 = PORT16 + OPERAND;
+            su.d1 = D1;
+            runOne(cpu, bus, su);
+            const int n = dataCalls(bus.log, bus.n, got);
+            const int m = expand(kCalls[2][0][0], write ? 'w' : 'r', su.a0, m68k::FC_SUPER_DATA, write ? D1 : 0, 4,
+                                 0, want);
+            snprintf(name, sizeof name, "portWidth() %d, aligned long %s", w, write ? "write" : "read");
+            compareCalls(name, got, n, want, m);
+        }
     }
 }
 
