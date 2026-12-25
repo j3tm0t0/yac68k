@@ -6694,8 +6694,9 @@
 @ m68060/timing_rules_test
 
 [MC68060 timing: loadState() keeps what the instructions before left]
-- clearTiming060(); // the 68060: loadCache060State() has it
-+
+- t020_.data = 0; // of a step() that a callback has left: faultTiming020() keeps it on the 68060
+- clearTiming060();
++ t020_.data = 0;
 @ m68060/timing_test
 
 [MC68060 timing: shifts of a register as of memory]
