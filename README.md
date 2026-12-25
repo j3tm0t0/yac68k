@@ -606,7 +606,8 @@ struct Board : m68k::Bus {
 - The FPU answers coprocessor ID 1 only, and returns false for everything else in CPU space. A Bus that has more there
   (breakpoint cycles, another coprocessor) looks at the address, or goes on when the FPU returns false.
 - Without an FPU (the functions return false, the default) its instructions are line F exceptions, vector 11.
-- Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it.
+- Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it. A board that is wired in
+  another way can call `fpu.reset()` from `resetDevices()`.
 - The state of the FPU is not in `CpuState`: save it with `Mc68881::saveState()` beside that of the `Cpu`.
 - An instruction takes only the clocks of its bus cycles, unless you call `fpu.setTiming(true)` and pass the time that
   goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
@@ -1542,10 +1543,11 @@ bool start060(m68k::Cpu& cpu) {
     fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes are those of before the
     instruction, which starts again after RTE. BPE is never set (no branch cache). Choices:
     - LK is set for a bus error in a locked access: the operand of TAS and CAS, every access while L in the BUSCR is set
-      (also a push, and an instruction word that was fetched then), and the read-modify-write of a table search that
-      sets U in a page descriptor. Not for the search's other accesses, nor for a fault of the translation for TAS and
-      CAS, which comes before their lock (UM60 Figure 4-9; 8-22 names "table searches"). TTR is set for each fault of an
-      access that a transparent translation register matched.
+      (also a push, and an instruction word that was fetched then; from the write of L on, though UM60 7-5 begins the
+      lock with the next operand), and the read-modify-write of a table search that sets U in a page descriptor. Not for
+      the search's other accesses, nor for a fault of the translation for TAS and CAS, which comes before their lock
+      (UM60 Figure 4-9; 8-22 names "table searches"). TTR is set for each fault of an access that a transparent
+      translation register matched.
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - An instruction fetch has SIZE = long word. MOVE16 never sets MA.
     - A bit field in 5 bytes is one long word operand at the address of its first byte.

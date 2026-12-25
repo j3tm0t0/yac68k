@@ -20,7 +20,9 @@
 // straight to the host memory (hostOperand040()). The replacement counter steps and the bus cycles count as ever.
 // The accesses of TAS, CAS and CAS2 count as writes in translate040(), and never go to the host memory.
 // CpuCore::forgetXlat() drops what is known; updateTranslate040() calls it for every change of TC and the TTRs.
-// The 68060 has no fast path yet.
+// The 68060 does the same (translate060(), writeSlow060()). There only an entry that is in the ATC is known: a search
+// that fails, or one with NAD or NAI, makes none. A write to host memory cannot fail, so the store buffer makes no
+// difference. The default attributes of TC (E = 0) need no entry.
 //
 // The MC68EC040 (UM40 B-5 to B-12) has no paged translation: its access control registers are the transparent
 // translation registers, and unit040_->tc_ is 0, whatever its TC holds. So there is no table search, and its ATCs
@@ -89,8 +91,8 @@ template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc
 // The entry for la in the ATC for fc (1, 2, 5 or 6) if the bits need of known_ are set for it, or -1. A set never has
 // two entries for one address: a new one is made only if there is none
 template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int fc, uint8_t need) {
-    M68040Unit& u = *unit040_;
-    const int unit = (fc & 3) - 1, shift = u.tc_ & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
+    Unit& u = unit();
+    const int unit = (fc & 3) - 1, shift = tcOf(u) & 0x4000 ? 13 : 12, set = (int)((la >> shift) & atcSets040(unit));
     const uint32_t key = atcTag040(la, fc);
     int i = set * 4 + u.way_[unit][set];
     if (u.atcTag_[unit][i] != key) {
@@ -105,11 +107,11 @@ template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int 
 // Entry i has just translated an access to la: note what holds for the next ones. From the registers as they are now: a
 // Bus callback in the search may have changed them
 template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const int unit = (fc & 3) - 1;
     const uint32_t d = u.atcData_[unit][i];
     uint8_t known = 0;
-    if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+    if ((tcOf(u) & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
         known = M68040Unit::KNOWN_READ;
         if ((d & (mmu040::M | mmu040::W)) == mmu040::M) known |= M68040Unit::KNOWN_WRITE;
         const uint32_t pa = d & (0u - pageSize040());
@@ -117,6 +119,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
         uint8_t* const p = cyclePage(pa, fc, false, c); // the 68040 ignores the port width of a class
         if (p) {
             u.host_[unit][i] = p + (pa & 0xffff);
+            u.anyHost_ = true;
             known = (uint8_t)(known | M68040Unit::HOST_READ | classOf(c) << 4);
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
@@ -129,7 +132,8 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
 // HOST_READ or HOST_WRITE. Only while the cache of the access is off
 template <int MODEL>
 YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc, uint8_t need) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
+    if (!u.anyHost_) return nullptr;
     const int unit = (fc & 3) - 1, i = knownEntry040(addr, fc, need);
     const uint32_t offset = addr & (pageSize040() - 1);
     if (i < 0 || offset + (uint32_t)size > pageSize040()) return nullptr;
@@ -378,7 +382,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         const uint32_t v = readTranslated040(addr, n, fc, fast);
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
-    if (MODEL == 4 && fast && translate040_ && !dataCache040()) {
+    if (fast && translate040_ && !dataCache040()) {
         if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
             uint32_t v = 0;
             for (int i = 0; i < size; i++) v = v << 8 | p[i];
@@ -421,12 +425,13 @@ template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, i
 // For fetchLong040(), with slow040_
 template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     if (failedFetch_) return false;
-    if (MODEL == 4 && translate040_ && !instCache040()) {
+    if (translate040_ && !instCache040()) {
         t020_.fetching = true; // as in fetchPhysical040()
         const uint8_t* p = hostOperand040(addr, 4, fc, M68040Unit::HOST_READ);
         t020_.fetching = false;
         if (p) {
             holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+            if (MODEL == 6) t020_.fetchLongs++; // as in fetchPhysical040()
             return true;
         }
     }
