@@ -1361,6 +1361,16 @@ void testReview4() {
     }
 }
 
+// The registers used for an address that are not in an effective address (10.2, 3.): a push of the stack and
+// MOVE16 (Ay)+ are address results, as -(An) and (An)+, so a later use of the register as a base does not stall
+void testReview5() {
+    check("MOVE.L (A7),D1 after PEA (A0)", clocksOf("PEA (A0), MOVE.L (A7),D1", {0x4850, 0x2217}, 2, EIC | EDC),
+          clocksOf("PEA (A0), MOVE.L (A1),D1", {0x4850, 0x2211}, 2, EIC | EDC));
+    check("MOVE.L (A0),D1 after MOVE16 (A0)+,$3200",
+          clocksOf("MOVE16 (A0)+,$3200, MOVE.L (A0),D1", {0xf600, 0, 0x3200, 0x2210}, 2, EIC | EDC),
+          clocksOf("MOVE16 (A0)+,$3200, MOVE.L (A1),D1", {0xf600, 0, 0x3200, 0x2211}, 2, EIC | EDC));
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -1374,6 +1384,7 @@ int main() {
     testReview();
     testReview3();
     testReview4();
+    testReview5();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

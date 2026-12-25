@@ -703,15 +703,14 @@ struct Res060 {
 // Whether bits 5-0 of op are an effective address, by groups of opcodes (instructions that take an exception before
 // their time, as MOVEP and CAS2 with vector 61, do not matter)
 static bool hasEa060(uint16_t op) {
-    const bool trapcc = (op & 0x3f) >= 0x3a && (op & 0x3f) <= 0x3c; // TRAPcc, FTRAPcc: no <ea>, 0 to 2 words
     switch (op >> 12) {
     case 0x4: return (op & 0xffc0) != 0x4e40; // $4E40-$4E7F: TRAP, LINK, UNLK, MOVE USP, RTS, MOVEC, ...
-    case 0x5: return (op & 0xc0) != 0xc0 || !trapcc;
+    case 0x5: return false; // ADDQ, SUBQ and Scc have theirs above; DBcc and TRAPcc have none
     case 0x6:
     case 0x7: return false; // Bcc, BSR, MOVEQ
     case 0xe: return (op & 0xc0) == 0xc0; // shifts of memory, bit fields; not those of a register
-    case 0xf: // the general type, FScc and FDBcc, FSAVE and FRESTORE; not FBcc, CINV, CPUSH, PFLUSH, PLPA, MOVE16
-        return (op & 0xffc0) == 0xf200 || ((op & 0xffc0) == 0xf240 && !trapcc) || (op & 0xff80) == 0xf300;
+    case 0xf: // FSAVE and FRESTORE (the general type has its own above; FScc, FDBcc and FTRAPcc take a line F
+        return (op & 0xff80) == 0xf300; // exception, vector 11: UM60 6-20); not FBcc, CINV, CPUSH, PFLUSH, PLPA, MOVE16
     default: return true;
     }
 }
@@ -726,9 +725,9 @@ template <int MODEL> void Core<MODEL>::eaRes060(int f, int slot, Res060& r) cons
     if (mode == 7 && reg <= 1) return;
     if (mode == 7) r.secondary = false; // the PC
     if (mode == 6 || f == 0x3b) {
-        const int k = slot < t020_.ixCount ? t020_.ixKind[slot] : (int)EA060_D8X;
-        if (k != EA060_D8X) r.secondary = false;
+        // The bound of ixKind[]: an indexed mode that indexed020() did not decode (tests/coverage/gaps.txt)
         if (slot < t020_.ixCount) {
+            if (t020_.ixKind[slot] != EA060_D8X) r.secondary = false;
             if (m.ixReg[slot] < 16) {
                 r.index |= (uint16_t)(1u << m.ixReg[slot]);
                 if (m.ixSlow[slot]) r.slow |= (uint16_t)(1u << m.ixReg[slot]);
@@ -882,13 +881,13 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             if (line == 0xb) { // CMPM
                 r.cls = Res060::UL;
                 r.mem = true;
-                r.addr = (uint16_t)(an | 0x100u << reg);
+                r.base = r.addr = (uint16_t)(an | 0x100u << reg);
             } else if (line == 0xc && (opmode == 5 || opmode == 6)) { // EXG
                 r.exec = (uint16_t)((opmode == 5 && mode == 0 ? dn : an) | rn);
                 if (opmode == 6) r.exec = (uint16_t)(dn | rn);
             } else if (mode == 1) { // ABCD, SBCD, ADDX, SUBX, PACK, UNPK -(Ay),-(Ax)
                 r.mem = true;
-                r.addr = (uint16_t)(an | 0x100u << reg);
+                r.base = r.addr = (uint16_t)(an | 0x100u << reg);
             } else {
                 r.exec = dn;
             }
@@ -941,12 +940,27 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 if (opclass == 3 || opclass == 5) r.exec = rn; // FMOVE to Dn (or An: FPIAR)
                 else r.ab = rn;
             }
+        } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
+                   (op & 0xffb8) == 0xf588) {
+            r.base = (uint16_t)(0x100u << reg); // CINV, CPUSH of a line or a page, PFLUSH(N) (An), PLPA (An)
+        } else if ((op & 0xffe0) == 0xf600) { // MOVE16 (Ay)+ or (Ay) with an absolute address
+            r.base = (uint16_t)(0x100u << reg);
+            if (!(op & 0x10)) r.addr = r.base;
+        } else if ((op & 0xfff8) == 0xf620) { // MOVE16 (Ax)+,(Ay)+, Ay in the extension word
+            r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
         }
         break;
     default: break;
     }
     // Every other instruction whose bits 5-0 are an effective address (hasEa060()): the registers of its address
     if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
+    // A7 of the stack is an address too (10.2, 3.): pushes and pulls as -(A7) and (A7)+ (PEA, JSR, BSR, RTS, RTR,
+    // RTE), and LINK and RTD, which add to it; UNLK An uses An only
+    const bool push = ((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+                      op == 0x4e75 || op == 0x4e77 || op == 0x4e73;
+    if (push) r.addr |= 0x8000;
+    if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+    if ((op & 0xfff8) == 0x4e58) r.base |= (uint16_t)(0x100u << reg);
     // <op>.L to Dx, for the second exception of test 6 (10-9): an instruction of the size long whose one result is a Dn
     const int line = op >> 12, opm = (op >> 6) & 7;
     const bool lng = line == 7 || (line == 0x4 && ((op & 0xfff8) == 0x48c0 || (op & 0xfff8) == 0x49c0)) ||

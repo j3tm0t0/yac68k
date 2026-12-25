@@ -8448,3 +8448,96 @@
 [MC68060 timing: no address registers of the other instructions with an EA]
 - if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
 @ m68060/timing_test
+
+# The registers used for an address outside an effective address (issue159t's tests of #200)
+
+[MC68060 timing: CMPM does not use its registers for an address]
+- r.cls = Res060::UL;
+- r.mem = true;
+- r.base = r.addr = (uint16_t)(an | 0x100u << reg);
++ r.cls = Res060::UL;
++ r.mem = true;
++ r.addr = (uint16_t)(an | 0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: ADDX -(Ay),-(Ax) does not use its registers for an address]
+- } else if (mode == 1) {
+- r.mem = true;
+- r.base = r.addr = (uint16_t)(an | 0x100u << reg);
++ } else if (mode == 1) {
++ r.mem = true;
++ r.addr = (uint16_t)(an | 0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: CINV, CPUSH, PFLUSH and PLPA do not use their An]
+- (op & 0xffb8) == 0xf588) {
+- r.base = (uint16_t)(0x100u << reg);
++ (op & 0xffb8) == 0xf588) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: CINVA and CPUSHA use their An]
+- } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
++ } else if ((op & 0xff00) == 0xf400 || (op & 0xfff0) == 0xf500 ||
+@ m68060/timing_rules_test
+
+[MC68060 timing: PFLUSHA uses its An]
+- } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
++ } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xffe0) == 0xf500 ||
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE16 with an absolute address does not use its An]
+- } else if ((op & 0xffe0) == 0xf600) {
+- r.base = (uint16_t)(0x100u << reg);
++ } else if ((op & 0xffe0) == 0xf600) {
+@ m68060/timing_rules_test
+
+[MC68060 timing: MOVE16 (Ay)+ is no address result]
+- if (!(op & 0x10)) r.addr = r.base;
+@ m68060/timing_test
+
+[MC68060 timing: MOVE16 (Ax)+,(Ay)+ does not use Ay]
+- r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
++ r.base = r.addr = (uint16_t)(0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: a push of the stack is no address result]
+- if (push) r.addr |= 0x8000;
+@ m68060/timing_test
+
+[MC68060 timing: the stack is no address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: LINK does not use A7 for an address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
++ if (push || op == 0x4e74) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: UNLK uses A7 for an address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
++ if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff0) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: RTD does not use A7 for an address]
+- if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
++ if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50) r.base |= 0x8000;
+@ m68060/timing_rules_test
+
+[MC68060 timing: PEA does not push]
+- const bool push = ((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
++ const bool push = (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+@ m68060/timing_rules_test
+
+[MC68060 timing: RTS, RTR and RTE do not pull]
+- op == 0x4e75 || op == 0x4e77 || op == 0x4e73;
++ false;
+@ m68060/timing_rules_test
+
+[MC68060 timing: UNLK does not use its An]
+- if ((op & 0xfff8) == 0x4e58) r.base |= (uint16_t)(0x100u << reg);
+@ m68060/timing_rules_test
+
+[MC68060 timing: FSAVE and FRESTORE have no effective address]
+- return (op & 0xff80) == 0xf300;
++ return false;
+@ m68060/timing_rules_test

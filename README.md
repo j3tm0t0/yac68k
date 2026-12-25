@@ -1648,7 +1648,7 @@ bool start060(m68k::Cpu& cpu) {
     line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache requests": each operand
     waits for the rest of the fill when it is read or written, the stack of PEA, JSR or BSR too, and such an instruction
     does not go beside the one before while the line fills), a read that is not cached 2 + w, a write that is not
-    buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads.
+    buffered 3 + w (also one to a copyback page with the data cache off), a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads.
     Buffered writes (ESB) and pushes use the bus beside the instructions; the store buffer holds four writes, so a write
     that finds the bus busy for more than three of its own size waits (an estimate); a later cycle on the path, and an
     instruction that synchronizes the pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them, but a hit does
@@ -1676,8 +1676,11 @@ bool start060(m68k::Cpu& cpu) {
     10-9) as an operand. Test 1 always passes (10.2, 2.: the words are there).
   - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2,
     3.): 2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and
-    none for a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). A
-    register counts as changed if the instruction names it as its result (also in its extension word: MULx.L,
+    none for a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The
+    registers used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and
+    (Ay)+,(Ax)+ (ABCD, ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack:
+    PEA, JSR, BSR, RTS, RTR and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD too; UNLK uses only its
+    An. A register counts as changed if the instruction names it as its result (also in its extension word: MULx.L,
     DIVx.L, MOVEM, MOVEC, the bit fields) or its value changed.
   - Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
     cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
