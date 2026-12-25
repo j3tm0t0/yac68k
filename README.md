@@ -85,8 +85,8 @@ Complete programs, built and run by `ctest`:
   scaled index and a bit field instruction, run with the instruction cache off and on.
 - [examples/m68020_fpu.cpp](examples/m68020_fpu.cpp): the MC68020 with an MC68881 ([FPU](#an-fpu-for-the-68020)), its
   execution times, and the line F exception when there is no FPU.
-- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
-  `Cpu::translate()`.
+- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, a page
+  that a bus error handler maps, and `Cpu::translate()`.
 - [examples/m68040.cpp](examples/m68040.cpp): the MC68040 ([MC68040](#mc68040)) with its MMU, a copyback cache, a device
   that uses the memory directly, and the FPU.
 - [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
@@ -736,8 +736,9 @@ The sections above give the details.
 ### MC68030
 
 The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
-(#16). The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and RTM, so [MC68020](#mc68020)
-holds for it too, except where this section says otherwise. Choose the model before `reset()`, and check the result:
+(#16), so their interface can still change. The 68030 is the 68020 with an MMU and a data cache on the chip, without
+CALLM and RTM, so [MC68020](#mc68020) holds for it too, also what is missing there, except where this section says
+otherwise. Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -755,8 +756,8 @@ if (!cpu.setMmuRegisters(mmu)) return 1; // false for values that PMOVE would an
 ```
 
 A system's own code does the last part with PMOVE. [examples/m68030.cpp](examples/m68030.cpp) is a complete program
-that does so. "UM30" below is the MC68030 User's Manual, third edition, "PRM" the M68000 Family Programmer's Reference
-Manual.
+that does so, with a page that a bus error handler maps when it is needed. "UM30" below is the MC68030 User's Manual,
+third edition, "PRM" the M68000 Family Programmer's Reference Manual.
 
 #### The Bus of the 68030
 
@@ -1035,18 +1036,18 @@ further cycle of a burst takes 1 clock (UM30 7-48) and its wait states. Cycles i
 breakpoint) have no class: their wait states only. Outside an instruction (reset), a bus cycle takes 2 clocks and its
 wait states.
 
-A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the
-access: 23 clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long
-page descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the
-one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a
-long or a short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M
-in a page descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with
-their wait states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long
-words of a long descriptor; when they are on ports of different widths, the first is bus and the second takes the
-place of bus in max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search
-after a write of the instruction ends that write: its wait states are no longer in the tail (a choice). This gives
-the times of UM30 11-57 but one: xSLLx without U and M bits takes 42, where the table prints 44 (all other rows of
-that column are 2 below the page column, as the formula gives).
+A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the access: 23
+clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long page
+descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the one that
+points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a long or a
+short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M in a page
+descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with their wait
+states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long words of a long
+descriptor; when they are on ports of different widths, the first is bus and the second takes the place of bus in
+max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search after a write of the instruction ends that write:
+its wait states are no longer in the tail (a choice). This gives the times of UM30 11-57 but one: xSLLx without U and M
+bits takes 42, where the table prints 44 (all other rows of that column are 2 below the page column, as the formula
+gives).
 
 Choices where the tables say nothing, or say two things (`tools/timing030/README.md` has the corrections of printed
 values):
@@ -1066,10 +1067,10 @@ values):
 - BKPT's row comes before the instruction that its breakpoint cycle gives, or the illegal instruction exception;
   RTE (Throwaway) before RTE for each throwaway frame; both by equation 11-1.
 - NBCD in memory is timed as NEG, EXTB.L as EXT, TST An as TST Dn, MULS.L as MULU.L (the rows are equal).
-- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum
-  that includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock
-  cycles, this gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when E = 0,
-  "valid" or "invalid" (with the MMU configuration exception) when E = 1.
+- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum that
+  includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock cycles, this
+  gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when
+  E = 0, "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
   RTE that takes the format error.
 - Exception processing that ends in a double fault takes 2 clocks for each of its bus cycles, the last one included,

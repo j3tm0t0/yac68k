@@ -10,8 +10,8 @@
 // after it; the 68060 only m, as its caches are not there yet.
 // The 68040's pages are write-through, as all of the memory is without translation, so that c and cm do the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
-// cycles per instruction differ with the caches and between versions. The bus error measurement is for the 68000 and
-// 68010 only (the frames $A and $B of the 68020 and 68030 are not written yet).
+// cycles per instruction differ with the caches and between versions. The bus error measurement is for the
+// 68000 and 68010, and for the 68020 and 68030 without cache and translation.
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
@@ -123,14 +123,14 @@ const uint16_t kLongs[] = {
     0x60e0,                 // $101e        bra.s   start
 };
 
-// A loop that reads FAULT_ADDR; the bus error handler drops the frame (14 bytes on the 68000, 58 on the 68010) and
-// jumps back
+// A loop that reads FAULT_ADDR; the bus error handler drops the frame (14 bytes on the 68000, 58 on the 68010, 92 on
+// the 68020 and 68030: $B) and jumps back
 const uint16_t kFault[] = {
     0x3039, 0x00f0, 0x0000, // $1000 loop: move.w  $f00000,d0
     0x60f8,                 // $1006       bra.s   loop
 };
 uint16_t kFaultHandler[] = {
-    0x4fef, 0x000e,         // $1100       lea     14(sp),sp (58 on the 68010)
+    0x4fef, 0x000e,         // $1100       lea     14(sp),sp (or 58 or 92)
     0x4ef9, 0x0000, 0x1000, // $1104       jmp     $1000
 };
 
@@ -357,7 +357,9 @@ int main(int argc, char** argv) {
     m68k::Cpu cpu(&board);
     board.cpu = &cpu;
     if (model != m68k::Model::M68000 && !selectModel(cpu, model)) return 2;
+    const bool longFrame = model == m68k::Model::M68020 || model == m68k::Model::M68030; // $B
     if (model == m68k::Model::M68010) kFaultHandler[1] = 58;
+    if (longFrame) kFaultHandler[1] = 92;
 
     load(kWork, sizeof kWork / sizeof kWork[0]);
     Rate work = measure(cpu, seconds, 1);
@@ -381,9 +383,10 @@ int main(int argc, char** argv) {
         const double c = cyclesPerInstruction(cpu) * 1e6;
         printf("the same in M instructions/s: %.1f, step() %.1f, fast pages %.1f, with step() %.1f\n",
                work.cyclesPerSec / c, stepped / c, fast.cyclesPerSec / c, fastStepped / c);
-        return 0;
+        cpu.clearFastPages();
+        if (!longFrame) return 0;
     }
-    if (model == m68k::Model::M68020) return 0; // no bus error measurement yet (see the top)
+    if (longFrame && (gCache || gMmu)) return 0; // no bus error measurement (see the top)
     load(kFault, sizeof kFault / sizeof kFault[0]);
     board.faults = false;
     uint64_t okLoop = loopCycles(cpu, 0x1000);

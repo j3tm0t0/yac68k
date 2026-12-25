@@ -726,7 +726,7 @@ void testMmuState() {
     }
 }
 
-// ---- The 68030 and the 68020's cache functions (README: CDIS works, the saved cache state not yet, #146) ----
+// ---- The 68030 and the 68020's cache functions (README: CDIS works) ----
 
 // ---- Running a 68030: run(), a bus error, 32 address bits (README: as the 68020) ----
 

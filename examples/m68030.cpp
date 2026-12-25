@@ -1,9 +1,11 @@
-// The MC68030: switching the model on, its MMU and its caches, and Cpu::translate().
+// The MC68030: switching the model on, its MMU and its caches, a page that comes on demand, and Cpu::translate().
 //
 // The program does what the start of an operating system does: it loads the root pointer and the translation control
 // register with PMOVE, and turns both caches on with MOVEC. Then it adds the numbers of a table, each one twice. It
 // sees the table at logical address $00400000, while the memory chip has it at $5000. It stores the sum at $00401000
-// ($6000) and stops. The host then asks Cpu::translate() where some logical addresses go, as a debugger would.
+// ($6000), and a second time at $00403000, which has no page yet: the CPU takes a bus error, the handler maps the page
+// to $A000, and its RTE makes the write again. Then the program stops. The host asks Cpu::translate() where some
+// logical addresses go, as a debugger would.
 //
 // The 68030 is in the build only with YAC68K_WITH_68030 (README, "MC68030"). Without it, setModel() returns false and
 // the program says so.
@@ -61,14 +63,25 @@ const uint16_t kProgram[] = {
     0xd098,                 // $1022        add.l   (a0)+,d0        again: from the data cache
     0x51c9, 0xfffa,         // $1024        dbra    d1,loop
     0x23c0, 0x0040, 0x1000, // $1028        move.l  d0,$401000
-    0x4e72, 0x2700,         // $102e        stop    #$2700
+    0x23c0, 0x0040, 0x3000, // $102e        move.l  d0,$403000      no page: the handler below
+    0x4e72, 0x2700,         // $1034        stop    #$2700
+};
+// The handler of the bus error. That of an operating system would find the page from the fault address in the frame,
+// and look at the special status word
+const uint16_t kHandler[] = {
+    0x21fc, 0x0000, 0xa001, 0x400c, // $1080  move.l  #$a001,$400c.w  the page descriptor of $00403000
+    0xf000, 0x2400,                 // $1088  pflusha                 the ATC still has the page as invalid
+    0x4e73,                         // $108c  rte                     makes the write again
 };
 
 void load() {
     memset(board.ram, 0, sizeof board.ram);
     board.put(0, 4, 0x9000); // initial ISP
     board.put(4, 4, 0x1000); // initial PC
+    board.put(8, 4, 0x1080); // the vector of the bus error
     for (size_t i = 0; i < sizeof kProgram / sizeof kProgram[0]; i++) board.put(0x1000 + (uint32_t)i * 2, 2, kProgram[i]);
+    for (size_t i = 0; i < sizeof kHandler / sizeof kHandler[0]; i++)
+        board.put(0x1080 + (uint32_t)i * 2, 2, kHandler[i]);
     // CRP: no limit, DT = 2 (short descriptors), the first table at $2000
     board.put(0x1100, 4, 0x7fff0002);
     board.put(0x1104, 4, 0x2000);
@@ -110,15 +123,18 @@ int main() {
     while (!cpu.stopped() && !cpu.halted() && cpu.cycles() < 100000) cpu.step();
 
     const unsigned sum = (unsigned)board.get(0x6000, 4);
-    printf("sum=%u at physical $6000, %u Bus calls and %u of table searches\n", sum, board.calls, board.searched);
+    const unsigned second = (unsigned)board.get(0xa000, 4);
+    printf("sum=%u at physical $6000, %u at $a000, %u Bus calls and %u of table searches\n", sum, second, board.calls,
+           board.searched);
     typedef m68k::TranslationFault Fault;
-    // 24 calls. Without the data cache, which has each number for its second read, 32; without the instruction cache 39
-    const bool cached = board.calls < 30;
-    const bool ok = cpu.stopped() && sum == 72 && board.searched > 0 && cached &&
+    // 79 calls. Without the data cache, which has each number for its second read, 87; without the instruction cache 95
+    const bool cached = board.calls < 87;
+    const bool ok = cpu.stopped() && sum == 72 && second == 72 && board.searched > 0 && cached &&
                     show(cpu, 0x00400004, false, Fault::None, 0x5004) &&
                     show(cpu, 0x00402000, false, Fault::None, 0x7000) &&
                     show(cpu, 0x00402000, true, Fault::WriteProtected, 0) &&
-                    show(cpu, 0x00403000, false, Fault::Invalid, 0);
+                    show(cpu, 0x00403000, false, Fault::None, 0xa000) &&
+                    show(cpu, 0x00404000, false, Fault::Invalid, 0);
     printf("%s\n", ok ? "as expected" : "NOT as expected");
     return ok ? 0 : 1;
 }

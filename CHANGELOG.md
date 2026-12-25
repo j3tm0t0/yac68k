@@ -86,8 +86,8 @@ the changes listed under "Unreleased".
   `examples/m68040.cpp` shows the MMU, a copyback page, `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`, and the FPU
   (#175).
 - The README has a section for the 68030 ([MC68030](README.md#mc68030)): how to switch it on, its `Bus`, what is exact
-  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches and `Cpu::translate()`
-  (#149).
+  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches, a page that a bus
+  error handler maps, and `Cpu::translate()` (#149).
 - The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).

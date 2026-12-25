@@ -128,10 +128,12 @@ static const uint64_t* const eaTables030[7][2] = {
     {noEa030, noEa030}, {fea030, fea030}, {fieaW030, fieaL030}, {cea030, cea030},
     {cieaW030, cieaL030}, {jea030, jea030}, {mmuEa030, mmuEa030}};
 
-// The cell of kind k in table t: 0 for no part, an immediate that a calculate table lacks from the fetch table
+// The cell of kind k in table t (0 for no part). Where a table lacks one (NONE30), that of the fetch table: no part for
+// An, and the immediate that a calculate table has no row for. The jump and MMU tables also lack Dn, (An)+ and -(An),
+// which no instruction that uses them has
 static inline uint64_t eaCell030(int t, bool immL, int k) {
     uint64_t c = eaTables030[t][immL][k];
-    if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;
+    if (c == NONE30) c = fea030[k];
     return c;
 }
 
