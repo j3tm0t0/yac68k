@@ -275,11 +275,15 @@ public:
             rerunDepth_ = 0;
             if (t020_.counting) finishTiming020();
         }
-        if (HAS_COP && copTraceTake_) { // the fetch of a coprocessor's post-instruction exception handler failed
+        // The fetch of a coprocessor's post-instruction exception handler failed and is marked (deferFetch020(); a
+        // fault taken at once clears copTraceTake_ in fault020()). Not after a double fault, which halts
+        if (HAS_COP && copTraceTake_) {
             copTraceTake_ = false;
-            beginTrace020();
-            exception(9, pc_, 4);
-            if (t020_.counting) finishTiming020();
+            if (!halted_) {
+                beginTrace020();
+                exception(9, pc_, 4);
+                if (t020_.counting) finishTiming020();
+            }
         }
         endStep020();
     }

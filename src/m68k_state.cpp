@@ -419,8 +419,9 @@ bool CpuCore::validState(const CpuState& s) {
         if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
                                        : !copRestoreOp(s.copOp))
             return false;
-        // FRESTORE waits only in supervisor mode, without interrupts, and with no evaluated address of a primitive
-        if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
+        // cpRESTORE waits without interrupts, and with no evaluated address of a primitive. Also in user mode: S is
+        // checked at its start only, and RTE of $B kind 7 may continue it with S cleared in the frame's SR
+        if (s.copState == COP_RESTORE && (s.copInterrupts || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
             return false;
     }
     // Loop mode: the 68010 only, the fields 0 outside it; in it, a loopable instruction, and IRD holds the DBcc, or the

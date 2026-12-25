@@ -1722,20 +1722,50 @@ int main() {
                 if (q.pc != 0x1012) { printf("  cop cpBcc.W, wide displacement: pc %x\n", q.pc); fails++; }
             }
         }
+        // Words of the frame changed (the internal words, the SR, the operation word), for three positions: the
+        // operation word written (frame()), the response read before a wait ($8900), and the restore register read of
+        // cpRESTORE (A0), which answers "not ready" after RTE. The CPU does not hang, and after each step the state
+        // that saveState() gives is one that loadState() takes (a wait that RTE lets in has to be a valid state)
+        auto frameAt = [&](int which) -> uint32_t {
+            if (which == 0) return frame();
+            Test t = {"cpGEN wait", {0xf200, 0x0000}, 0, 0};
+            Test r = {"cpRESTORE (A0)", {0xf350}, 0, 0};
+            setup(which == 1 ? t : r, 0x2700, 32);
+            if (which == 1) b.resp = {0x8900, 0x0802};
+            b.failAt = which == 1 ? 2 : 3; b.dataCalls = 0; // the response; the format word, its write, the read
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            b.cpuReg = 0x0100; // the restore register: not ready
+            return q.pc == HANDLER + 32 ? q.ssp : 0u;
+        };
+        std::vector<std::pair<uint32_t, uint16_t>> changes;
         for (uint32_t o = 0x38; o < 0x5c; o += 2)
-            for (uint16_t v : {0x0000, 0x0001, 0x0002, 0x00ff, 0x7fff, 0xffff}) {
-                const uint32_t sp = frame();
-                if (!sp) break;
+            for (uint16_t v : {0x0000, 0x0001, 0x0002, 0x00ff, 0x7fff, 0xffff}) changes.push_back({o, v});
+        for (uint16_t v : {0x0000, 0x0700, 0x2000, 0x2700, 0x3700, 0x6700, 0xa700, 0xffff}) changes.push_back({0x00, v});
+        for (uint16_t v : {0xf201, 0xf350, 0xf280, 0xf000, 0x4e71}) changes.push_back({0x1e, v});
+        for (int which = 0; which < 3; which++)
+            for (const auto& ch : changes) {
+                const uint32_t o = ch.first;
+                const uint16_t v = ch.second;
+                const uint32_t sp = frameAt(which);
                 cases++;
+                if (!sp) { printf("  cop frame changed (%d): no frame\n", which); fails++; break; }
                 b.w16(sp + o, v);
                 size_t calls = b.log.size();
-                bool hang = false;
+                bool hang = false, refused = false;
                 for (int i = 0; i < 20 && !cpu.halted(); i++) {
                     cpu.step();
                     if (b.log.size() - calls > 2000) hang = true;
                     calls = b.log.size();
+                    CpuState st; cpu.saveState(st);
+                    if (!refused && !cpu.loadState(st)) {
+                        refused = true;
+                        printf("  cop frame changed (%d), word %x = %x: loadState() refuses the state after step %d "
+                               "(copState %d, S %d)\n", which, o, v, i, st.copState, st.sflag);
+                        fails++;
+                    }
                 }
-                if (hang) { printf("  cop position, word %x = %x: too many accesses in a step\n", o, v); fails++; }
+                if (hang) { printf("  cop frame changed (%d), word %x = %x: too many accesses in a step\n", which, o, v); fails++; }
             }
         // The fault address (+$10) changed by the handler, to another interface register: the failed access is told by
         // the internal words, so RTE still takes it as the one that failed. A read (transfer to D3) and a write (the
@@ -1784,6 +1814,77 @@ int main() {
                         fails++;
                     }
                 }
+        gModel = Model::M68020;
+        // The response read fails, the handler reads it ($8C03, transfer D3), puts it in the data input buffer, clears
+        // DF and changes +$10: RTE takes the buffer as the response and goes on with the transfer
+        for (Model m : {Model::M68020, Model::M68030}) {
+            if (!Cpu::modelAvailable(m)) continue;
+            gModel = m;
+            Test t = {"cpGEN response", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0x8c03, 0x0802};
+            b.failAt = 2; b.dataCalls = 0; // the command, the response
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp, d3 = q.d[3];
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r32(sp + 0x10) != 0x22000) {
+                printf("  cop response, handler (%d): pc %x address %x\n", (int)m, q.pc, b.r32(sp + 0x10));
+                fails++;
+                continue;
+            }
+            b.respPos = 1; // (read by the handler)
+            b.w32(sp + 0x10, 0x00012345);
+            b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x0100);
+            b.w32(sp + 0x2c, 0x8c03);
+            b.log.clear();
+            cpu.step();
+            cpu.getRegisters(q);
+            bool first = false; // the first access to the coprocessor: the write of D3
+            for (const B::Call& c : b.log)
+                if (c.fc == 7) {
+                    first = c.w && c.a == 0x22010;
+                    break;
+                }
+            if (q.pc != 0x1004 || b.respPos != 2 || !first) {
+                printf("  cop response, handler (%d), +$10 changed: pc %x responses %d d3 written first %d (%x)\n",
+                       (int)m, q.pc, (int)b.respPos, first, d3);
+                fails++;
+            }
+        }
+        gModel = Model::M68020;
+        // The T bits of the frame's SR, changed by the handler, do not change the trace of the instruction, which goes
+        // on: T1 set, it is not traced and the next instruction is; T1 cleared, it is traced and the next one is not
+        for (Model m : {Model::M68020, Model::M68030})
+            for (int set = 0; set < 2; set++) {
+                if (!Cpu::modelAvailable(m)) continue;
+                gModel = m;
+                Test t = {"cpGEN operation word", {0xf200, 0x1234}, 0, 0};
+                setup(t, set ? 0x2700 : 0xa700, 32);
+                b.resp = {0x8700, 0x0802};
+                b.failAt = 3; b.dataCalls = 0;
+                cpu.step();
+                Registers q; cpu.getRegisters(q);
+                cases++;
+                if (q.pc != HANDLER + 32) { printf("  cop T1 (%d, %d): pc %x\n", (int)m, set, q.pc); fails++; continue; }
+                b.w16(q.ssp, set ? 0xa700 : 0x2700);
+                cpu.step(); // RTE: the instruction ends
+                cpu.getRegisters(q);
+                uint32_t pc1 = q.pc, pc2;
+                if (!set) {
+                    cpu.step(); // the trace handler's RTE
+                    cpu.getRegisters(q);
+                    pc2 = q.pc;
+                }
+                cpu.step(); // the NOP after it
+                cpu.getRegisters(q);
+                const bool ok = set ? pc1 == 0x1004 && q.pc == HANDLER + 9 * 16
+                                    : pc1 == HANDLER + 9 * 16 && pc2 == 0x1004 && q.pc == 0x1006;
+                if (!ok) {
+                    printf("  cop T1 %s by the handler (%d): pc %x, then %x\n", set ? "set" : "cleared", (int)m, pc1, q.pc);
+                    fails++;
+                }
+            }
         gModel = Model::M68020;
         // +$56, the failed access to an interface register, of a size that no access has: a format error
         {

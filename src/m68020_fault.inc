@@ -582,6 +582,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
     // A fetch marks its logical address: the Bus of the 68030 has seen the physical one
     if (!data && !used && !dialog) deferFetch020(t020_.fetching ? fetchLa_ : addr, fc); // returns if taken now
+    // Taken now in copTake() (the fetch of the handler, two long words marked already): its RTE goes back to the
+    // instruction, which is traced when it ends then, so aborted() does not stack the trace on this frame
+    if (HAS_COP) copTraceTake_ = false;
     faultTiming020(vector, true); // the unit becomes the exception processing: Bus Cycle Fault (Long), UM 8-40
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
@@ -813,6 +816,10 @@ template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
     const bool exc = (w[0x3c / 2] & 0x100) != 0;
     if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
         return false;
+    // The opcode of the step (+$54) is the instruction's, except after the last step of an end, of cpSAVE and of
+    // cpRESTORE (the prefetch of the next instruction: an exception after it)
+    const bool prefetched = w[0x40 / 2] == limit && (phase == COPP_END || phase == COPP_SAVE || phase == COPP_RESTORE);
+    if (!prefetched && w[0x54 / 2] != op) return false;
     // The end of a conditional instruction has its condition in bits 1-0 of the selector, a general one nothing
     if (phase == COPP_END && sel != (((op >> 6) & 7) ? (sel & 1) | 2 : 0)) return false;
     if (phase == COPP_SAVE) { // cpSAVE with a control alterable mode or -(An)

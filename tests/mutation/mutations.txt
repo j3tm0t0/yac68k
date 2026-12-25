@@ -7590,3 +7590,20 @@
 - uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
 + uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
 @ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 traces the instruction by the T bits of the frame's SR]
+- instrOp_ = copOp_;
+- const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
++ instrOp_ = copOp_;
++ const bool t1 = tflag_, t0 = t0flag_;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes a step opcode (+$54) that is not the instruction's]
+- if (!prefetched && w[0x54 / 2] != op) return false;
++ (void)prefetched;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: loadState() refuses a cpRESTORE that waits in user mode]
+- if (s.copState == COP_RESTORE && (s.copInterrupts || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
++ if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
+@ m68020/fault_sweep_test

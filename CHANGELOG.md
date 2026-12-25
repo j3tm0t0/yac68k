@@ -13,7 +13,10 @@ the changes listed under "Unreleased".
   a new kind (7 in bits 2-0 of +$08) whose RTE goes on in the dialog where it was: the accesses that were complete are
   not made again, the one that failed is made again with the frame's data, or not when the handler cleared DF. Its RTE
   was a format error before. A failed write to an interface register has its data in the data output buffer.
-  `sizeof(Cpu)` grows by 32 bytes on a 64-bit host ([README](README.md#mc68020), #222).
+  `sizeof(Cpu)` grows by 40 bytes on a 64-bit host ([README](README.md#mc68020), #222).
+- 68020 and 68030: a bus error on the frame or the vector of an exception that a coprocessor instruction takes (line F
+  when no coprocessor answers, or one that the coprocessor asks for) in user mode no longer can write the supervisor
+  SP into the USP, and its $B frame has the SR and the SP change of the instruction's start (#181).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
