@@ -263,9 +263,10 @@ public:
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
         inGroup0_ = false;
+        faultUseOut_ = false;
         if (HAS_COP) { // a continuation of a coprocessor dialog (RTE of $B kind 7) that the exception has ended
             copSkip_ = 0;
-            copResuming_ = copHandlerDid_ = false;
+            copResuming_ = copHandlerDid_ = copResend_ = false;
         }
         if (FAULT020 && prefetchRerun_) {
             rerunFetch020();
@@ -870,6 +871,7 @@ public:
     bool copContinue();
     void copSaveRest();
     bool copFrameValid(const uint16_t* w) const;
+    static int copStepLimit(int phase, uint16_t op, uint16_t resp, uint32_t sel, uint16_t format);
     void rteImages020(const uint16_t* w, uint16_t ssw);
     void copSuspend(int state, bool interrupts);
     void copResume();

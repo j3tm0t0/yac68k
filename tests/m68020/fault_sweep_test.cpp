@@ -12,6 +12,7 @@
 // 6.1.2, 6.1.3, 6.2 and 6.4; the independent tests are fault_test.cpp and continuation_test.cpp.
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <vector>
 #include "yac68k/m68k.h"
 using namespace m68k;
@@ -1443,6 +1444,153 @@ int main() {
         cpu.getRegisters(q);
         if (q.pc != HANDLER + 3 * 16 || b.r16(q.ssp + 6) != 0xa00c || b.r32(q.ssp + 2) != 0x1007) {
             printf("  cop branch to an odd target: pc %x format %04x pc %x\n", q.pc, b.r16(q.ssp + 6), b.r32(q.ssp + 2)); fails++;
+        }
+    }
+    // Kind 7 (the dialog of a coprocessor instruction goes on after RTE), what the frame holds and what RTE takes
+    {
+        // A failed write of a register to the operand CIR (transfer single main processor register, D3): made again
+        // with the frame's data output buffer. The handler changes D3, or the buffer
+        for (int change = 0; change < 2; change++) {
+            Test t = {"cpGEN D3", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0x8c03, 0x0802};
+            Registers q; cpu.getRegisters(q);
+            const uint32_t d3 = q.d[3];
+            b.failAt = 3; b.dataCalls = 0; // the command, the response, the operand
+            cpu.step();
+            cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || (b.r16(sp + 8) & 7) != 7 || b.r32(sp + 0x18) != d3) {
+                printf("  cop D3: pc %x internal %04x dob %x\n", q.pc, b.r16(sp + 8), b.r32(sp + 0x18));
+                fails++;
+                continue;
+            }
+            if (change == 0) {
+                q.d[3] = 0x55555555;
+                cpu.setRegisters(q);
+            } else {
+                b.w32(sp + 0x18, 0x99999999);
+            }
+            cpu.step();
+            cpu.getRegisters(q);
+            const uint32_t sent = change == 0 ? d3 : 0x99999999, kept = change == 0 ? 0x55555555 : d3;
+            if (q.pc != 0x1004 || b.cpuReg != sent || q.d[3] != kept || b.respPos != 2) {
+                printf("  cop D3, RTE (%d): pc %x sent %x d3 %x\n", change, q.pc, b.cpuReg, q.d[3]);
+                fails++;
+            }
+        }
+        // A failed write of an operand to memory (top of stack, to memory), the handler changes the data output buffer:
+        // that is written
+        {
+            Test t = {"cpGEN top of stack", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0xae04, 0x0802};
+            Registers q; cpu.getRegisters(q);
+            const uint32_t operand = q.ssp - 4;
+            b.failAt = 4; b.dataCalls = 0;
+            cpu.step();
+            cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r32(q.ssp + 0x10) != operand) {
+                printf("  cop memory write: pc %x address %x\n", q.pc, b.r32(q.ssp + 0x10));
+                fails++;
+            } else {
+                b.w32(q.ssp + 0x18, 0x77665544);
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc != 0x1004 || b.r32(operand) != 0x77665544) {
+                    printf("  cop memory write, RTE: pc %x operand %x\n", q.pc, b.r32(operand));
+                    fails++;
+                }
+            }
+        }
+        // The position: the steps done (+$40) at most those of the primitive (transfer operation word: one), else a
+        // format error; any other internal word changed: the CPU does not hang
+        auto frame = [&]() {
+            Test t = {"cpGEN operation word", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0x8700, 0x0802};
+            b.failAt = 3; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            return q.pc == HANDLER + 32 ? q.ssp : 0u;
+        };
+        for (uint16_t steps : {0, 1, 2, 0xffff}) {
+            const uint32_t sp = frame();
+            cases++;
+            if (!sp) { printf("  cop position: no frame\n"); fails++; break; }
+            b.w16(sp + 0x40, steps);
+            b.cpuReg = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const bool good = steps <= 1;
+            if (good ? q.pc != 0x1004 || b.cpuReg != (steps == 0 ? 0xf200u : 0u) : q.pc != HANDLER + 14 * 16) {
+                printf("  cop position, %x steps done: pc %x operation word %x\n", steps, q.pc, b.cpuReg);
+                fails++;
+            }
+        }
+        for (uint32_t o = 0x38; o < 0x5c; o += 2)
+            for (uint16_t v : {0x0000, 0x0001, 0x0002, 0x00ff, 0x7fff, 0xffff}) {
+                const uint32_t sp = frame();
+                if (!sp) break;
+                cases++;
+                b.w16(sp + o, v);
+                size_t calls = b.log.size();
+                bool hang = false;
+                for (int i = 0; i < 20 && !cpu.halted(); i++) {
+                    cpu.step();
+                    if (b.log.size() - calls > 2000) hang = true;
+                    calls = b.log.size();
+                }
+                if (hang) { printf("  cop position, word %x = %x: too many accesses in a step\n", o, v); fails++; }
+            }
+        // A continuation that waits again (busy), the state saved and loaded into a new Cpu state: it goes on
+        {
+            Test t = {"cpGEN", {0xf200, 0x0000}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0x8900, 0x0802};
+            b.failAt = 2; b.dataCalls = 0; // the response read
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32) { printf("  cop wait after RTE: pc %x\n", q.pc); fails++; }
+            else {
+                cpu.step(); // RTE: the response again, busy
+                CpuState st; cpu.saveState(st);
+                if (st.copState != 1 || !cpu.setModel(Model::M68000) || !cpu.setModel(gModel) || !cpu.loadState(st)) {
+                    printf("  cop wait after RTE: copState %d\n", st.copState);
+                    fails++;
+                } else {
+                    cpu.step();
+                    cpu.getRegisters(q);
+                    if (q.pc != 0x1004 || b.respPos != 2) { printf("  cop wait after RTE, loaded: pc %x\n", q.pc); fails++; }
+                }
+            }
+        }
+        // The interrupt in a wait whose frame fails: taken once, when the device still requests it (here after the
+    // instruction, as the bus error's handler runs at the interrupt's mask)
+        {
+            Test t = {"cpGEN busy", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x0000, 32);
+            b.resp = {0x8900, 0x0802};
+            cpu.step(); // busy
+            cpu.setIPL(3);
+            b.failAt = 1; b.dataCalls = 0;
+            int taken = 0;
+            Registers q;
+            for (int i = 0; i < 12; i++) {
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc == HANDLER + 27 * 16) { taken++; cpu.setIPL(0); } // the device is served
+                if (q.pc == 0x1004 && taken) break;
+            }
+            cases++;
+            if (taken != 1 || q.pc != 0x1004 || b.respPos != 2 || q.ssp != 0x8000) {
+                printf("  cop wait, interrupt: taken %d pc %x ssp %x\n", taken, q.pc, q.ssp);
+                fails++;
+            }
+            cpu.setIPL(0);
         }
     }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used

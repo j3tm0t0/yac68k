@@ -825,6 +825,7 @@ public:
     uint32_t faultPart_ = 0, faultData_ = 0;
     // and its SSW bits 8-0 (DF RM RW SIZE FC), data output buffer and size, for a later frame before it is reached
     uint32_t faultOut_ = 0;
+    bool faultUseOut_ = false; // $B kind 7: the write made again sends the frame's data output buffer (faultOut_)
     uint16_t faultSsw_ = 0;
     uint8_t faultSize_ = 0;
     uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
@@ -886,6 +887,10 @@ public:
     // RTE of $B kind 7 with DF clear for a failed access to an interface register: the handler made it; a read gives
     // copHandlerValue_ (the frame's data input buffer)
     bool copHandlerDid_ = false;
+    // RTE of $B kind 7 for a failed write to an interface register, DF set: it is made again with the frame's data
+    // output buffer (the handler may have changed it, or the register that the value came from)
+    bool copResend_ = false;
+    uint32_t copResendValue_ = 0;
     bool copExc_ = false; // exception processing in the dialog (copTake(), a trap): its frame is written again
     uint16_t copStepIrd_ = 0;
     uint32_t copHandlerValue_ = 0;

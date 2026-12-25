@@ -131,6 +131,10 @@ template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
         copHandlerDid_ = false;
         return;
     }
+    if (copResend_) { // the failed write made again: the value of the frame's data output buffer
+        copResend_ = false;
+        v = copResendValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+    }
     plainCycle(true);
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc): also the data, for its DOB
@@ -431,9 +435,56 @@ template <int MODEL> void Core<MODEL>::copEnter(int phase, uint32_t sel) {
     } else {
         copPhase_ = (uint8_t)phase;
         copSel_ = sel;
+        copSkip_ = 0; // a new phase: the steps of a continuation were those of the phase before
     }
     copStep_ = 0;
     copMark();
+}
+
+// The most steps that a phase can have, for the check of a $B frame of kind 7 (copFrameValid()): RTE skips that many
+// at most. What the steps are: copEaTransfer(), copMove() and the other functions here; a path that ends sooner (a
+// protocol violation, line F) has fewer. len is the length in a primitive's bits 7-0
+template <int MODEL> int Core<MODEL>::copStepLimit(int phase, uint16_t op, uint16_t resp, uint32_t sel, uint16_t format) {
+    const int mode = (op >> 3) & 7, reg = op & 7, len = resp & 0xff;
+    const int move = 2 * (len / 4) + (len % 4 == 0 ? 0 : len % 4 == 3 ? 3 : 2); // copMove()
+    const int stream = 2 * ((len + 3) / 4);                                     // copFromStream()
+    int n = 0;
+    for (uint32_t m = sel & 0xffff; m; m &= m - 1) n++;
+    switch (phase) {
+    case COPP_RESPONSE: return 0;
+    case COPP_END: {
+        if (!(sel & 2)) return 1;
+        const int type = (op >> 6) & 7;
+        if (type >= 2 || mode == 1) return 2;
+        if ((mode == 7 && reg >= 2) || mode == 0) return 1;
+        return 3;
+    }
+    case COPP_SAVE: return 3 + 2 * ((format >> 8) == 0 ? 0 : (format & 0xff) / 4);
+    case COPP_RESTORE: return 2 + 2 * ((format >> 8) >= 0x10 ? (format & 0xff) / 4 : 0) + (mode == 3);
+    default: break;
+    }
+    const int pc = (resp & 0x4000) ? 1 : 0, function = (resp >> 8) & 0x3f, code = function & 0x1f;
+    int steps = 0;
+    if ((function & 0x18) == 0x10) // evaluate effective address and transfer data
+        steps = mode <= 1 ? 1 : mode == 7 && reg == 4 ? (len == 1 ? 2 : stream) : 1 + move + (mode == 3);
+    else if (function == 0x04 || function == 0x07 || code == 0x0c || (function >= 0x1c && function <= 0x1e))
+        steps = 1; // supervisor check (AB), operation word, single register, take exception (XA)
+    else if (function == 0x0f)
+        steps = stream;
+    else if (function == 0x0a || code == 0x0d)
+        steps = 2; // evaluate and transfer effective address; control register
+    else if (function == 0x20)
+        steps = move;
+    else if (code == COP_TAKE_ADDRESS || code == 0x0e)
+        steps = 1 + move; // take address, top of stack
+    else if (code == 0x06)
+        steps = 1 + n; // multiple main processor registers
+    else if (code == 0x01)
+        steps = 2 + n * (move + (mode == 3 || mode == 4)); // multiple coprocessor registers
+    else if ((code & 0x1e) == 0x02)
+        steps = (resp & 0x2000) ? 3 : 1 + ((resp & 0x0100) ? 1 : 0); // status register and scanPC
+    if (steps < 1) steps = 1; // (line F or a format error after AB: one step)
+    return pc + steps;
 }
 
 // RTE of $B kind 7 (src/m68020_fault.inc, which has put back the registers and the position): the dialog goes on at

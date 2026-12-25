@@ -189,6 +189,7 @@ template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
     if (mode == FAULT_RERUN) {
         const int skip = faultSkip_ < size ? faultSkip_ : 0;
         const int rest = size - skip;
+        if (faultUseOut_) v = (v & ~bytesMask(rest)) | (faultOut_ & bytesMask(rest)); // kind 7: the frame's DOB
         opAddr_ = operandAddr020(addr, skip);
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
@@ -200,6 +201,7 @@ template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
         writeRest020(rest, faultAddr_, v & bytesMask(rest), fc);
         opActive_ = false;
     }
+    faultUseOut_ = false;
     istate_ += IS_CYCLE;
 }
 
@@ -591,6 +593,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     replayLeft_ = 0;
     const uint8_t pending = data ? (uint8_t)FAULT_NONE : faultMode_; // a faulted operand of an earlier frame, not reached yet
     faultMode_ = FAULT_NONE;
+    faultUseOut_ = copResend_ = false;
     const uint32_t st = istate_;
     const bool inInstr = ((st >> 16) & 0xff) == 1, inTrace = ((st >> 16) & 0xff) == 2;
     const bool restart = (st & IS_RESTART) != 0, inMovem = (st & IS_MOVEM) != 0;
@@ -786,9 +789,12 @@ template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
     const int phase = w[0x3c / 2] & 0xff;
     if (w[0x3c / 2] & 0xfe00) return false;
     if (MODEL == 3 && (op & 0x0e00) == 0) return false; // the 68030's MMU has no dialog
+    // The steps done: at most those that the phase can have (all of them when the fault was on an exception's frame)
+    const uint32_t sel = (uint32_t)w[0x4c / 2] << 16 | w[0x4e / 2];
+    if (phase > COPP_RESTORE || w[0x40 / 2] > copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2])) return false;
     if (phase == COPP_SAVE) return (op & 0xf1c0) == 0xf100 && (internal & ~(COP_T1 | COP_T0)) == 0;
     if (phase == COPP_RESTORE) return copRestoreOp(op) && (internal & ~(COP_T1 | COP_T0)) == 0;
-    return phase <= COPP_END && copResumable(op, internal);
+    return copResumable(op, internal);
 }
 
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
@@ -887,6 +893,11 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         // An interface register that the handler read or wrote (DF clear): not made again
         copHandlerDid_ = !data && (ssw & 7) == 7 && !df;
         copHandlerValue_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
+        // A write made again (DF set) sends what the frame's data output buffer holds, not the value of now
+        const bool write = !(ssw & 0x40);
+        copResend_ = !data && (ssw & 7) == 7 && df && write;
+        copResendValue_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
+        faultUseOut_ = gate && write;
     } else if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
         jump(instr);
         if (w[0x08 / 2] & 0x200) {
@@ -931,7 +942,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     if (kind == 7) {
         saveRteTiming020(rerunDepth_ - 1);
         traced = copContinue();
-        copHandlerDid_ = false;
+        copHandlerDid_ = copResend_ = faultUseOut_ = false;
     } else {
         beginInstr020(op);
         saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction

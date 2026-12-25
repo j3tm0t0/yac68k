@@ -421,7 +421,9 @@ bool onStack(const Access& a) {
 }
 
 // The accesses to memory and to the coprocessor that did not fail. Not the stacking of exceptions, whose cycles the
-// memory and the handlers show, and not those of the handler's own coprocessor (2)
+// memory and the handlers show, and not those of the handler's own coprocessor (2). A fault on an exception's frame or
+// vector takes that exception again after RTE, its accesses all made again (README, choices): so they are not
+// compared, and a handler does not complete them (failOne(): kSoftware skips them)
 Dialog completed() {
     Dialog d;
     size_t next = 0;
