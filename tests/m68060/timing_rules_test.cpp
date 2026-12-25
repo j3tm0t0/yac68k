@@ -6,7 +6,8 @@
 // - random programs of instructions with known resources, with ESS on and off: the pairs and the stalls between them.
 //   The same instruction so comes after different predecessors. saveState() between any two instructions changes
 //   nothing, run() takes as long as step(), and two loadState() of one state go on with the same clocks
-// - misses with 0 to 3 wait states, misaligned operands, table searches
+// - misses with 0 to 3 wait states, misaligned operands, table searches, operands that hit during a line fill, a long
+//   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
 //
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
@@ -19,7 +20,8 @@
 //   stall
 // - the second instruction of a pair takes what its stall is longer than that of the first (10-10 gives no rule for a
 //   pair)
-// - an access error takes the time of the cycle that failed, and 19; PLPA with an ATC miss 28 and the wait states
+// - an access error takes the time of the cycle that failed, and 19 (a cycle of an interrupt's frame or vector that
+//   fails only its wait states, and 19); PLPA with an ATC miss 28 and the wait states
 // If both instructions of a pair change a register in ways with different stalls, each of the two is accepted.
 //
 // The FPU, also open in the manual, and choices of the README:
@@ -119,9 +121,13 @@ struct Memory : m68k::Bus {
     long calls = 0;
     m68k::Cpu* cpu = nullptr;
     uint32_t failAt = 0; // the long word whose cycles end with a bus error, or 0
+    bool failOnce = false;
     void cycle(uint32_t a) {
         calls++;
-        if (failAt && (a & ~3u) == failAt) cpu->busError(a, false, 5);
+        if (failAt && (a & ~3u) == failAt) {
+            if (failOnce) failAt = 0;
+            cpu->busError(a, false, 5);
+        }
     }
     uint32_t get(uint32_t a, int size) const {
         uint32_t v = 0;
@@ -1966,7 +1972,7 @@ void testFpuTimes() {
         fpSingle("FSAVE" + n, {0xf311}, clocksOf(row(FPU, "FSAVE").cells[2]));
         fillData(0);
     }
-    // Elsewhere each register of FMOVEM.X is one misaligned operand
+    // Elsewhere each register of FMOVEM is one misaligned operand, and a frame of FSAVE and FRESTORE is one (choices)
     for (uint32_t offset : {2, 6, 14}) {
         m->start.a[1] = kData + 0x100 + offset;
         const std::string n = " at " + std::to_string(offset);
@@ -1977,6 +1983,17 @@ void testFpuTimes() {
             fpSingle("FMOVEM FPy," + n, {0xf211, (uint16_t)(0xf000 | mask)},
                      cell(row(FPU, "FMOVEM FPy,"), FPU_COLUMNS, IND, count) + count * MISALIGNED_WRITE);
         }
+        fillData(0);
+        for (uint16_t list : {0x1800, 0x1400, 0x0c00, 0x1c00}) {
+            const int count = list == 0x1c00 ? 3 : 2;
+            fpSingle("FMOVEM ,FPxR" + n, {0xf211, (uint16_t)(0x8000 | list)},
+                     clocksOf(row(FPU, "FMOVEM ,FPxR").cells[2]) + count * MISALIGNED_READ);
+            fpSingle("FMOVEM FPxR," + n, {0xf211, (uint16_t)(0xa000 | list)},
+                     clocksOf(row(FPU, "FMOVEM FPxR,").cells[2]) + count * MISALIGNED_WRITE);
+            fillData(0);
+        }
+        fpSingle("FRESTORE" + n, {0xf351}, clocksOf(row(FPU, "FRESTORE").cells[2]) + MISALIGNED_READ);
+        fpSingle("FSAVE" + n, {0xf311}, clocksOf(row(FPU, "FSAVE").cells[2]) + MISALIGNED_WRITE);
         fillData(0);
     }
     // FPIAR is the only control register that An can be an operand of: the time is taken as that of Dn
@@ -2156,6 +2173,155 @@ void testFpu() {
 }
 
 // --- 10.3, and misaligned operands
+
+// A read that misses, two ADD.L, and an operand that hits: the operand waits for the end of the line fill, with one or
+// two instructions at a time, and also if it is misaligned. The clocks after the first read are the x + y + z of the
+// line, of which one may be a part of the last instruction, and those of that instruction
+void testLineFill() {
+    m->cacheMode(1);
+    m->control(kCaches);
+    static const struct {
+        const char* name;
+        uint16_t op;
+        uint32_t offset;
+        int own;
+    } kLast[] = {
+        {"MOVE.L (A2),D2", 0x2412, 0, 1},
+        {"MOVE.L (A2),D2, misaligned", 0x2412, 2, 1 + MISALIGNED_READ},
+        {"MOVE.L (A2),D2, misaligned over two lines", 0x2412, 14, 1 + MISALIGNED_READ},
+        {"MOVE.L D0,(A2)", 0x2480, 0, 1},
+        {"MOVE.L D0,(A2), misaligned", 0x2480, 2, 1 + MISALIGNED_WRITE},
+    };
+    for (int waits = 0; waits < 4; waits += 3) {
+        m->waits(waits);
+        for (int ess = 0; ess < 2; ess++) {
+            for (int adds = 0; adds < 3; adds++) {
+                for (const auto& last : kLast) {
+                    Words w = {0x2011}; // MOVE.L (A1),D0
+                    for (int i = 0; i < adds; i++) w.push_back((uint16_t)(0xd681 + 0x200 * i)); // ADD.L D1,D3 and D4
+                    w.push_back(last.op);
+                    m->superscalar(ess != 0);
+                    m->load(w);
+                    int sum = 0;
+                    for (int pass = 0; pass < 2; pass++) {
+                        m->execute({0xf478});
+                        m->execute({0x4ab8, (uint16_t)kData, 0x4ab8, (uint16_t)(kData + 16)}); // both lines of (A2)
+                        m->start.a[1] = kFar + 0x100 * (uint32_t)pass;
+                        m->start.a[2] = kData + last.offset;
+                        m->begin();
+                        m->cpu.step();
+                        sum = 0;
+                        for (int i = 0; i <= adds; i++) sum += m->cpu.step();
+                    }
+                    const int rest = std::max(3 * (1 + waits), adds);
+                    const std::string name = std::string(last.name) + " during a line fill, " + std::to_string(adds) +
+                                             " ADD.L, " + std::to_string(waits) + " wait states" + (ess ? ", ESS" : "");
+                    if (!check(name, "waits", sum == rest + last.own || sum == rest + last.own - 1, 1)) {
+                        printf("    got %d, want %d or %d\n", sum, rest + last.own - 1, rest + last.own);
+                    }
+                }
+            }
+        }
+    }
+    m->superscalar(false);
+    m->waits(0);
+    resetRegisters();
+    m->warm();
+}
+
+// Writes that come faster than the bus takes them: no cycle is lost, however long the store buffer's backlog is. Until
+// the NOP has waited for all of them, at least the time of all cycles has passed, and at most that and the clocks of
+// the instructions
+void testBacklog() {
+    m->cacheMode(3);
+    m->control(kCaches);
+    for (int waits : {0, 3, 100, 255}) {
+        m->waits(waits);
+        for (int count : {1, 8}) {
+            Words w;
+            for (int i = 0; i < count; i++) w = join(w, {0x48d1, 0xffff}); // MOVEM.L D0-A7,(A1)
+            w.push_back(kNop);
+            m->start.a[1] = kFar;
+            const std::vector<int> t = m->measure(w, count + 1);
+            long sum = 0;
+            for (int x : t) sum += x;
+            const long bus = 16L * count * (2 + waits);
+            const long instructions = (long)count * clocksOf(row(LEA_PEA_MOVEM, "MOVEM Reg->Mem").cells[0], 16) +
+                                      clocksOf(row(MISCELLANEOUS, "NOP").cells[0]);
+            const std::string name = std::to_string(count) + " MOVEM.L of 16 registers to the store buffer, " +
+                                     std::to_string(waits) + " wait states";
+            check(name, "bus cycles", m->bus.calls, 16L * count);
+            if (!check(name, "the time of all bus cycles", sum >= bus && sum <= bus + instructions, 1)) {
+                printf("    got %ld, want %ld to %ld\n", sum, bus, bus + instructions);
+            }
+        }
+    }
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    m->warm();
+}
+
+// Access errors in the middle of something else: the 19 clocks of their own row. A read of an operand that fails adds
+// 2 + w, also where the row of the instruction holds its bus cycles (README). A cycle of an interrupt's frame or vector
+// that fails adds only its wait states, as each cycle of a frame or a vector does
+void testAccessErrors() {
+    const int row19 = clocksOf(row(EXCEPTION, "Bus Error").cells[0]);
+    static const struct {
+        const char* name;
+        Words words;
+    } kReads[] = {
+        {"CAS.L D2,D3,(A1)", {0x0ed1, 0x00c2}},
+        {"TAS (A1)", {0x4ad1}},
+        {"MOVE16 (A1)+,(A2)+", {0xf621, 0xa000}},
+        {"ADD.L D0,(A1)", {0xd191}},
+    };
+    for (int waits = 0; waits < 4; waits += 3) {
+        m->waits(waits);
+        for (const auto& x : kReads) {
+            m->start.a[1] = kFar + 0x400;
+            m->start.a[2] = kFar + 0x500;
+            m->bus.failAt = kFar + 0x400;
+            const int t = m->measure(x.words, 1)[0];
+            m->bus.failAt = 0;
+            const std::string name =
+                std::string(x.name) + ", its read fails with " + std::to_string(waits) + " wait states";
+            check(name, "clocks", t, row19 + 2 + 2 + waits);
+            check(name, "vector", m->vector(), 2);
+        }
+    }
+    // The interrupt's vector or frame, not in the cache
+    m->cacheMode(2);
+    m->start.sr = 0x2000;
+    for (int waits = 0; waits < 4; waits += 3) {
+        m->waits(waits);
+        for (int frame = 0; frame < 2; frame++) {
+            const std::string name = std::string("interrupt, its ") + (frame ? "frame" : "vector") + " fails with " +
+                                     std::to_string(waits) + " wait states";
+            m->load({kNop, kNop});
+            for (int pass = 0; pass < 2; pass++) { // the first one fills the instruction cache
+                m->begin();
+                m->bus.failOnce = true;
+                m->bus.failAt = frame ? (m->start.ssp - 8) & ~3u : 4 * 28;
+                m->bus.calls = 0;
+                m->cpu.setIPL(4);
+                const int t = m->cpu.step();
+                m->cpu.setIPL(0);
+                // The interrupt's cycles, the failed one, and those of the access error's frame and vector
+                if (pass) check(name, "clocks", t, row19 + waits * m->bus.calls);
+                check(name, "vector", m->vector(), 2);
+                m->cpu.step();
+            }
+            m->bus.failAt = 0;
+            m->bus.failOnce = false;
+        }
+    }
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    m->warm();
+}
+
 
 void testMisses() {
     for (int waits = 0; waits < 4; waits++) {
@@ -2414,10 +2580,15 @@ int main(int argc, char** argv) {
     testIndexes();
     testBranchPairs();
     testOpwords();
+    for (uint32_t v = 2; v < 4; v++) m->bus.put(4 * v, 4, kHandlers + 16 * v); // a MOVE16 has written to address 0
+    m->warm();
     testLeftovers();
     testReset();
     fillData(0x00040004);
     testMisses();
+    testLineFill();
+    testBacklog();
+    testAccessErrors();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
