@@ -9,6 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The README has a section for the 68060 ([MC68060](README.md#mc68060)): how to switch it on, its `Bus`, what is exact
+  and what approximate, access errors, and all choices in one table. `examples/m68060.cpp` shows the MMU with a page on
+  demand, a copyback page and the snoop functions (#201).
 - The 68030's bus errors: $B has a version of its own (2), so the 68020 and the 68030 refuse each other's frame with the
   format error; a failed opcode at 4n + 2 takes $B, whose stage C address is that of the opcode; FB is set with FC when
   both stages are in the long word that failed; RTE makes an access of MOVES again in the space that the frame has; the
@@ -23,9 +26,9 @@ the changes listed under "Unreleased".
   misaligned operands, the pipeline synchronization, two instructions at once with ESS in the PCR (dispatch tests 2 to
   6 of 10.1), the change/use stalls of 10.2, the branch columns by EBC in the CACR (an estimate without the branch
   cache's state), and the FPU beside the integer unit (10-8). `sizeof(M68060Unit)` grows by 88 bytes, `sizeof(Cpu)`
-  does not change ([README](README.md#cpu-model), #200). What an instruction leaves for the next (the pair, the
-  changed registers, the busy bus and FPU) is not saved:
-  `loadState()`, `setRegisters()`, `reset()`, a halt, a change of model and every exception clear it.
+  does not change ([README](README.md#mc68060), #200). What an instruction leaves for the next (the pair, the
+  changed registers, the busy bus and FPU) is cleared by `loadState()`, `setRegisters()`, `reset()`, a halt, a change
+  of model and every exception, and saved in `Cache060State`, whose load puts it back (#295).
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
   copies L and LE to SL and SLE and ends the lock before its frame, and a change of model and `loadState()` end it
@@ -34,12 +37,12 @@ the changes listed under "Unreleased".
   TAS, CAS, CAS2 or a table search. `Mmu060State` gets `lock`, the state of LOCK, which `loadMmu060State()` restores
   with a call of `busLock()` if it changes. `sizeof(M68060Unit)` grows by 4 or 8 bytes (by the
   padding of the target), `sizeof(Cpu)` does not change
-  ([README](README.md#cpu-model), #195).
+  ([README](README.md#mc68060), #195).
 - 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
   DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
   access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()`, `cacheSnoopRead()`,
   `cacheSnoopWrite()` and `setCacheDisabled()` cover the 68060, and `loadState()` empties its caches.
-  `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #194).
+  `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #194).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
@@ -67,7 +70,7 @@ the changes listed under "Unreleased".
 - `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
   (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
   With `68020` and `68030` it also measures the cost of a bus error, as with the 68000 and 68010.
-- `yac68k_bench` also takes the 68060: `68060`, and `68060m` with the MMU (#201).
+- `yac68k_bench` also takes the 68060: `68060`, with `c` for the caches, `m` for the MMU, or `cm` (#201).
 - The core runs fewer host instructions: about 7% fewer on the 68000 with short `run()` calls and long words in fast
   pages, 2 to 4% in a mixed loop, 1 to 3% on the 68010, and about 1% on the 68020 and later (GCC 14, 64-bit Arm). The
   emulated behaviour is the same. `yac68k_bench fixed short` measures that loop, with `run()` calls of 256 cycles (#130).
@@ -93,8 +96,9 @@ the changes listed under "Unreleased".
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
 - `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
-  without a change, on every model but the 68060. `Bus::peek32()`, with a default, reads the translation
-  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
+  without a change, on every model (on the 68060 with #197, below). `Bus::peek32()`, with a default, reads the
+  translation tables for it where there is no fast page
+  ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
 - The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
   `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`
   (`M68040Fpu::saveState()`, `loadState()`). They don't change `sizeof(Cpu)` or `M68040Unit` (#170).

@@ -423,15 +423,15 @@ cd build && ctest
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
-  `m68040_example`, and with the 68010 `m68010_paging`: the examples.
+  `m68040_example`, `m68060_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|short
   [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
   with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or 68060.
-  `68020c`, `68030c` and `68040c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm` and `68040cm`
-  both (the 68060 has no caches yet). Do not compare the forms of one model with each other by `fixed`: their cycles per
+  `68020c`, `68030c`, `68040c` and `68060c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm`,
+  `68040cm` and `68060cm` both. Do not compare the forms of one model with each other by `fixed`: their cycles per
   instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
