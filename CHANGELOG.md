@@ -18,6 +18,14 @@ the changes listed under "Unreleased".
 - 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
   illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
   instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.
+- 68060 timing (UM60 section 10): the times of the tables of 10.4 to 10.16 in place of those of the 68020, with what
+  10.3 adds for misses in the ATCs and caches, the bus beside the instructions for buffered writes and pushes,
+  misaligned operands, the pipeline synchronization, two instructions at once with ESS in the PCR (dispatch tests 2 to
+  6 of 10.1), the change/use stalls of 10.2, the branch columns by EBC in the CACR (an estimate without the branch
+  cache's state), and the FPU beside the integer unit (10-8). `sizeof(M68060Unit)` grows by 88 bytes, `sizeof(Cpu)`
+  does not change ([README](README.md#cpu-model), #200). What an instruction leaves for the next (the pair, the
+  changed registers, the busy bus and FPU) is not saved:
+  `loadState()`, `setRegisters()`, `reset()`, a halt, a change of model and every exception clear it.
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
   copies L and LE to SL and SLE and ends the lock before its frame, and a change of model and `loadState()` end it
@@ -78,8 +86,8 @@ the changes listed under "Unreleased".
   `examples/m68040.cpp` shows the MMU, a copyback page, `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`, and the FPU
   (#175).
 - The README has a section for the 68030 ([MC68030](README.md#mc68030)): how to switch it on, its `Bus`, what is exact
-  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches and `Cpu::translate()`
-  (#149).
+  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches, a page that a bus
+  error handler maps, and `Cpu::translate()` (#149).
 - The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
@@ -91,9 +99,10 @@ the changes listed under "Unreleased".
   (`M68040Fpu::saveState()`, `loadState()`). They don't change `sizeof(Cpu)` or `M68040Unit` (#170).
 - The same for the 68060, 68LC060 and 68EC060: `m68k::Mmu060State` (`Cpu::saveMmu060State()`, `loadMmu060State()`) with
   the MMU registers, BUSCR, PCR, the ATCs and the reason of a failed instruction fetch, `m68k::Cache060State`
-  (`Cpu::saveCache060State()`, `loadCache060State()`) with the dirty lines, and `m68k::Fpu060State`
-  (`M68060Fpu::saveState()`, `loadState()`). `Cpu::translate()` works on them. `sizeof(Cpu)` and `M68060Unit` do not
-  change ([README](README.md#saving-and-restoring-state), #197).
+  (`Cpu::saveCache060State()`, `loadCache060State()`) with the dirty lines and what one instruction leaves for the
+  clocks of the next (`VERSION` 1: no release had it before), and `m68k::Fpu060State` (`M68060Fpu::saveState()`,
+  `loadState()`). `Cpu::translate()` works on
+  them. `sizeof(Cpu)` and `M68060Unit` do not change ([README](README.md#saving-and-restoring-state), #197, #295).
 - Burst fills of the 68030's caches (CACR's IBE and DBE, CBREQ / CBACK): a line in wrap order, as `read32()` calls,
   from pages whose bus class has the new `BusClass::termination` 2 (synchronous with burst; 1 is synchronous). CIIN and
   bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the
@@ -175,6 +184,9 @@ the changes listed under "Unreleased".
   error of an odd branch target at the end of the instruction. The 68030 takes the same frames;
   the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
   with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
+- 68020 and 68030: the exception processing that ends in a double fault takes time, 3 clocks for each of its bus
+  cycles on the 68020 and 2 on the 68030, plus wait states. It took no clocks but the wait states (README,
+  [68020](README.md#time-of-the-68020) and [68030](README.md#time-of-the-68030)).
 - `CpuState` version 6 also adds `failedFetchNext` and `failedFetchLow`, and `failedFetch` holds the first failed fetch
   of the 68020 and 68030 as well (#40).
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,

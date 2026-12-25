@@ -344,7 +344,8 @@ void testBreakpoint() {
         }
 }
 
-// The 68060 has the times of the 68020 for now: BKPT that of its row and of the exception, RTE of the frame $3 that of $2
+// UM60 Table 10-26 has no row for BKPT: it takes that of the illegal instruction, with its cycle in CPU space (a choice
+// of the README). RTE of the frame $3 takes the time of $2
 void testTimes() {
     fill(mem);
     int clocks[4];
@@ -360,7 +361,7 @@ void testTimes() {
         clocks[i] = cpu.step();
         mem.undo();
     }
-    expect("BKPT", "no longer than ILLEGAL", clocks[1] > clocks[0] + 3); // more than its cycle in CPU space
+    check("BKPT", "clocks of ILLEGAL", (unsigned long long)clocks[1], (unsigned long long)clocks[0]);
     check("RTE, format $3", "clocks", (unsigned long long)clocks[3], (unsigned long long)clocks[2]);
 }
 

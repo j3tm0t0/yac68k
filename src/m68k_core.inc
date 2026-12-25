@@ -392,8 +392,11 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
             // 68040: the exception that did not come to its end (src/m68040_timing.inc); before the first one and in a
             // reset, the clocks are there already
             if (MODEL == 4 && t020_.counting) cycles_ += 16;
+            if ((MODEL == 2 || MODEL == 3) && t020_.counting) endHalted020(); // src/m68020_timing.inc
+            if (MODEL == 6 && t020_.counting) endHalted060(); // src/m68060_timing.inc
             t020_.counting = false; // a halted CPU's time is that of attend()
             t020_.carry = 0;
+            if (MODEL == 6) clearTiming060();
         }
         if (MODEL >= 1) endContinuation();
         YAC68K_LONGJMP(abort_, 1);
@@ -790,6 +793,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     if (MODEL >= 2) {
         t020_.counting = false;
         t020_.carry = 0;
+        if (MODEL == 6) clearTiming060();
         // 68020 (UM 6-4): T0 and M cleared, so that A7 is the ISP, which vector 0 loads; CACR E and F cleared. CAAR
         // and MSP keep their values (the manual says nothing)
         t0flag_ = false;
@@ -820,7 +824,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     }
     // A bus or address error during reset halts without stacking (as a double fault)
     inGroup0_ = true;
-    idle(16);
+    idle(MODEL == 6 ? 39 : 16); // 68060: 45 clocks with the two reads (UM60 Table 10-26)
     uint32_t sp, pc;
     if (MODEL >= 2) { // two long reads; on the 68040 and 68060 of data, as for the other vectors (UM40 8-4, UM60 8-3)
         const int fc = MODEL >= 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
@@ -954,6 +958,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) {
         beginTiming020();
         t020_.op = op;
+        if (MODEL == 6) beginInstr060(op); // src/m68060_timing.inc
     }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
@@ -986,11 +991,13 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) aborted();
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
-    // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
-    if (start <= ~(uint64_t)0 - RUN_SLACK - n)
-        runUntil(start + n);
-    else
+    // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared. (The rare case
+    // first: after the setjmp the coverage counts the first branch once more for each return through it, and derives
+    // that of the second)
+    if (start > ~(uint64_t)0 - RUN_SLACK - n)
         runElapsed(start, n);
+    else
+        runUntil(start + n);
     running_ = false;
     if (endRequest_) { // the only input of attention_ that changes here
         endRequest_ = false;
@@ -1261,6 +1268,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68040_timing.inc"
+#include "m68060_timing.inc"
 #include "m68030_timing.inc"
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"

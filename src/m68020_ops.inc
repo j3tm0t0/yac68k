@@ -150,6 +150,7 @@ template <int MODEL> void Core<MODEL>::bccLong(uint16_t op) {
     const uint32_t hi = irc_, lo = fetch(pc_ + 4);
     useWord(pc_ + 4);
     const uint32_t target = pc_ + 2 + ((hi << 16) | lo);
+    if (MODEL == 6) t020_.var = (int32_t)(target - pc_) <= 0; // backward, for the timing (src/m68060_timing.inc)
     if (cc == 1) { // BSR
         remember040(7);
         push32(pc_ + 6);
@@ -342,6 +343,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
             d_[reg] = off ? (rot >> off) | (rot << (32 - off)) : rot;
         } else {
             data = (data & ~((uint64_t)ones << shift)) | ((uint64_t)result << shift);
+            if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2); // src/m68060_timing.inc
             bfWrite(addr, n, data);
         }
     }

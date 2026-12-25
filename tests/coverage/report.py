@@ -25,7 +25,7 @@ MODELS = {"68000": "opcodes", "68010": "opcodes-68010", "68020": "opcodes-68020"
 # Declarations only, or data outside of functions, so llvm-cov does not list them
 NO_CODE = {"include/yac68k/detail/nodiscard.h", "include/yac68k/fpu_state.h", "include/yac68k/m68040_fpu.h",
            "src/fpu_arith.h", "src/fpu_clocks.h", "src/fpu_tables.inc", "src/m68020_timing_data.inc",
-           "src/m68030_timing_data.inc"}
+           "src/m68030_timing_data.inc", "src/m68060_timing_data.inc", "src/m68060_timing_rows.inc"}
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
 BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")

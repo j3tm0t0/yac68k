@@ -112,6 +112,12 @@ template <> struct Functions<m68k::Cache060State> {
     template <class S> static void add(Fields& f, const S& s) {
         f.push_back(s.version), f.push_back((uint64_t)s.model);
         addLines(f, s.inst), addLines(f, s.data);
+        const auto& t = s.timing;
+        for (uint32_t v : {(uint32_t)t.busBusy, (uint32_t)t.lineBusy, (uint32_t)t.fpuBusy, (uint32_t)t.changed,
+                           (uint32_t)t.quick, (uint32_t)t.loaded, (uint32_t)t.pairable, (uint32_t)t.prevChanged,
+                           (uint32_t)t.prevQuick, (uint32_t)t.prevLoaded, (uint32_t)t.lastExec, (uint32_t)t.lastAddr,
+                           (uint32_t)t.lastStall, (uint32_t)t.lastMem, (uint32_t)t.lastMoveL, (uint32_t)t.lastOpL})
+            f.push_back(v);
     }
 };
 template <> struct Functions<m68k::Fpu060State> {
@@ -337,7 +343,8 @@ bool same(const States& a, const States& b) {
 
 struct Counts {
     long steps = 0, stopped = 0, traced = 0, interrupts = 0, held = 0, errors = 0, returned = 0, pending = 0,
-         unimplemented = 0, locked = 0, failedFetch = 0, translated = 0, cached = 0, runs = 0;
+         unimplemented = 0, locked = 0, failedFetch = 0, translated = 0, cached = 0, runs = 0, busBusy = 0,
+         lineBusy = 0, fpuBusy = 0, pairable = 0;
 };
 
 // One instruction (and, for a control register, the MOVE before it), up to 5 words
@@ -566,6 +573,11 @@ void runProgram(Model model, uint64_t seed, int steps, Counts& n) {
         n.failedFetch += a.cpu.failedFetch != 0;
         n.translated += (a.mmuRegisters.tc & 0x8000) != 0;
         n.cached += a.cpu.cacr >> 31 != 0;
+        const auto& t = a.cache.s.timing;
+        n.busBusy += t.busBusy != 0;
+        n.lineBusy += t.lineBusy != 0;
+        n.fpuBusy += t.fpuBusy != 0;
+        n.pairable += t.pairable;
     }
     CHECK(memory[0].bytes == memory[1].bytes, "model %d seed %d: memory", (int)model, (int)seed);
     n.interrupts += memory[0].acknowledged;
@@ -579,17 +591,20 @@ void testPrograms() {
         for (uint64_t seed = 1; seed <= seeds && !failures; seed++) runProgram(model, seed, 1000, n);
         printf("model %d: %ld steps, %ld with run(); stopped before %ld, %ld traced, %ld interrupts, held after %ld, "
                "%ld bus errors, %ld returns from them, %ld vector 61, BUSCR.L after %ld, FP exception pending after "
-               "%ld, a failed fetch after %ld, MMU on after %ld, data cache on after %ld\n",
+               "%ld, a failed fetch after %ld, MMU on after %ld, data cache on after %ld; busy after: the bus "
+               "%ld, a line %ld, the FPU %ld; a pair possible after %ld\n",
                (int)model, n.steps, n.runs, n.stopped, n.traced, n.interrupts, n.held, n.errors, n.returned,
-               n.unimplemented, n.locked, n.pending, n.failedFetch, n.translated, n.cached);
+               n.unimplemented, n.locked, n.pending, n.failedFetch, n.translated, n.cached, n.busBusy, n.lineBusy,
+               n.fpuBusy, n.pairable);
         if (failures) return;
         // On average one in each program. The MC68EC060 has only bus errors to return from, no faults of the MMU
         const long few = (long)seeds;
         CHECK(n.stopped > few && n.traced > few && n.interrupts > few && n.held > few && n.errors > few &&
                   n.returned > (model == ec060<Model>(0) ? 5 : few) && n.unimplemented > few && n.locked > few &&
-                  n.runs > few,
+                  n.runs > few && n.busBusy > few && n.lineBusy > few && n.pairable > few,
               "too few of something");
         CHECK(!kFpu || model != Model::M68060 || n.pending > few, "too few FP exceptions");
+        CHECK(model != Model::M68060 || n.fpuBusy > few, "the FPU was never busy");
         CHECK(!kMmu || model == ec060<Model>(0) || n.translated > few, "the MMU was off");
         CHECK(!kCache || n.cached > few, "the caches were off");
     }

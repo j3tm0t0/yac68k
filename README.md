@@ -85,8 +85,8 @@ Complete programs, built and run by `ctest`:
   scaled index and a bit field instruction, run with the instruction cache off and on.
 - [examples/m68020_fpu.cpp](examples/m68020_fpu.cpp): the MC68020 with an MC68881 ([FPU](#an-fpu-for-the-68020)), its
   execution times, and the line F exception when there is no FPU.
-- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
-  `Cpu::translate()`.
+- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, a page
+  that a bus error handler maps, and `Cpu::translate()`.
 - [examples/m68040.cpp](examples/m68040.cpp): the MC68040 ([MC68040](#mc68040)) with its MMU, a copyback cache, a device
   that uses the memory directly, and the FPU.
 - [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
@@ -378,6 +378,8 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   RTE that takes the format error for a format without a row (3 to 8, $C to $F, or a ninth throwaway frame), with the
   format error itself, without the trap time or BKPT's row. Line F (without an answer, or as the vector that the coprocessor asks
   for), a privilege violation and a bus error keep their rows.
+- Exception processing that ends in a double fault takes 3 clocks for each of its bus cycles, the last one included (a
+  choice: the tables have no row for it), at least 1 clock.
 - RTE of a frame $9 that it refuses (see [Details](#details-of-the-68020)) takes RTE (Coprocessor) and the trap time of
   the format error, as an instruction that takes an exception after it started.
 - NBCD in memory is timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR.
@@ -734,8 +736,9 @@ The sections above give the details.
 ### MC68030
 
 The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
-(#16). The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and RTM, so [MC68020](#mc68020)
-holds for it too, except where this section says otherwise. Choose the model before `reset()`, and check the result:
+(#16), so their interface can still change. The 68030 is the 68020 with an MMU and a data cache on the chip, without
+CALLM and RTM, so [MC68020](#mc68020) holds for it too, also what is missing there, except where this section says
+otherwise. Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -753,8 +756,8 @@ if (!cpu.setMmuRegisters(mmu)) return 1; // false for values that PMOVE would an
 ```
 
 A system's own code does the last part with PMOVE. [examples/m68030.cpp](examples/m68030.cpp) is a complete program
-that does so. "UM30" below is the MC68030 User's Manual, third edition, "PRM" the M68000 Family Programmer's Reference
-Manual.
+that does so, with a page that a bus error handler maps when it is needed. "UM30" below is the MC68030 User's Manual,
+third edition, "PRM" the M68000 Family Programmer's Reference Manual.
 
 #### The Bus of the 68030
 
@@ -1033,18 +1036,18 @@ further cycle of a burst takes 1 clock (UM30 7-48) and its wait states. Cycles i
 breakpoint) have no class: their wait states only. Outside an instruction (reset), a bus cycle takes 2 clocks and its
 wait states.
 
-A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the
-access: 23 clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long
-page descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the
-one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a
-long or a short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M
-in a page descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with
-their wait states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long
-words of a long descriptor; when they are on ports of different widths, the first is bus and the second takes the
-place of bus in max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search
-after a write of the instruction ends that write: its wait states are no longer in the tail (a choice). This gives
-the times of UM30 11-57 but one: xSLLx without U and M bits takes 42, where the table prints 44 (all other rows of
-that column are 2 below the page column, as the formula gives).
+A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the access: 23
+clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long page
+descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the one that
+points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a long or a
+short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M in a page
+descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with their wait
+states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long words of a long
+descriptor; when they are on ports of different widths, the first is bus and the second takes the place of bus in
+max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search after a write of the instruction ends that write:
+its wait states are no longer in the tail (a choice). This gives the times of UM30 11-57 but one: xSLLx without U and M
+bits takes 42, where the table prints 44 (all other rows of that column are 2 below the page column, as the formula
+gives).
 
 Choices where the tables say nothing, or say two things (`tools/timing030/README.md` has the corrections of printed
 values):
@@ -1064,12 +1067,14 @@ values):
 - BKPT's row comes before the instruction that its breakpoint cycle gives, or the illegal instruction exception;
   RTE (Throwaway) before RTE for each throwaway frame; both by equation 11-1.
 - NBCD in memory is timed as NEG, EXTB.L as EXT, TST An as TST Dn, MULS.L as MULU.L (the rows are equal).
-- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum
-  that includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock
-  cycles, this gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when E = 0,
-  "valid" or "invalid" (with the MMU configuration exception) when E = 1.
+- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum that
+  includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock cycles, this
+  gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when
+  E = 0, "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
   RTE that takes the format error.
+- Exception processing that ends in a double fault takes 2 clocks for each of its bus cycles, the last one included,
+  and their wait states; at least 1 clock.
 - The 68EC030 takes the rows of the 68030: PMOVE of AC0 and AC1 those of TT0 and TT1, of ACUSR those of MMUSR,
   PTEST that of level 0.
 - UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is
@@ -1679,8 +1684,8 @@ bool start060(m68k::Cpu& cpu) {
     - A bit field in 5 bytes is one long word operand at the address of its first byte.
     - A double precision operand has SIZE = double (8-23: "the original access size") and the address of its first byte.
       MA is set only if this address is not a multiple of 8, for the bytes from the next multiple of 8 on. The manual
-      names no size for 12 bytes: each long word of an extended precision or packed decimal operand and of FMOVEM is an
-      operand of its own.
+      names no size for 12 bytes: each long word of an extended precision operand and of FMOVEM is an operand of its
+      own (a packed decimal operand takes vector 55 before it is read).
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
     - A copyback write whose line cannot be read has RE and RW = 01 (or 11), and the instruction starts again.
     - When a later bus cycle of a write fails, the bytes before it are written (in memory or in the
@@ -1734,6 +1739,97 @@ bool start060(m68k::Cpu& cpu) {
   (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
   push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
   address first.
+- Timing (UM60 section 10; #200): each instruction takes the time of its row in the tables of 10.4 to 10.15, which
+  assume that every access hits in the ATCs and caches, and these. The clocks are an estimate: the manual has no
+  example with a total to compare with, and the chip's pipelines (four stages before the OEP, a branch cache with its
+  own state) are not modelled.
+  - Bus cycles on the path of the instruction add the times of 10.3 with w = 2 + the wait states: a line of instructions
+    w + x + y + z (each of x, y, z = 1 + the wait states), the first long word of a data line 2 + w (the rest goes on
+    beside the instruction, and a later instruction with a memory operand waits for it, also if its operand hits another
+    line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache requests": each operand
+    waits for the rest of the fill when it is read or written, the stack of PEA, JSR or BSR too, and such an instruction
+    does not go beside the one before while the line fills), a read that is not cached 2 + w, a write that is not
+    buffered 3 + w (also one to a copyback page with the data cache off), a table search 8 + 3w (data) or 10 + 3w
+    (instructions) and more for its writes and further reads. Buffered writes (ESB) and pushes use the bus beside the
+    instructions; the store buffer holds four writes, so a write that finds the bus busy for more than three of its own
+    size waits (an estimate); a later cycle on the path, and an instruction that synchronizes the pipeline (10.2, 6.:
+    NOP, MOVEC, RTE, ..., also BKPT and HALT before their exception), first waits for them, but a hit does not wait for
+    a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when in its row an
+    operand comes): its start, 1 clock of its row for each operand before the one under way, and what it has waited so
+    far. An operand is an access of at most a long word, as the (r/w) of most rows count: FMOVE.D to or from memory has
+    two, extended precision three (a packed decimal operand takes vector 55 before it is read), the bytes of PACK and
+    UNPK one each, a bit field of 5 bytes one for each of its two parts; BFCHG, BFCLR and BFSET read their field twice
+    by Table 10-16 ((2/1), (4/2)), so their writes come after two or four. So MOVEM.L of 16 registers to memory takes
+    what 16 MOVE.L Dn,(An)+ take. An instruction that synchronizes (TAS and CAS too: 10.2, assumption 6) waits for the
+    bus and the FPU before its first operand, an exception at its end; an FP instruction waits only for the FPU (10-8),
+    not for the bus; the bus cycles of MOVE16, which its row holds, wait for the bus first.
+  - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
+    of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
+    each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control
+    registers moves long words, each aligned at a multiple of 4 and else misaligned as any long word.
+  - The FPU (Table 10-25 with its notes: 3 more for a byte, word or long operand, also in Dn and as a destination, 2
+    for extended precision but in FMOVEM, 1 for a double immediate, 2 and the column (bd,An,Xi) for memory indirect).
+    An FP instruction that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended
+    precision in memory (note 1), holds the OEP for 1 clock and goes on beside the integer instructions for the rest
+    of its time (10-8); another may go beside it in the sOEP. The next FP instruction and an instruction that
+    synchronizes the pipeline (also an exception) wait for its end. Every other FP instruction holds the OEP for its
+    whole time. An FP exception that an earlier instruction left takes the 19 of its row when the next FP instruction
+    starts, after the wait; one of FMOVE to memory or Dn itself (frame $3) 19 and the time of the FMOVE less 1 (note 4
+    of 10-26); BSUN 21.
+  - With ESS in the PCR, an instruction goes beside the one before it (0 clocks) when the dispatch tests 2 to 6 of
+    10.1 allow it: classes of Tables 10-2 and 10-3, no PC-relative, (bd,An,Xi) or memory indirect mode, one memory
+    operand between the two, no register that the first changes used for an address or (but for the two MOVE cases of
+    10-9) as an operand. Test 1 always passes (10.2, 2.: the words are there).
+  - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2, 3.):
+    2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and none for
+    a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The stall lies
+    before the operands: inside what the instruction waits for the bus, the store buffer, a fill or the FPU because of
+    the instructions before it, but not inside a wait for its own writes. The part of it that
+    is not inside a wait moves the buffered writes and fills of the instruction too (an estimate). The registers
+    used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and (Ay)+,(Ax)+ (ABCD,
+    ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack: PEA, JSR, BSR, RTS, RTR
+    and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD use it too but add to it, so a later use of A7
+    stalls as after any other result; UNLK uses only its An. A register counts as changed if the instruction names it as
+    its result, by its opcode and extension word and whether or not its value changes: also MULx.L, DIVx.L, MOVEM,
+    MOVEC, MOVES, the bit fields, DBcc, CAS (Dc), MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after
+    MOVE to SR and ANDI, EORI and ORI to SR, whose new S may select the other stack pointer.
+  - Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
+    cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
+    taken and one forward that is not; the others as predicted incorrectly.
+  - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there
+    takes that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt. Vector 61 takes the row Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds
+    its broadcast cycle. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
+  - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
+    is busy with buffered writes, the time the FPU is busy) is not in `CpuState`: `loadState()`, `setRegisters()`,
+    `reset()`, a halt, a change of model and every exception clear it, so the clocks after them depend only on the
+    state. `Cache060State` has it, so that a load can put it back ([saving and restoring
+    state](#saving-and-restoring-state)). `setCycles()` moves the times the bus and the FPU are busy with the counter.
+  - Choices where the tables are open: "<= k" is k; tables without columns for the PC-relative modes take those of
+    An; a memory indirect mode takes the column of (bd,An,Xi) and 2; a bit field in Dn takes the row "< 5 Bytes".
+    Where 10.1 and 10.2 are open: only MOVE.L (not MOVEQ) is the "move long to register" of the first exception of
+    test 6; the An of LEA is an address result, so a second instruction may use it as an operand; MOVE.B and MOVE.W
+    to Dn do not need the old Dn; an index loaded by MOVE.L <mem>,An stalls 1 clock (3 for .W, .L*2, .L*8); the
+    second instruction of a pair waits for a register that the dispatch before the pair changed, as far as its stall
+    is longer than that of the first; only the dispatch just before counts for a stall (one instruction between
+    removes the whole stall). Of the FPU: FMOVE of FPCR, FPSR or FPIAR takes its row without the 3 clocks of a long
+    operand, and the column Dn for FPIAR and An; FMOVEM of two or three of them, FSAVE and FRESTORE take the column
+    (An), the only one printed, in every mode; FNOP, which is FBF to the next word, takes the column of FBcc forward
+    not taken (2); FBcc takes its row of Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time,
+    as its result goes to the integer side, but lets an instruction go beside it (Table 10-4).
+  - `reset()` takes the 45 clocks of Table 10-26, with its two reads and the first long word of instructions; 47 if
+    the PC is 2 mod 4, as the first instruction is then in two long words.
+  - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
+    their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An
+    access error takes the 19 clocks on top of the bus cycles before it, the failed one included (a read that is not
+    cached: 2 + w, so 23 without wait states), also in CAS, TAS and MOVE16, whose rows hold their bus cycles. A failed
+    cycle of the vector or frame of an exception (an interrupt too) adds only its wait states, as those cycles do, and
+    the access error takes its own row, not that of the interrupt. Exception processing that ends in a double fault (a
+    halt) takes its row as if it did not, on top of the bus cycles before it, and waits for the FPU and the bus as
+    well (a choice: the tables have no row for it). PLPA with an ATC miss takes the 28 of its row, which hold the
+    table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row ("<= 5394" for
+    all lines), whatever it pushes. CINV and CPUSH, MOVE16, CAS and TAS hold the bus cycles of their
+    operands in their rows (MOVE16: 18 when its source is not in the cache, else 11); their instruction fetches cost
+    as for another instruction, but for the fetch again after CINV and CPUSH, in their maxima.
 - The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
   exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
   a 64-bit product, DIVU.L and DIVS.L with a 64-bit dividend, and CAS.W and CAS.L at an address that is not a multiple
@@ -1744,10 +1840,10 @@ bool start060(m68k::Cpu& cpu) {
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
 - PULSE ($4ACC, UM60 9-30) only drives the PSTx pins, which a Bus does not see: it does nothing, in both modes, and
-  takes NOP's time for now. With the 68060's own times it is to take 1 clock in the pOEP only, without NOP's
-  synchronization: section 10 has no row for it, and 9-30 gives only the one clock of its PSTx code (a choice).
-  HALT ($4AC8) is privileged: a privilege violation in user mode. In supervisor mode the 68060 would stop until its
-  debug port restarts it; there is no debug port here, so it is the illegal instruction exception, vector 4 (a choice).
+  takes 1 clock in the pOEP only, without NOP's synchronization: section 10 has no row for it, and 9-30 gives only
+  the one clock of its PSTx code (a choice). HALT ($4AC8) is privileged: a privilege violation in user mode. In
+  supervisor mode the 68060 would stop until its debug port restarts it; there is no debug port here, so it is the
+  illegal instruction exception, vector 4 (a choice). It synchronizes the pipeline first in both modes (10.2, 6.).
   On the other models both words stay illegal instructions.
 - The MC68LC060 is the 68060 without the FPU, the MC68EC060 without the FPU and without paged translation (UM60 1-3,
   appendices A and B). They need only the first object, `cpu.set68060(&unit, nullptr)`, and no library of the FPU; one
@@ -1763,8 +1859,6 @@ bool start060(m68k::Cpu& cpu) {
   - MC68EC060 (UM60 B-1): there is no table search. The transparent translation registers and the default attributes of
     TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
     PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
-- Not yet: the 68060 timing (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of
-  STOP and a bus cycle). The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1995,7 +2089,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
   | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, the state of LOCK, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
-  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines; about 20 Kbytes |
+  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines, and what one instruction leaves for the clocks of the next; about 20 Kbytes |
   | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 
   With them, a 68030, 68040 or 68060 continues exactly as without the interruption: the same bus cycles, table searches
@@ -2004,7 +2098,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   you leave them out, a `Cpu` that had another model before has its MMU off and its FPU as after a reset; one that had
   the same model keeps its MMU registers, ATC and FPU, which may not fit the memory that you restore. Each function of
   `Cpu` returns false and changes nothing on another model than its own. A load function does so for another `VERSION`,
-  for a state of another model, and for contents that no program can reach (the header lists them). Each checks only its
+  for a state of another model, and for contents that no program can reach (the header lists them; of the 68060's timing in `Cache060State` only values
+  out of range or that contradict each other). Each checks only its
   own struct, but `loadMmu060State()` also compares the reason of a failed fetch with `CpuState::failedFetch`, and the
   revision in PCR with that of the `M68060Unit`. Of the 68030's replacement history only a full ATC without any history
   bit is refused; other combinations that this library never reaches are accepted and only change which entry is

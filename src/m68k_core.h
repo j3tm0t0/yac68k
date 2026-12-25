@@ -29,6 +29,8 @@ namespace mmu060 { // the bits of the fault status long word that a translation 
 static constexpr uint32_t PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, WP = 0x80, TWE = 0x40, TTR = 8;
 } // namespace mmu060
 
+struct Res060; // src/m68060_timing.inc
+
 // The object with the units of the 68040 or the 68060. Not std::conditional: bare metal builds have no <type_traits>
 template <int MODEL> struct UnitOf {
     typedef M68040Unit type;
@@ -207,6 +209,7 @@ public:
     void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
     // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
     void plainCycle(bool write) {
+        if (MODEL == 6) return; // the 68060's are in units (an interrupt, BKPT, LPSTOP): in their rows
         if (MODEL >= 2)
             busCycle020(0, write);
         else
@@ -219,6 +222,7 @@ public:
     void finishTiming020();
     void endInstr020();
     void chargeUnit020(uint64_t v);
+    void endHalted020();
     void faultTiming020(int vector, bool frameB = false);
     int eaKind020(int f, int slot, bool immLong) const;
     uint64_t exceptionTime020(int vector, uint16_t op);
@@ -241,6 +245,38 @@ public:
     void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
     void endInstr040();
     void finishTiming040();
+    // The 68060's (src/m68060_timing.inc)
+    static uint16_t classify060(uint16_t op);
+    static void noteEntry060(int entry, uint16_t code);
+    void noteIndexed060(uint16_t ext);
+    uint64_t now060() const;
+    bool waitUntil060(uint64_t end, unsigned limit);
+    void operand060();
+    void readAgain060(int parts);
+    void sync060(unsigned flags);
+    void busWait060();
+    void busBeside060(int clocks);
+    void bufferWait060(int clocks);
+    int stallUnit060(int stall);
+    void busCycle060(int waits, bool write);
+    void walk060(int unit);
+    void misaligned060(uint32_t addr, int size, uint8_t mode, bool write);
+    void beginUnit060();
+    void beginInstr060(uint16_t op);
+    int eaKind060(int f, int slot) const;
+    int eaTime060(int f, int slot) const;
+    int rowTime060(uint16_t op, unsigned& flags);
+    int exceptionTime060(int vector, uint16_t op);
+    int fpTime060(uint16_t op, bool& beside) const;
+    void fpOperand060(uint32_t addr, int len);
+    void charge060(int clocks, unsigned flags);
+    void endInstr060();
+    void finishTiming060();
+    void endHalted060();
+    void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
+    void eaRes060(int f, int slot, Res060& r) const;
+    void resources060(uint16_t op, Res060& r) const;
+    int dispatch060(uint16_t op, int clocks);
     // The 68030's (src/m68030_timing.inc). Parts030: the rows of a unit (see charge030()), op 0 for none
     struct Parts030 {
         uint64_t ea = 0, op = 0;
@@ -899,9 +935,9 @@ public:
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
-    uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false);
-    // one: the long words are one operand (68060: for LE), not one for each control register
-    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool one = true);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false, bool control = false);
+    // control: FMOVEM of control registers, long words each one operand (68060: timing and LE)
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool control = false);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();
     bool fpCondition040(uint16_t predicate, bool& result);

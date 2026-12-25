@@ -100,7 +100,10 @@ template <int MODEL> void Core<MODEL>::writePush040(int fc, bool fast) {
     if (!fast) p = nullptr;
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
         const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
-        lineCycle040(c, true, n == 0);
+        if (MODEL == 6)
+            timedCycle060(c, 4, true, n ? Timing060::LINE_REST : Timing060::PUSH); // src/m68060_timing.inc
+        else
+            lineCycle040(c, true, n == 0);
         if (p) {
             uint8_t* q = p + (a & 0xffff);
             q[0] = (uint8_t)(v >> 24);
@@ -202,7 +205,10 @@ YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const u
     Unit& u = unit();
     for (uint32_t n = 0; n < 16; n += 4) {
         const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
-        lineCycle040(c, false, n == 0);
+        if (MODEL == 6)
+            timedCycle060(c, 4, false, n ? Timing060::LINE_REST : Timing060::LINE_FIRST); // src/m68060_timing.inc
+        else
+            lineCycle040(c, false, n == 0);
         uint32_t v;
         if (p) {
             const uint8_t* q = p + (a & 0xffff);
@@ -373,7 +379,6 @@ template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
     t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
     t020_.fetching = false;
-    if (MODEL == 6) t020_.fetchLongs++; // the 68060 has the 68020's times for now
     if (u.fillCount_ <= (MODEL == 6 ? 0 : w & 1)) return false;
     holdData_ = u.fill_[w];
     return true;
@@ -547,6 +552,7 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
         t020_.data = (uint16_t)(t020_.fetchCycles - lines); // the instruction waits for its pushes (UM40 10-8)
         t020_.fetchCycles = 0;
     }
+    if (MODEL == 6) unit060_->time_.ownFetch = true; // src/m68060_timing.inc
     refetch();
 }
 
@@ -563,6 +569,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     const int fc = fcData();
     uint32_t pa;
     uint8_t mode;
+    if (MODEL == 6) operand060(); // its source: the time line (src/m68060_timing.inc)
     noteAccess040(from, 16, 0, fc, false);
     if (!translate040(from, fc, false, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     const bool cachable = mode < M68040Unit::NONCACHABLE && !(MODEL == 6 && locked040());

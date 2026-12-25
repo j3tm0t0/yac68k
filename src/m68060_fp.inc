@@ -72,6 +72,7 @@ template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32
 // instruction starts again, and so does its exception (UM60 8-17)
 template <int MODEL> void Core<MODEL>::fpOwnException060(int format, int vector, uint32_t address) {
     fpu060_->undo_ = true;
+    unit060_->time_.fpPost = format == 3; // its time has that of the FMOVE (src/m68060_timing.inc)
     if (format) fpException060(format, vector, pc_ + 2, address);
     else exception(vector, frameInstr_, 4); // BSUN
     fpu060_->undo_ = false;
@@ -165,14 +166,16 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
     if (out && MODE > 1) addr = fpAddress040(op, c.length);
     // Of 8 bytes, not for FMOVEM of two control registers
     const bool isDouble = c.length == 8 && (c.transfer == fpu::kOperandIn || c.transfer == fpu::kOperandOut);
-    if (!out && c.length) addr = fpRead040(op, c.length, data, isDouble);
+    // FMOVEM of control registers: long words, aligned at a multiple of 4 (UM60 10.2, 5.)
+    const bool control = c.transfer == fpu::kControlIn || c.transfer == fpu::kControlOut;
+    if (!out && c.length) addr = fpRead040(op, c.length, data, isDouble, control);
     const int vector = f.calls_->execute(f, c, frameInstr_, data);
     const int format = vector ? f.calls_->frameFormat(f) : 0;
     if (out) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
             f.undo_ = true;
             if (isDouble) beginDouble060(addr);
-            fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut); // a register each, for LE
+            fpWrite040(op, c.length, addr, data, control);
             undo040_ &= ~UNDO_DOUBLE;
             f.undo_ = false;
         }
@@ -192,17 +195,23 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
     f.undo_ = true; // a bus error: NULL stays NULL (UM60 6-36, D-17)
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
-        for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+        for (int i = 0; i < n; i++) { // each register one operand of 12 bytes (fpOperand060(), UM60 10.2, 5.)
+            fpOperand060(addr + 12 * (uint32_t)i, 12);
+            for (int k = 0; k < 3; k++) data[3 * i + k] = read<4>(addr + 12 * (uint32_t)i + 4 * (uint32_t)k);
+        }
+        fpOperand060(0, 0);
         for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
     } else {
         for (int i = 0; i < n; i++) { // to -(An) the registers go down, the long words of each one up
             uint32_t data[3];
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+            fpOperand060(a, 12);
             const bool held = holdLock060(); // each register one operand for LE (src/m68k_core.h)
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
             endOperand060(held);
         }
+        fpOperand060(0, 0);
     }
     f.undo_ = false;
     fpFinishAn040(op, 12 * n);
@@ -229,6 +238,7 @@ template <int MODEL> void Core<MODEL>::opFpBcc060(uint16_t op) {
     } else {
         target += sext16(irc_);
     }
+    t020_.var = (int32_t)(target - pc_) <= 0; // backward, for the timing (src/m68060_timing.inc)
     bool result = false;
     const int vector = fpu060_->calls_->condition(*fpu060_, op, frameInstr_, result);
     if (vector) return fpOwnException060(0, vector, 0);
@@ -273,8 +283,10 @@ template <int MODEL> void Core<MODEL>::opFsave060(uint16_t op) {
     uint32_t frame[fpu::Fpu060::kFrameLength];
     f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * fpu::Fpu060::kFrameLength);
+    fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength); // one operand of 12 bytes for the timing (UM60 10.2, 5.)
     const bool held = holdLock060(); // the frame one operand for LE (src/m68k_core.h)
     for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+    fpOperand060(0, 0);
     endOperand060(held);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * fpu::Fpu060::kFrameLength);
@@ -289,9 +301,14 @@ template <int MODEL> void Core<MODEL>::opFrestore060(uint16_t op) {
     M68060Fpu& f = *fpu060_;
     const uint32_t addr = fpAddress040(op, 0);
     uint32_t frame[fpu::Fpu060::kFrameLength];
+    fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength); // one operand of 12 bytes for the timing (UM60 10.2, 5.)
     frame[0] = read<4>(addr);
-    if (!f.calls_->frameLength(frame[0])) return exception(14, frameInstr_, 4);
+    if (!f.calls_->frameLength(frame[0])) {
+        fpOperand060(0, 0);
+        return exception(14, frameInstr_, 4);
+    }
     for (int i = 1; i < fpu::Fpu060::kFrameLength; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
+    fpOperand060(0, 0);
     f.calls_->restoreFrame(f, frame);
     fpFinishAn040(op, 4 * fpu::Fpu060::kFrameLength);
     prefetch();
