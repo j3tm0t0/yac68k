@@ -35,6 +35,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     t020_.special = true;
     noTrace_ = true;
     if (writeFaults_) restart060(); // the store of an FMOVE (src/m68060_fault.inc), as in exception020()
+    if (unit060_->buscr_) exceptionBuscr060(); // SL and SLE, the end of the lock (src/m68k_state.cpp)
     setFaultPc(pc_);
     rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68060_fault.inc)
     const uint16_t old = getSR();
@@ -46,7 +47,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     write<4>(sp + 4, pc << 16 | formatWord(format, vector));
     write<4>(sp + 8, address);
     if (format == 4) write<4>(sp + 12, frameInstr_);
-    jumpVector(read<4>(vectorAddress(vector)));
+    jumpVector(readVector(vector));
 }
 
 // RTE from a frame $3 while the FPU has a post-instruction exception pending: it is taken at once, with the SR and PC
@@ -171,7 +172,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
             f.undo_ = true;
             if (isDouble) beginDouble060(addr);
-            fpWrite040(op, c.length, addr, data);
+            fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut); // a register each, for LE
             undo040_ &= ~UNDO_DOUBLE;
             f.undo_ = false;
         }
@@ -198,7 +199,9 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
             uint32_t data[3];
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+            const bool held = holdLock060(); // each register one operand for LE (src/m68k_core.h)
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
+            endOperand060(held);
         }
     }
     f.undo_ = false;
@@ -270,7 +273,9 @@ template <int MODEL> void Core<MODEL>::opFsave060(uint16_t op) {
     uint32_t frame[fpu::Fpu060::kFrameLength];
     f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * fpu::Fpu060::kFrameLength);
+    const bool held = holdLock060(); // the frame one operand for LE (src/m68k_core.h)
     for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+    endOperand060(held);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * fpu::Fpu060::kFrameLength);
     prefetch();

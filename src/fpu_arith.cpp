@@ -349,8 +349,8 @@ Extended divideNumbers(Context& c, const Format& f, const Number& d, const Numbe
             q |= 1;
         }
     }
-    // The rest of the quotient is rest / s.mant. It is never a multiple of 1/4: a quotient of 65 or 66 bits times
-    // s.mant would have more than the 64 bits of d.mant.
+    // The rest of the quotient is rest / s.mant. It is never 1/4, 1/2 or 3/4: the quotient would then be an odd number
+    // of 65 or 66 bits (times a power of two) that divides d.mant times a power of two, and so d.mant with its 64 bits.
     U128 m = {q, 0};
     if (rest) {
         const uint64_t other = s.mant - rest;

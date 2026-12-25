@@ -146,13 +146,14 @@ template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int ski
 }
 
 // The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
-// one made again at the frame's fault address; a read returns its value
+// one made again at the frame's fault address; a read returns its value. The values are the frame's, which a handler
+// may have changed: only the bytes of the operand count, as a program could not have read more
 template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
     uint32_t v;
     if (replayLeft_) {
         replayLeft_--;
         const int p = replayPos_++;
-        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+        v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(size);
         noteRead020(v);
         return v;
     }
@@ -174,7 +175,7 @@ template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int 
         low = readRest020<FAST>(rest, faultAddr_, fc);
         opActive_ = false;
     }
-    v = skip ? faultPart_ << (8 * rest) | low : low;
+    v = (skip ? faultPart_ << (8 * rest) | low : low) & bytesMask(size);
     noteRead020(v);
     return v;
 }
@@ -258,7 +259,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::lockedRead020(uint32
     if (replayLeft_) {
         replayLeft_--;
         const int p = replayPos_++;
-        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+        v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(S);
     } else {
         opAddr_ = addr;
         opSize_ = S;
@@ -412,12 +413,21 @@ template <int MODEL> void Core<MODEL>::keepMovem020() {
 // if the fault is taken now (two marks already, or a log that does not fit)
 template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const uint32_t key = (addr & busMask() & ~3u) | 1 | (uint32_t)((fc >> 2) & 1) << 1;
-    // A marked long word makes no bus cycle, so its fetch does not fail again; but one with a mark for its second word
-    // only does, when its first word is fetched without an image: then the mark is for both words
-    const int slot = !pfMark_[0] || pfMark_[0] == key ? 0 : !pfMark_[1] || pfMark_[1] == key ? 1 : -1;
+    // Every deferral marks something new: a long word in a free mark, or the first word of one whose mark was for the
+    // second word only (fetched without an image). So there are at most four of them until a fault is taken, and step()
+    // returns, whatever fails. A long word that is marked whole makes no bus cycle; its fetch can fail again only with
+    // an address error (a frame changed by a handler), which is taken now
+    auto usable = [&](int n) { return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n))); };
+    // (the second is not used before the first)
+    const int slot = usable(0) ? 0 : pfMark_[0] != key && usable(1) ? 1 : -1;
     if (slot < 0) return;
     const uint32_t la = addr & busMask() & ~3u;
-    const bool low = imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1); // an image of the first word: that is good
+    // The first word is good if it comes from an image, or if the instruction has it in the pipe since its start (IRC;
+    // after a change of flow or refetch() it is wanted from memory). But not a second time for the same long word
+    const bool again = pfMark_[slot] == key;
+    const bool pipe = ((istate_ >> 16) & 0xff) == 1 && !flow_ && !(istate_ & IS_REFETCH) &&
+                      la == ((instrPc_ + 2) & busMask());
+    const bool low = !again && (pipe || imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1));
     keepMovem020();
     const uint32_t st = istate_;
     if (MODEL == 3 && deferMmu030()) { // an MMU instruction that is done (src/m68030_fault.inc)
@@ -494,12 +504,12 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
+    dropImages020(); // those of a $B frame were for this run only, not for a trace handler
     if (trace && !noTrace_ && traced020()) {
         beginTrace020();
         exception(9, pc_, 4);
         finishTiming020();
     }
-    dropImages020(); // those of a $B frame were for this run only
 } // (aborted() ends the step: endStep020())
 
 // RTE of $B around the instruction it runs again: its timing record kept, and put back in one place (the counts of

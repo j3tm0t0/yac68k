@@ -48,9 +48,9 @@ public:
 
     // Address of exception vector v: from address 0 on the 68000, from VBR on the 68010 and later
     uint32_t vectorAddress(int v) const { return (MODEL >= 1 ? vbr_ : 0) + (uint32_t)v * 4; }
-    // The handler's address, for the 68020 and later. On the 68040 a miss makes no line in the data cache (UM40 4-7)
+    // The handler's address, for the 68020 and later. 68040, 68060: a miss makes no line in the data cache (UM40 4-7)
     uint32_t readVector(int v) {
-        if (MODEL == 4 && slow040_) return readTranslated040(vectorAddress(v), 4, fcData(), true, false);
+        if (MODEL >= 4 && slow040_) return readTranslated040(vectorAddress(v), 4, fcData(), true, false);
         return read<4>(vectorAddress(v));
     }
     // 68010 and later: the format / vector offset word of an exception stack frame (format in bits 15-12, then the
@@ -293,7 +293,8 @@ public:
     uint32_t rerunAddress(bool word, bool write);
     enum : uint32_t { IS_CYCLE = 1, IS_READ = 0x100, IS_INSTR = 0x10000, IS_TRACE = 0x20000, IS_RESTART = 1u << 24,
                       IS_MOVEM = 1u << 25,
-                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28 };
+                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28,
+                      IS_REFETCH = 1u << 29 }; // refetch(): the word in IRC is read again
     void noteRead(uint16_t v) {
         if (MODEL == 1) {
             const uint32_t st = istate_;
@@ -663,12 +664,34 @@ public:
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
     void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);
-    bool buffered060(int fc, uint8_t mode) const {
-        return (cacr_ & 0x20000000) && (mode == 0 || mode == 3) && (fc & 3) == 1 && !busLocked_ && !inGroup0_ &&
+    bool buffered060(int fc, uint8_t mode) const { // every mode but noncachable precise and BYPASS
+        return (cacr_ & CACR060_ESB) && (mode <= 1 || mode == 3) && (fc & 3) == 1 && !locked040() && !inGroup0_ &&
                !(undo040_ & UNDO_SYSTEM);
     }
     void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    // LOCK of BUSCR (src/m68k_state.cpp): asserted before the first bus cycle of an operand, after a line push and the
+    // table search; negated after the bus cycles of a write with LE set. Not by the accesses of a table search
+    // (inIack_)
+    void lockOperand060() {
+        if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
+    }
+    // LE ends the lock only after the whole operand, not after its part of a line or a page: holdLock060() before its
+    // parts, endOperand060(held) after them
+    bool holdLock060() {
+        const bool held = lockHeld060_;
+        lockHeld060_ = true;
+        return held;
+    }
+    void endOperand060(bool held) {
+        lockHeld060_ = held;
+        lockWritten060();
+    }
+    void lockWritten060() {
+        if (MODEL == 6 && lock060_ && (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON && !inIack_ &&
+            !lockHeld060_)
+            setLock060(LOCK_ENDED);
+    }
     void finishWrites060();
     void noteFetch060(bool atc);
     // Whether a failed fetch of the long word at a (logical or physical), in the processing of an access error, an
@@ -679,11 +702,16 @@ public:
     void beginDouble060(uint32_t addr);
     void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
     [[noreturn]] void restart060();
+    bool writeMemory040(uint32_t pa, uint32_t v, int left, int fc, bool fast, uint8_t mode);
+    void lose060(uint32_t fslw, uint32_t addr);
+    void latePush060();
+    void moveLine060(int fc, uint8_t mode);
+    [[noreturn]] void fillFault060(uint32_t pa);
     // Bits of the FSLW (UM60 Figure 8-6); those of the translation are in mmu060
     static constexpr uint32_t FSLW_MA = 0x08000000, FSLW_LK = 0x02000000, FSLW_READ = 0x01000000,
                               FSLW_WRITE = 0x00800000, FSLW_LONG = 0x00400000, FSLW_WORD = 0x00200000,
-                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_SBE = 0x2000,
-                              FSLW_RE = 0x20, FSLW_WE = 0x10;
+                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_SBE = 0x2000, FSLW_PBE = 0x4000,
+                              FSLW_LINE = 0x00080000, FSLW_RE = 0x20, FSLW_WE = 0x10;
     [[noreturn]] void addressError060(uint32_t addr);
     void rte060();
     void movec060(uint16_t op);
@@ -755,9 +783,15 @@ public:
     M68040Unit* unitOf(const M68040Unit*) const { return unit040_; }
     M68060Unit* unitOf(const M68060Unit*) const { return unit060_; }
     Unit& unit() const { return *unitOf(static_cast<const Unit*>(nullptr)); }
-    // The caches of src/m68040_cache.inc. The 68060, whose CACR has EDC and EIC in the same bits, has none yet (#194)
-    bool dataCache040() const { return MODEL != 6 && CpuCore::dataCache040(); }
-    bool instCache040() const { return MODEL != 6 && CpuCore::instCache040(); }
+    // The number of the set for pa in a cache (0: data, 1: instructions). 68060: with FOC or FIC only half of the sets;
+    // as with atcSets040(), the number loses its highest bit, and a change flushes nothing
+    int cacheSet040(int cache, uint32_t pa) const {
+        const bool half = MODEL != 6 || (cacr_ & (cache ? CACR060_FIC : CACR060_FOC));
+        return (int)((pa >> 4) & (half ? 63 : 127));
+    }
+    // The operand is locked: it goes past the data cache. 68060: also with BUSCR.L (UM60 5-5)
+    bool locked040() const { return busLocked_ || (MODEL == 6 && (unit060_->buscr_ & BUSCR_L)); }
+    bool exception040() const { return inGroup0_ || (undo040_ & UNDO_SYSTEM); } // writes the frame of an exception
     // 68040, address translation (src/m68040_mmu.inc)
     static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
     // MC68EC060: E and P have no effect (UM60 B-1), so no search is made and nothing makes an entry in an ATC
@@ -813,8 +847,11 @@ public:
     int findLine040(int cache, uint32_t pa) const;
     int victim040(int cache, uint32_t pa) const;
     void takeLine040(int i);
-    void writePush040(int fc);
+    void writePush040(int fc, bool fast = true);
+    bool pushCycles040(int fc);
     bool tryPush040(int fc = FC_SUPER_DATA);
+    void cleanLine060(int i);
+    void writeThrough060(int i, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     bool dropLine040(int i);
     [[noreturn]] void pushFault040();
     void addPush040();
@@ -850,7 +887,8 @@ public:
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
     uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false);
-    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    // one: the long words are one operand (68060: for LE), not one for each control register
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool one = true);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();
     bool fpCondition040(uint16_t predicate, bool& result);

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
 #include "yac68k/m68060.h"
@@ -182,27 +184,35 @@ void testRecovered() {
     bus.faulting = true;
 }
 
-// CpuState::cacheDisabled: refused for the 68060, as setCacheDisabled() refuses it; nothing changes
+// CpuState::cacheDisabled: a state that was saved while CDIS is on can be loaded, on the 68040 and on the 68060. The
+// 68000 has no CDIS: refused, and nothing changes
 void testCacheDisabled() {
     printf("cacheDisabled\n");
     bus.cpu = nullptr;
-    bus.setup();
-    CHECK_EQ(cpu.setModel(Model::M68060), 1);
+    static CpuState s, before, after;
+    for (Model model : {Model::M68040, Model::M68060}) {
+        bus.setup();
+        CHECK_EQ(cpu.setModel(model), 1);
+        cpu.reset();
+        CHECK_EQ(cpu.setCacheDisabled(true), 1);
+        cpu.saveState(s);
+        CHECK_EQ(s.cacheDisabled, 1);
+        CHECK_EQ(cpu.setCacheDisabled(false), 1);
+        CHECK_EQ(cpu.loadState(s), 1);
+        cpu.saveState(after);
+        CHECK_EQ(after.cacheDisabled, 1);
+        CHECK_EQ(cpu.setCacheDisabled(false), 1);
+    }
+    CHECK_EQ(cpu.setModel(Model::M68000), 1);
     cpu.reset();
     CHECK_EQ(cpu.setCacheDisabled(true), 0);
-    static CpuState s, before, after;
-    cpu.saveState(s);
-    CHECK_EQ(s.cacheDisabled, 0);
     cpu.saveState(before);
+    s = before;
     s.cacheDisabled = true;
     s.d[0] = 0x12345678;
     CHECK_EQ(cpu.loadState(s), 0);
     cpu.saveState(after);
     CHECK_EQ(memcmp(&before, &after, sizeof before), 0);
-    s.model = Model::M68040; // a 68040 has CDIS
-    s.cacheDisabled = true;
-    s.interruptHeld = false;
-    CHECK_EQ(cpu.loadState(s), 1);
 }
 
 // A state of the 68060 with a coprocessor instruction that waits, T0 or a second stack: refused
@@ -255,7 +265,7 @@ void testFrames() {
         uint32_t fslw;
     } kCases[] = {
         {"MOVE.W D0,(A0) at a faulting address", 0x3080, 1u << 23 | 1u << 21 | 5u << 16 | 0x10}, // RW 01, size word
-        {"TAS (A0) at a faulting address", 0x4ad0, 1u << 25 | 3u << 23 | 5u << 16 | 0x20}, // LK, RW 11,
+        {"TAS (A0) at a faulting address", 0x4ad0, 1u << 25 | 3u << 23 | 5u << 16 | 0x20}, // LK, RW 11
     };
     bus.cpu = &cpu;
     for (const auto& k : kCases) {

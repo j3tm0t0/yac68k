@@ -97,7 +97,7 @@ template <> struct Functions<m68k::Mmu060State> {
     template <class S> static void add(Fields& f, const S& s) {
         const auto& r = s.registers;
         for (uint32_t v : {s.version, (uint32_t)s.model, r.tc, r.urp, r.srp, r.itt0, r.itt1, r.dtt0, r.dtt1,
-                           s.control.buscr, s.control.pcr, s.fetchFault})
+                           s.control.buscr, s.control.pcr, s.fetchFault, (uint32_t)s.lock})
             f.push_back(v);
         addAtc(f, s.inst), addAtc(f, s.data);
     }
@@ -806,7 +806,7 @@ void testRefused() {
         STATE(true, s.mflag = !s.mflag);                 // M is there, and selects nothing
         STATE(false, s.otherSsp = 0x100);                // one supervisor stack
         STATE(false, s.caar = 1);                        // no CAAR
-        STATE(false, s.cacheDisabled = true);            // no CDIS here (README)
+        STATE(kCache, s.cacheDisabled = true); // the 68060 has CDIS since its caches (#194)
         STATE(false, s.copState = 1; s.copOp = 0xf200);  // no coprocessor interface
         STATE(false, s.loopActive = true; s.loopOp = 0x20d8); // the 68010's
         STATE(false, s.holdAddr |= 2);

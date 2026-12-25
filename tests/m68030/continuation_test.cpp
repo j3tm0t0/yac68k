@@ -249,7 +249,7 @@ void compareEnd(const m68k::Registers& got, const m68k::Registers& want) {
 }
 
 // Whether call n of a log belongs to a table search for the page of the supervisor stack. If it fails, the search
-// leaves an entry with the B bit for that page (UM30 9-18), so that the frame cannot be stacked: a double bus fault
+// leaves an entry with the B bit for that page (UM30 9-19), so that the frame cannot be stacked: a double bus fault
 // (7-94, 8-8)
 bool searchesStack(const std::vector<Call>& log, size_t n) {
     if (!log[n].table()) return false;
@@ -265,12 +265,18 @@ void failOne(const Program& p, const Variant& v, int n, int mode) {
     while (places[(size_t)hit].kind == 't')
         if (++hit == (int)places.size()) return;
     // The search for the page of the next instruction's words: their fault waits until they are used (UM30 8-27). An
-    // operand in the same page and space comes first and finds the entry with the B bit (9-18): a data fault
-    if (hit != n && places[(size_t)hit].kind == 'f' && places[(size_t)hit].at >= v.code + (uint32_t)p.end)
+    // operand in the same page and space comes first and finds the entry with the B bit (9-19): a data fault.
+    // start() gives the first two words in the pipe. At 4n + 2 the second one is the first half of the long word that
+    // is fetched next: it is good, whatever becomes of that fetch, as each stage has its own status (11-2), and so it
+    // is after a change of the ATC, which only translates accesses (9-17). The fetch is then for the word after it
+    const uint32_t inPipe = v.code + 4, wanted = std::max(places[(size_t)hit].at, inPipe);
+    bool fetchWaits = false;
+    if (hit != n && places[(size_t)hit].kind == 'f' && wanted >= v.code + (uint32_t)p.end)
         for (int i = hit; i < (int)places.size(); i++) {
             const Call &f = clean->mem.log[(size_t)hit], &o = clean->mem.log[(size_t)i];
             if (places[(size_t)i].kind != 'o' || o.fc != f.fc || o.addr / PAGE != f.addr / PAGE) continue;
             hit = i;
+            fetchWaits = true;
             break;
         }
     const Place& q = places[(size_t)hit];
@@ -324,6 +330,11 @@ void failOne(const Program& p, const Variant& v, int n, int mode) {
         left = q.end - at;
         const int fc = p.flags & SUPER ? 1 : c.fc;
         if (!checkDataFrame(name, m, frame, at, (int)left, c.write, fc, rmw)) return;
+        if (fetchWaits) { // a stage without its word, which nothing has tried to use (UM30 8-28)
+            const uint32_t ssw = m.word(frame + SSW);
+            check(name, "FC and FB for a word that was not used yet", ssw & (FC | FB), 0);
+            expect(name, "neither RC nor RB is set for the failed fetch", (ssw & (RC | RB)) != 0);
+        }
         if (c.write) {
             const uint32_t mask = left == 4 ? 0xffffffffu : (1u << 8 * left) - 1;
             check(name, "data output buffer", m.longWord(frame + DOB) & mask, clean->mem.get(at, (int)left));
@@ -333,7 +344,7 @@ void failOne(const Program& p, const Variant& v, int n, int mode) {
             expect(name, "stacked PC outside of the program", stackedPc >= v.code && stackedPc < end);
         }
     }
-    if (search) m.flush(); // the entry of the failed search stays in the ATC otherwise (UM30 9-17)
+    if (search) m.flush(); // the entry of the failed search stays in the ATC otherwise (UM30 9-19)
     std::vector<Call> want = data;
     m68k::Registers last = clean->registers();
     // The calls of the operands before the failed one

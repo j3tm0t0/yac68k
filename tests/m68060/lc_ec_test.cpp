@@ -179,7 +179,8 @@ void testApi(Model model) {
     c.caar = 0, c.msp = 0x5000;
     check(name, "an MSP accepted", cpu.setControlRegisters(c), 0);
     c.msp = 0;
-    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 0);
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1); // CDIS, as on the 68060
+    check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
 
     // The PCR: the identification of the MC68LC060 and MC68EC060 (UM60 A-1, B-1), the revision of the unit, and DFP,
     // which can be written and has no effect (choice)
@@ -233,7 +234,7 @@ void testApi(Model model) {
         check(name, "loadState() with T0", other.loadState(s), 0);
         s.t0flag = false;
         s.cacheDisabled = true;
-        check(name, "loadState() with CDIS", other.loadState(s), 0);
+        check(name, "loadState() with CDIS", other.loadState(s), 1);
         s.cacheDisabled = false;
         check(name, "loadState() again", other.loadState(s), 1);
         // A 68060's state needs the FPU: refused, and nothing changes

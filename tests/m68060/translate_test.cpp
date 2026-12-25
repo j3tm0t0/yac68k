@@ -116,6 +116,11 @@ struct Counts {
     long steps = 0, fault[7] = {}, source[4] = {}, mode[4] = {}, hidden = 0;
 };
 
+// Field by field: a copy of the struct may have anything in its padding
+bool sameLines(const m68k::Cache060State::Lines& a, const m68k::Cache060State::Lines& b) {
+    return !memcmp(a.tag, b.tag, sizeof a.tag) && !memcmp(a.data, b.data, sizeof a.data) && a.counter == b.counter;
+}
+
 // The answer, and that nothing else happened
 Translation ask(Machine& m, uint32_t la, int fc, bool write) {
     static m68k::Mmu060State before, after;
@@ -274,6 +279,25 @@ void testFields(m68k::Model model) {
         CHECK(t.writeProtected == c.writeProtected && t.supervisorOnly == c.supervisorOnly &&
                   (int)t.cacheMode == (c.physical ? 2 : 0),
               "case %d: W %d, S %d, mode %d", line, t.writeProtected, t.supervisorOnly, (int)t.cacheMode);
+
+        // The same with the page descriptor in a dirty line of the data cache: a table search does not look there
+        // (UM60 5-9), so memory has to count
+        m68k::ControlRegisters control;
+        m.cpu.getControlRegisters(control);
+        control.cacr = 0x80000000;
+        CHECK(m.cpu.setControlRegisters(control), "setControlRegisters()");
+        static m68k::Cache060State cache;
+        CHECK(m.cpu.saveCache060State(cache), "saveCache060State()");
+        cache.data.tag[(PAGES >> 4 & 127) * 4] = (PAGES & 0xfffffc00) | 0x1f;
+        for (uint32_t& v : cache.data.data[(PAGES >> 4 & 127) * 4]) v = 0x00b00001;
+        CHECK(m.cpu.loadCache060State(cache), "loadCache060State()");
+        static m68k::Cache060State before, after;
+        CHECK(m.cpu.saveCache060State(before), "saveCache060State()");
+        const Translation cached = ask(m, LOGICAL + 0x234, c.fc, c.write);
+        CHECK(m.cpu.saveCache060State(after), "saveCache060State()");
+        CHECK(sameLines(before.data, after.data) && sameLines(before.inst, after.inst), "translate() changed a cache");
+        CHECK(cached.fault == t.fault && cached.physical == t.physical, "case %d with the data cache: fault %d, %08x",
+              line, (int)cached.fault, cached.physical);
 
         // A descriptor that cannot be read. If only the second look at a protected page needs it, the fault stays
         for (int fail = 0; fail < 3; fail++) {
