@@ -13,8 +13,8 @@ namespace m68k {
 namespace detail {
 
 // base: An, or the address of the extension word for the PC. pc: the PC is the base (suppressed or not), so the
-// pointer of a memory indirect mode is read from program space, as the operand is (PRM 2-1 makes PC-relative
-// references program references; the space of the pointer read itself is not named, so this is a choice)
+// pointer of a memory indirect mode is read from program space, as the operand is (PRM 2.1; the figures of 2.2.14 and
+// 2.2.15: "value at indirect mem. address in prog. space")
 template <int MODEL> uint32_t Core<MODEL>::indexed020(uint32_t base, bool pc) {
     uint16_t ext = readExt();
     int r = (ext >> 12) & 7;

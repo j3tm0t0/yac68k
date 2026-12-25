@@ -146,7 +146,8 @@ static bool takeOver(std::unique_ptr<Cpu>& cpu, Mem& mem, Extension& ext, const 
     cpu->saveState(s);
     if (!cpu->saveMmuState(u) || !cpu->saveCache030State(c)) return false;
     std::unique_ptr<Cpu> n(new Cpu(&mem));
-    if (!n->setModel(setup.model) || !bursts(*n, &ext, sizeof ext, setup) || !n->loadState(s) || !n->loadMmuState(u) || !n->loadCache030State(c)) return false;
+    if (!n->setModel(setup.model) || !bursts(*n, &ext, sizeof ext, setup)) return false;
+    if (!n->loadState(s) || !n->loadMmuState(u) || !n->loadCache030State(c)) return false;
     cpu.swap(n);
     mem.cpu = cpu.get();
     return true;
@@ -602,6 +603,40 @@ static void testOpcodeStages() {
     }
 }
 
+// A data fault while the next long word, on a page that is not there either, waits for its use: RC without FC and no
+// image of stage C (UM30 8-28). RTE makes the read again, and then that long word is fetched again: it is the opcode
+// at 4n that follows, so $A
+static void testDataBehindPrefetch() {
+    const char* n = "a data fault behind a failed prefetch";
+    Machine m;
+    m.mem.put(PCODE + 0xffc, 4, 0x4e712010); // NOP; MOVE.L (A0),D0
+    m.mem.put(PDATA + 0x10, 4, 0x12345678);
+    m.mem.put(TABLE_CODE + 4, 4, 0);
+    m.mem.put(TABLE_DATA, 4, 0);
+    m.r.a[0] = LDATA + 0x10;
+    m.go(LCODE + 0xffc);
+    m.step();
+    check(n, "PC after NOP", m.r.pc, LCODE + 0xffe);
+    m.step();
+    check(n, "PC", m.r.pc, HANDLER + 32);
+    check(n, "format word", m.frame(6, 2), 0xb008);
+    check(n, "stacked PC", m.frame(2, 4), LCODE + 0xffe);
+    check(n, "SSW", m.frame(0xa, 2) & 0xf17f, 0x3145);
+    check(n, "stage C", m.frame(0xc, 2), 0);
+    check(n, "stage B address", m.frame(0x24, 4), LCODE + 0x1002);
+    m.mem.put(TABLE_DATA, 4, PDATA | DESC);
+    MmuRegisters u;
+    m.cpu.getMmuRegisters(u);
+    if (!m.cpu.setMmuRegisters(u)) printf("%s: setMmuRegisters()\n", n), fails++; // empties the ATC
+    m.step();
+    check(n, "D0 after RTE", m.r.d[0], 0x12345678);
+    if (m.r.pc != HANDLER + 32) m.step();
+    check(n, "PC of the next fault", m.r.pc, HANDLER + 32);
+    check(n, "its format word", m.frame(6, 2), 0xa008);
+    check(n, "its stacked PC", m.frame(2, 4), LCODE + 0x1000);
+    check(n, "its SSW", m.frame(0xa, 2) & 0xf100, 0xb000);
+}
+
 // A fetch fault in the dialog of a coprocessor instruction is taken at once: the frame names the long word that failed
 static void testDialogFetch() {
     const char* n = "a fetch fault in a coprocessor's dialog";
@@ -755,6 +790,7 @@ int main(int argc, char** argv) {
     testFrames();
     testOpcodeStages();
     testDialogFetch();
+    testDataBehindPrefetch();
     testVersions();
     testHalts();
     int variant = 0;

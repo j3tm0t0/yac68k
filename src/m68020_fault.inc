@@ -593,6 +593,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
     keepMovem020();
+    // Stage C, the word after the first, of a long word whose fetch failed, and not used yet: RC without FC
+    // (UM30 8-28: "a fault occurred during a prefetch for the corresponding stage"), so that RTE fetches it again
+    const bool noStageC = !used && pfMarked020(instrPc_ + 2, (startSR() & 0x2000) ? 6 : 2);
     clearFaults020();
     updateAttention();
     // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
@@ -677,6 +680,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         // (stage C is at 4n + 2 for example when DBcc ends its loop: it reads the word after its displacement)
         if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
     }
+    if (noStageC) ssw |= 0x2000;
     uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
     // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
@@ -695,7 +699,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // Bit 9: kind 1, the trace exception, taken again by RTE (+$30: the address of the traced instruction)
     w[0x08 / 2] = (uint16_t)(kind | (data || carry ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0) | (inTrace ? 0x200 : 0));
     w[0x0a / 2] = ssw;
-    w[0x0c / 2] = used ? 0 : snapIrc_; // stage C: the word after the first, as at the start; a failed word: 0
+    w[0x0c / 2] = used || noStageC ? 0 : snapIrc_; // stage C: the word after the first, as at the start; failed: 0
     w[0x10 / 2] = (uint16_t)((carry ? faultAddr_ : faultAddr) >> 16);
     w[0x12 / 2] = (uint16_t)(carry ? faultAddr_ : faultAddr);
     w[0x14 / 2] = (uint16_t)(instr >> 16);
@@ -747,9 +751,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     YAC68K_LONGJMP(abort_, 1);
 }
 
-// RTE of a $A frame (32 bytes at sp; the first two long words read). RC set: the word at PC + 2 is fetched again,
-// clear: stage C is taken from the frame. The opcode at PC is always fetched (the frame has no stage D). The $A of a
-// failed opcode (FC set) names that opcode with FC and RC: its image is not used, the opcode is fetched again
+// RTE of a $A frame (32 bytes at sp; the first two long words read). RC and RB (not FC
+// and FB: UM30 8-28, 8-29) say what happens to stage C, the word at PC + 2, and stage B, that at PC + 4: set, it is
+// fetched again; clear, it is taken from the frame. The opcode at PC is always fetched (the frame has no stage D)
 template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_t lo) {
     uint16_t w[FRAME_A_SIZE / 2];
     w[0] = (uint16_t)(hi >> 16);
@@ -773,8 +777,16 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     a_[7] = sp + FRAME_A_SIZE;
     setSR(w[0]);
     if (pc & 1) return oddTarget020(pc);
+    imgKey_[0] = (ssw & 0x2000) ? 0 : ((pc + 2) & busMask()) | 1;
+    imgKey_[1] = (ssw & 0x1000) ? 0 : ((pc + 4) & busMask()) | 1;
+    imgVal_[0] = w[6];
+    imgVal_[1] = w[7];
+    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
     jump(pc);
-    if (!(ssw & 0xa000)) irc_ = w[6];
+    // Stage B goes to the holding register, in its long word: at PC + 2 = 4n it is there already, with stage C
+    if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
+    imgKey_[0] = imgKey_[1] = 0;
+    fetchHook_ = pfMark_[0] != 0;
 }
 
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read

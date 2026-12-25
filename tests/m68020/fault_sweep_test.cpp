@@ -1323,6 +1323,27 @@ int main() {
     // A fetch of the handler that fails after the coprocessor's take exception primitive (UM20 7.4.18): the dialog has
     // ended with the frame, so it is an ordinary fetch fault, taken when the handler's opcode is used ($A: at the
     // boundary), whose RTE goes to the handler
+    // An exception that the coprocessor's answer starts in the user state (supervisor check: privilege violation), a
+    // fault on its frame: the $B frame goes on the supervisor stack and holds the SR of the user state (copTake()
+    // saves S, M and the trace bits, as exception processing does)
+    {
+        Test t = {"cpGEN supervisor check", {0xf200, 0x0000}, 0, 0};
+        setup(t, 0x0000, 32);
+        b.resp = {0x0400};
+        Registers q; cpu.getRegisters(q);
+        const uint32_t usp = q.usp, ssp = q.ssp;
+        b.failAt = 4; b.dataCalls = 0; // the command, the response, AB, then the first write of the frame
+        cpu.step();
+        cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 32 || q.usp != usp || sp >= ssp || ssp - sp > 0x80 || b.r16(sp + 6) != 0xb008 ||
+            b.r16(sp + 0x1c) != 0x0000) {
+            printf("  cop supervisor check, frame: pc %x usp %x (%x) ssp %x (%x) format %04x SR at the start %04x\n",
+                   q.pc, q.usp, usp, sp, ssp, b.r16(sp + 6), b.r16(sp + 0x1c));
+            fails++;
+        }
+    }
     {
         Test t = {"cpGEN take exception", {0xf200, 0x0000}, 0, 0};
         setup(t, 0x2700, 32);
