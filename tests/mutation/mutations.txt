@@ -5662,7 +5662,7 @@
 
 [MC68040 Cache040State: the lines are clean after a load]
 - u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
-+ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)M68040Unit::LINE_DIRTY : 0;
++ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)CacheUnit040<SETS>::LINE_DIRTY : 0;
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the data of the lines is lost]
@@ -7796,4 +7796,9 @@
 [MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
 - if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
 + {}
+@ m68060/saved_state_fields_test
+
+[MC68060 caches: hasDirtyCacheLines() looks at half of the lines]
+- const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
++ const int n = (int)M68040Unit::LINES;
 @ m68060/saved_state_fields_test
