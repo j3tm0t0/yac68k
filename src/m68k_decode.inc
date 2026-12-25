@@ -243,6 +243,8 @@ static H decodeMove(uint16_t op) {
 
 static H decodeLine4(uint16_t op) {
     int sz = (op >> 6) & 3;
+    if (MODEL == 6 && op == 0x4acc) return &C::template thunk<&C::opNop>;     // PULSE (src/m68060_ops.inc)
+    if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>; // HALT
     switch (op) {
     case 0x4afc: return &C::template thunk<&C::opIllegal>;
     case 0x4e70: return &C::template thunk<&C::opReset>;
