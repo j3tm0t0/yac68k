@@ -5974,7 +5974,7 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: LE ends the lock after the first long word of an FP double]
-- const bool held = MODEL == 6 && holdLock060();
+- const bool held = MODEL == 6 && !control && holdLock060();
 + const bool held = false;
 @ m68060/lock_test
 
@@ -6048,6 +6048,11 @@
 
 [Bus lock: a table search left by a callback stays in progress]
 - inWalk_ = inFill_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: FMOVEM of control registers holds the lock over all of them]
+- fpWrite040(op, c.length, addr, data, control);
++ fpWrite040(op, c.length, addr, data, false);
 @ m68060/lock_test
 
 [MC68060 BUSCR: an exception does not copy L and LE]

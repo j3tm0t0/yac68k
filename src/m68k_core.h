@@ -828,6 +828,7 @@ public:
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
     uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false, bool control = false);
+    // control: FMOVEM of control registers, long words each one operand (68060: timing and LE)
     void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool control = false);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();

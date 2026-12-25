@@ -108,7 +108,8 @@ uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data, bool isDou
     return addr;
 }
 
-// Writes the operand, to addr if it is not a register. control: as in fpRead040()
+// Writes the operand, to addr if it is not a register. control: as in fpRead040(); on the 68060 also one operand for LE
+// for each register, not for all
 template <int MODEL>
 void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool control) {
     const uint32_t v = data[0] >> (len < 4 ? 32 - 8 * len : 0);
@@ -127,10 +128,10 @@ void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t
         writeRestart<2>(addr, v);
     } else {
         if (MODEL == 6 && !control) fpOperand060(addr, len); // src/m68060_timing.inc
-        const bool held = MODEL == 6 && holdLock060(); // one operand for LE (src/m68k_core.h)
+        const bool held = MODEL == 6 && !control && holdLock060(); // one operand for LE (src/m68k_core.h)
         for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
         if (MODEL == 6) fpOperand060(0, 0);
-        if (MODEL == 6) endOperand060(held);
+        if (MODEL == 6 && !control) endOperand060(held);
     }
 }
 
