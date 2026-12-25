@@ -797,7 +797,8 @@ public:
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
     uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false);
-    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    // one: the long words are one operand (68060: for LE), not one for each control register
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool one = true);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();
     bool fpCondition040(uint16_t predicate, bool& result);

@@ -105,7 +105,8 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
 }
 
 // Writes the operand, to addr if it is not a register
-template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data) {
+template <int MODEL>
+void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool one) {
     const uint32_t v = data[0] >> (len < 4 ? 32 - 8 * len : 0);
     if (MODE == 1) {
         a_[REG] = v;
@@ -121,9 +122,9 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
     } else if (len == 2) {
         writeRestart<2>(addr, v);
     } else {
-        const bool held = MODEL == 6 && holdLock060(); // one operand for LE (src/m68k_core.h)
+        const bool held = MODEL == 6 && one && holdLock060(); // one operand for LE (src/m68k_core.h)
         for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
-        if (MODEL == 6) endOperand060(held);
+        if (MODEL == 6 && one) endOperand060(held);
     }
 }
 

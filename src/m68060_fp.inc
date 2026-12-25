@@ -172,7 +172,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
             f.undo_ = true;
             if (isDouble) beginDouble060(addr);
-            fpWrite040(op, c.length, addr, data);
+            fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut); // a register each, for LE
             undo040_ &= ~UNDO_DOUBLE;
             f.undo_ = false;
         }

@@ -5970,7 +5970,7 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: LE ends the lock after the first long word of an FP double]
-- const bool held = MODEL == 6 && holdLock060();
+- const bool held = MODEL == 6 && one && holdLock060();
 + const bool held = false;
 @ m68060/lock_test
 
@@ -6044,6 +6044,11 @@
 
 [Bus lock: a table search left by a callback stays in progress]
 - inWalk_ = inFill_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: FMOVEM of control registers holds the lock over all of them]
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
++ fpWrite040(op, c.length, addr, data, true);
 @ m68060/lock_test
 
 [MC68060 BUSCR: an exception does not copy L and LE]
@@ -7577,13 +7582,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + {
 + f.undo_ = true;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of control registers ends NULL]
@@ -7592,13 +7597,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of FP registers ends NULL]
