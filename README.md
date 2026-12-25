@@ -1751,30 +1751,33 @@ privileged and use frames of three long words. The rest is left to [software](#s
 
 #### Software for the 68060
 
-The chip leaves these instructions to software. They take the exception at once and do nothing else: the operand is not
-read or written, and An and the FP registers do not change. The program has to bring the handlers, Motorola's M68060
+The chip leaves these instructions to software. They take the exception at once (after one that an earlier FP
+instruction left pending) and do nothing else: the operand is not read or written, and An and FP0 to FP7 do not change.
+FPIAR gets the address of an FP instruction of vector 11 or 55, and all of them but FScc, FDBcc and FTRAPcc clear the
+exception byte of FPSR, as at the start of every FP operation. The program has to bring the handlers, Motorola's M68060
 software package or its own. The core has no option to run the instructions itself.
 
 | Instructions | Exception |
 | --- | --- |
 | MOVEP, CHK2, CMP2, CAS2; MULU.L and MULS.L with a 64-bit product; DIVU.L and DIVS.L with a 64-bit dividend; CAS.W and CAS.L at an address that is not a multiple of the size (UM60 8-8, C-5) | Vector 61, frame $0 with the address of the instruction |
-| The transcendental functions, FGETEXP, FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc, FTRAPcc | Vector 11, frame $2 with the address of the next instruction and that of the operand |
+| The transcendental functions, FGETEXP, FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc, FTRAPcc, also with a packed operand | Vector 11, frame $2 with the address of the next instruction and that of the operand |
 | FMOVEM.X with the list in Dn; FMOVEM.L of two or three control registers from an immediate; an immediate operand in extended or packed precision | Vector 60, frame $0 with the address of the instruction |
-| FP instructions with a packed operand in memory, also as the destination of FMOVE | Vector 55, frame $2 with the address of the next instruction and that of the operand |
+| The other FP instructions with a packed operand in memory, also as the destination of FMOVE | Vector 55, frame $2 with the address of the next instruction and that of the operand |
 
 Denormalized and unnormalized FP operands are left to software too (vector 55), but the instruction has done a part of
 its work by then ([docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060)):
 
-- FMOVE of such an FP register to memory or a data register takes the exception at once, with frame $3: the address of
-  the next instruction and that of the operand (0 for a data register). Nothing is written, but (An)+ and -(An) have
-  changed An.
+- FMOVE of such an FP register to memory (but in packed precision: the table above) or to a data register takes the
+  exception at once, with frame $3: the address of the next instruction and that of the operand (0 for a data register).
+  Nothing is written, but (An)+ and -(An) have changed An.
 - FMOVE to an FP register, an arithmetic instruction, FCMP and FTST take no exception themselves, whether the operand is
   such a value or the FP register that they calculate with. They have read the operand, and (An)+ and -(An) have changed
-  An; the FP registers do not change. The exception comes before the next FP instruction other than FSAVE and FRESTORE,
+  An; FP0 to FP7 do not change. The exception comes before the next FP instruction other than FSAVE and FRESTORE,
   with frame $0 and the address of that instruction.
 
 An exception with vector 55, also that of a packed operand, stays pending in its handler until FSAVE, FRESTORE or a
-reset. A handler that only returns gets it again: at the next FP instruction, or at once after a frame $3.
+reset; FRESTORE of the frame that FSAVE wrote makes it pending again. A handler that only returns gets it again: at the
+next FP instruction, or at once after a frame $3.
 
 - At vector 61, CAS undoes (An)+ and -(An), and a memory indirect mode has read its pointer. An addressing mode that
   the instruction does not have is still an illegal instruction.
