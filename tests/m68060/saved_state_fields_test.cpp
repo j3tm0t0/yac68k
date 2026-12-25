@@ -242,6 +242,18 @@ void testCaches(Model model) {
     CACHE(false, s.inst.tag[4 * 127] = 0x12345801);
     CACHE(true, s.inst.tag[4 * 63] = 0x12345801);
 
+    // Each line counts for hasDirtyCacheLines(), also the last one alone
+    for (int line : {0, 255, 256, 511}) {
+        static m68k::Cache060State s;
+        clear(s);
+        s.version = m68k::Cache060State::VERSION;
+        s.model = model;
+        s.data.tag[line] = 0x1234541f;
+        CHECK(load(m, s) && m.cpu.hasDirtyCacheLines(), "line %d is dirty", line);
+        s.data.tag[line] = 0x12345401;
+        CHECK(load(m, s) && !m.cpu.hasDirtyCacheLines(), "line %d is clean", line);
+    }
+
     // The dirty lines come back, and loadState() drops them
     m68k::CpuState cpu;
     m.cpu.saveState(cpu);

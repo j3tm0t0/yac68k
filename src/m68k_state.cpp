@@ -1008,6 +1008,7 @@ bool CpuCore::dirtyLines040() const {
 
 // With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
 void CpuCore::updateTranslate060() {
+    forgetXlat(); // TC or a TTR may have changed
     const Mmu060Registers& m = unit060_->mmu_;
     const uint32_t enable = model_ == Model::M68EC060 ? 0u : (uint32_t)TC040_E; // no table search there (UM60 B-1)
     translate040_ = (m.tc & (enable | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
@@ -1018,6 +1019,9 @@ void CpuCore::forgetXlat() {
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
     if (is040(model_)) unit040_->forgetXlat();
+#endif
+#ifdef YAC68K_WITH_68060
+    if (is060(model_)) unit060_->forgetXlat();
 #endif
 }
 

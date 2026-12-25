@@ -21,8 +21,8 @@ the changes listed under "Unreleased".
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
   the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
-  result that is not stored. The register stays unchanged, as before; the codes did too
-  ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
+  result that is not stored. The register stays unchanged, as before; until now the condition codes did too. FCMP and
+  FTST change in the same way ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
@@ -53,6 +53,8 @@ the changes listed under "Unreleased".
   two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
   `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
   `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#mc68060), #186).
+- The same fast path for the 68060 as for the 68040 (below), also with the store buffer on. `M68060Unit` grows by 1,184
+  bytes with 64-bit pointers and 672 with 32-bit ones, to about 22,900 bytes; the other sizes stay (#196).
 - A fast path for translated accesses of the 68040, as on the 68030: straight to the host memory of a fast page while the
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays

@@ -607,7 +607,8 @@ struct Board : m68k::Bus {
 - The FPU answers coprocessor ID 1 only, and returns false for everything else in CPU space. A Bus that has more there
   (breakpoint cycles, another coprocessor) looks at the address, or goes on when the FPU returns false.
 - Without an FPU (the functions return false, the default) its instructions are line F exceptions, vector 11.
-- Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it.
+- Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it. A board that is wired in
+  another way can call `fpu.reset()` from `resetDevices()`.
 - The state of the FPU is not in `CpuState`: save it with `Mc68881::saveState()` beside that of the `Cpu`.
 - An instruction takes only the clocks of its bus cycles, unless you call `fpu.setTiming(true)` and pass the time that
   goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
@@ -1452,7 +1453,7 @@ Without them `setModel()` returns false:
 #include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches, BUSCR and PCR
 #include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (library yac68k::fpu_060)
 
-static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 21,700 bytes
+static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 22,900 bytes
 static m68k::M68060Fpu fpu;
 
 bool start060(m68k::Cpu& cpu) {
@@ -1665,8 +1666,9 @@ not buffered. The registers and the condition codes are those of before the inst
   chip (UM60 8-25, 8-28).
 - Choices:
   - LK is set for TAS and CAS, for every access while L in the BUSCR is set (also a push, and an instruction word that
-    was fetched then), and for a bus error in the locked read-modify-write of a table search, which sets U in a page
-    descriptor; not for the search's other accesses. TTR is set for each fault of an access that a transparent
+    was fetched then; from the write of L on, though UM60 7-5 begins the lock with the next operand), and for a bus
+    error in the locked read-modify-write of a table search, which sets U in a page descriptor; not for the search's
+    other accesses. TTR is set for each fault of an access that a transparent
     translation register matched.
   - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
   - An instruction fetch has SIZE = long word. MOVE16 never sets MA. A bit field in 5 bytes is one long word operand at
@@ -1750,6 +1752,7 @@ too, for what the 68060 has in common with them. The sections above and the comm
 | PLPA | Always in the data MMU; with DFC 0, 3, 4 or 7 nothing changes; its access error has SIZE = byte | UM60 D-23; not given |
 | FSLW | SP and not WP if a page has both | not given |
 | FSLW | Of a table search, only a bus error in its locked read-modify-write sets LK | UM60 Figure 4-9; 8-22 names "table searches" |
+| FSLW | While L in the BUSCR is set, LK from the write of L on | UM60 7-5: the lock begins with the next operand |
 | FSLW | RW is 11 for the read and the write of an instruction that does both | UM60 8-23 |
 | FSLW | SIZE = long word for an instruction fetch and for a bit field in 5 bytes; MOVE16 never sets MA | not given |
 | FSLW | SIZE = double for a double precision operand, MA only past a multiple of 8; each long word of 12 bytes is an operand | UM60 8-23: "the original access size"; none for 12 bytes |

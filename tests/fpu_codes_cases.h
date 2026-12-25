@@ -130,6 +130,12 @@ const Case kCases[] = {
     {"FSIN of -0", kFp | 0x0e, kPlusOne, kMinusZero, {0, 0, 0}, 0xff00, 0x035aff00,
      {0, 0x0c5a0000, true}, {11, 0x035a0000, false}, {11, 0x035a0000, false}, kMinusZero},
 
+    // The quotient byte belongs to the result: it stays with the register
+    {"FREM, signaling NAN", kFp | 0x25, kPlusOne, kPlusSnan, {0, 0, 0}, 0x4000, 0x0e5aff00,
+     {54, 0x015a4080, false}, {11, 0x0e5a0000, false}, {11, 0x0e5a0000, false}, kNone},
+    {"FMOD, 1 by 0", kFp | 0x21, kPlusOne, kPlusZero, {0, 0, 0}, 0x2000, 0x0e5aff00,
+     {52, 0x015a2080, false}, {11, 0x0e5a0000, false}, {11, 0x0e5a0000, false}, kNone},
+
     // FMOVE to memory does not affect the codes (UM881 2-4, UM40 9-4, UM60 6-5)
     {"FMOVE.L to memory, signaling NAN", kOut, kPlusOne, kMinusSnan, {0, 0, 0}, 0x4000, 0x065aff00,
      SAME(54, 0x065a4080, false), kNone},
