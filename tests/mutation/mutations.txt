@@ -8274,6 +8274,126 @@
 + (void)s;
 @ m68060/saved_state_test
 
+[MC68060 Cache060State: the time of the bus is not loaded]
+- m.busFree = cycles_ + t.busBusy;
++ m.busFree = cycles_;
+@ m68060/saved_state_test
+
+[MC68060 Cache060State: the fill of a line is not loaded]
+- m.lineFree = cycles_ + t.lineBusy;
++ m.lineFree = cycles_;
+@ m68060/saved_state_test
+
+[MC68060 Cache060State: the time of the FPU is not loaded]
+- m.fpFree = cycles_ + t.fpuBusy;
++ m.fpFree = cycles_;
+@ m68060/saved_state_test
+
+[MC68060 Cache060State: the registers that changed are not loaded]
+- m.changed = t.changed;
++ m.changed = 0;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: those without a stall are not loaded]
+- m.quick = t.quick;
++ m.quick = 0;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: the An loaded from memory are not loaded]
+- m.loaded = t.loaded;
++ m.loaded = 0;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: whether a pair is possible is not loaded]
+- m.pairable = t.pairable != 0;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: prevChanged is not loaded]
+- m.prevChanged = t.prevChanged;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: prevQuick is not loaded]
+- m.prevQuick = t.prevQuick;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: prevLoaded is not loaded]
+- m.prevLoaded = t.prevLoaded;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: lastExec is not loaded]
+- m.lastExec = t.lastExec;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: lastAddr is not loaded]
+- m.lastAddr = t.lastAddr;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: lastStall is not loaded]
+- m.lastStall = t.lastStall;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: lastMoveL is not loaded]
+- m.lastMoveL = t.lastMoveL;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: lastOpL is not loaded]
+- m.lastOpL = t.lastOpL;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: lastMem is not loaded]
+- m.lastMem = t.lastMem != 0;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: quick keeps registers from before an exception]
+- t.quick = m.quick & m.changed; // an exception clears only changed
++ t.quick = m.quick;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: prevQuick keeps registers from before an exception]
+- t.prevQuick = p ? m.prevQuick & m.prevChanged : 0;
++ t.prevQuick = p ? m.prevQuick : 0;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a fill longer than the bus is busy is saved]
+- t.lineBusy = line <= t.busBusy ? (uint16_t)line : 0;
++ t.lineBusy = (uint16_t)line;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a fill longer than the bus is busy is accepted]
+- if (t.lineBusy > t.busBusy || (t.fpuBusy != 0 && !fpu)) return false;
++ if (t.fpuBusy != 0 && !fpu) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a busy FPU without FPU is accepted]
+- if (t.lineBusy > t.busBusy || (t.fpuBusy != 0 && !fpu)) return false;
++ if (t.lineBusy > t.busBusy) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a bus busy for longer than any is accepted]
+- if (s.timing.busBusy > M68060Unit::BUS_AHEAD) return false;
++ 
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: any registers are accepted]
+- return !((quick | loaded) & ~changed) && !(loaded & 0xff);
++ return changed || true;
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: any lastMoveL and lastOpL are accepted]
+- return (t.lastMoveL < 16 || t.lastMoveL == 0xff) && (t.lastOpL < 8 || t.lastOpL == 0xff);
++ return true;
+@ m68060/saved_state_fields_test
+
 [MC68060 translate(): a descriptor in the data cache counts]
 - if (MODEL != 6 && dataCache040()) i = findLine040(0, pa);
 - if (MODEL != 6 && i >= 0) {

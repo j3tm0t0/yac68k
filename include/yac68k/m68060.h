@@ -131,6 +131,23 @@ struct Cache060State {
         uint32_t data[512][4]; // the long words, the byte at the lowest address in bits 31-24
         uint8_t counter;       // 0 to 3: the line of a full set that is replaced next
     } inst, data;
+    // No contents of a cache, but nor is it in CpuState: what one instruction leaves for the clocks of the next
+    struct Timing {
+        // The clocks from CpuState::cycles on for which the bus still works beside the instructions, on buffered
+        // writes, pushes and lines (0 to 30000), the fill of a line of data goes on (0 to busBusy), and the FPU works
+        // on its last instruction (0 without FPU)
+        uint16_t busBusy, lineBusy;
+        uint8_t fpuBusy;
+        // Registers, bit 0-7 Dn, 8-15 An: those that the last instruction, or the last two at once, changed; of them
+        // those that an address can use without a stall, and the An loaded from memory
+        uint16_t changed, quick, loaded;
+        // 1 if the next instruction may go beside the last one (PCR.ESS). If 0, the rest is saved as 0 and ignored
+        uint8_t pairable;
+        uint16_t prevChanged, prevQuick, prevLoaded; // the same of the instruction before the last one
+        uint16_t lastExec, lastAddr; // of the last one: its results, and the An that its addresses changed
+        uint8_t lastStall, lastMem;  // the clocks it waited for a register; 1 if it had an operand in memory
+        uint8_t lastMoveL, lastOpL;  // Rx of MOVE.L to Rx (0 to 15), Dx of <op>.L to Dx (0 to 7), or 255
+    } timing;
 };
 
 // The memory management units and the caches of the MC68060, and what the access error needs. About 21,800 bytes,

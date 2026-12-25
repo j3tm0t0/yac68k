@@ -287,7 +287,8 @@ cd build && ctest
   states of the MMU, the caches and the FPU are saved and loaded with them.
 - `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State`, `Cache060State` and `Fpu060State`
   field by field: which values are accepted and refused, that a refused state changes nothing, and that a load alone
-  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. The first two also on the MC68LC060 and MC68EC060;
+  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. Programs of pairs, stalls and traps, saved and
+  loaded after each step, take the same clocks. The first two also on the MC68LC060 and MC68EC060;
   the latter refuses each ATC entry.
 - `m68060_translate_test` (with `YAC68K_WITH_68060`): `Cpu::translate()` for reads and writes with each function code on
   random trees with random bits in TC, against the reference model of the MMU, and against the accesses of MOVES and
