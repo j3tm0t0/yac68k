@@ -144,9 +144,11 @@ cd build && ctest
   address register, and before TST.L with the registers that they change), buffered writes,
   double faults, synchronizing and FP instructions while the FPU or the bus is busy, caches, translation and fast pages
   on and off,
-  the FPU beside the integer unit, and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
+  the FPU beside the integer unit, stalls together with waits for the bus, the store buffer, a line fill and the FPU
+  (examples and random programs against a model of the time line), and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
   `loadState()`, `setRegisters()` and `setCycles()` between two instructions. The choices that it takes from the README
-  are in its first lines. Arguments: the number of programs and the first one.
+  are in its first lines. Arguments: the number of programs and the first one, and 0 if a stall
+  that counts is not to move the instruction's own bus cycles (default 1).
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
