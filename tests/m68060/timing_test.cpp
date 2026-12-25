@@ -201,6 +201,9 @@ void testTables() {
     hit("MOVE.L (16,A0),(16,A1) (10-7)", {0x2368, 0x0010, 0x0010}, 2);
     hit("MOVE.L ([A0]),D0 (memory indirect + 2)", {0x2030, 0x0151}, 4);
     hit("MOVE.L D0,([A1]) (destination memory indirect + 2)", {0x2380, 0x0151}, 4);
+    // The pointer is at A
+    hit("MOVE.L ([$FFC,PC]),D0 (PC memory indirect + 2)", {0x203b, 0x0161, A - (CODE + 4)}, 4);
+    hit("MOVE.L ([$FFC,PC]),(A1) (PC memory indirect + 2)", {0x22bb, 0x0161, A - (CODE + 4)}, 5);
     hit("MOVE.L (8,A0,D0.L),(0,A1,D0.L) (two indexed)", {0x2370, 0x0808, 0x0800}, 2);
     hit("MOVE.L (8,A0,D0.L),(0.L,A1,D0.L) (the second is full)", {0x23b0, 0x0808, 0x0930, 0, 0}, 3);
     hit("LEA (8,A0,D0.L),A2 (10-20)", {0x45f0, 0x0808}, 1);
