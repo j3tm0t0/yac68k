@@ -49,6 +49,12 @@ jobs:
           cd build-010
           ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: Cache itest and ftest of the M68060 Software Package
+        uses: actions/cache@v4
+        with:
+          path: build-itest
+          # the pinned commit and the checksums, which it compares with cached files too, are in fetch.sh
+          key: itest-${{ hashFiles('tests/itest/fetch.sh') }}
       - name: Fetch itest and ftest of the M68060 Software Package
         run: tests/itest/fetch.sh
       - name: With the 68020 (YAC68K_WITH_68020, off by default), alone and with the 68010, itest and ftest
