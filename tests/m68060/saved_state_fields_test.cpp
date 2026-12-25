@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "yac68k/m68040.h"
 #include "yac68k/m68060.h"
 #include "yac68k/m68060_fpu.h"
 #include "yac68k/m68k.h"
@@ -104,14 +105,20 @@ void add(Fields& f, const m68k::Cache060State::Lines& l) {
     for (const auto& line : l.data) f.insert(f.end(), line, line + 4);
     f.push_back(l.counter);
 }
-Fields fields(const m68k::Cache060State& s) {
-    Fields f = {s.version, (uint64_t)s.model};
-    add(f, s.inst), add(f, s.data);
-    const m68k::Cache060State::Timing& t = s.timing;
+void add(Fields& f, const m68k::Cache060State::Timing& t) {
     for (uint16_t v : {t.busBusy, t.lineBusy, t.changed, t.quick, t.loaded, t.prevChanged, t.prevQuick, t.prevLoaded,
                        t.lastExec, t.lastAddr})
         f.push_back(v);
     for (uint8_t v : {t.fpuBusy, t.pairable, t.lastStall, t.lastMem, t.lastMoveL, t.lastOpL}) f.push_back(v);
+}
+Fields fields(const m68k::Cache060State::Timing& t) {
+    Fields f;
+    add(f, t);
+    return f;
+}
+Fields fields(const m68k::Cache060State& s) {
+    Fields f = {s.version, (uint64_t)s.model};
+    add(f, s.inst), add(f, s.data), add(f, s.timing);
     return f;
 }
 Fields fields(const m68k::Fpu060State& s) {
@@ -266,7 +273,9 @@ void testCaches(Model model) {
     CACHE(true, s.timing.busBusy = 30000; s.timing.lineBusy = 30000);
     CACHE(false, s.timing.busBusy = 30001);
     CACHE(false, s.timing.busBusy = 5; s.timing.lineBusy = 6);
-    CACHE(model == Model::M68060, s.timing.fpuBusy = 255); // the others have no FPU
+    CACHE(model == Model::M68060, s.timing.fpuBusy = 74); // the others have no FPU
+    CACHE(model == Model::M68060, s.timing.fpuBusy = 1);
+    CACHE(false, s.timing.fpuBusy = 75);
     CACHE(true, s.timing.changed = 0xffff; s.timing.quick = 0xffff; s.timing.loaded = 0xff00);
     CACHE(false, s.timing.changed = 0xfffe; s.timing.quick = 1);
     CACHE(false, s.timing.changed = 0x7fff; s.timing.loaded = 0x8000);
@@ -274,21 +283,37 @@ void testCaches(Model model) {
     CACHE(false, s.timing.pairable = 2);
     Timing p = Timing();
     p.pairable = p.lastMem = 1;
-    p.prevChanged = p.prevQuick = p.lastExec = 0xffff;
-    p.prevLoaded = p.lastAddr = 0xff00;
+    p.prevChanged = p.prevQuick = p.changed = p.lastExec = 0xffff;
+    p.prevLoaded = p.quick = p.loaded = p.lastAddr = 0xff00;
     p.lastStall = p.lastMoveL = p.lastOpL = 255;
     CACHE(true, s.timing = p);
-    CACHE(true, s.timing = p; s.timing.lastMoveL = 15; s.timing.lastOpL = 7);
+    CACHE(false, s.timing = p; s.timing.changed = 0xfffe);  // without a result of the last instruction
+    CACHE(false, s.timing = p; s.timing.lastExec = 0xff; s.timing.changed = 0x7fff; s.timing.quick = 0x7f00;
+          s.timing.loaded = 0);                             // without an An of its addresses
+    CACHE(false, s.timing = p; s.timing.quick = 0x7f00);    // which is always quick
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.quick = 0xff01); // a register that it did not change
+    CACHE(false, s.timing = p; s.timing.lastExec = s.timing.lastAddr = 0; s.timing.quick = 0);
+    // MOVE.L to Rx or <op>.L to Dx, which is its one result
+    p.lastExec = 0x8000;
+    CACHE(true, s.timing = p; s.timing.lastMoveL = 15);
+    CACHE(false, s.timing = p; s.timing.lastMoveL = 14);
+    p.lastExec = 0x80;
+    CACHE(true, s.timing = p; s.timing.lastMoveL = 7);
+    CACHE(true, s.timing = p; s.timing.lastOpL = 7);
+    CACHE(false, s.timing = p; s.timing.lastOpL = 6);
+    CACHE(false, s.timing = p; s.timing.lastMoveL = s.timing.lastOpL = 7);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0x100; s.timing.lastOpL = 8);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.lastMoveL = 16);
+    CACHE(false, s.timing = p; s.timing.lastExec = 0; s.timing.lastOpL = 32);
     CACHE(false, s.timing = p; s.timing.prevChanged = 0xfffe);
     CACHE(false, s.timing = p; s.timing.prevLoaded = 0xff80);
     CACHE(false, s.timing = p; s.timing.lastAddr = 0x80);
     CACHE(false, s.timing = p; s.timing.lastMem = 2);
-    CACHE(false, s.timing = p; s.timing.lastMoveL = 16);
-    CACHE(false, s.timing = p; s.timing.lastOpL = 8);
     static m68k::Cache060State unused, saved; // without pairable the rest of it is ignored
     clear(saved);
     memcpy(static_cast<void*>(&unused), &s0, sizeof unused);
     unused.timing = p;
+    unused.timing.changed = unused.timing.quick = unused.timing.loaded = 0;
     unused.timing.pairable = 0;
     unused.timing.lastMem = 2;
     CHECK(load(m, unused) && save(m, saved) && fields(saved) == fields(s0), "the history without pairable");
@@ -348,6 +373,88 @@ void testLeftStep() {
     from.cpu.step();
     to.cpu.step();
     CHECK(from.cpu.cycles() == to.cpu.cycles(), "%lu clocks, %lu after a step that was left",
+          (unsigned long)(from.cpu.cycles() - cpu.cycles), (unsigned long)(to.cpu.cycles() - cpu.cycles));
+}
+
+// Whatever clears what the last instruction left leaves nothing, also when the counter of clocks is near its end
+void testCounterEnd(Model model) {
+    static Machine m(model), to(model);
+    static m68k::Cache060State s, again;
+    m68k::CpuState cpu;
+    m68k::Registers r;
+    for (uint64_t left : {9, 1000}) {
+        for (int how = 0; how < 3; how++) {
+            m.cpu.setCycles(UINT64_MAX - left);
+            if (how == 0) {
+                m.cpu.getRegisters(r);
+                m.cpu.setRegisters(r);
+            } else if (how == 1) {
+                m.cpu.saveState(cpu);
+                CHECK(m.cpu.loadState(cpu), "loadState()");
+            } else {
+                CHECK(m.cpu.setModel(Model::M68000) && m.cpu.setModel(model), "setModel()");
+            }
+            m.cpu.saveState(cpu);
+            CHECK(cpu.cycles == UINT64_MAX - left && save(m, s), "saveCache060State()");
+            CHECK(s.timing.busBusy == 0 && s.timing.lineBusy == 0 && s.timing.fpuBusy == 0,
+                  "model %d, way %d, %d clocks before the end: busy for %d, %d, %d", (int)model, how, (int)left,
+                  s.timing.busBusy, s.timing.lineBusy, s.timing.fpuBusy);
+            CHECK(to.cpu.loadState(cpu) && load(to, s) && save(to, again) && fields(again) == fields(s),
+                  "model %d, way %d: its own state", (int)model, how);
+        }
+    }
+}
+
+// The longest time that the FPU works beside the integer unit is saved and accepted: FSQRT.L ([A0]),FP0
+void testLongestFp() {
+    static Machine m(Model::M68060);
+    m.memory.put(0x5000, 4, 0x5100);
+    m.memory.put(0x5100, 4, 2);
+    m.memory.put(CODE + 4, 2, 0x0151);
+    m68k::Registers r;
+    m.cpu.getRegisters(r);
+    r.a[0] = 0x5000;
+    r.prefetch[0] = 0xf230;
+    r.prefetch[1] = 0x4004;
+    m.cpu.setRegisters(r);
+    m.cpu.step();
+    static m68k::Cache060State s;
+    CHECK(m.cpu.pc() == CODE + 6 && save(m, s) && s.timing.fpuBusy == 74 && load(m, s), "PC %x, the FPU works for %d",
+          (unsigned)m.cpu.pc(), s.timing.fpuBusy);
+}
+
+// A change from the 68040 to the 68060 while a failed fetch waits: the access error takes the same clocks as after a
+// load, without the operand of the last instruction of the 68040
+void testFrom68040() {
+    if (!m68k::Cpu::modelAvailable(Model::M68LC040)) return;
+    static Machine from(Model::M68060), to(Model::M68060);
+    static m68k::M68040Unit unit;
+    CHECK(from.cpu.setModel(Model::M68000) && from.cpu.set68040(&unit, nullptr) && from.cpu.setModel(Model::M68LC040),
+          "setModel()");
+    from.cpu.reset();
+    for (uint32_t a = CODE; a < CODE + 0x10; a += 2) from.memory.put(a, 2, 0x2010); // MOVE.L (A0),D0
+    m68k::Registers r;
+    from.cpu.getRegisters(r);
+    r.a[0] = 0x5000;
+    r.prefetch[0] = r.prefetch[1] = 0x2010;
+    from.cpu.setRegisters(r);
+    from.memory.fail = CODE + 0x10;
+    m68k::CpuState cpu;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch && from.cpu.pc() == CODE + 0x10) break;
+    }
+    CHECK(cpu.failedFetch && from.cpu.pc() == CODE + 0x10, "no failed fetch that waits, PC %x", (unsigned)from.cpu.pc());
+    CHECK(from.cpu.setModel(Model::M68060), "setModel()");
+    static m68k::Cache060State cache;
+    m68k::Mmu060State mmu;
+    from.cpu.saveState(cpu);
+    CHECK(save(from, cache) && save(from, mmu) && to.cpu.loadState(cpu) && load(to, mmu) && load(to, cache),
+          "the state is refused");
+    from.cpu.step();
+    to.cpu.step();
+    CHECK(from.cpu.cycles() == to.cpu.cycles(), "%lu clocks, %lu after a load",
           (unsigned long)(from.cpu.cycles() - cpu.cycles), (unsigned long)(to.cpu.cycles() - cpu.cycles));
 }
 
@@ -415,8 +522,7 @@ void testClocks(Model model) {
                   "model %d, program %d, step %d, %04x at %lx: %ld clocks more after a load", (int)model, program, step,
                   (unsigned)m.get(pc, 2), (unsigned long)pc, (long)(from.cpu.cycles() - whole->cpu.cycles()));
             static m68k::Cache060State other;
-            CHECK(save(from, cache) && save(*whole, other) &&
-                      !memcmp(&cache.timing, &other.timing, sizeof cache.timing),
+            CHECK(save(from, cache) && save(*whole, other) && fields(cache.timing) == fields(other.timing),
                   "model %d, program %d, step %d: another state", (int)model, program, step);
             from.cpu.saveState(cpu);
             memcpy(to.memory.bytes, from.memory.bytes, sizeof m.bytes);
@@ -648,8 +754,11 @@ int main() {
         testMmu(model);
         testCaches(model);
         testClocks(model);
+        testCounterEnd(model);
     }
     testLeftStep();
+    testLongestFp();
+    testFrom68040();
     testFpu();
     testLoad(Model::M68060);
     testLoad(Model::M68LC060);

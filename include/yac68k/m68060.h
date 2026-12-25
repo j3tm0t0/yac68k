@@ -138,7 +138,7 @@ struct Cache060State {
     struct Timing {
         // The clocks from CpuState::cycles on for which the bus still works beside the instructions, on buffered
         // writes, pushes and lines (0 to 30000), the fill of a line of data goes on (0 to busBusy), and the FPU works
-        // on its last instruction (0 without FPU)
+        // on its last instruction (0 to 74; 0 without FPU)
         uint16_t busBusy, lineBusy;
         uint8_t fpuBusy;
         // Registers, bit 0-7 Dn, 8-15 An: those that the last instruction, or the last two at once, changed; of them
@@ -186,6 +186,9 @@ private:
     // More than any buffered cycles (each up to 3 + 255 clocks, without a limit on how many are pending): a busFree
     // further ahead is not right. Below 32768, so that t020_.data (16 bits) holds a wait for it
     static constexpr uint64_t BUS_AHEAD = 30000;
+    // The most clocks that an FP instruction goes on beside the integer unit: FSQRT.L with memory indirect addressing,
+    // 70 + 2 + 3 (Table 10-25 and its notes) less the 1 in the OEP
+    static constexpr uint64_t FPU_AHEAD = 74;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 

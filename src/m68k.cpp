@@ -88,6 +88,7 @@ void clearMissing(detail::CpuCore* c) {
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the 68020 and later
     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
+    c->t020_.data = 0;  // nor the operands of the 68040's last one to a fetch that has failed (faultTiming020())
     c->clearTiming060();
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
