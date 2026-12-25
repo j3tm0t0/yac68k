@@ -223,10 +223,12 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
         a_[x] -= x == 7 ? 2 : 1;
         const uint32_t b = read<1>(a_[x]);
         const uint32_t v = ((((b & 0xf0) << 4) | (b & 0x0f)) + adj) & 0xffff;
+        const bool held = MODEL == 6 && holdLock060(); // one operand of 16 bits for LE (src/m68k_core.h)
         a_[y] -= 1;
         write<1>(a_[y], v & 0xff);
         a_[y] -= 1;
         write<1>(a_[y], v >> 8);
+        if (MODEL == 6) endOperand060(held);
     }
     prefetch();
 }
@@ -348,6 +350,11 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
 
 template <int MODEL> void Core<MODEL>::lockBus(bool locked) {
     busLocked_ = locked;
+    if (MODEL == 6 && lock060_) { // LOCK of BUSCR (src/m68k_state.cpp): the read of TAS or CAS is an operand access
+        M68060Unit& u = *unit060_;
+        if (u.lock_ == LOCK_ON) return;
+        u.lock_ = LOCK_ON; // locked: TAS and CAS end their lock with LOCK of BUSCR asserted, or after it has ended
+    }
     bus_->busLock(locked);
 }
 

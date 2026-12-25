@@ -7,6 +7,7 @@
 // - One dirty bit for a line (all four D bits here), so a push always writes 16 bytes
 // - A write-through access that hits a dirty line, also a read, pushes it first (cleanLine060())
 // - TAS and CAS push their line before the lock (checkLocked040()), and BUSCR.L works as the lock of these instructions
+//   (the LOCK pin of BUSCR: CpuCore::setLock060(), src/m68k_state.cpp)
 // - NAD and NAI: a miss makes no line. FOC and FIC: half a cache (cacheSet040())
 // - Table searches go past the data cache
 // - A push that fails does not stop the instruction, and the store buffer (src/m68060_fault.inc)
@@ -92,10 +93,11 @@ template <int MODEL> void Core<MODEL>::takeLine040(int i) {
 }
 
 // The bus cycles of the push buffer, from pushAddr_ on; a line wraps at its end (MOVE16)
-template <int MODEL> void Core<MODEL>::writePush040(int fc) {
+template <int MODEL> void Core<MODEL>::writePush040(int fc, bool fast) {
     const Unit& u = unit();
     CycleClass c;
     uint8_t* p = cyclePage(u.pushAddr_, fc, true, c);
+    if (!fast) p = nullptr;
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
         const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
         lineCycle040(c, true, n == 0);
@@ -574,7 +576,9 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
         u.access_.why = M68040Unit::LINE; // for a bus error
         CycleClass c;
         const uint8_t* p = cyclePage(pa, fc, false, c);
+        if (MODEL == 6 && lock060_) p = nullptr; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
         u.fillCount_ = 0;
+        lockOperand060(); // src/m68k_core.h
         readLongs040(pa, fc, p, c);
         u.access_.why = 0;
     }

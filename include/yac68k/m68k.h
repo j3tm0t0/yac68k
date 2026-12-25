@@ -137,7 +137,9 @@ public:
     // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
     // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
     // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
-    // 68000 and 68010 never call it. By default nothing.
+    // 68030, 68040 and 68060 also lock some accesses of a table search. On the 68060, L in the BUSCR locks the bus from
+    // an operand access to the end of a later write (README, "CPU model"): over several instructions, whose fetches
+    // come in between. The 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
     // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 (TCI): true if the data at addr is
     // not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address and
@@ -546,6 +548,9 @@ public:
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
     bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
+    // 68060: L in the BUSCR is set and LOCK waits for an operand or is asserted; operands go the slow way
+    bool lock060_ = false;
+    bool lockHeld060_ = false; // the first part of a bit field in 5 bytes: LE ends the lock only after the last one
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
     bool faultPcSet_ = false;  // reset per instruction
@@ -900,7 +905,7 @@ public:
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
     void updateSlow040() {
-        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040();
+        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040() || lock060_;
     }
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
@@ -919,7 +924,7 @@ public:
     // The bits of the 68060's registers (UM60 Figures 4-3 to 4-5, 7-5 and 3-5). PCR060_ID: identification and revision,
     // which no write changes; the MC68060's identification is $0430, that of the MC68LC060 and MC68EC060 $0431 (UM60
     // A-1, B-1)
-    enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, BUSCR_L = 0x80000000u,
+    enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, BUSCR_L = 0x80000000u, BUSCR_LE = 0x20000000u,
                       PCR060_BITS = 0x83u, PCR060_ID = 0xffffff00u,
                       PCR060_MC68060 = 0x04300000u, PCR060_MC68LC060 = 0x04310000u };
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) {
@@ -933,6 +938,13 @@ public:
     void getMmu060Registers(Mmu060Registers& r) const;
     bool setMmu060Registers(const Mmu060Registers& r);
     void getControl060Registers(Control060Registers& r) const;
+    // LOCK of BUSCR (UM60 7-4, 7-5; src/m68k_state.cpp): the state of the pin, a write of the register, and the copy
+    // of L and LE to SL and SLE at an exception
+    enum : uint8_t { LOCK_NONE, LOCK_ARMED, LOCK_ON, LOCK_ENDED };
+    void setLock060(uint8_t state);
+    void writeBuscr060(uint32_t v);
+    void exceptionBuscr060();
+    void endBusLock(); // every model: also the lock of TAS, CAS, CAS2 and a table search
     bool setControl060Registers(const Control060Registers& r);
     static bool validMmu060Registers(const Mmu060Registers& r);
     bool validControl060Registers(const Control060Registers& r) const;
