@@ -593,8 +593,9 @@ static void testFrames() {
     }
 }
 
-// Three fetches fail before a word of them is used: behind a JMP, at its target, and, as T0 traces the JMP, at the trace
-// handler. Two can wait; the third is taken at once, in the processing of the trace exception. RTE takes the trace again
+// Three fetches fail before a word of them is used: behind a JMP, at its target, and, as T0 traces the JMP, at the
+// trace handler. Two can wait; the third is taken at once, in the processing of the trace exception. RTE takes the
+// trace again
 static void testThirdFetch() {
     const char* n = "a third failed fetch, that of the trace handler";
     const uint32_t target = LCODE + 0x1100, handler = LCODE + 0x1200;
