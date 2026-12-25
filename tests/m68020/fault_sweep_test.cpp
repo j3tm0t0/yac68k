@@ -302,8 +302,9 @@ int main() {
         {"BRA.L", {0x60ff, 0x0000, 0x0010}, 0, 0},
     };
     for (auto& t : tests) run(t);
-    // The 68030 has the same frames (but tests/m68030/fault_recovery_test.cpp): the sweep again on it, with its instruction cache on, so
-    // that a failed fetch is deferred also when the cache is in the path (src/m68020_cache.inc)
+    // The 68030 has the same frames (but tests/m68030/fault_recovery_test.cpp): the sweep again on it, with its
+    // instruction cache on, so that a failed fetch is deferred also when the cache is in the path
+    // (src/m68020_cache.inc)
     if (Cpu::modelAvailable(Model::M68030)) {
         // Then with the data cache on as well, with write allocation (CACR ED, WA): a hit is no bus cycle, a fault
         // in a fill or a write through it continues as one on the Bus
