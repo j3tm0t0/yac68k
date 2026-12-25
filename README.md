@@ -941,22 +941,22 @@ Approximate or missing:
     `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
     each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
-- Bus and address errors (UM30 7.5, 8.1.2, 8.2) stack the $A and $B frames, and RTE of them goes on with the instruction,
-  as on the 68020 ("Bus and address errors" in [Details of the 68020](#details-of-the-68020)), with these differences and
-  additions:
+- Bus and address errors (UM30 7.5, 8.1.2, 8.2) stack the $A and $B frames, and RTE of them goes on with the
+  instruction, as on the 68020 ("Bus and address errors" in [Details of the 68020](#details-of-the-68020)), with these
+  differences and additions:
   - The MMU's faults are bus errors: an ATC entry with B (an invalid descriptor, a limit, a bus error in the table
-    search), and a write to an entry with WP. Every cycle of TAS, CAS and CAS2 counts as a write (UM30 8-31). A fault does
-    not change MMUSR (a choice). An entry with B stays until it is flushed or loaded again: a handler that repairs the
-    tables uses PFLUSH or PLOAD before its RTE, or the access fails again. A read-modify-write sequence to a page that is
-    not in the ATC searches the tables like any access, and fails only if the search does (a choice: the example of UM30
-    9-85 has a handler with PLOAD for that case, which also works).
+    search), and a write to an entry with WP. Every cycle of TAS, CAS and CAS2 counts as a write (UM30 8-31). A fault
+    does not change MMUSR (a choice). An entry with B stays until it is flushed or loaded again: a handler that repairs
+    the tables uses PFLUSH or PLOAD before its RTE, or the access fails again. A read-modify-write sequence to a page
+    that is not in the ATC searches the tables like any access, and fails only if the search does (a choice: the example
+    of UM30 9-85 has a handler with PLOAD for that case, which also works).
   - All addresses in the frames are logical, also when `Cpu::busError()` was given the physical one.
   - The internal words of $B have version 2: RTE of a $B frame of the 68020 is a format error, and so is RTE of the
     68030's on the 68020.
-  - Stage C and stage B of a frame whose FC or FB is set are words of the long word that failed (UM30 8-27: stage B is at PC + 4 in
-    $A, at the address at +$24 in $B, stage C 2 before it). So a failed opcode at 4n + 2, whose PC + 2 is in the next
-    long word and perhaps on the next page, takes $B and not $A: stacked PC the opcode, stage C the opcode, stage B the
-    word after it. RTE takes both from the frame if the handler filled them and cleared RC and RB. FB is set
+  - Stage C and stage B of a frame whose FC or FB is set are words of the long word that failed (UM30 8-27: stage B is
+    at PC + 4 in $A, at the address at +$24 in $B, stage C 2 before it). So a failed opcode at 4n + 2, whose PC + 2 is
+    in the next long word and perhaps on the next page, takes $B and not $A: stacked PC the opcode, stage C the opcode,
+    stage B the word after it. RTE takes both from the frame if the handler filled them and cleared RC and RB. FB is set
     with FC when both words are in the failed long word (a choice), so that a handler that fills the stages itself fills
     both. The images are two words: when an instruction has failed words in more than one long word, a handler that only
     fills images does not get to its end, and has to repair the page (as for a failed opcode at 4n, in $A).
