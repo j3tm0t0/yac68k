@@ -8,6 +8,8 @@
 //   nothing, run() takes as long as step(), and two loadState() of one state go on with the same clocks
 // - misses with 0 to 3 wait states, misaligned operands, table searches, operands that hit during a line fill, a long
 //   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
+// - every operation word with a memory operand (pushes and pulls, too: UM60 5-12, "all subsequent data cache requests")
+//   while a line fill goes on, buffered writes during a line fill, and a double fault after FDIV and buffered writes
 //
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
@@ -120,6 +122,7 @@ struct Memory : m68k::Bus {
     uint8_t m[0x100000];
     long calls = 0;
     m68k::Cpu* cpu = nullptr;
+    bool written = false; // since the test has cleared it
     uint32_t failAt = 0; // the long word whose cycles end with a bus error, or 0
     bool failOnce = false;
     void cycle(uint32_t a) {
@@ -147,9 +150,9 @@ struct Memory : m68k::Bus {
         broadcast[2] = v;
         return true;
     }
-    void write8(uint32_t a, uint8_t v, int) override { cycle(a), put(a, 1, v); }
-    void write16(uint32_t a, uint16_t v, int) override { cycle(a), put(a, 2, v); }
-    void write32(uint32_t a, uint32_t v, int) override { cycle(a), put(a, 4, v); }
+    void write8(uint32_t a, uint8_t v, int) override { cycle(a), put(a, 1, v), written = true; }
+    void write16(uint32_t a, uint16_t v, int) override { cycle(a), put(a, 2, v), written = true; }
+    void write32(uint32_t a, uint32_t v, int) override { cycle(a), put(a, 4, v), written = true; }
 };
 
 const uint32_t kEdc = 0x80000000u, kEsb = 0x20000000u, kEbc = 0x00800000u, kEic = 0x8000u;
@@ -2229,6 +2232,256 @@ void testLineFill() {
     m->warm();
 }
 
+// Every instruction with a memory operand waits for the end of a line fill, whatever it does with the operand and
+// whichever pipeline runs it, and does not go beside the instruction whose operand has missed. Which words have such an
+// operand: those that use the bus after the data cache has been emptied, with their own words in the instruction cache.
+// They run after TST.L (xxx).L, which hits or misses, and which changes no register; the difference is the wait
+
+// Runs one instruction, CINVA DC or CINVL DC,(A0), outside the program: that stays in the instruction cache
+void invalidate(uint16_t op, uint32_t a0) {
+    const m68k::Registers old = m->start;
+    m->bus.put(0x1800, 2, op);
+    for (uint32_t i = 1; i < 16; i++) m->bus.put(0x1800 + 2 * i, 2, kNop);
+    m->start.sr = 0x2700;
+    m->start.a[0] = a0;
+    m->go(0x1800);
+    m->cpu.step();
+    m->start = old;
+}
+
+const uint32_t kMiss = kFar + 0x400;
+
+// False if the instruction has no memory operand, or takes an exception
+bool waitsForFill(const std::string& name, const Words& w, bool isFpu) {
+    const int rest = 3 * (1 + 3); // x + y + z with 3 wait states
+    const uint32_t at = Machine::kAt - 6;
+    m->superscalar(false);
+    m->load(w);
+    m->bus.put(at, 2, 0x4ab9); // TST.L (xxx).L
+    m->bus.put(at + 2, 4, kMiss);
+    int own = 0;
+    // 0: fills the instruction cache. 1: with an empty data cache. 2: with hits. 3, 4: the TST misses; 4 with ESS
+    for (int pass = 0; pass < 5; pass++) {
+        if (pass == 1) invalidate(0xf458, 0);
+        if (pass >= 3) invalidate(0xf448, kMiss);
+        if (pass == 4) m->superscalar(true);
+        if (isFpu) {
+            if (m->fpu.pendingException()) m->execute({0xf327});
+            resetFpu();
+        }
+        m->go(at - 4);
+        for (int i = 0; i < 3; i++) m->cpu.step();
+        m->bus.calls = 0;
+        const int t = m->cpu.step();
+        if (m->vector()) return false;
+        if (pass == 0) m->cpu.step();
+        if (pass == 1 && !m->bus.calls) return false;
+        if (pass == 2) own = t;
+        if (pass >= 3 && !check(name + (pass == 4 ? ", ESS" : ""), "waits for a line fill",
+                                t == own + rest || t == own + rest - 1, 1)) {
+            printf("    got %d, want %d or %d\n", t, own + rest - 1, own + rest);
+        }
+    }
+    return true;
+}
+
+void restoreData(uint32_t v) {
+    for (uint32_t i = 2; i < 4; i++) m->bus.put(4 * i, 4, kHandlers + 16 * i);
+    m->bus.put(kMiss, 4, 4);
+    fillData(v);
+    m->bus.written = false;
+}
+
+void testFillOpwords() {
+    long count = 0, fpuCount = 0;
+    m->cacheMode(1);
+    m->control(kCaches);
+    m->waits(3);
+    resetRegisters();
+    restoreData(0x00040004);
+    for (uint32_t i = 0; i < 0x10000; i++) {
+        const uint16_t op = (uint16_t)i;
+        const Known& k = known[kindOf(op)];
+        // No operand: the bus cycles of LPSTOP, and those of CINV and CPUSH, which fetch the instructions again
+        if (op == 0xf800 || (op & 0xff00) == 0xf400) continue;
+        resetRegisters();
+        Words w = {op, 0, 0, 0, 0, 0};
+        if (k.set) {
+            m->start = k.start;
+            w = k.words;
+            w[0] = op;
+            const int reg = op & 7, was = k.op & 7;
+            if (((op & 0xff80) == 0x4e80 && (op >> 3 & 7) < 7) || (op & 0xfff8) == 0x4e58) { // JMP, JSR, UNLK
+                if (reg == 7) m->start.ssp = k.start.a[was];
+                else m->start.a[reg] = k.start.a[was];
+            }
+        }
+        m->start.a[6] = kData + 0x300;
+        char name[16];
+        snprintf(name, sizeof name, "%04x", op);
+        count += waitsForFill(name, w, false);
+        if (m->bus.written) {
+            resetRegisters();
+            restoreData(0x00040004);
+        }
+    }
+    resetRegisters();
+    restoreData(0xc0c0c0c0); // a normalized number in each format
+    static const uint16_t kFpu[] = {
+        0x4000, 0x4400, 0x4800, 0x5000, 0x5400, 0x5800, // FMOVE.<fmt> <ea>,FP0
+        0x4422, 0x5420, 0x4438, 0x5404,                 // FADD.S, FDIV.D, FCMP.S, FSQRT.D
+        0x6000, 0x6400, 0x6800, 0x7000, 0x7400, 0x7800, // FMOVE.<fmt> FP0,<ea>
+        0xd0c0, 0xf0c0, 0xe003, 0x9000, 0xb000, 0x9c00, // FMOVEM, FMOVE of control registers
+    };
+    for (uint16_t op = 0xf210; op < 0xf23c; op++) {
+        for (uint16_t command : kFpu) {
+            resetRegisters();
+            for (int r = 0; r < 7; r++) m->start.a[r] = kData + 0x200 + 0x20 * (uint32_t)r;
+            char name[16];
+            snprintf(name, sizeof name, "%04x %04x", op, command);
+            fpuCount += waitsForFill(name, {op, command, 0, 0, 0, 0}, true);
+            if (m->bus.written) {
+                resetRegisters();
+                restoreData(0xc0c0c0c0);
+            }
+        }
+    }
+    printf("  %ld operation words and %ld FP instructions with a memory operand after a miss\n", count, fpuCount);
+    check("operation words", "with a memory operand", count > 25000, 1);
+    if (m->fpu.pendingException()) m->execute({0xf327});
+    resetFpu();
+    m->superscalar(false);
+    m->waits(0);
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
+// A read that misses, then writes to the store buffer while the line comes, with the program in the instruction cache:
+// the first write waits for the rest of the line, once, and its bus cycle comes after that. So until the NOP, or the
+// cycle of a read that is not in the cache, can go on, the time is the rest of the line and the cycles of the writes,
+// and at most the instructions' own clocks. A read that hits after the write waits for the line only, not for the
+// writes. The first instruction can also be one that itself writes after its read
+void testWriteInFill() {
+    m->control(kCaches);
+    const int nop = clocksOf(row(MISCELLANEOUS, "NOP").cells[0]);
+    static const struct {
+        const char* name;
+        Words words;
+        int own, writes;
+    } kWrites[] = {
+        {"MOVE.L D1,(A2)", {0x2481}, 1, 1},     {"MOVE.B D1,(A2)", {0x1481}, 1, 1},
+        {"CLR.W (A2)", {0x4252}, 1, 1},         {"MOVE.W SR,(A2)", {0x40d2}, 1, 1},
+        {"MOVE.L #1,(A2)", {0x24bc, 0, 1}, 1, 1}, {"MOVEM.L D0-D3,(A2)", {0x48d2, 15}, 4, 4},
+    };
+    {
+        m68k::Mmu060Registers page;
+        page.tc = 1 << 8;
+        page.dtt0 = 0x0100c000; // $01xxxxxx is write-through, the rest copyback
+        if (!m->cpu.setMmu060Registers(page)) check("DTT0", "accepted", 0, 1);
+        for (int waits : {0, 3, 20, 100}) {
+            m->waits(waits);
+            for (const auto& x : kWrites) {
+                for (int shape = 0; shape < 72; shape++) {
+                    const bool ess = shape & 1, hits = shape & 2;
+                    const int count = shape & 4 ? 3 : 1, last = shape / 8 % 3, first = shape / 24;
+                    static const uint16_t kLast[] = {kNop, 0x2613, 0x2614}; // MOVE.L (A3),D3; MOVE.L (A4),D3
+                    static const uint16_t kFirst[] = {0x2011, 0x2491, 0xd391};
+                    static const char* const kLastNames[] = {"NOP, ", "a miss, ", "a hit, "};
+                    static const char* const kFirstNames[] = {"MOVE.L (A1),D0", "MOVE.L (A1),(A2)", "ADD.L D1,(A1)"};
+                    const int writes = count * x.writes + (first > 0);
+                    if (last == 2 && writes > 4) continue; // more than the store buffer holds: a write may wait
+                    Words w = {kFirst[first]};
+                    for (int i = 0; i < count; i++) w = join(w, x.words);
+                    w.push_back(kLast[last]);
+                    resetRegisters();
+                    m->start.a[1] = 0x01000000 + kMiss;
+                    m->start.a[2] = 0x01000000 + kData;
+                    m->start.a[3] = kMiss + 0x100;
+                    m->start.a[4] = kData + 0x100;
+                    m->superscalar(ess);
+                    m->load(w);
+                    long sum = 0;
+                    for (int pass = 0; pass < 2; pass++) {
+                        invalidate(0xf448, m->start.a[1]);
+                        invalidate(0xf448, m->start.a[3]);
+                        if (!hits) invalidate(0xf448, m->start.a[2]);
+                        m->begin();
+                        sum = m->cpu.step();
+                        for (int i = 0; i <= count; i++) sum += m->cpu.step();
+                    }
+                    // The first long word, the rest of the line and, if the last instruction waits for them, all writes
+                    const long line = 2 + (2 + waits) + 3 * (1 + waits), buffered = writes * (2 + waits);
+                    const long bus = line + (last < 2 ? buffered : 0) + (last == 1 ? 2 + 2 + waits : 0);
+                    const long most = bus + 2 + count * x.own + (last ? 1 : nop);
+                    const std::string name = std::string(kFirstNames[first]) + ", " + std::to_string(count) + " " +
+                                             x.name + (hits ? " (hit)" : " (miss)") + " during a line fill, then " +
+                                             kLastNames[last] + std::to_string(waits) + " wait states" +
+                                             (ess ? ", ESS" : "");
+                    if (!check(name, "one wait", sum >= bus && sum <= most, 1)) {
+                        printf("    got %ld, want %ld to %ld\n", sum, bus, most);
+                    }
+                }
+            }
+        }
+    }
+    m->superscalar(false);
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    m->warm();
+}
+
+// An address error whose vector is odd halts the CPU (a double fault). It takes the clocks of the address error that
+// does not halt (README), with the same wait for the FPU and for the writes in the store buffer
+void testDoubleFault() {
+    const int row19 = clocksOf(row(EXCEPTION, "Address Error").cells[0]);
+    static const struct {
+        const char* name;
+        Words before;
+        bool isFpu;
+    } kBefore[] = {
+        {"NOP", {kNop}, false},
+        {"FDIV", {0xf200, 0x0420}, true},
+        {"MOVEM.L to the store buffer", {0x48d2, 0xffff}, false},
+    };
+    const int waits = 20;
+    for (const auto& x : kBefore) {
+        int t[2] = {0, 0};
+        for (int halts = 0; halts < 2; halts++) {
+            m->cacheMode(1);
+            m->bus.put(12, 4, kHandlers + 16 * 3 + (uint32_t)halts);
+            m->waits(waits);
+            resetRegisters();
+            m->warm();
+            m->start.a[1] = Machine::kAt + 1;
+            m->start.a[2] = 0x01000000 + kFar;
+            m->load(join(x.before, {0x4ed1})); // JMP (A1)
+            m68k::Mmu060Registers page;
+            page.tc = 1 << 8;
+            page.dtt0 = 0x0100c000; // $01xxxxxx, where the writes go, is write-through, the rest copyback
+            if (!m->cpu.setMmu060Registers(page)) check("DTT0", "accepted", 0, 1);
+            for (int pass = 0; pass < 2; pass++) {
+                resetFpu();
+                m->begin();
+                t[halts] = m->cpu.step();
+                t[halts] += m->cpu.step();
+                check(std::string(x.name) + ", odd address", "halts", m->cpu.halted(), halts);
+                if (!halts) check(std::string(x.name) + ", odd address", "vector", m->vector(), 3);
+                if (!halts && !pass) m->cpu.step();
+            }
+        }
+        check(std::string(x.name) + ", odd address", "clocks with and without a halt", t[1], t[0]);
+        const int least = row19 + (x.isFpu ? clocksOf(row(FPU, "FDIV").cells[0]) - 1 : 0);
+        check(std::string(x.name) + ", odd address", "at least the row and the wait", t[1] >= least, 1);
+    }
+    m->bus.put(12, 4, kHandlers + 16 * 3);
+    m->waits(0);
+    m->cacheMode(1);
+    resetRegisters();
+    m->go(Machine::kAt); // no longer halted
+    m->warm();
+}
+
 // Writes that come faster than the bus takes them: no cycle is lost, however long the store buffer's backlog is. Until
 // the NOP has waited for all of them, at least the time of all cycles has passed, and at most that and the clocks of
 // the instructions
@@ -2587,6 +2840,9 @@ int main(int argc, char** argv) {
     fillData(0x00040004);
     testMisses();
     testLineFill();
+    testFillOpwords();
+    testWriteInFill();
+    testDoubleFault();
     testBacklog();
     testAccessErrors();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
