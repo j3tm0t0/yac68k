@@ -401,7 +401,7 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
         return;
     default: break;
     }
-    if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040() && !inGroup0_) {
+    if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040()) { // (frames: above)
         bufferWait060(2 + waits); // a write of a fast page, without caches: through the store buffer
         busBeside060(2 + waits);
         return;
@@ -409,11 +409,6 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
     busWait060();
     cycles_ += (uint64_t)waits;
     t.data = (uint16_t)(t.data + (write ? 5 : 4)); // 3 + w, 2 + w
-}
-
-// A cycle in CPU space (the acknowledge of an interrupt or BKPT, LPSTOP's broadcast): in the time of the row
-template <int MODEL> void Core<MODEL>::plainCycle060() {
-    if (!t020_.counting) cycles_ += 2;
 }
 
 // The start of a table search; unit 1: instructions

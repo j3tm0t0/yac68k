@@ -8348,8 +8348,8 @@
 # The clocks of fast pages against those of the Bus (issue146's comparison)
 
 [MC68060 timing: a write after the lock of BUSCR counts as buffered on a fast page]
-- if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040() && !inGroup0_) {
-+ if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !busLocked_ && !inGroup0_) {
+- if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040()) {
++ if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !busLocked_) {
 @ m68060/timing_test
 
 [MC68060 timing: a write of a fast precise page counts as buffered]

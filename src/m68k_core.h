@@ -197,9 +197,8 @@ public:
     void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
     // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
     void plainCycle(bool write) {
-        if (MODEL == 6)
-            plainCycle060();
-        else if (MODEL >= 2)
+        if (MODEL == 6) return; // the 68060's are in units (an interrupt, BKPT, LPSTOP): in their rows
+        if (MODEL >= 2)
             busCycle020(0, write);
         else
             cycles_ += 4;
@@ -244,7 +243,6 @@ public:
     void busBeside060(int clocks);
     void bufferWait060(int clocks);
     void busCycle060(int waits, bool write);
-    void plainCycle060();
     void walk060(int unit);
     void misaligned060(uint32_t addr, int size, uint8_t mode, bool write);
     void beginUnit060();
