@@ -1654,11 +1654,12 @@ bool start060(m68k::Cpu& cpu) {
     size waits (an estimate); a later cycle on the path, and an instruction that synchronizes the pipeline (10.2, 6.:
     NOP, MOVEC, RTE, ..., also BKPT and HALT before their exception), first waits for them, but a hit does not wait for
     a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when in its row an
-    operand comes): its start, 1 clock of its row for each operand before the one under way (a bit field of 5 bytes is
-    one operand, in two parts), and what it has waited so far. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L
-    Dn,(An)+ take. An instruction that synchronizes (TAS and CAS too: 10.2, assumption 6) or an FP instruction waits for
-    the bus and the FPU before its first operand, an exception at its end; the bus cycles of MOVE16, which its row
-    holds, wait for the bus first.
+    operand comes): its start, 1 clock of its row for each operand before the one under way (as many as the (r/w) of its
+    row: a bit field of 5 bytes has one for each of its two parts, and BFCHG, BFCLR and BFSET read their field twice,
+    (2/1) and (4/2) in Table 10-16, so their writes come after two or four), and what it has waited so far. So MOVEM.L
+    of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take. An instruction that synchronizes (TAS and CAS too:
+    10.2, assumption 6) or an FP instruction waits for the bus and the FPU before its first operand, an exception at its
+    end; the bus cycles of MOVE16, which its row holds, wait for the bus first.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
     each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control
@@ -1676,16 +1677,16 @@ bool start060(m68k::Cpu& cpu) {
     10.1 allow it: classes of Tables 10-2 and 10-3, no PC-relative, (bd,An,Xi) or memory indirect mode, one memory
     operand between the two, no register that the first changes used for an address or (but for the two MOVE cases of
     10-9) as an operand. Test 1 always passes (10.2, 2.: the words are there).
-  - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2,
-    3.): 2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and
-    none for a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The
-    registers used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and
-    (Ay)+,(Ax)+ (ABCD, ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack:
-    PEA, JSR, BSR, RTS, RTR and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD too; UNLK uses only its
-    An. A register counts as changed if the instruction names it as its result, by its opcode and extension word and
-    whether or not its value changes: also MULx.L, DIVx.L, MOVEM, MOVEC, MOVES, the bit fields, DBcc, CAS (Dc),
-    MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after MOVE to SR, ANDI, EORI and ORI to SR and STOP,
-    whose new S may select the other stack pointer.
+  - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2, 3.):
+    2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and none for
+    a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The registers
+    used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and (Ay)+,(Ax)+ (ABCD,
+    ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack: PEA, JSR, BSR, RTS, RTR
+    and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD use it too but add to it, so a later use of A7
+    stalls as after any other result; UNLK uses only its An. A register counts as changed if the instruction names it as
+    its result, by its opcode and extension word and whether or not its value changes: also MULx.L, DIVx.L, MOVEM,
+    MOVEC, MOVES, the bit fields, DBcc, CAS (Dc), MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after
+    MOVE to SR, ANDI, EORI and ORI to SR and STOP, whose new S may select the other stack pointer.
   - Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
     cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
     taken and one forward that is not; the others as predicted incorrectly.

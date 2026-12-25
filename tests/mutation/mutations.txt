@@ -8560,16 +8560,24 @@
 + const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
 @ m68060/timing_test
 
-[MC68060 timing: the second part of a bit field read is another operand]
-- const uint64_t hi = bfReadPart(addr, first, fc);
-- if (MODEL == 6) unit060_->time_.operand = false;
-+ const uint64_t hi = bfReadPart(addr, first, fc);
+[MC68060 timing: the second part of a bit field write with the caches on is no operand]
+- operand060();
+- if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
++ if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
+@ m68060/timing_rules_test
+
+[MC68060 timing: BFCHG, BFCLR and BFSET read their field once]
+- if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);
 @ m68060/timing_test
 
-[MC68060 timing: the second part of a bit field write is another operand]
-- bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
-- if (MODEL == 6) unit060_->time_.operand = false;
-+ bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
+[MC68060 timing: BFCHG, BFCLR and BFSET of 5 bytes read their field again as one operand]
+- if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);
++ if (MODEL == 6 && kind != 7) readAgain060(1);
+@ m68060/timing_test
+
+[MC68060 timing: BFINS reads its field twice]
+- if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);
++ if (MODEL == 6) readAgain060(n < 5 ? 1 : 2);
 @ m68060/timing_rules_test
 
 [MC68060 timing: MOVE USP,An names no result]
