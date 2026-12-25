@@ -967,7 +967,7 @@ void CpuCore::endBusLock() {
         on |= u.lock_ == LOCK_ON;
         u.lock_ = LOCK_NONE; // no call from setLock060(): the one below
         lockHeld060_ = false;
-        setLock060(u.buscr_ & BUSCR_L ? LOCK_ARMED : LOCK_NONE);
+        setLock060(LOCK_ARMED); // lock060_: L is set
     }
     if (on) bus_->busLock(false);
 }

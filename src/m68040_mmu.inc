@@ -311,7 +311,7 @@ template <int MODEL> bool Core<MODEL>::walkSetUsed040(uint32_t at, uint32_t& d) 
     // A locked read-modify-write (UM40 3-21). 68060: or inside that of BUSCR, which this write does not end (LE ends it
     // with an operand's write only)
     // walkLocked_: so that endBusLock() ends it if a callback leaves step() in between
-    const bool lock = !busLocked_ && !walkLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
+    const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
     if (lock) walkLocked_ = true, bus_->busLock(true);
     const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
     if (lock) walkLocked_ = false, bus_->busLock(false);

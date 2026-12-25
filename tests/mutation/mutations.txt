@@ -5911,13 +5911,13 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: the read of TAS or CAS does not count as the first operand]
-- if (locked) u.lock_ = LOCK_ON;
+- u.lock_ = LOCK_ON;
 + (void)0;
 @ m68060/lock_test
 
 [MC68060 BUSCR: the update of U in a table search ends the lock]
-- const bool lock = !busLocked_ && !walkLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
-+ const bool lock = !busLocked_ && !walkLocked_;
+- const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
++ const bool lock = !busLocked_;
 @ m68060/lock_test
 
 [MC68060 BUSCR: a locked read in a fast page does not call the Bus]
@@ -6009,7 +6009,9 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: loadState() disarms L]
-- setLock060(u.buscr_ & BUSCR_L ? LOCK_ARMED : LOCK_NONE);
+- lockHeld060_ = false;
+- setLock060(LOCK_ARMED);
++ lockHeld060_ = false;
 + setLock060(LOCK_NONE);
 @ m68060/lock_test
 
