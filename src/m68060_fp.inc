@@ -207,7 +207,9 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
             fpOperand060(a, 12);
+            const bool held = holdLock060(); // each register one operand for LE (src/m68k_core.h)
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
+            endOperand060(held);
         }
         fpOperand060(0, 0);
     }
@@ -282,8 +284,10 @@ template <int MODEL> void Core<MODEL>::opFsave060(uint16_t op) {
     f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * fpu::Fpu060::kFrameLength);
     fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength); // one operand of 12 bytes for the timing (UM60 10.2, 5.)
+    const bool held = holdLock060(); // the frame one operand for LE (src/m68k_core.h)
     for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
     fpOperand060(0, 0);
+    endOperand060(held);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * fpu::Fpu060::kFrameLength);
     prefetch();

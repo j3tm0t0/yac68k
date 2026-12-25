@@ -94,7 +94,7 @@ struct Control060Registers {
 // CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data. Also for the
 // 68LC060, and for the 68EC060, where no entry can be valid and the counters are 0
 struct Mmu060State {
-    static constexpr uint32_t VERSION = 2; // 2: lock
+    static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveMmu060State() writes VERSION; loadMmu060State() accepts only it
     Model model;      // loadMmu060State() returns false for another model than the Cpu's
     Mmu060Registers registers;

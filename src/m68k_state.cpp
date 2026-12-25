@@ -964,6 +964,7 @@ void CpuCore::exceptionBuscr060() {
 void CpuCore::endBusLock() {
     bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
     busLocked_ = walkLocked_ = false;
+    inWalk_ = inFill_ = false; // the search or line fill left with it, whose iackAbort_ is gone (as assignState())
     if (is060(model_) && lock060_) {
         M68060Unit& u = *unit060_;
         on |= u.lock_ == LOCK_ON;
