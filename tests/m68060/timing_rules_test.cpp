@@ -10,8 +10,8 @@
 //   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
 // - every operation word with a memory operand (pushes and pulls, too: UM60 5-12, "all subsequent data cache requests")
 //   while a line fill goes on, and every operation word after ADDQ.L #4,An (which An it uses for an address, the stack
-//   pointer of PEA, JSR, RTS, ... too), and before TST.L with an address register (which An it changes, and how: also
-//   if the value stays the same)
+//   pointer of PEA, JSR, RTS, ... too), and before TST.L with a register as base, index or operand (which registers it
+//   changes, and how: also if the value stays the same, and A7 after a new SR)
 // - the synchronizing instructions of 10.2, 6. and MOVE16 while the FPU, the store buffer or a line fill is busy, and
 //   the FP instructions after FSQRT: the wait comes before their own bus cycles (10-8: "the OEPs will stall")
 // - MOVEM, FMOVEM, TAS, CAS and MOVE16 with each cache, the store buffer, translation and fast pages on and off; the
@@ -2563,15 +2563,84 @@ void testAddressRegisters() {
     restoreData(0x00040004);
 }
 
-// --- Which address registers an operation word changes, and how: a decoder written from the PRM
+// --- Which registers an operation word changes, and how: a decoder written from the PRM
 
 struct Results {
-    int how[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // a bit for each Writer: two if the update of (An)+ has the same register
-    void add(int r, Writer w) { how[r] |= 1 << w; }
+    // D0 to D7, A0 to A7: a bit for each Writer, two if the update of (An)+ has the same register
+    int how[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    void add(int a, Writer w) { how[8 + a] |= 1 << w; }
+    void data(int d, Writer w = ANY_OTHER) { how[d] |= 1 << w; }
 };
+
+void dataResultsOf(const Words& w, Results& u) {
+    const uint16_t op = w[0], x = w.size() > 1 ? w[1] : 0;
+    const int line = op >> 12, mode = op >> 3 & 7, reg = op & 7, size = op >> 6 & 3, other = op >> 9 & 7;
+    const int opmode = op >> 6 & 7;
+    switch (line) {
+    case 0:
+        if ((op & 0x100) || other == 4) { // bit operations: all but BTST
+            if (mode == 0 && size) u.data(reg);
+        } else if (other == 7 && size != 3) { // MOVES
+            if (!(x & 0x8800)) u.data(x >> 12 & 7);
+        } else if (size == 3) { // CAS: Dc
+            if (other >= 5) u.data(x & 7);
+        } else if (mode == 0 && other != 6) {
+            u.data(reg); // ORI, ANDI, SUBI, ADDI, EORI
+        }
+        break;
+    case 1: case 2: case 3:
+        if (opmode == 0) {
+            u.data(other, line == 2 && mode == 7 && reg == 4 ? OPTIMIZED : ANY_OTHER);
+        }
+        break;
+    case 4: {
+        const int high = op >> 8 & 15;
+        if ((op & 0xfff8) == 0x49c0) u.data(reg); // EXTB
+        if (op & 0x100 && op < 0x4e00) break;     // CHK, LEA
+        if (high < 8 && mode == 0) {              // NEGX, CLR, NEG, NOT; MOVE from SR and CCR
+            if (size != 3) u.data(reg, high == 2 && size == 2 ? OPTIMIZED : ANY_OTHER);
+            else if (high < 4) u.data(reg);
+        }
+        if (high == 8 && mode == 0) u.data(reg);                // NBCD, SWAP, EXT
+        if ((op & 0xfff8) == 0x4ac0) u.data(reg);               // TAS
+        if ((op & 0xffc0) == 0x4c00) u.data(x >> 12 & 7);       // MULx.L
+        if ((op & 0xffc0) == 0x4c40) u.data(x >> 12 & 7), u.data(x & 7); // DIVx.L
+        for (int d = 0; d < 8 && (op & 0xff80) == 0x4c80; d++) { // MOVEM
+            if (x >> d & 1) u.data(d);
+        }
+        if (op == 0x4e7a && !(x & 0x8000)) u.data(x >> 12 & 7); // MOVEC
+        break;
+    }
+    case 5:
+        if (mode == 0 || (size == 3 && mode == 1)) u.data(reg); // ADDQ, SUBQ, Scc; DBcc
+        break;
+    case 7: u.data(other, OPTIMIZED); break;
+    case 11:
+        if (opmode >= 4 && opmode < 7 && mode == 0) u.data(reg); // EOR
+        break;
+    case 8: case 9: case 12: case 13:
+        // OR, SUB, AND, ADD; DIVx.W, MULx.W
+        if (opmode < 3 || (opmode % 4 == 3 && (line == 8 || line == 12))) u.data(other);
+        if (opmode >= 4 && opmode < 7 && mode == 0) u.data(other); // SBCD, PACK, UNPK, SUBX, ABCD, EXG, ADDX
+        if ((op & 0xf1f8) == 0xc140) u.data(reg);                  // EXG Dx,Dy
+        if ((op & 0xf1f8) == 0xc188) u.data(other);                // EXG Dx,Ay
+        break;
+    case 14:
+        if (size != 3) u.data(reg); // shifts
+        else if (other >= 4 && (op & 0x100) && op < 0xef00) u.data(x >> 12 & 7); // BFEXTU, BFEXTS, BFFFO
+        else if (other >= 4 && op >= 0xea00 && mode == 0) u.data(reg);           // BFCHG, BFCLR, BFSET, BFINS
+        break;
+    case 15:
+        // FMOVE to Dn, also of a control register
+        if ((op & 0xfff8) == 0xf200 && (x >> 13 == 3 || x >> 13 == 5)) u.data(reg);
+        break;
+    default: break;
+    }
+}
 
 Results resultsOf(const Words& w) {
     Results u;
+    dataResultsOf(w, u);
     const uint16_t op = w[0];
     const int line = op >> 12, mode = op >> 3 & 7, reg = op & 7, size = op >> 6 & 3, other = op >> 9 & 7;
     const int opmode = op >> 6 & 7;
@@ -2613,6 +2682,9 @@ Results resultsOf(const Words& w) {
             u.add(7, OPTIMIZED); // PEA, JSR, RTS, RTR
         }
     }
+    // A new SR may select the other stack pointer (README). RTE is (A7)+
+    if ((op & 0xffc0) == 0x46c0 || op == 0x007c || op == 0x027c || op == 0x0a7c) u.add(7, ANY_OTHER);
+    if (op == 0x4e73) u.add(7, OPTIMIZED);
     if ((op & 0xff00) == 0x6100) u.add(7, OPTIMIZED);                                         // BSR
     if ((op & 0xfff8) == 0xf208 && w[1] == 0xa400) u.add(reg, ANY_OTHER);                     // FMOVE.L FPIAR,An
     if ((op & 0xffb8) == 0xf588) u.add(reg, ANY_OTHER);                                       // PLPA
@@ -2621,9 +2693,9 @@ Results resultsOf(const Words& w) {
     return u;
 }
 
-// The instruction, and then TST.L with an An as the base or the index: the stall of the README for what the first one
-// has done to that An. It is the difference to the same two with a NOP between them. Once more with the results of the
-// first run in the address registers: whether a value changes does not matter
+// The instruction, and then TST.L with an An as the base or the index, or a Dn as the operand or the index: the stall
+// of the README for what the first one has done to that register. It is the difference to the same two with a NOP
+// between them. Once more with the results of the first run in the registers: whether a value changes does not matter
 bool stallsUser(const std::string& name, const Words& w) {
     const Results u = resultsOf(w);
     const uint16_t op = w[0];
@@ -2645,61 +2717,79 @@ bool stallsUser(const std::string& name, const Words& w) {
         memcpy(old, m->bus.m + next, sizeof old);
         m68k::Registers results;
         m->cpu.getRegisters(results);
-        for (int r = 0; r < 8; r++) {
-            if (!u.how[r] && r != (op & 7) && r != (op >> 9 & 7) && r != 7) continue;
-            int base = 0;
-            while (base < 7 && (u.how[base] || base == r)) base++;
-            for (int use = 0; use < (u.how[r] && base < 7 ? 3 : 1); use++) { // (Ar); Ar.L*1; Ar.L*2
-                const uint16_t index = (uint16_t)(0x8800 | r << 12 | (use == 2 ? 0x200 : 0));
-                const Words user = use ? Words{(uint16_t)(0x4ab0 | base), index} : Words{(uint16_t)(0x4a90 | r)};
-                int t[2] = {0, 0};
-                for (int apart = 0; apart < 2; apart++) {
+        int base = 0;
+        while (base < 7 && u.how[8 + base]) base++;
+        for (int g = 0; g < 16; g++) { // D0 to D7, A0 to A7
+            const int r = g & 7;
+            const bool isData = g < 8;
+            if (!u.how[g] && r != (op & 7) && r != (op >> 9 & 7) && g != 15) continue;
+            int with = base; // the base register beside the index
+            if (g == 8 + base) with = base == 6 || u.how[9 + base] ? 7 : base + 1;
+            for (int use = 0; use < 4; use++) { // Dr or (Ar); Xr.L*1; Xr.L*2; Xr.W
+                if (use && (with == 7 || !(u.how[g] || (isData && use == 1)))) continue;
+                static const uint16_t kIndexes[] = {0, 0x0800, 0x0a00, 0x0000};
+                const uint16_t index = (uint16_t)((isData ? 0 : 0x8000) | r << 12 | kIndexes[use]);
+                const Words user = use ? Words{(uint16_t)(0x4ab0 | with), index}
+                                       : Words{(uint16_t)((isData ? 0x4a80 : 0x4a90) | r)};
+                int t[3] = {0, 0, 0}; // 0: after it; 1: with a NOP between; 2: after it with ESS
+                for (int how = 0; how < 3; how++) {
+                    const bool apart = how == 1;
                     Words program = apart ? join({kNop}, user) : user;
                     program.push_back(kNop);
                     for (size_t i = 0; i < program.size(); i++) m->bus.put(next + 2 * (uint32_t)i, 2, program[i]);
                     invalidate(0xf498, 0);
+                    m->superscalar(how == 2);
                     // Until all operands are in the cache: the TST may have taken the place of the other line. (TAS,
                     // CAS and MOVE16 always use the bus)
                     for (int pass = 0; pass < 5; pass++) {
                         m->begin();
                         m->bus.calls = 0;
                         for (int i = 0; i < 1 + apart; i++) m->cpu.step();
-                        t[apart] = m->cpu.step();
+                        t[how] = m->cpu.step();
                         if (pass && !m->bus.calls) break;
                         if (!pass) m->cpu.step();
                     }
                 }
-                int allowed = 0; // a bit for each stall
-                for (int k = 0; k < 3; k++) {
-                    if (!(u.how[r] >> k & 1)) continue;
+                m->superscalar(false);
+                int allowed = 0; // a bit for each stall. An operand that is no address does not stall
+                for (int k = 0; k < 3 && (use || !isData); k++) {
+                    if (!(u.how[g] >> k & 1)) continue;
                     int n = stallOf((Writer)k, use == 0 ? BASE : use == 1 ? INDEX_L_1_4 : INDEX_OTHER);
-                    if (n < 0) n = use == 2 ? 3 : 1; // README: an index that MOVE.L <mem>,An has loaded
+                    if (n < 0) n = use >= 2 ? 3 : 1; // README: an index that MOVE.L <mem>,An has loaded
                     allowed |= 1 << n;
                 }
                 if (!allowed) allowed = 1;
                 const int stall = t[0] - t[1];
-                static const char* const kUses[] = {" as a base", " as an index .L*1", " as an index .L*2"};
-                if (!check(name + ", then A" + std::to_string(r) + kUses[use] + (same ? ", same value" : ""), "stall",
-                           stall >= 0 && stall < 4 && (allowed >> stall & 1), 1)) {
+                static const char* const kUses[] = {"", " as an index .L*1", " as an index .L*2", " as an index .W"};
+                const std::string text = name + ", then " + (isData ? "D" : "A") + std::to_string(r) +
+                                         (use || isData ? kUses[use] : " as a base") + (same ? ", again" : "");
+                if (!check(text, "stall", stall >= 0 && stall < 4 && (allowed >> stall & 1), 1)) {
                     printf("    got %d, want one of the bits %x\n", stall, allowed);
                 }
+                // With ESS it does not go beside the instruction whose result it needs (tests 5 and 6), but for a
+                // MOVE.L to the register that is only an operand
+                if (u.how[g] && (use || !isData || op >> 12 != 2)) check(text + ", ESS", "clocks", t[2], t[0]);
             }
         }
         memcpy(m->bus.m + next, old, sizeof old);
         for (int r = 0; r < 7; r++) m->start.a[r] = results.a[r];
+        memcpy(m->start.d, results.d, sizeof results.d);
         m->start.ssp = results.ssp;
-        if (memcmp(m->start.a, start.a, sizeof start.a) == 0 && m->start.ssp == start.ssp) break;
+        if (!memcmp(m->start.a, start.a, sizeof start.a) && !memcmp(m->start.d, start.d, sizeof start.d) &&
+            m->start.ssp == start.ssp) {
+            break;
+        }
         // Not if the instruction would then use other addresses
         const Uses uses = usesOf(w);
         bool moves = false;
-        for (int r = 0; r < 8; r++) moves = moves || (u.how[r] && uses.stall[r]);
+        for (int r = 0; r < 8; r++) moves = moves || (u.how[8 + r] && uses.stall[r]);
         if (moves && (op & 0xffb8) != 0xf588) break; // PLPA gives the address that it has got
     }
     m->start = start;
     return counted;
 }
 
-void testAddressResults() {
+void testResults() {
     long count = 0;
     m->cacheMode(1);
     m->control(kCaches);
@@ -2708,7 +2798,8 @@ void testAddressResults() {
     restoreData(0x00040004);
     for (uint32_t i = 0; i < 0x10000; i++) {
         const uint16_t op = (uint16_t)i;
-        // LPSTOP, STOP; CINV and CPUSH may empty the instruction cache; with a new SR, A7 may be the other one
+        // LPSTOP, STOP: an exception comes before the next instruction. CINV and CPUSH may empty the instruction cache.
+        // Those that write SR: testNewSr()
         if (op == 0xf800 || op == 0x4e72 || (op & 0xff00) == 0xf400 || op == 0x4e73 || (op & 0xffc0) == 0x46c0 ||
             op == 0x007c || op == 0x027c || op == 0x0a7c) {
             continue;
@@ -2733,6 +2824,7 @@ void testAddressResults() {
                 if ((op & 0xff80) == 0x4c80) w[1] = 0x2500;              // MOVEM: A0, A2, A5
                 else if ((op & 0xff00) == 0x0e00 && (op & 0xc0) != 0xc0) w[1] = 0xa000;         // MOVES to A2
                 else if (op == 0x4e7a) w[1] = 0xa801;                    // MOVEC VBR,A2
+                else if ((op & 0xfff8) == 0xf200) w = {op, 0x6000, 0};   // FMOVE.L FP0,Dn
                 else if ((op & 0xfff8) == 0xf208) w = {op, 0xa400, 0};   // FMOVE.L FPIAR,An
                 else break;
             }
@@ -2745,10 +2837,47 @@ void testAddressResults() {
             }
         }
     }
-    printf("  %ld operation words before TST.L with an address register\n", count);
+    printf("  %ld operation words before TST.L with a register that they change\n", count);
     check("operation words", "before TST.L", count > 40000, 1);
     if (m->fpu.pendingException()) m->execute({0xf327});
     resetFpu();
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
+// The instructions that write SR, with the S bit set and clear after them
+void testNewSr() {
+    long count = 0;
+    for (uint32_t sr : {0x2700u, 0x0000u}) {
+        resetRegisters();
+        restoreData(sr << 16 | sr);
+        const std::string to = sr ? ", S = 1" : ", S = 0";
+        for (uint16_t op = 0x46c0; op < 0x46fd; op++) {
+            const Known& k = known[kindOf(op)];
+            if (!k.set) continue;
+            m->start = k.start;
+            m->start.a[6] = kData + 0x300;
+            m->start.usp = kData + 0x240;
+            for (int d = 0; d < 8; d++) m->start.d[d] = op < 0x46c8 ? sr : 4;
+            Words w = k.words;
+            w[0] = op;
+            if (op == 0x46fc) w = {op, (uint16_t)sr};
+            char name[24];
+            snprintf(name, sizeof name, "%04x", op);
+            count += stallsUser(name + to, w);
+        }
+        resetRegisters();
+        m->start.usp = kData + 0x240;
+        const uint16_t change = sr ? 0 : 0x2700;
+        count += stallsUser("ORI to SR, S = 1", {0x007c, 0});
+        count += stallsUser("ANDI to SR" + to, {0x027c, (uint16_t)sr});
+        count += stallsUser("EORI to SR" + to, {0x0a7c, change});
+        const Words frame = {(uint16_t)sr, 0, (uint16_t)(Machine::kAt + 32), 0};
+        for (uint32_t i = 0; i < 4; i++) m->bus.put(m->start.ssp + 2 * i, 2, frame[i]);
+        m->warm();
+        count += stallsUser("RTE" + to, {0x4e73});
+    }
+    check("instructions that write SR", "before TST.L", count >= 90, 1);
     resetRegisters();
     restoreData(0x00040004);
 }
@@ -3667,7 +3796,8 @@ int main(int argc, char** argv) {
     testLineFill();
     testFillOpwords();
     testAddressRegisters();
-    testAddressResults();
+    testResults();
+    testNewSr();
     testWriteInFill();
     testDoubleFault();
     testBacklog();

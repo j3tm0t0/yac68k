@@ -140,7 +140,7 @@ cd build && ctest
   rules of section 10, written without reading the core: each row and addressing mode with hits, the misses of 10.3 with
   0 to 3 wait states, misaligned operands, exceptions, all operation words (with the time of their kind, or a bound;
   those with a memory operand also during a line fill; all after ADDQ to each
-  address register, and before TST.L with the address registers that they change), buffered writes,
+  address register, and before TST.L with the registers that they change), buffered writes,
   double faults, synchronizing and FP instructions while the FPU or the bus is busy, caches, translation and fast pages
   on and off,
   the FPU beside the integer unit, and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
