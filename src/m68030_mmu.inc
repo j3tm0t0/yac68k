@@ -243,7 +243,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
         }
     }
     if (config) return exception(56, pc_ + 2, 0); // after the instruction: the PC of the next one
-    prefetch();
+    prefetchMmu();
 }
 
 // PFLUSHA (001), PFLUSH FC,#mask (100), PFLUSH FC,#mask,<ea> (110)
@@ -257,7 +257,7 @@ template <int MODEL> void Core<MODEL>::opPflush(uint16_t op, uint16_t w) {
                                 : R30_PFLUSH_FC_MASK_EA_FC_IS_IMMEDIATE_OR_DATA_REGISTER);
     if (p == 1) {
         flushAtc();
-        return prefetch();
+        return prefetchMmu();
     }
     const uint32_t fc = (uint32_t)mmuFc(w), mask = (w >> 5) & 7;
     const uint32_t la = p == 6 ? ea<4>((op >> 3) & 7, op & 7) : 0;
@@ -267,7 +267,7 @@ template <int MODEL> void Core<MODEL>::opPflush(uint16_t op, uint16_t w) {
         if (!(tag & ATC_V) || (((tag >> 1) ^ fc) & mask) != 0 || ((tag ^ la) & page) != 0) continue;
         dropAtc(i);
     }
-    prefetch();
+    prefetchMmu();
 }
 
 // PLOADR (R/W = 1) and PLOADW (R/W = 0)
@@ -279,7 +279,7 @@ template <int MODEL> void Core<MODEL>::opPload(uint16_t op, uint16_t w) {
     const int i = atcFind(la, fc);
     if (i < ATC_ENTRIES) dropAtc(i);
     atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
-    prefetch();
+    prefetchMmu();
 }
 
 // PTESTR (R/W = 1) and PTESTW (R/W = 0), level 0 to 7, An with A = 1
@@ -308,7 +308,7 @@ template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
         if (w & 0x100) a_[(w >> 5) & 7] = probe.last;
     }
     mmusr_ = status;
-    prefetch();
+    prefetchMmu();
 }
 
 // The ATC entry for la in the space fc, or ATC_ENTRIES

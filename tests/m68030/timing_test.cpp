@@ -27,8 +27,7 @@
 // - Figures 11-4 and 11-5 split their 16 clocks as 8 + 8 and 10 + 6, which the shares above do not give. The test takes
 //   the number of bus cycles from the figures.
 //
-// Not tested: the frames of bus errors and address errors, the RTE from them, and MOVE #<data>,CCR, for which the table
-// that its row names has no address.
+// Not tested: MOVE #<data>,CCR, for which the table that its row names has no address.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -267,9 +266,11 @@ public:
         clock();
     }
     int failSearch = 0; // the read of the MMU's tables that has a bus error (1: the first)
+    uint32_t failAt = 1; // the address of an operand that has one (1: none)
     uint32_t in(uint32_t a, int size, int fc) {
         clock();
         if (failSearch && a >= TABLES && a < TABLES + 0x1000 && !--failSearch) cpu->busError(a, false, fc);
+        if (a == failAt) cpu->busError(a, false, fc);
         const bool d = isData(a, size, fc);
         (d ? data : program)++;
         log(d ? 'R' : 'P', a);
@@ -279,6 +280,7 @@ public:
     }
     void out(uint32_t a, int size, uint32_t v) {
         clock();
+        if (a == failAt) cpu->busError(a, true, 5);
         data++;
         log('W', a);
         for (int i = 0; i < size; i++) mem[(a + (uint32_t)i) % sizeof mem] = (uint8_t)(v >> (8 * (size - 1 - i)));
@@ -1635,6 +1637,74 @@ void testFailedSearch() {
     }
 }
 
+// The frames of a bus error ($B: the row of the long fault) and of an odd target ($A: the short one), and the RTE of
+// both. The fault takes the place of the instruction that it ends; the odd target is found after the jump, whose time
+// stays. RTE of $B makes the access again in its own time, a write as a cycle that the row does not have; that of $A
+// goes on at a PC that the handler made even. The cycle that failed is not in the count of the Bus: its wait states
+// stay. A 16-bit port for the stack and the operand, with asynchronous cycles (one more clock): only there do the two
+// rows give different times, as the short one with 2 clocks for each write beyond it comes to the long one otherwise
+void testFaultFrames() {
+    for (int kind = 0; kind < 3; kind++) {
+        static const char* const names[] = {"bus error, read", "bus error, write", "address error"};
+        const char* const name = names[kind];
+        // MOVE.L (A1),D1; MOVE.L D1,(A1); JMP (A1)
+        const Code c = Code().add(kind == 0 ? 0x2211 : kind == 1 ? 0x2281 : 0x4ed1);
+        for (int i = 0; i < 3; i++) {
+            const bool narrow = i == 2;
+            const int waits = i == 1 ? 2 : 0, w = waits + narrow;
+            bus.dataPort = narrow ? 16 : 32;
+            State s = usual();
+            s.r.a[1] = kind == 2 ? TARGET + 1 : DATA + 0x40;
+            setCaches(name, CACHE_CLEAR | CACHE_ON);
+            expect(cpu.setMmuRegisters(mmuOff()), name, "setMmuRegisters()");
+            setClass(name, waits, narrow ? 0 : 1);
+            int clocks = 0, back = 0, jump = 0, data = 0, reads = 0;
+            for (int pass = 0; pass < 3; pass++) { // 0: fills the cache; 1: the jump to an even address; 2: measured
+                if (pass == 1 && kind < 2) continue;
+                setMemory(c, s, CODE + 4);
+                bus.put32(HANDLER, (uint32_t)NOP << 16 | 0x4e73);
+                State from = s;
+                if (pass == 1) from.r.a[1] = TARGET;
+                start(from.r, CODE + 4);
+                bus.failAt = kind < 2 ? DATA + 0x40 : 1;
+                bus.forget();
+                clocks = step(name);
+                bus.failAt = 1;
+                if (pass == 1) {
+                    jump = clocks;
+                    continue;
+                }
+                if (now().pc != HANDLER) clocks += step(name);
+                data = bus.data;
+                const uint32_t sp = now().ssp;
+                expect(now().pc == HANDLER && bus.mem[sp + 6] >> 4 == (kind < 2 ? 0xb : 0xa), name, "no such frame",
+                       (long)now().pc);
+                if (kind == 2) bus.put32(sp + 2, TARGET);
+                cpu.step(); // NOP
+                bus.forget();
+                back = step(name);
+                reads = bus.data;
+            }
+            const uint32_t next = kind < 2 ? CODE + 6 : TARGET;
+            expect(now().pc == next, name, "PC after the RTE", (long)now().pc, next);
+            expect(bus.program <= 2, name, "the RTE runs from the cache", bus.program);
+            Model fault, rte;
+            fault.add(find(kind < 2 ? "Bus Cycle Fault (Long)" : "Bus Cycle Fault (Short)"));
+            rte.add(find(kind < 2 ? "RTE (Long Fault)" : "RTE (Short Fault)"));
+            const int more = data - fault.reads() - fault.writes(), write = kind == 1 ? 1 + narrow : 0;
+            const int again = larger(0, reads - write - rte.reads()) + write;
+            const int want = jump + fault.clocksAfter(0) + (data + (kind < 2)) * w + 2 * larger(0, more);
+            const int wantBack = rte.clocksAfter(0) + reads * w + 2 * again;
+            expect(clocks == want, name, "clocks", clocks, want);
+            expect(back == wantBack, name, "clocks of the RTE", back, wantBack);
+            credit(clocks == want, fault);
+            credit(back == wantBack, rte);
+            runs++;
+        }
+    }
+    bus.dataPort = 32;
+}
+
 // ---- The examples of 11-9 to 11-22 ----
 
 struct Example {
@@ -2049,10 +2119,8 @@ void testTime() {
     }
 }
 
-// Each row must have been compared with an instruction, but for these
+// Each row must have been compared with an instruction, but for those that are known below
 void testAllUsed() {
-    static const char* const others[] = {"Bus Cycle Fault (Short)", "Bus Cycle Fault (Long)", "RTE (Short Fault)",
-                                         "RTE (Long Fault)"};
     const struct {
         const char* name;
         const Row* rows;
@@ -2063,7 +2131,6 @@ void testAllUsed() {
         for (int i = 0; i < t.count; i++) {
             const Row& r = t.rows[i];
             bool known = false;
-            for (const char* o : others) known = known || !strcmp(o, r.name);
             // Operations with a calculated address have no registers, and a word before it
             if (t.rows == CALC || t.rows == CALC_IMM)
                 known = known || !strcmp(r.name, "Dn") || !strcmp(r.name, "An") ||
@@ -2107,6 +2174,7 @@ int main() {
         {"table searches", testSearches},
         {"table searches on narrow ports", testNarrowSearches},
         {"failed table searches", testFailedSearch},
+        {"fault frames", testFaultFrames},
         {"examples", testExamples},
         {"alignments", testAlignments},
         {"more bus cycles", testMoreCycles},

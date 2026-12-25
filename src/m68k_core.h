@@ -525,7 +525,7 @@ public:
     // ---- 68020 exceptions (src/m68020_exc.inc) ----
     // 68020 bus and address errors (src/m68020_fault.inc)
     static constexpr int FRAME_A_SIZE = 32, FRAME_B_SIZE = 92, FRAME_B_LOG = 9; // FRAME_B_LOG: long words of reads
-    static constexpr uint16_t FRAME_B_VERSION = 1;
+    static constexpr uint16_t FRAME_B_VERSION = MODEL == 3 ? 2 : 1; // each model refuses the frame of the other
     void noteRead020(uint32_t v);
     template <int S, bool FAST = true> uint32_t readOp020(uint32_t addr, int fc);
     template <int S, bool FAST = true> void writeOp020(uint32_t addr, uint32_t v, int fc);
@@ -574,6 +574,13 @@ public:
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
     void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);
     void rteB020(uint32_t sp, uint32_t hi, uint32_t lo);
+    // The 68030's differences (src/m68030_fault.inc)
+    void frameOpcode030();
+    void rteOpcode030(const uint16_t* w);
+    void handlerFetch030(uint32_t addr);
+    void prefetchMmu();
+    bool deferMmu030();
+    bool endMmu030();
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
     void beginSnap020();
     static bool srWrite020(uint16_t op);
@@ -587,7 +594,7 @@ public:
     // ---- 68020 coprocessor interface (src/m68020_cop.inc) ----
     static constexpr bool HAS_COP = MODEL == 2 || MODEL == 3; // the 68040 has none
     // The 68020's bus and address errors, $A and $B frames and their continuation (src/m68020_fault.inc): the 68020
-    // and, until its own frames (#140), the 68030. The 68040 has its own (src/m68040_core.inc)
+    // and, with the differences of src/m68030_fault.inc, the 68030. The 68040 has its own (src/m68040_core.inc)
     static constexpr bool FAULT020 = MODEL == 2 || MODEL == 3;
     void opCpGen(uint16_t op);
     void opCpBcc(uint16_t op);
