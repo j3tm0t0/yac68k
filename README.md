@@ -734,10 +734,9 @@ The sections above give the details.
 ### MC68030
 
 The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
-(#16), so their interface can still change; what is missing on the 68020 is missing here too
-([Not yet](#not-yet-on-the-68020)). The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and
-RTM, so [MC68020](#mc68020) holds for it too, except where this section says otherwise. Choose the model before
-`reset()`, and check the result:
+(#16), so their interface can still change. The 68030 is the 68020 with an MMU and a data cache on the chip, without
+CALLM and RTM, so [MC68020](#mc68020) holds for it too, also what is missing there, except where this section says
+otherwise. Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);

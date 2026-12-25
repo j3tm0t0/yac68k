@@ -66,8 +66,8 @@ const uint16_t kProgram[] = {
     0x23c0, 0x0040, 0x3000, // $102e        move.l  d0,$403000      no page: the handler below
     0x4e72, 0x2700,         // $1034        stop    #$2700
 };
-// The handler of the bus error. That of an operating system would find the page from the fault address in the frame, and
-// look at the special status word
+// The handler of the bus error. That of an operating system would find the page from the fault address in the frame,
+// and look at the special status word
 const uint16_t kHandler[] = {
     0x21fc, 0x0000, 0xa001, 0x400c, // $1080  move.l  #$a001,$400c.w  the page descriptor of $00403000
     0xf000, 0x2400,                 // $1088  pflusha                 the ATC still has the page as invalid
