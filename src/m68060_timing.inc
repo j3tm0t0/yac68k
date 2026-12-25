@@ -768,19 +768,19 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             break;
         }
         const uint16_t ext = unit060_->time_.ext;
-        if (sz == 3 && mode >= 2 && (k == 5 || k == 6 || k == 7)) { // CAS: Dc, also when it compares equal (a choice)
+        // (MOVEP, CHK2, CMP2 and CAS2 take vector 61, other words here are illegal: no dispatch)
+        if (sz == 3) { // CAS: Dc, also when it compares equal (a choice)
             r.exec = (uint16_t)(1u << (ext & 7));
             break;
         }
-        if (k == 7 && sz != 3) { // MOVES: Rn of the extension word when it is the destination
+        if (k == 7) { // MOVES: Rn of the extension word when it is the destination
             if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
             break;
         }
-        if ((op & 0xffbf) == 0x003c || (op & 0xffbf) == 0x023c || (op & 0xffbf) == 0x0a3c) { // to CCR, to SR
+        if ((op & 0xbf) == 0x3c) { // ORI, ANDI, EORI to CCR or to SR
             if (op & 0x40) r.exec = 0x8000; // a new S may select another A7
             break;
         }
-        if (sz == 3 || k == 7 || (op & 0xbf) == 0x3c) break; // (MOVEP: vector 61)
         // ORI, ANDI, SUBI, ADDI, EORI, CMPI
         r.cls = mode <= 4 ? Res060::PS : Res060::UL;
         eaRes060(f, 0, r);
