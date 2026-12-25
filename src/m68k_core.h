@@ -130,7 +130,11 @@ public:
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
-    uint32_t fetchLong020(uint32_t addr, int fc);
+    YAC68K_NOINLINE uint16_t fetchMiss020(uint32_t addr, uint32_t key);
+    YAC68K_NOINLINE uint16_t fetchFill020(uint32_t addr, uint32_t key);
+    YAC68K_NOINLINE uint16_t fetchHooked020(uint32_t addr, uint32_t key);
+    YAC68K_HOT uint16_t hold020(uint32_t addr, uint32_t key, uint32_t v);
+    YAC68K_HOT uint32_t fetchLong020(uint32_t addr, int fc);
     uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // The 68030's data cache (src/m68030_cache.inc)
@@ -156,6 +160,10 @@ public:
     };
     bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
     uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const;
+    YAC68K_HOT bool plainBus() const;
+    template <int S, bool FAST, bool XLATE> YAC68K_NOINLINE uint32_t readLoop(uint32_t addr, int fc, int width);
+    template <int S, bool FAST, bool XLATE>
+    YAC68K_NOINLINE void writeLoop(uint32_t addr, uint32_t v, int fc, int width);
     int cycleBytes(uint32_t addr, int fc, bool fast, int width);
     void chargeCycle(const CycleClass& c, int n, bool write);
     void tasWaits(uint32_t addr, bool write);
@@ -286,6 +294,8 @@ public:
     void walkAbort030();
     void begin030();
     void charge030(uint64_t pre, uint64_t ea, uint64_t op, unsigned how);
+    YAC68K_HOT void chargeAlone030(uint64_t op);
+    YAC68K_HOT int64_t prefetchTime030(int extra, int fetches) const;
     void chargeUnknown030();
     void endInstr030();
     void finishTiming030();
@@ -336,7 +346,8 @@ public:
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
     // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
-    bool replaying() const { return MODEL >= 1 && (replayLeft_ | faultMode_) != 0; }
+    // (the two bytes as one number: a compiler can load them at once)
+    bool replaying() const { return MODEL >= 1 && (replayLeft_ | faultMode_ << 8) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);
     bool gateWrite(uint32_t& addr, bool word);
     uint32_t rerunAddress(bool word, bool write);
@@ -599,6 +610,7 @@ public:
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
     void beginSnap020();
     static bool srWrite020(uint16_t op);
+    YAC68K_NOINLINE bool flowTraced020(uint16_t op) const;
     bool traced020() const;
     static int format020(int vector);
     void writeFrame020(int format, int vector, uint16_t sr, uint32_t pc);
