@@ -10,7 +10,7 @@
 //   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
 // - every operation word with a memory operand (pushes and pulls, too: UM60 5-12, "all subsequent data cache requests")
 //   while a line fill goes on, buffered writes during a line fill, and a double fault after FDIV and buffered writes
-// - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the store buffer's four entries
+// - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the four entries
 //
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
