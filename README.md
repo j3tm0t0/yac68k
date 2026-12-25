@@ -1642,18 +1642,19 @@ bool start060(m68k::Cpu& cpu) {
   assume that every access hits in the ATCs and caches, and these. The clocks are an estimate: the manual has no
   example with a total to compare with, and the chip's pipelines (four stages before the OEP, a branch cache with its
   own state) are not modelled.
-  - Bus cycles on the path of the instruction add the times of 10.3 with w = 2 + the wait states: a line of
-    instructions w + x + y + z (each of x, y, z = 1 + the wait states), the first long word of a data line 2 + w (the
-    rest goes on beside the instruction, and a later instruction with a memory operand waits for it, also if its
-    operand hits another line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache
-    requests"; an approximation: the wait is added to the instruction if it read or wrote an operand (the stack of
-    PEA, JSR or BSR too), as far as it did not wait for the bus or the store buffer already, and such an instruction
+  - Bus cycles on the path of the instruction add the times of 10.3 with w = 2 + the wait states: a line of instructions
+    w + x + y + z (each of x, y, z = 1 + the wait states), the first long word of a data line 2 + w (the rest goes on
+    beside the instruction, and a later instruction with a memory operand waits for it, also if its operand hits another
+    line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache requests": each operand
+    waits for the rest of the fill when it is read or written, the stack of PEA, JSR or BSR too, and such an instruction
     does not go beside the one before while the line fills), a read that is not cached 2 + w, a write that is not
     buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads.
-    Buffered writes (ESB) and pushes use the bus beside the instructions; the store buffer holds four writes, so a
-    write that finds the bus busy for more than three of its own size waits (an estimate); a later cycle on the path,
-    and an instruction that synchronizes the pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them, but a
-    hit does not wait for a push.
+    Buffered writes (ESB) and pushes use the bus beside the instructions; the store buffer holds four writes, so a write
+    that finds the bus busy for more than three of its own size waits (an estimate); a later cycle on the path, and an
+    instruction that synchronizes the pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them, but a hit does
+    not wait for a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when
+    in its row an operand comes): its start, 1 clock of its row for each operand before the one under way, and what it
+    has waited so far. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
     each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control
@@ -1680,8 +1681,7 @@ bool start060(m68k::Cpu& cpu) {
     cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
     taken and one forward that is not; the others as predicted incorrectly.
   - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there
-    takes that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt, any other
-    vector 19 clocks. Vector 61 takes the row Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds
+    takes that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt. Vector 61 takes the row Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds
     its broadcast cycle. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
   - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
     is busy with buffered writes, the time the FPU is busy) is not in `CpuState`: `loadState()`, `setRegisters()`,

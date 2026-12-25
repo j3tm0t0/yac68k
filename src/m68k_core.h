@@ -103,8 +103,6 @@ public:
 #ifdef YAC68K_CHECK_ATTENTION
     static void attentionMismatch();
 #endif
-    // The loop that fits start and n. Apart from run(): after its setjmp the coverage counts of a branch are wrong
-    YAC68K_ALWAYS_INLINE void runLoop(uint64_t start, uint64_t n);
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end

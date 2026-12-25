@@ -176,9 +176,8 @@ template <int MODEL> void Core<MODEL>::chargeUnit020(uint64_t v) {
         chargeRow020(v);
         return;
     }
-    int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles); // no row: the bus cycles alone
-    if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
-    endUnit020(total);
+    // No row: the bus cycles alone (there are some: the coprocessor's registers, RTE's frame)
+    endUnit020(3 * (int64_t)(t020_.data + t020_.fetchCycles));
 }
 
 // The end of a unit with a row, whose cells sum to v

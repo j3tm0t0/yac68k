@@ -133,7 +133,7 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
                           : k == 1 ? (sr ? C60_ANDI_SR : C60_ANDI_CCR) : (sr ? C60_EORI_SR : C60_EORI_CCR);
         }
         if (sz == 3) {
-            if (k >= 5 && (op & 0x3f) != 0x3c) return lng || k == 7 ? C60_CAS_L : C60_CAS_BW; // CAS2: vector 61
+            if (k >= 5 && (op & 0x3f) != 0x3c) return k == 7 ? C60_CAS_L : C60_CAS_BW; // CAS2: vector 61
             return C60_NONE; // CAS2, CHK2, CMP2: vector 61
         }
         if (k == 7) return C60_MOVES; // the direction is in the extension word
@@ -521,7 +521,7 @@ static int eaCell060(const uint16_t* cells, const int8_t* columns, int k) {
     }
     int c = columns[k];
     if (c < 0 && k >= EA060_D16PC && k <= EA060_BDPC) c = columns[k - (EA060_D16PC - EA060_D16)];
-    if (c < 0 || cells[c] == NONE_060) return -1;
+    if (c < 0) return -1; // a guard of cells[]: every row that an instruction takes has its cell
     return cells[c] + more;
 }
 
@@ -554,14 +554,13 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
             -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, -1, -1, -1, -1, -1, -1};
         const int row = rows[cmd & 0x7f];
-        if (row < 0 || (opclass == 2 && (format == 3 || format == 7))) return -1; // packed, FMOVECR: vector 11 or 55
+        if (row < 0) return -1; // a guard of fp060[]: the others take vector 11 or 55 before their time
         if (opclass == 0) {
             beside = true;
             return fp060[row][T60_FP_C_FPN];
         }
         const int k = eaKind060(f, 0);
         int time = eaCell060(fp060[row], fpColumnEa, k);
-        if (time < 0) return -1;
         if (format == 0 || format == 4 || format == 6) time += 3; // byte, word, long
         if (format == 2) time += 2;                               // extended
         if (format == 5 && k == EA060_IMM) time++;                // a double immediate
@@ -569,9 +568,7 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
         return time;
     }
     if (opclass == 3) { // FMOVE FPn,<ea>
-        if (format == 3 || format == 7) return -1;
-        int time = eaCell060(fp060[T60_FP_FMOVE_FPY_TO_EA], fpColumnEa, eaKind060(f, 0));
-        if (time < 0) return -1;
+        int time = eaCell060(fp060[T60_FP_FMOVE_FPY_TO_EA], fpColumnEa, eaKind060(f, 0)); // not packed: vector 55
         if (format == 0 || format == 4 || format == 6) time += 3;
         if (format == 2) time += 2;
         return time;
@@ -584,15 +581,12 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
         return eaCell060(fp060[opclass == 4 ? T60_FP_FMOVE_EA_TO_FPCR : T60_FP_FMOVE_FPCR_TO_EA], fpColumnEa,
                          k == EA060_AN ? EA060_DN : k);
     }
-    if (opclass >= 6) { // FMOVEM of FP registers, with the list in the command word
-        const int c = eaCell060(fp060[opclass == 6 ? T60_FP_FMOVEM_EA_TO_FPX : T60_FP_FMOVEM_FPY_TO_EA], fpColumnEa,
-                                eaKind060(f, 0));
-        if (c < 0) return -1;
-        int n = 0;
-        for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
-        return (c & 0x1fff) + (c >> 13) * n;
-    }
-    return -1;
+    // FMOVEM of FP registers (opclass 6, 7), with the list in the command word; opclass 1 is no instruction (vector 11)
+    const int c = eaCell060(fp060[opclass == 6 ? T60_FP_FMOVEM_EA_TO_FPX : T60_FP_FMOVEM_FPY_TO_EA], fpColumnEa,
+                            eaKind060(f, 0));
+    int n = 0;
+    for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
+    return (c & 0x1fff) + (c >> 13) * n;
 }
 
 // The clocks of the instruction op, whatever it did, and the flags of its row
@@ -616,7 +610,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
     case T60H_EA: clocks = eaCell060(r.cells, r.ea, eaKind060(f, 0)); break;
     case T60H_MOVEM: {
         const int c = eaCell060(r.cells, r.ea, eaKind060(f, 0));
-        if (c >= 0) clocks = (c & 0x1fff) + (c >> 13) * t.n;
+        clocks = (c & 0x1fff) + (c >> 13) * t.n;
         break;
     }
     case T60H_MOVE: {
@@ -626,7 +620,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
         if (row == EA060_MI || row == EA060_MIPC) row--, more += 2;
         if (column == EA060_MI) column--, more += 2;
         const int c = move060[moveRowEa[row]][moveColumnEa[column]];
-        clocks = c == NONE_060 ? -1 : c + more;
+        clocks = c + more;
         break;
     }
     case T60H_MP: clocks = r.cells[mode ? r.b : r.a]; break;
@@ -643,7 +637,6 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
             c = backward == taken ? (taken ? 4 : 5) : 6;
         }
         clocks = r.cells[c];
-        if (clocks == NONE_060) clocks = r.cells[backward ? 2 : 0]; // BRA, BSR: always taken
         break;
     }
     case T60H_JUMP: {
@@ -682,15 +675,12 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
     case T60H_FP: {
         bool beside;
         const int time = fpTime060(op, beside);
-        if (time < 0) break;
         clocks = beside ? 1 : time; // the rest beside the integer unit (charge060())
         unit060_->time_.fpRest = (uint8_t)(time - clocks);
         return clocks;
     }
-    default: break;
     }
     if (r.flags & T60F_FP) unit060_->time_.fpRest = 0;
-    if (clocks < 0) return 1; // a mode that the tables leave out
     clocks &= 0x1fff;
     if (r.flags & (T60F_AN_EA | T60F_LONG_EA | T60F_CAS)) {
         if (r.flags & T60F_AN_EA && (mode == 3 || mode == 4) && (op & 7) == ((op >> 9) & 7)) clocks++;
@@ -758,7 +748,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             }
             break;
         }
-        if ((op & 0x0100) || sz == 3 || k == 7 || (op & 0xbf) == 0x3c) break;
+        if (sz == 3 || k == 7 || (op & 0xbf) == 0x3c) break; // (MOVEP: vector 61)
         // ORI, ANDI, SUBI, ADDI, EORI, CMPI
         r.cls = mode <= 4 ? Res060::PS : Res060::UL;
         eaRes060(f, 0, r);
@@ -789,7 +779,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         break;
     }
     case 0x4:
-        if ((op & 0xf1c0) == 0x41c0) { // LEA
+        if ((op & 0xf1c0) == 0x41c0 && mode >= 2) { // LEA (not EXTB.L)
             r.cls = Res060::PS;
             eaRes060(f, 0, r);
             r.mem = false;
@@ -813,8 +803,6 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             r.cls = Res060::PS;
             eaRes060(f, 0, r);
             if (mode == 0) r.ab = rn;
-        } else if ((op & 0xfff0) == 0x4e40 || op == 0x4afc) { // TRAP, ILLEGAL
-            r.cls = Res060::PS;
         } else if ((op & 0xfff8) == 0x4e50 || (op & 0xfff8) == 0x4808) { // LINK
             r.cls = Res060::UL;
             r.mem = true;
@@ -823,12 +811,12 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         } else {
             // pOEP-only: the results that the extension word names, and the An of -(An) and (An)+ (10.2, 3.)
             const uint16_t ext = unit060_->time_.ext;
-            if ((op & 0xfb80) == 0x4880 && mode >= 2) { // MOVEM
+            if ((op & 0xfb80) == 0x4880) { // MOVEM (EXT and EXTB above)
                 r.mem = true;
                 if (op & 0x0400) r.exec = ext;
                 if (mode == 3 || mode == 4) r.addr = (uint16_t)(0x100u << reg);
             } else if ((op & 0xffc0) == 0x4c00) { // MULU.L, MULS.L
-                r.exec = (uint16_t)(1u << ((ext >> 12) & 7) | ((ext & 0x0400) ? 1u << (ext & 7) : 0));
+                r.exec = (uint16_t)(1u << ((ext >> 12) & 7)); // (a product of 64 bits: vector 61)
             } else if ((op & 0xffc0) == 0x4c40) { // DIVU.L, DIVS.L: quotient and remainder
                 r.exec = (uint16_t)(1u << ((ext >> 12) & 7) | 1u << (ext & 7));
             } else if ((op & 0xfff8) == 0x4840) { // SWAP
@@ -933,7 +921,8 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             const uint16_t cmd = unit060_->time_.ext;
             const int opclass = cmd >> 13;
             bool beside;
-            if (fpTime060(op, beside) >= 0 && (beside || opclass == 3)) r.cls = Res060::AS;
+            fpTime060(op, beside);
+            if (beside || opclass == 3) r.cls = Res060::AS;
             if (opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00))) break; // no operand in <ea>
             eaRes060(f, 0, r);
             if (mode <= 1) {
@@ -952,7 +941,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                      ((line == 0x0 || line == 0x5 || line == 0xe || (line == 0x4 && !(op & 0x0800))) && sz == 2) ||
                      ((line == 0x8 || line == 0x9 || line == 0xb || line == 0xc || line == 0xd) &&
                       (opm == 2 || opm == 6));
-    if (r.opL == 0xff && lng && r.exec && !(r.exec & 0xff00) && !(r.exec & (r.exec - 1)))
+    if (r.opL == 0xff && lng && r.exec && !(r.exec & 0xff00)) // a Dn alone
         for (int i = 0; i < 8; i++)
             if (r.exec == (1u << i)) r.opL = (uint8_t)i;
 }
@@ -1036,7 +1025,6 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
     case 6: return exception060[T60_EXCEPTION_CHK_INSTRUCTION][0] + eaTime060(op & 63, 0);
     case 7: return exception060[T60_EXCEPTION_TRAPV_TRAPCC_INSTRUCTIONS][0];
     case 8: return exception060[T60_EXCEPTION_PRIVILEGE_VIOLATION][0];
-    case 9: return exception060[T60_EXCEPTION_TRACE][0];
     case 10: return exception060[T60_EXCEPTION_LINE_A_EMULATOR][0];
     case 11: return exception060[T60_EXCEPTION_LINE_F_EMULATOR][0];
     case 14: return exception060[T60_EXCEPTION_FORMAT_ERROR][0];
@@ -1046,16 +1034,13 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
     case 61: return exception060[T60_EXCEPTION_UNIMPLEMENTED_INTEGER][0];
     }
     if ((vector & ~15) == 32) return exception060[T60_EXCEPTION_TRAP_INSTRUCTIONS][0];
-    if (vector >= 49 && vector <= 54) {
-        int clocks = exception060[T60_EXCEPTION_FP_INEXACT_RESULT][0];
-        if (unit060_->time_.fpPost) { // of FMOVE to memory or Dn itself: its time less 1 more (note 4 of 10-26)
-            unsigned flags;
-            clocks += rowTime060(op, flags) - 1;
-        }
-        return clocks;
+    // 49 to 54, the FP exceptions; a trace and an interrupt have t020_.row instead (finishTiming060())
+    int clocks = exception060[T60_EXCEPTION_FP_INEXACT_RESULT][0];
+    if (unit060_->time_.fpPost) { // of FMOVE to memory or Dn itself: its time less 1 more (note 4 of 10-26)
+        unsigned flags;
+        clocks += rowTime060(op, flags) - 1;
     }
-    if (vector >= 24 && vector <= 31) return exception060[T60_EXCEPTION_INTERRUPT][0];
-    return 19;
+    return clocks;
 }
 
 // The end of a unit of so many clocks
@@ -1098,14 +1083,10 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
     unit060_->time_.changed = 0;
     if (t.row >= 0) // an interrupt or trace (beginInterrupt020(), beginTrace020())
         return charge060(exception060[t.row == R_TRACE ? T60_EXCEPTION_TRACE : T60_EXCEPTION_INTERRUPT][0], T60F_SYNC);
-    if (t.exc >= 0) {
-        const int clocks = exceptionTime060(t.exc, t.op);
-        unit060_->time_.fpPost = false;
-        return charge060(clocks, T60F_SYNC);
-    }
-    unsigned flags;
-    const int clocks = rowTime060(t.op, flags);
-    charge060(dispatch060(t.op, clocks), flags);
+    // An exception that the unit took: special is set only with one (BKPT: the illegal instruction's)
+    const int clocks = exceptionTime060(t.exc, t.op);
+    unit060_->time_.fpPost = false;
+    charge060(clocks, T60F_SYNC);
 }
 
 // A double fault ends the unit (group0()): the exception processing that was under way (faultTiming020() has set its

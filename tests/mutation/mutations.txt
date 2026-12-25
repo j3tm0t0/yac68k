@@ -1667,8 +1667,8 @@
 @ m68020/timing_test
 
 [68020 clocks: a unit without a row does not count the program cycles]
-- int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
-+ int64_t total = 3 * (int64_t)(t020_.data);
+- endUnit020(3 * (int64_t)(t020_.data + t020_.fetchCycles));
++ endUnit020(3 * (int64_t)(t020_.data));
 @ m68020/timing_test
 
 [68020 clocks: Bcc not taken takes the time of a branch]
@@ -6560,8 +6560,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: MOVEM without the registers]
-- if (c >= 0) clocks = (c & 0x1fff) + (c >> 13) * t.n;
-+ if (c >= 0) clocks = c & 0x1fff;
+- clocks = (c & 0x1fff) + (c >> 13) * t.n;
++ clocks = c & 0x1fff;
 @ m68060/timing_test
 
 [MC68060 timing: no instruction goes beside another]
@@ -6639,11 +6639,9 @@
 @ m68060/timing_test
 
 [MC68060 timing: no 3 clocks for an FP operand of a byte, word or long]
-- if (time < 0) return -1;
+- int time = eaCell060(fp060[row], fpColumnEa, k);
 - if (format == 0 || format == 4 || format == 6) time += 3;
-- if (format == 2) time += 2;
-- if (format == 5 && k == EA060_IMM) time++;
-+ if (time < 0) return -1;
++ int time = eaCell060(fp060[row], fpColumnEa, k);
 + if (format == 2) time += 2;
 + if (format == 5 && k == EA060_IMM) time++;
 @ m68060/timing_test
@@ -6678,7 +6676,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: no instruction goes beside an FP instruction]
-- if (fpTime060(op, beside) >= 0 && (beside || opclass == 3)) r.cls = Res060::AS;
+- if (beside || opclass == 3) r.cls = Res060::AS;
 @ m68060/timing_rules_test
 
 [MC68060 timing: each long word of FMOVEM is misaligned on its own]
@@ -8360,15 +8358,13 @@
 
 # The second review of #200
 
-[MC68060 timing: a misaligned hit counts as a wait for the fill]
-- const bool filling = r.mem && !m.busWaited && fill != 0;
-+ const bool filling = r.mem && !t020_.data && fill != 0;
+[MC68060 timing: a wait does not move the time line on]
+- return cycles_ + t020_.data + unit060_->time_.passed;
++ return cycles_ + unit060_->time_.passed;
 @ m68060/timing_test
 
 [MC68060 timing: the store buffer has no end]
-- if (left <= M68060Unit::BUS_AHEAD && left > room) {
-- t.data = (uint16_t)(t.data + (left - room));
-+ if (left <= M68060Unit::BUS_AHEAD && left > room) {
+- waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks);
 @ m68060/timing_test
 
 [MC68060 timing: an access error in an interrupt takes the interrupt's row]
@@ -8383,23 +8379,46 @@
 
 # The third review of #200
 
-[MC68060 timing: an operand that resources060() does not name does not wait for a fill]
-- if (m.operand) r.mem = true;
+[MC68060 timing: an operand does not wait for a fill]
+- m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
 @ m68060/timing_test
 
 [MC68060 timing: a read of the Bus path is no operand]
-- if (MODEL == 6) unit060_->time_.operand = true;
+- if (MODEL == 6) operand060();
+- if (fast && translate040_ && !dataCache040()) {
++ if (fast && translate040_ && !dataCache040()) {
 @ m68060/timing_test
 
 [MC68060 timing: a write is no operand]
 - if (lock060_) fast = false;
-- unit060_->time_.operand = true;
+- operand060();
 + if (lock060_) fast = false;
 @ m68060/timing_test
 
-[MC68060 timing: the wait for the store buffer is waited again for the fill]
-- fill = fill <= M68060Unit::BUS_AHEAD && fill > m.bufferWaited ? fill - m.bufferWaited : 0;
-+ fill = fill <= M68060Unit::BUS_AHEAD ? fill : 0;
+[MC68060 timing: no clocks of the row pass between the operands of an instruction]
+- if (m.operand) m.passed++;
+@ m68060/timing_test
+
+[MC68060 timing: the stall and the wait for a fill add up]
+- clocks += stall > fill ? stall - fill : 0;
++ clocks += stall;
+@ m68060/timing_test
+
+[MC68060 timing: the operand of TAS does not wait for a fill]
+- if (MODEL == 6) operand060();
+- noteAccess040(addr, 1, 0, fcData(), false);
++ noteAccess040(addr, 1, 0, fcData(), false);
+@ m68060/timing_rules_test
+
+[MC68060 timing: the source of MOVE16 does not wait for a fill]
+- if (MODEL == 6) operand060();
+- noteAccess040(from, 16, 0, fc, false);
++ noteAccess040(from, 16, 0, fc, false);
+@ m68060/timing_rules_test
+
+[MC68060 timing: EXTB.L is LEA]
+- if ((op & 0xf1c0) == 0x41c0 && mode >= 2) {
++ if ((op & 0xf1c0) == 0x41c0) {
 @ m68060/timing_test
 
 [MC68060 timing: a double fault does not wait for the FPU]
