@@ -1641,19 +1641,23 @@ void testFailedSearch() {
 // both. The fault takes the place of the instruction that it ends; the odd target is found after the jump, whose time
 // stays. RTE of $B makes the access again in its own time, a write as a cycle that the row does not have; that of $A
 // goes on at a PC that the handler made even. The cycle that failed is not in the count of the Bus: its wait states
-// stay
+// stay. A 16-bit port for the stack and the operand, with asynchronous cycles (one more clock): only there do the two
+// rows give different times, as the short one with 2 clocks for each write beyond it comes to the long one otherwise
 void testFaultFrames() {
     for (int kind = 0; kind < 3; kind++) {
         static const char* const names[] = {"bus error, read", "bus error, write", "address error"};
         const char* const name = names[kind];
         // MOVE.L (A1),D1; MOVE.L D1,(A1); JMP (A1)
         const Code c = Code().add(kind == 0 ? 0x2211 : kind == 1 ? 0x2281 : 0x4ed1);
-        for (int w = 0; w < 3; w += 2) {
+        for (int i = 0; i < 3; i++) {
+            const bool narrow = i == 2;
+            const int waits = i == 1 ? 2 : 0, w = waits + narrow;
+            bus.dataPort = narrow ? 16 : 32;
             State s = usual();
             s.r.a[1] = kind == 2 ? TARGET + 1 : DATA + 0x40;
             setCaches(name, CACHE_CLEAR | CACHE_ON);
             expect(cpu.setMmuRegisters(mmuOff()), name, "setMmuRegisters()");
-            setClass(name, w, 1);
+            setClass(name, waits, narrow ? 0 : 1);
             int clocks = 0, back = 0, jump = 0, data = 0, reads = 0;
             for (int pass = 0; pass < 3; pass++) { // 0: fills the cache; 1: the jump to an even address; 2: measured
                 if (pass == 1 && kind < 2) continue;
@@ -1687,7 +1691,7 @@ void testFaultFrames() {
             Model fault, rte;
             fault.add(find(kind < 2 ? "Bus Cycle Fault (Long)" : "Bus Cycle Fault (Short)"));
             rte.add(find(kind < 2 ? "RTE (Long Fault)" : "RTE (Short Fault)"));
-            const int more = data - fault.reads() - fault.writes(), write = kind == 1;
+            const int more = data - fault.reads() - fault.writes(), write = kind == 1 ? 1 + narrow : 0;
             const int again = larger(0, reads - write - rte.reads()) + write;
             const int want = jump + fault.clocksAfter(0) + (data + (kind < 2)) * w + 2 * larger(0, more);
             const int wantBack = rte.clocksAfter(0) + reads * w + 2 * again;
@@ -1698,6 +1702,7 @@ void testFaultFrames() {
             runs++;
         }
     }
+    bus.dataPort = 32;
 }
 
 // ---- The examples of 11-9 to 11-22 ----

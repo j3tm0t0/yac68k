@@ -644,6 +644,42 @@ static void testDataBehindPrefetch() {
 }
 
 // A fetch fault in the dialog of a coprocessor instruction is taken at once: the frame names the long word that failed
+// The same frame, with FC and FB set or not, which RTE does not look at, while a long word cannot be read: that of the
+// opcode (1) or the next one (2). A word that the handler gave needs no fetch, also when the other word of its long
+// word has none; a word without an image faults when it is reached
+static void testOpcodeImages() {
+    for (int i = 0; i < 4 * 4 * 3; i++) {
+        const bool c = i & 1, b = i & 2;
+        const int faultBits = i >> 2 & 3, bad = i / 16;
+        char n[120];
+        snprintf(n, sizeof n, "images of a failed opcode, RC %d, RB %d, FC FB %d, unreadable %d", !c, !b, faultBits,
+                 bad);
+        const uint32_t target = PCODE + 0x1002;
+        Machine m(Model::M68EC030);
+        m.mem.put(PCODE, 2, 0x4ed0); // JMP (A0)
+        m.mem.put(target, 4, 0x70117222); // MOVEQ #$11,D0; MOVEQ #$22,D1
+        m.mem.put(target + 4, 2, 0x7433); // MOVEQ #$33,D2
+        m.r.a[0] = target;
+        m.mem.failAddr = target & ~3u;
+        m.go(PCODE);
+        m.step();
+        check(n, "format word", m.frame(6, 2), 0xb008);
+        const uint32_t f = m.r.ssp;
+        m.mem.put(f + 0xc, 4, 0x70337244); // MOVEQ #$33,D0; MOVEQ #$44,D1
+        m.mem.put(f + 0xa, 2, (uint32_t)faultBits << 14 | (c ? 0 : 0x2000u) | (b ? 0 : 0x1000u));
+        m.mem.failAddr = bad == 0 ? 0 : bad == 1 ? target & ~3u : target + 2;
+        // The first word that is neither in memory nor in the frame
+        const int missing = bad == 1 && !c ? 0 : bad == 2 ? (b ? 2 : 1) : 3;
+        m.r.pc = 0;
+        for (int k = 0; k < 6 && m.r.pc != HANDLER + 32 && m.r.pc != target + 6; k++) m.step();
+        check(n, "PC", m.r.pc, missing < 3 ? HANDLER + 32 : target + 6);
+        if (missing < 3) check(n, "stacked PC", m.frame(2, 4), target + 2 * (uint32_t)missing);
+        if (missing > 0) check(n, "D0", m.r.d[0], c ? 0x33 : 0x11);
+        if (missing > 1) check(n, "D1", m.r.d[1], b ? 0x44 : 0x22);
+        if (missing > 2) check(n, "D2", m.r.d[2], 0x33);
+    }
+}
+
 static void testDialogFetch() {
     const char* n = "a fetch fault in a coprocessor's dialog";
     Machine m;
@@ -795,6 +831,7 @@ int main(int argc, char** argv) {
     programs.insert(programs.end(), MMU_PROGRAMS, MMU_PROGRAMS + sizeof MMU_PROGRAMS / sizeof *MMU_PROGRAMS);
     testFrames();
     testOpcodeStages();
+    testOpcodeImages();
     testDialogFetch();
     testDataBehindPrefetch();
     testVersions();

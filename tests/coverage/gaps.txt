@@ -75,16 +75,12 @@ all src/m68030_timing.inc never-true@009 1 if (!t.counting) return;
 # The switch has a case for every value of Walk030.
 all src/m68030_timing.inc never-true@013 1 switch (what) {
 
-# An instruction whose row has a write makes one; if it ends in a bus error before, the unit has another row.
-all src/m68030_timing.inc never-false@032 1 } else if (writes30(op) && t.writes030) {
-
 # RTE sets var to a format that has a row, or to RTE_FORMAT_ERROR, which is above 15. The check guards the table.
 all src/m68030_timing.inc never-true@027 1 if (t.var > 15 || rows[t.var] < 0) return s;
 
-# Guards of charge030() that no unit reaches: an operand read that was not made (the unit ended before it), a read past
-# the four whose wait states are kept or the eight hit bits, a unit whose rows have no prefetch but that fetched (the
-# division), and a negative sum. They keep the arrays, the division and the clocks safe.
-all src/m68030_timing.inc never-false@045 1 if ((how & H30_FETCH) && rEa > 0 && i < t.reads030) {
+# Guards of charge030() that no unit reaches: a read past the four whose wait states are kept or the eight hit bits, a
+# unit whose rows have no prefetch but that fetched (the division), and a negative sum. They keep the arrays, the
+# division and the clocks safe.
 all src/m68030_timing.inc never-false@017 1 if (i < 8 && (t.hitBits030 >> i & 1)) { // 11-16 rule 1
 all src/m68030_timing.inc never-false@024 1 } else if (i < 4) {
 all src/m68030_timing.inc never-false@060 1 for (int i = readsBefore; i < readsBefore + rEa && i < 4 && i < t.reads030; i++)

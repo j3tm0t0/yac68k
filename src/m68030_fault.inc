@@ -55,10 +55,9 @@ template <int MODEL> void Core<MODEL>::rteOpcode030(const uint16_t* w) {
     const uint16_t ssw = w[0x0a / 2];
     setSR(w[0]);
     const uint32_t pc = (uint32_t)w[0x14 / 2] << 16 | w[0x16 / 2];
-    flowChanged();
-    pc_ = pc;
-    ird_ = (ssw & 0x2000) ? fetch(pc) : w[0x0c / 2];
-    irc_ = (ssw & 0x1000) ? fetch(pc + 2) : w[0x0e / 2];
+    setImages020(pc + 2, ssw, w[0x0c / 2], w[0x0e / 2]);
+    jump(pc);
+    dropImages020();
 }
 
 // jumpVector() in the exception processing of a bus or address error (addr is even): a fault on the long word of the

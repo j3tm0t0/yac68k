@@ -372,6 +372,9 @@ struct CpuState {
     // Also version 6, the 68060: an exception has started a handler whose first instruction has not run yet, so that
     // no interrupt is taken before it (UM60 8-3). loadState() refuses true for another model
     bool interruptHeld;
+    // Also version 6, the 68020 and 68030: bit 0 (failedFetch) and bit 1 (failedFetchNext): only the second word of the
+    // long word is missing, as the handler of an earlier fault has given an image of the first. 0 for the other models
+    uint8_t failedFetchLow;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -843,14 +846,24 @@ public:
     // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
     uint16_t imgVal_[2] = {};
+    uint8_t pfLow_ = 0; // bit n: pfMark_[n] is for the second word of its long word only (the first came from an image)
     bool fetchHook_ = false;
     // No bus fault in progress or pending (setRegisters(), loadState(), reset())
     void clearFaults020() {
         pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = mmuDone_ = opActive_ = fetchHook_ = false;
         pfMark_[0] = pfMark_[1] = imgKey_[0] = imgKey_[1] = 0;
+        pfLow_ = 0;
         opLock_ = 0xffff;
         rerunDepth_ = 0;
         copDialog_ = false;
+    }
+    // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
+    // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
+    // from clearFaults020(), as fault020() needs these for the frame of a second fault
+    void clearRerun() {
+        rerunDepth_ = replayLeft_ = 0;
+        faultMode_ = FAULT_NONE;
+        movemResume_ = false;
     }
     // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state

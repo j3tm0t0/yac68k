@@ -80,9 +80,11 @@ void clearMissing(detail::CpuCore* c) {
     // stay as they are (0). One of the 68040 becomes their mark: taken when its word is used
     const bool marks = detail::CpuCore::hasMarks(c->model_);
     if (!marks) c->clearFaults020();
+    c->clearRerun();
     if (marks && c->failedFetch_) {
         c->pfMark_[0] = c->failedFetch_;
         c->pfMark_[1] = 0;
+        c->pfLow_ = 0;
         c->fetchHook_ = c->pipeFault_ = true;
         c->failedFetch_ = 0;
         c->failedFetchAtc_ = false; // (a bus error on these models, whatever the 68040's cause was)

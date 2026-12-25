@@ -511,6 +511,11 @@ public:
     void oddTarget020(uint32_t addr);
     bool pfMarked020(uint32_t addr, int fc) const;
     void useWord020(uint32_t addr);
+    bool heldImage020(uint32_t addr) const;
+    bool image020(uint32_t addr, uint16_t& v) const;
+    void setImages020(uint32_t stageB, uint16_t ssw, uint16_t c, uint16_t b);
+    void dropImages020();
+    void jumpImages020(uint32_t pc);
     bool pipeBoundary020();
     // 68020 and 68030: the instruction takes the word in IRC as data without readExt() (src/m68020_fault.inc: its
     // fetch may have failed); where the 68040 does not check it (useWord() checks on both)
