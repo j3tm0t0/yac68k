@@ -552,6 +552,7 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
         t020_.data = (uint16_t)(t020_.fetchCycles - lines); // the instruction waits for its pushes (UM40 10-8)
         t020_.fetchCycles = 0;
     }
+    if (MODEL == 6) unit060_->time_.ownFetch = true; // src/m68060_timing.inc
     refetch();
 }
 

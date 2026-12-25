@@ -45,10 +45,13 @@ const uint16_t NOP = 0x4e71, RTE = 0x4e73;
 uint32_t handler(int v) { return 0x4000 + 0x10 * (uint32_t)v; }
 const uint32_t EDC = 1u << 31, ESB = 1u << 29, EBC = 1u << 23, EIC = 1u << 15; // CACR
 
+void writeError(uint32_t a, int fc);
+
 class Mem : public m68k::Bus {
 public:
     uint8_t m[0x10000];
-    int reads = 0, writes = 0; // data and table search cycles (not instruction fetches)
+    int reads = 0, writes = 0;     // data and table search cycles (not instruction fetches)
+    uint32_t failAt = 0xffffffffu; // a write there ends with a bus error
 
     uint32_t get(uint32_t a, int size) {
         uint32_t v = 0;
@@ -62,7 +65,8 @@ public:
         if ((fc & 3) != 2) reads++;
         return get(a, size);
     }
-    void out(uint32_t a, int size, uint32_t v, int) {
+    void out(uint32_t a, int size, uint32_t v, int fc) {
+        if (a == failAt) writeError(a, fc);
         writes++;
         put(a, size, v);
     }
@@ -78,6 +82,7 @@ Mem mem;
 m68k::Cpu cpu(&mem);
 m68k::M68060Unit unit;
 m68k::M68060Fpu fpu;
+void writeError(uint32_t a, int fc) { cpu.busError(a, true, fc); }
 
 void setCacr(uint32_t v) {
     m68k::ControlRegisters c;
@@ -350,6 +355,12 @@ void testPairs() {
     pair("ADDQ.L #4,A0 / MOVE.L (A0),D1: 2", {0x5888, 0x2210}, 1 + 2, false);
     pair("MOVE.L (A1),A0 / MOVE.L (A0),D1: 1", {0x2051, 0x2210}, 1 + 1, false);
     pair("MOVE.L (A1)+,D0 / MOVE.L (A1),D1: none after (An)+", {0x2019, 0x2211}, 1, false);
+    // Bit operations: their memory operand, the register they change, and the registers of their address
+    pair("BTST #0,(A0) / MOVE.L (A1),D1: test 4 fails", {0x0810, 0, 0x2211}, 1);
+    pair("BSET #0,D0 / ADD.L D0,D1: test 6 fails", {0x08c0, 0, 0xd280}, 1);
+    pair("BTST #0,D0 / ADD.L D0,D1: BTST changes no register", {0x0800, 0, 0xd280}, 0);
+    pair("BCLR #0,D0 / MOVE.L (0,A0,D0.L),D1: test 5 fails, a stall of 2", {0x0880, 0, 0x2230, 0x0800}, 1 + 2);
+    pair("ADDQ.L #4,A0 / BCHG D1,(A0): a stall of 2", {0x5888, 0x0350}, 1 + 2, false);
 }
 
 // Nothing that one instruction leaves for the next (the pair, the changed registers, the busy bus) survives
@@ -396,30 +407,40 @@ void testState() {
         cpu.step();
         check("NOP", cpu.cycles() - c, want);
     }
-    // setRegisters() and setModel() between the two of a pair and before a stall
-    for (int how = 0; how < 2; how++) {
-        program(how ? "setModel() before a stall" : "setRegisters() before a stall", {0x5888, 0x2210});
+    // setModel() before a stall, without setRegisters() after it: ADDQ.L #4,A0 against ADDQ.L #4,D0, with the same
+    // fetches and misses after the change of model
+    uint64_t after[2] = {0, 0};
+    for (int an = 0; an < 2; an++) {
+        program("setModel() before a stall", {(uint16_t)(an ? 0x5888 : 0x5880), 0x2210});
         setCacr(EDC | EIC);
         copyback(true);
-        const uint64_t cold = measure(true, 2);
+        measure(true, 2);
         cpu.setRegisters(first);
         cpu.step();
-        cpu.step(); // ADDQ.L #4,A0
-        m68k::Registers r;
-        cpu.getRegisters(r);
-        if (how) {
-            expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
-            expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
-            setCacr(EDC | EIC);
-            copyback(true);
-        }
-        cpu.setRegisters(r);
-        cpu.step(); // the MOVE.L (A0),D1 again (the line of the data cache may be gone: compare without misses)
+        cpu.step(); // ADDQ.L #4
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+        setCacr(EDC | EIC);
+        copyback(true);
         const uint64_t c = cpu.cycles();
-        cpu.setRegisters(r);
         cpu.step();
-        check("no stall after it", cpu.cycles() - c, cold - 2);
+        after[an] = cpu.cycles() - c;
     }
+    check("no stall after setModel()", after[1], after[0]);
+    // setRegisters() before a stall: the MOVE.L (A0),D1 right after it, its data line still in the cache
+    program("setRegisters() before a stall", {0x5888, 0x2210});
+    setCacr(EDC | EIC);
+    copyback(true);
+    const uint64_t cold = measure(true, 2);
+    cpu.setRegisters(first);
+    cpu.step();
+    cpu.step(); // ADDQ.L #4,A0
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    cpu.setRegisters(r);
+    const uint64_t c = cpu.cycles();
+    cpu.step();
+    check("no stall after it", cpu.cycles() - c, cold - 2);
     setPcr(0);
 }
 
@@ -651,8 +672,7 @@ void testFpu() {
             case 2:
                 expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
                 expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
-                setCacr(EDC | EIC);
-                cpu.setRegisters(r);
+                setCacr(EDC | EIC); // no setRegisters(): it would clear what is left as well
                 break;
             case 3:
                 cpu.reset();
@@ -698,6 +718,155 @@ void testFpu() {
     fpRegisters(0);
 }
 
+// 7. Points of the review of #200
+// The cycles of the instruction after the NOP and n before it, with the caches set by cacr, data in copyback mode
+uint64_t timed(const char* name, std::initializer_list<uint16_t> words, uint32_t cacr, int n) {
+    program(name, words);
+    setCacr(cacr);
+    copyback(true);
+    return measure(true, n);
+}
+void testReview() {
+    // An instruction fetch of MOVE16 is no operand: it does not take the 18 of a source not in the cache, and it costs
+    // as for another instruction (10.3.3, Table 10-8). MOVE.L (A0),D2 puts the source in the data cache; against
+    // ADDI.W #1,D3, of the same length; the instruction cache off for misses of the fetches
+    {
+        const std::initializer_list<uint16_t> move16 = {0x2410, 0xf620, 0x9000}, addi = {0x2410, 0x0643, 0x0001};
+        const uint64_t hit = timed("MOVE16 (A0)+,(A1)+, all hits", move16, EDC | EIC, 2);
+        check("clocks", hit, 11);
+        const uint64_t miss = timed("MOVE16 (A0)+,(A1)+, fetches not cached", move16, EDC, 2);
+        const uint64_t otherHit = timed("ADDI.W #1,D3, all hits", addi, EDC | EIC, 2);
+        const uint64_t otherMiss = timed("ADDI.W #1,D3, fetches not cached", addi, EDC, 2);
+        title = "MOVE16 (A0)+,(A1)+";
+        expect("fetches not cached cost something", otherMiss > otherHit);
+        check("the fetches as for ADDI.W", miss - hit, otherMiss - otherHit);
+    }
+    // One with a memory operand does not go beside the one before while a data line fills (10.3.4, README): MOVE.W
+    // (A0),D0 misses, ADD.L D0,D3 (test 6 fails), then MOVE.L (A1),D1 that hits takes the time it takes without ESS
+    {
+        const std::initializer_list<uint16_t> words = {0x3010, 0xd680, 0x2211};
+        uint64_t t[2] = {0, 0};
+        for (int ess = 0; ess < 2; ess++) {
+            program(ess ? "MOVE.L (A1),D1 after a miss, ESS" : "MOVE.L (A1),D1 after a miss", words);
+            setCacr(EDC | EIC);
+            copyback(true);
+            setPcr((uint32_t)ess);
+            check("all hits", measure(true, 3), ess ? 0 : 1);
+            first.a[0] = A + 0x200 + 0x40 * (uint32_t)ess; // a line not in the cache
+            t[ess] = measure(false, 3);
+            setPcr(0);
+        }
+        title = "MOVE.L (A1),D1 after a miss";
+        expect("it waits for the fill", t[0] > 1);
+        check("ESS: as without", t[1], t[0]);
+    }
+    // An access error of a buffered write after the instruction: its bus time is not counted twice. MOVE.L (2,A0),(A1)
+    // has a misaligned read (1 more in t020_.data), MOVE.L (4,A0),(A1) not; the write to B fails or not
+    {
+        uint64_t t[2][2] = {{0, 0}, {0, 0}};
+        for (int fail = 0; fail < 2; fail++) {
+            for (int mis = 0; mis < 2; mis++) {
+                program(fail ? "MOVE.L (d16,A0),(A1), the write fails" : "MOVE.L (d16,A0),(A1)",
+                        {0x22a8, (uint16_t)(mis ? 2 : 4)});
+                setCacr(EDC | EIC | ESB);
+                mem.failAt = fail ? B : 0xffffffffu;
+                t[fail][mis] = measure(true, 1);
+                mem.failAt = 0xffffffffu;
+                if (fail) {
+                    m68k::Registers q;
+                    cpu.getRegisters(q);
+                    expect("in the handler", q.pc == handler(2));
+                }
+            }
+        }
+        title = "MOVE.L (d16,A0),(A1)";
+        check("misaligned: 1 more", t[0][1], t[0][0] + 1);
+        check("misaligned, the write fails: 1 more", t[1][1], t[1][0] + 1);
+    }
+    // FMOVEM.X: each register is one operand of 12 bytes, misaligned unless at a multiple of 4, once (10.2, 5.): 2 for
+    // a write, 1 for a read
+    check("FMOVEM.X FP0-FP2,(2,A1)", fpTime("FMOVEM.X FP0-FP2,(2,A1)", {0xf229, 0xf0e0, 2}, 1),
+          fpTime("FMOVEM.X FP0-FP2,(8,A1)", {0xf229, 0xf0e0, 8}, 1) + 3 * 2);
+    check("FMOVEM.X (2,A1),FP0-FP2", fpTime("FMOVEM.X (2,A1),FP0-FP2", {0xf229, 0xd0e0, 2}, 1),
+          fpTime("FMOVEM.X (8,A1),FP0-FP2", {0xf229, 0xd0e0, 8}, 1) + 3);
+    check("FMOVEM.X FP0,(4,A1): aligned", fpTime("FMOVEM.X FP0,(4,A1)", {0xf229, 0xf080, 4}, 1),
+          fpTime("FMOVEM.X FP0,(8,A1)", {0xf229, 0xf080, 8}, 1));
+    // FMOVEM of two control registers: long words, aligned at a multiple of 4 also when that is no multiple of 8
+    check("FMOVEM.L (4,A1),FPCR/FPSR", fpTime("FMOVEM.L (4,A1),FPCR/FPSR", {0xf229, 0x9800, 4}, 1),
+          fpTime("FMOVEM.L (8,A1),FPCR/FPSR", {0xf229, 0x9800, 8}, 1));
+    check("FMOVEM.L FPCR/FPSR,(4,A1)", fpTime("FMOVEM.L FPCR/FPSR,(4,A1)", {0xf229, 0xb800, 4}, 1),
+          fpTime("FMOVEM.L FPCR/FPSR,(8,A1)", {0xf229, 0xb800, 8}, 1));
+    // Buffered writes of more than 4096 clocks: two MOVEM.L of 16 registers with 255 wait states on each long write,
+    // then NOP waits for all of them (2 + w each)
+    {
+        program("2 x MOVEM.L D0-A7,(A1) with 255 wait states, then NOP", {0x48d1, 0xffff, 0x48d1, 0xffff, NOP});
+        setCacr(EDC | EIC | ESB);
+        copyback(false);
+        alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+        expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+        m68k::BusClass slow;
+        slow.portWidth = 32;
+        slow.waits.write32 = 255;
+        expect("setBusClass() refused", cpu.setBusClass(1, slow));
+        expect("setPageClass() refused", cpu.setPageClass(0, 1, 1));
+        cpu.setRegisters(first);
+        cpu.step();
+        const uint64_t c = cpu.cycles();
+        for (int i = 0; i < 3; i++) cpu.step();
+        check("MOVEM, MOVEM and NOP", cpu.cycles() - c, 32 * (2 + 255) + 9);
+        expect("setPageClass() refused", cpu.setPageClass(0, 1, 0));
+    }
+    // run(1) again and again goes through the states that step() does: pairs of 0 clocks, the FPU beside the integer
+    // unit, a loop with the branch cache
+    {
+        program("run(1) and step()", {0x7001, 0x7402, 0xf200, 0x0420, 0x5280, 0x5280, 0x5280, 0xf200, 0x0422,
+                                      0x5283, 0x51c9, 0xfffc});
+        setCacr(EDC | EIC | EBC);
+        setPcr(1);
+        const int steps = 26;
+        uint32_t pcs[steps];
+        uint64_t times[steps];
+        for (int run = 0; run < 2; run++) { // the second with the caches and the branch cache warm
+            fpRegisters(0);
+            cpu.setRegisters(first);
+            const uint64_t c = cpu.cycles();
+            for (int i = 0; i < steps; i++) {
+                cpu.step();
+                m68k::Registers q;
+                cpu.getRegisters(q);
+                pcs[i] = q.pc;
+                times[i] = cpu.cycles() - c;
+            }
+        }
+        fpRegisters(0);
+        cpu.setRegisters(first);
+        const uint64_t c = cpu.cycles();
+        int calls = 0, unknown = 0;
+        while (cpu.cycles() - c < times[steps - 1] && calls < 1000) {
+            cpu.run(1);
+            calls++;
+            m68k::Registers q;
+            cpu.getRegisters(q);
+            bool found = false;
+            for (int i = 0; i < steps; i++) found = found || (pcs[i] == q.pc && times[i] == cpu.cycles() - c);
+            if (!found) unknown++;
+        }
+        check("run(1) in a state that step() has not", (unsigned long long)unknown, 0);
+        check("the time at the end", cpu.cycles() - c, times[steps - 1]);
+        setPcr(0);
+    }
+    // reset(): 45 clocks with the two reads and the first long word of instructions (Table 10-26); a PC of 2 mod 4
+    // needs two long words
+    for (int odd = 0; odd < 2; odd++) {
+        program(odd ? "reset(), PC = 2 mod 4" : "reset()", {NOP});
+        mem.put(0, 4, SSP);
+        mem.put(4, 4, CODE + 2 * (uint32_t)odd);
+        const uint64_t c = cpu.cycles();
+        cpu.reset();
+        check("clocks", cpu.cycles() - c, odd ? 47 : 45);
+    }
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -708,6 +877,7 @@ int main() {
     testBranches();
     testExceptions();
     testFpu();
+    testReview();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

@@ -127,8 +127,8 @@ ST60(BTST_ST_B, T60_BITSTATIC_BTST_BYTE)
 ST60(BTST_ST_L, T60_BITSTATIC_BTST_LONG)
 #undef ST60
 
-// Table 10-16: the row of less than 5 bytes; that of 5 follows it
-#define BF60(name, row) R60(name, &bitField060[row][0], bitFieldColumnEa, 0, 0, T60H_BF, 0)
+// Table 10-16: the row of less than 5 bytes; that of 5 follows it (b: the index of the first)
+#define BF60(name, row) R60(name, &bitField060[row][0], bitFieldColumnEa, 0, row, T60H_BF, 0)
 BF60(BFCHG, T60_BITFIELD_BFCHG_I_LT_5_BYTES)
 BF60(BFCLR, T60_BITFIELD_BFCLR_I_LT_5_BYTES)
 BF60(BFEXTS, T60_BITFIELD_BFEXTS_I_LT_5_BYTES)
@@ -139,14 +139,14 @@ BF60(BFSET, T60_BITFIELD_BFSET_I_LT_5_BYTES)
 BF60(BFTST, T60_BITFIELD_BFTST_I_LT_5_BYTES)
 #undef BF60
 
-// Table 10-17 (a: always taken), 10-18 (the row of (d16,PC); xxx.WL and the others follow it)
+// Table 10-17 (a: always taken), 10-18 (the row of (d16,PC); xxx.WL and the others follow it; b: its index)
 R60(BCC, &branch060[T60_BRANCH_BCC][0], nullptr, 0, 0, T60H_BRANCH, 0)
 R60(BRA, &branch060[T60_BRANCH_BRA][0], nullptr, 1, 0, T60H_BRANCH, 0)
 R60(BSR, &branch060[T60_BRANCH_BSR][0], nullptr, 1, 0, T60H_BRANCH, 0)
 R60(DBCC, &branch060[T60_BRANCH_DBCC][0], nullptr, 0, 0, T60H_BRANCH, 0)
 R60(DBRA, &branch060[T60_BRANCH_DBRA][0], nullptr, 0, 0, T60H_BRANCH, 0)
-R60(JMP, &jump060[T60_JUMP_JMP_I_D16_PC][0], nullptr, 0, 0, T60H_JUMP, 0)
-R60(JSR, &jump060[T60_JUMP_JSR_I_D16_PC][0], nullptr, 0, 0, T60H_JUMP, 0)
+R60(JMP, &jump060[T60_JUMP_JMP_I_D16_PC][0], nullptr, 0, T60_JUMP_JMP_I_D16_PC, T60H_JUMP, 0)
+R60(JSR, &jump060[T60_JUMP_JSR_I_D16_PC][0], nullptr, 0, T60_JUMP_JSR_I_D16_PC, T60H_JUMP, 0)
 
 // Table 10-19
 R60(RTD, &return060[T60_RETURN_RTD][0], nullptr, 0, 0, T60H_ONE, 0)
@@ -181,8 +181,9 @@ R60(MOVE_FROM_SR, &sr060[T60_SR_MOVE_FROM_SR][0], nullptr, 0, 0, T60H_ONE_EA, 0)
 R60(MOVE_TO_SR, &sr060[T60_SR_MOVE_TO_SR][0], nullptr, 0, 0, T60H_ONE_EA, T60F_SYNC)
 R60(ORI_SR, &sr060[T60_SR_ORI_TO_SR][0], nullptr, 0, 0, T60H_ONE, T60F_SYNC)
 
-// Table 10-23: the row of a read; var: a write (two rows on)
-R60(MOVES, &moves060[T60_MOVES_SOURCE_SFC_TO_RN_BYTE_WORD][0], movesColumnEa, 0, 0, T60H_MOVES, 0)
+// Table 10-23: the row of a read; var: a write (two rows on); b: the index of the first
+R60(MOVES, &moves060[T60_MOVES_SOURCE_SFC_TO_RN_BYTE_WORD][0], movesColumnEa, 0, T60_MOVES_SOURCE_SFC_TO_RN_BYTE_WORD,
+    T60H_MOVES, 0)
 
 // Table 10-24: Register, Memory, Reg -> Dest, Source -> Reg
 #define MISC60(name, row, how, flags)                                                                                 \
@@ -204,14 +205,14 @@ MISC60(MOVE_FROM_CCR, T60_MISC_MOVE_FROM_CCR_WORD, T60H_RM, 0)
 MISC60(MOVE_TO_CCR, T60_MISC_MOVE_TO_CCR_WORD, T60H_RM, 0)
 MISC60(MOVE_FROM_USP, T60_MISC_MOVE_FROM_USP_LONG, T60H_ONE, 0)
 MISC60(MOVE_TO_USP, T60_MISC_MOVE_TO_USP_LONG, T60H_ONE, 0)
-R60(MOVEC_TO, &misc060[T60_MISC_MOVEC_I_SFC_DFC_USP_VBR_PCR_LONG][0], nullptr, T60_MISC_C_REG_TO_DEST, 0, T60H_MOVEC,
-    T60F_SYNC)
-R60(MOVEC_FROM, &misc060[T60_MISC_MOVEC_I_SFC_DFC_USP_VBR_PCR_LONG][0], nullptr, T60_MISC_C_SOURCE_TO_REG, 0,
-    T60H_MOVEC, T60F_SYNC)
+R60(MOVEC_TO, &misc060[T60_MISC_MOVEC_I_SFC_DFC_USP_VBR_PCR_LONG][0], nullptr, T60_MISC_C_REG_TO_DEST,
+    T60_MISC_MOVEC_I_SFC_DFC_USP_VBR_PCR_LONG, T60H_MOVEC, T60F_SYNC)
+R60(MOVEC_FROM, &misc060[T60_MISC_MOVEC_I_SFC_DFC_USP_VBR_PCR_LONG][0], nullptr, T60_MISC_C_SOURCE_TO_REG,
+    T60_MISC_MOVEC_I_SFC_DFC_USP_VBR_PCR_LONG, T60H_MOVEC, T60F_SYNC)
 MISC60(NOP, T60_MISC_NOP, T60H_ONE, T60F_SYNC)
 MISC60(ORI_CCR, T60_MISC_ORI_TO_CCR_BYTE, T60H_ONE, 0)
 MISC60(PACK, T60_MISC_PACK, T60H_MP, 0)
-R60(PLPA, &misc060[T60_MISC_PLPA_I_ATC_HIT][0], nullptr, 0, 0, T60H_PLPA, T60F_SYNC | T60F_WALK)
+R60(PLPA, &misc060[T60_MISC_PLPA_I_ATC_HIT][0], nullptr, 0, T60_MISC_PLPA_I_ATC_HIT, T60H_PLPA, T60F_SYNC | T60F_WALK)
 MISC60(PFLUSH, T60_MISC_PFLUSH, T60H_ONE, T60F_SYNC)
 MISC60(PFLUSHN, T60_MISC_PFLUSHN, T60H_ONE, T60F_SYNC)
 MISC60(PFLUSHAN, T60_MISC_PFLUSHAN, T60H_ONE, T60F_SYNC)

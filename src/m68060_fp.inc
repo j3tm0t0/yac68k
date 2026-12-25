@@ -159,14 +159,16 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
     if (out && MODE > 1) addr = fpAddress040(op, c.length);
     // Of 8 bytes, not for FMOVEM of two control registers
     const bool isDouble = c.length == 8 && (c.transfer == fpu::kOperandIn || c.transfer == fpu::kOperandOut);
-    if (!out && c.length) addr = fpRead040(op, c.length, data, isDouble);
+    // FMOVEM of control registers: long words, aligned at a multiple of 4 (UM60 10.2, 5.)
+    const bool control = c.transfer == fpu::kControlIn || c.transfer == fpu::kControlOut;
+    if (!out && c.length) addr = fpRead040(op, c.length, data, isDouble, control);
     const int vector = f.calls_->execute(f, c, frameInstr_, data);
     const int format = vector ? f.calls_->frameFormat(f) : 0;
     if (out) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
             f.undo_ = true;
             if (isDouble) beginDouble060(addr);
-            fpWrite040(op, c.length, addr, data);
+            fpWrite040(op, c.length, addr, data, control);
             undo040_ &= ~UNDO_DOUBLE;
             f.undo_ = false;
         }
@@ -186,15 +188,21 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
     f.undo_ = true; // a bus error: NULL stays NULL (UM60 6-36, D-17)
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
-        for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+        for (int i = 0; i < n; i++) { // each register one operand of 12 bytes (fpOperand060(), UM60 10.2, 5.)
+            fpOperand060(addr + 12 * (uint32_t)i, 12);
+            for (int k = 0; k < 3; k++) data[3 * i + k] = read<4>(addr + 12 * (uint32_t)i + 4 * (uint32_t)k);
+        }
+        fpOperand060(0, 0);
         for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
     } else {
         for (int i = 0; i < n; i++) { // to -(An) the registers go down, the long words of each one up
             uint32_t data[3];
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+            fpOperand060(a, 12);
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
         }
+        fpOperand060(0, 0);
     }
     f.undo_ = false;
     fpFinishAn040(op, 12 * n);

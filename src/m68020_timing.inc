@@ -157,7 +157,9 @@ template <int MODEL> void Core<MODEL>::beginTrace020() {
 // other than the wait states already added
 template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     Timing020& t = t020_;
-    if (MODEL != 6) t.data = 0; // 68060: the bus cycles before, the failed one too, took their time (README)
+    // 68060: the bus cycles of the unit that it stops, the failed one too, took their time (README); after a unit that
+    // ended, charge060() cleared t.data
+    if (MODEL != 6) t.data = 0;
     t.fetchLongs = t.fetchCycles = 0;
     t.carryNext = 0;
     t.fetching = false;

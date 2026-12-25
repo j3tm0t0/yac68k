@@ -1562,12 +1562,14 @@ bool start060(m68k::Cpu& cpu) {
     rest goes on beside the instruction, and a later instruction with a memory operand waits for it, also if its
     operand hits another line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache
     requests"; an approximation: the wait is taken at the start of the instruction, by whether its opcode has a
-    memory operand), a read that is not cached 2 + w, a
+    memory operand, and such an instruction does not go beside the one before while the line fills), a read that is
+    not cached 2 + w, a
     write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes
     and further reads. Buffered writes (ESB) and pushes use the bus beside the instructions; a later cycle on the path, and an instruction that synchronizes the
     pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
-    of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once.
+    of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
+    each register of FMOVEM.X. FMOVEM of two or three control registers moves long words, aligned at a multiple of 4.
   - The FPU (Table 10-25 with its notes: 3 more for a byte, word or long operand, also in Dn and as a destination, 2
     for extended precision but in FMOVEM, 1 for a double immediate, 2 and the column (bd,An,Xi) for memory indirect).
     An FP instruction that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended
@@ -1609,13 +1611,16 @@ bool start060(m68k::Cpu& cpu) {
     mode; FNOP, which is FBF to the next word, takes the column of FBcc forward not taken (2); FBcc takes its row of
     Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time, as its result goes to the integer
     side, but lets an instruction go beside it (Table 10-4).
-  - `reset()` takes the 45 clocks of Table 10-26, with its two reads.
+  - `reset()` takes the 45 clocks of Table 10-26, with its two reads and the first long word of instructions; 47 if
+    the PC is 2 mod 4, as the first instruction is then in two long words.
   - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
     their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An
     access error takes the 19 clocks on top of the bus cycles before it, the failed one included (a read that is not
     cached: 2 + w, so 23 without wait states). PLPA with an ATC miss takes the 28 of its row,
     which hold the table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row
-    ("<= 5394" for all lines), whatever it pushes.
+    ("<= 5394" for all lines), whatever it pushes. CINV and CPUSH, MOVE16, CAS and TAS hold the bus cycles of their
+    operands in their rows (MOVE16: 18 when its source is not in the cache, else 11); their instruction fetches cost
+    as for another instruction, but for the fetch again after CINV and CPUSH, in their maxima.
 - The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
   exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
   a 64-bit product, DIVU.L and DIVS.L with a 64-bit dividend, and CAS.W and CAS.L at an address that is not a multiple

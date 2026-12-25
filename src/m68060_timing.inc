@@ -89,7 +89,7 @@ enum : uint8_t {
 struct Row060 {
     const uint16_t* cells; // the first cell of the row
     const int8_t* ea;      // the columns of the effective addresses, for T60H_EA and T60H_MOVEM
-    uint8_t a, b, how, flags;
+    uint8_t a, b, how, flags; // b: a column, or for T60H_JUMP, BF, PLPA, MOVEC, MOVES the index of the row
 };
 
 // The rows of the instructions; classify060() gives the index
@@ -337,7 +337,9 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
         cycles_ += (uint64_t)waits;
         return;
     }
-    if (m.own) { // MOVE16, CPUSH, CAS, TAS: in the row's time
+    // The operands of MOVE16, CPUSH, CAS, TAS: in the row's time; an instruction fetch is not (10.3.3), but for the
+    // fetch again after CINV and CPUSH, in the maxima of Table 10-24 (a choice)
+    if (m.own && (!t.fetching || m.ownFetch)) {
         cycles_ += (uint64_t)waits;
         if (!write) m.ownReads++;
         return;
@@ -431,7 +433,7 @@ template <int MODEL> void Core<MODEL>::timedCycle060(const CycleClass& c, int n,
 template <int MODEL> void Core<MODEL>::beginUnit060() {
     Timing060& m = unit060_->time_;
     m.kind = Timing060::NONE;
-    m.own = m.ownWalk = false;
+    m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
     m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
@@ -452,7 +454,8 @@ template <int MODEL> int Core<MODEL>::eaKind060(int f, int slot) const {
         EA060_ABSW, EA060_ABSL, EA060_D16PC, EA060_D8PC, EA060_IMM, EA060_IMM, EA060_IMM, EA060_IMM};
     int k = kinds[f & 63];
     if (k == EA060_D8X || k == EA060_D8PC) {
-        const int ix = slot < t020_.ixCount ? t020_.ixKind[slot] : EA060_D8X; // not decoded if an exception came first
+        // not decoded if an exception came first
+        const int ix = slot < t020_.ixCount ? t020_.ixKind[slot] : (int)EA060_D8X;
         k = k == EA060_D8PC ? ix + (EA060_D8PC - EA060_D8X) : ix;
     }
     return k;
@@ -603,7 +606,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
     case T60H_JUMP: {
         const int k = eaKind060(f, 0);
         const bool fixed = k == EA060_D16PC || k == EA060_ABSW || k == EA060_ABSL;
-        const uint16_t* cells = r.cells + (fixed ? (k == EA060_D16PC ? 0 : 1) : 2) * T60_JUMP_COLUMNS;
+        const uint16_t* cells = jump060[r.b + (fixed ? (k == EA060_D16PC ? 0 : 1) : 2)];
         const bool backward = (int32_t)(pc_ - frameInstr_) <= 0;
         clocks = cells[(cacr_ & CACR060_EBC) ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
                                              : backward ? T60_JUMP_C_NOT_PREDICTED_BACKWARD_TAKEN
@@ -612,7 +615,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
         break;
     }
     case T60H_BF: {
-        const uint16_t* cells = t.var && mode != 0 ? r.cells + T60_BITFIELD_COLUMNS : r.cells; // Dn: "< 5 Bytes"
+        const uint16_t* cells = bitField060[r.b + (t.var && mode != 0)]; // Dn: "< 5 Bytes"
         clocks = eaCell060(cells, bitFieldColumnEa, eaKind060(f, 0));
         break;
     }
@@ -624,14 +627,14 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
         clocks = misc060[r.a ? cpush[scope] : cinv[scope]][T60_MISC_C_MEMORY];
         break;
     }
-    case T60H_PLPA: clocks = r.cells[m.walks ? T60_MISC_COLUMNS : 0]; break;
-    case T60H_MOVEC: clocks = (r.cells + (t.var ? T60_MISC_COLUMNS : 0))[r.a]; break;
+    case T60H_PLPA: clocks = misc060[r.b + (m.walks != 0)][0]; break;
+    case T60H_MOVEC: clocks = misc060[r.b + (t.var != 0)][r.a]; break;
     case T60H_DIVL:
         clocks = standard060[t.var ? T60_STANDARD_DIVS_LONG : T60_STANDARD_DIVU_LONG][T60_STANDARD_C_OP_EA_DN] +
                  eaTime060(f, 0);
         break;
     case T60H_MOVES:
-        clocks = eaCell060(r.cells + ((t.var ? 2 : 0) + (sz == 2)) * T60_MOVES_COLUMNS, r.ea, eaKind060(f, 0));
+        clocks = eaCell060(moves060[r.b + (t.var ? 2 : 0) + (sz == 2)], r.ea, eaKind060(f, 0));
         break;
     case T60H_FP: {
         bool beside;
@@ -679,7 +682,7 @@ template <int MODEL> void Core<MODEL>::eaRes060(int f, int slot, Res060& r) cons
     if (mode == 7 && reg <= 1) return;
     if (mode == 7) r.secondary = false; // the PC
     if (mode == 6 || f == 0x3b) {
-        const int k = slot < t020_.ixCount ? t020_.ixKind[slot] : EA060_D8X;
+        const int k = slot < t020_.ixCount ? t020_.ixKind[slot] : (int)EA060_D8X;
         if (k != EA060_D8X) r.secondary = false;
         if (slot < t020_.ixCount) {
             if (m.ixReg[slot] < 16) {
@@ -702,10 +705,17 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
     switch (op >> 12) {
     case 0x0: {
         const int k = (op >> 9) & 7;
-        if ((op & 0x0100) || sz == 3 || k == 7 || (op & 0xbf) == 0x3c) {
-            if (k == 4 && !(op & 0x0100)) r.cls = Res060::UL; // BTST, BCHG, BCLR, BSET #<imm>,
+        if ((op & 0x0100) ? mode != 1 : k == 4) { // BTST, BCHG, BCLR, BSET with Dn or #<imm> (not MOVEP)
+            if (!(op & 0x0100)) r.cls = Res060::UL;
+            eaRes060(f, 0, r);
+            if (op & 0x0100) r.ab = dn; // the number of the bit
+            if (mode == 0) {
+                r.ab |= rn;
+                if (sz != 0) r.exec = rn; // BTST changes only Z
+            }
             break;
         }
+        if ((op & 0x0100) || sz == 3 || k == 7 || (op & 0xbf) == 0x3c) break;
         // ORI, ANDI, SUBI, ADDI, EORI, CMPI
         r.cls = mode <= 4 ? Res060::PS : Res060::UL;
         eaRes060(f, 0, r);
@@ -928,7 +938,10 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     if ((op >> 12) == 6 && ((op >> 8) & 15) > 1 && !flow_ && !t020_.var) r.cls = Res060::AS;
     const uint16_t uses = (uint16_t)(r.base | r.index);
     bool paired = false;
-    if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) &&
+    // One with a memory operand while a data line fills is not beside the one before: it waits alone (10.3.4)
+    const uint64_t fill = m.lineWait - cycles_;
+    const bool filling = r.mem && !t020_.data && fill != 0 && fill <= M68060Unit::BUS_AHEAD;
+    if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
         !(uses & (m.lastExec | m.lastAddr))) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
         paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
@@ -951,10 +964,7 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         return clocks;
     }
     int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
-    if (r.mem && !t020_.data) { // the fill of a data line by an instruction before (10.3.4); a miss waited already
-        const uint64_t left = m.lineWait - cycles_;
-        if (left <= M68060Unit::BUS_AHEAD && (int)left > stall) stall = (int)left;
-    }
+    if (filling && (int)fill > stall) stall = (int)fill; // the fill by an instruction before; a miss waited already
     clocks += stall;
     m.lastStall = (uint8_t)(stall < 255 ? stall : 255);
     m.prevChanged = m.changed;
@@ -1024,8 +1034,9 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks
     if (time == 0 && (t.carry & 1)) time = 1; // two in a row never take 0 together
     t.carry = (uint8_t)(time == 0);
     cycles_ += (uint64_t)time;
+    t.data = 0; // counted: an access error after the unit (finishWrites060(), needOpcode040()) adds it no more
     t.counting = false;
-    m.own = false;
+    m.own = m.ownFetch = false;
     if (flags & T60F_FP) m.fpFree = cycles_ + m.fpRest; // the FP instruction goes on beside the next ones
 }
 

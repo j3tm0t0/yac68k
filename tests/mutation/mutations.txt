@@ -3006,7 +3006,7 @@
 - if (len == 1) data[0] = read<1>(addr) << 24;
 - if (len == 2) data[0] = read<2>(addr) << 16;
 - if (MODEL == 6 && isDouble) beginDouble060(addr);
-- if (MODEL == 6) fpOperand060(addr, len);
+- if (MODEL == 6 && !control) fpOperand060(addr, len);
 - for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
 - if (MODEL == 6) fpOperand060(0, 0);
 - if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
@@ -4386,6 +4386,7 @@
 [MC68040 cache instructions: CPUSH does not fetch the next words again]
 - t020_.fetchCycles = 0;
 - }
+- if (MODEL == 6) unit060_->time_.ownFetch = true;
 - refetch();
 + t020_.fetchCycles = 0;
 + }
@@ -7476,13 +7477,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, control);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + {
 + f.undo_ = true;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, control);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of control registers ends NULL]
@@ -7491,13 +7492,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, control);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, control);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of FP registers ends NULL]
@@ -7759,3 +7760,53 @@
 - a_[7] = sp + 12;
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
+
+# The review of #200: fetches of the rows with their bus cycles, a fill and a pair, an access error after the unit, bit
+# operations, FMOVEM
+
+[MC68060 timing: an instruction fetch of MOVE16 is in its row]
+- if (m.own && (!t.fetching || m.ownFetch)) {
++ if (m.own) {
+@ m68060/timing_test
+
+[MC68060 timing: the fetch again after CINV and CPUSH costs]
+- if (MODEL == 6) unit060_->time_.ownFetch = true;
++ if (MODEL == 6) unit060_->time_.ownFetch = false;
+@ m68060/timing_rules_test
+
+[MC68060 timing: a pair while a data line fills]
+- if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
++ if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) &&
+@ m68060/timing_test
+
+[MC68060 timing: an access error after the unit counts its bus time again]
+- cycles_ += (uint64_t)time;
+- t.data = 0;
++ cycles_ += (uint64_t)time;
+@ m68060/timing_test
+
+[MC68060 timing: BTST changes its register]
+- if (sz != 0) r.exec = rn;
++ r.exec = rn;
+@ m68060/timing_test
+
+[MC68060 timing: bit operations without their effective address]
+- if (!(op & 0x0100)) r.cls = Res060::UL;
+- eaRes060(f, 0, r);
++ if (!(op & 0x0100)) r.cls = Res060::UL;
+@ m68060/timing_test
+
+[MC68060 timing: FMOVEM.X written as long words]
+- fpOperand060(a, 12);
++ fpOperand060(0, 0);
+@ m68060/timing_test
+
+[MC68060 timing: FMOVEM.X read as long words]
+- fpOperand060(addr + 12 * (uint32_t)i, 12);
++ fpOperand060(0, 0);
+@ m68060/timing_test
+
+[MC68060 timing: FMOVEM of two control registers as a double]
+- const bool control = c.transfer == fpu::kControlIn || c.transfer == fpu::kControlOut;
++ const bool control = false;
+@ m68060/timing_test

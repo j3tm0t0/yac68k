@@ -82,8 +82,10 @@ template <int MODEL> void Core<MODEL>::fpFinishAn040(uint16_t op, int len) {
 }
 
 // Reads the operand of len bytes to data, the first byte in the highest bits. Returns its address for the exception
-// frame: that of the first extension word if it is immediate, 0 for a register (choices). isDouble: only for the 68060
-template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble) {
+// frame: that of the first extension word if it is immediate, 0 for a register (choices). isDouble, control (control
+// registers, long words each): only for the 68060
+template <int MODEL>
+uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble, bool control) {
     if (MODE <= 1) {
         data[0] = (MODE ? a_[REG] : d_[REG]) << (32 - 8 * len);
         return 0;
@@ -98,7 +100,7 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
     if (len == 1) data[0] = read<1>(addr) << 24;
     if (len == 2) data[0] = read<2>(addr) << 16;
     if (MODEL == 6 && isDouble) beginDouble060(addr); // src/m68060_fault.inc
-    if (MODEL == 6) fpOperand060(addr, len);           // src/m68060_timing.inc
+    if (MODEL == 6 && !control) fpOperand060(addr, len); // src/m68060_timing.inc
     for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
     if (MODEL == 6) fpOperand060(0, 0);
     if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
@@ -106,8 +108,9 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
     return addr;
 }
 
-// Writes the operand, to addr if it is not a register
-template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data) {
+// Writes the operand, to addr if it is not a register. control: as in fpRead040()
+template <int MODEL>
+void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool control) {
     const uint32_t v = data[0] >> (len < 4 ? 32 - 8 * len : 0);
     if (MODE == 1) {
         a_[REG] = v;
@@ -123,7 +126,7 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
     } else if (len == 2) {
         writeRestart<2>(addr, v);
     } else {
-        if (MODEL == 6) fpOperand060(addr, len); // src/m68060_timing.inc
+        if (MODEL == 6 && !control) fpOperand060(addr, len); // src/m68060_timing.inc
         for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
         if (MODEL == 6) fpOperand060(0, 0);
     }

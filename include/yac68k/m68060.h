@@ -33,6 +33,7 @@ struct Timing060 {
     uint8_t walkReads = 0, walks = 0; // the reads of the table search in progress; the searches of the unit
     uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
     bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
+    bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())
     // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or
     // scaled by 2 or 8, whether its base register is suppressed
     uint8_t ixReg[2] = {0xff, 0xff};
@@ -115,7 +116,9 @@ private:
     // The first buffered write or push of the instruction that had a bus error (CpuCore::writeFaults_)
     uint32_t lostAddr_ = 0, lostStatus_ = 0;
     detail::Timing060 time_;
-    static constexpr uint64_t BUS_AHEAD = 4096; // more than any buffered cycles: a busFree further ahead is not right
+    // More than any buffered cycles (each up to 3 + 255 clocks, without a limit on how many are pending): a busFree
+    // further ahead is not right. Below 32768, so that t020_.data (16 bits) holds a wait for it
+    static constexpr uint64_t BUS_AHEAD = 30000;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 
