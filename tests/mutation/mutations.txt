@@ -8564,7 +8564,7 @@
 - operand060();
 - if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
 + if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
-@ m68060/timing_rules_test
+@ m68060/timing_test
 
 [MC68060 timing: BFCHG, BFCLR and BFSET read their field once]
 - if (MODEL == 6 && kind != 7) readAgain060(n < 5 ? 1 : 2);

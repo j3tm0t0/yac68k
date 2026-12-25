@@ -1273,10 +1273,11 @@ void waitStates(int read, int write) {
 // The clocks of the instructions words after the NOP and with the NOP after them (steps: the instructions), in the
 // second run; FP registers set for each run
 uint64_t clocksOf(const char* name, std::initializer_list<uint16_t> words, int steps, uint32_t cacr, int read = 0,
-                  int write = 0) {
+                  int write = 0, void (*setup)() = nullptr) {
     program(name, words);
     setCacr(cacr);
     waitStates(read, write);
+    if (setup) setup();
     mem.put(A, 4, 3); // no divide by zero
     mem.put(A + 4, 4, 3);
     mem.put(B, 4, 3);
@@ -1392,6 +1393,26 @@ void testReview6() {
         const uint64_t four = clocksOf("BFCHG (A0){0:32}", {0xead0, 0x0000}, 1, EIC | EDC | ESB, 0, 10);
         title = "BFCHG (A0){1:32}, 10 wait states";
         check("one more write of 2 + 10 than BFCHG (A0){0:32}, 2 clocks later", five - four, 12 + 2);
+    }
+    // Each part of a bit field of 5 bytes is an operand of its own, also with the caches on (writeField060()): from a
+    // copyback page into a writethrough page only its second part goes to the bus, at row clock 5 (Table 10-16: after
+    // the 4 reads and the first write); the other way only its first, at row clock 4. With ESB and 10 wait states the
+    // write is buffered (1 byte or 1 long word: one cycle of 2 + 10) and the NOP after waits for it: 1 clock more
+    {
+        struct Field {
+            static void pages(uint32_t a0) {
+                mmu(0x38); // A's page (0x3000) copyback (CM = 01), the others writethrough
+                first.a[0] = a0;
+            }
+            static void forward() { pages(0x3fff); } // 1 byte at 0x3FFF (copyback), 4 at 0x4000 (writethrough)
+            static void back() { pages(0x2fff); }    // 1 byte at 0x2FFF (writethrough), 4 at 0x3000 (copyback)
+        };
+        const uint64_t forward = clocksOf("BFCHG (A0){1:32}, copyback to writethrough", {0xead0, 0x0040}, 1,
+                                          EIC | EDC | ESB, 0, 10, Field::forward);
+        const uint64_t back = clocksOf("BFCHG (A0){1:32}, writethrough to copyback", {0xead0, 0x0040}, 1,
+                                       EIC | EDC | ESB, 0, 10, Field::back);
+        title = "BFCHG (A0){1:32} across two pages, 10 wait states";
+        check("the second part 1 clock after the first", forward - back, 1);
     }
     // MOVE USP,A0 names A0 as its result also when A0 keeps its value (MOVE A0,USP before it): MOVE.L (A0),D1 after it
     // stalls 2 clocks (10.2, 3.), MOVE.L (A1),D1 does not
