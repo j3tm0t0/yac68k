@@ -411,7 +411,8 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     // returns, whatever fails. A long word that is marked whole makes no bus cycle; its fetch can fail again only with
     // an address error (a frame changed by a handler), which is taken now
     auto usable = [&](int n) { return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n))); };
-    const int slot = usable(0) ? 0 : pfMark_[0] != key && usable(1) ? 1 : -1; // (the second is not used before the first)
+    // (the second is not used before the first)
+    const int slot = usable(0) ? 0 : pfMark_[0] != key && usable(1) ? 1 : -1;
     if (slot < 0) return;
     const uint32_t la = addr & busMask() & ~3u;
     // The first word is good if it comes from an image, or if the instruction has it in the pipe since its start (IRC;

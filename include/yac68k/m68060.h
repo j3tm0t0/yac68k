@@ -69,6 +69,10 @@ struct Mmu060State {
     // Why the instruction fetch of CpuState::failedFetch failed: its bits of the fault status long word (UM 8-22 to
     // 8-24). 0 if none waits, or if the reason is not known: the access error then has only PF or RE
     uint32_t fetchFault;
+    // LOCK of BUSCR (README, "BUSCR"): 0 none (L is clear), 1 waits for the next operand access, 2 asserted, 3 ended
+    // by the write with LE while L stays set. Not 0 exactly when L in control.buscr is set; 3 only with LE.
+    // loadMmu060State() calls Bus::busLock() if that changes whether LOCK is asserted, as its last step
+    uint8_t lock;
 };
 
 // The contents of the 68060's caches (Cpu::saveCache060State() / loadCache060State()), apart from CpuState: about 20
@@ -106,6 +110,9 @@ private:
     template <int MODEL> friend class detail::Core;
     Mmu060Registers mmu_;
     uint32_t buscr_ = 0;
+    // The LOCK pin as BUSCR drives it: CpuCore::LOCK_NONE (L = 0), LOCK_ARMED (L is set, no operand since), LOCK_ON,
+    // LOCK_ENDED (the write with LE set is done, L is still set)
+    uint8_t lock_ = 0;
     uint32_t pcr_ = 0; // EDEBUG, DFP and ESS: the bits that can be written
     uint8_t revision_ = 0;
     // The ATCs, the caches and the operand in progress: detail::CacheUnit040. The bits of the fault status long word

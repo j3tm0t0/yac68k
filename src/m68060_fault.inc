@@ -83,6 +83,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
+    if (lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     if (fast && translate040_ && !dataCache040()) {
         if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
             for (int i = size - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
@@ -94,8 +95,10 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;
+    const bool held = holdLock060();
     writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
     if (rest) writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[1]);
+    endOperand060(held);
 }
 
 // n bytes of the operand in progress, on its first or second page, at pa: through the data cache with that page's mode
@@ -156,8 +159,11 @@ template <int MODEL> void Core<MODEL>::latePush060() {
 template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     M68060Unit& u = *unit060_;
     u.access_.why = Unit040::LINE;
-    if (mode == Unit040::NONCACHABLE || locked040()) writePush040(fc);
-    else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
+    if (mode == Unit040::NONCACHABLE || locked040()) {
+        lockOperand060();
+        writePush040(fc, !lock060_);
+        lockWritten060();
+    } else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
     u.access_.why = 0;
 }
 
@@ -248,6 +254,7 @@ template <int MODEL> void Core<MODEL>::beginDouble060(uint32_t addr) {
 
 // Frame $4 with vector 2 (UM60 8-21), and the handler
 template <int MODEL> void Core<MODEL>::accessError060(uint32_t pc, uint32_t addr, uint32_t fslw) {
+    if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
     inGroup0_ = true; // another bus error from here on halts
     faultTiming020(2);
     faultPcSet_ = faultNotInstr_ = false;

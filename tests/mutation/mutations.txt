@@ -3800,7 +3800,7 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: U of a page is set without a lock]
-- if (lock) bus_->busLock(true);
+- if (lock) walkLocked_ = true, bus_->busLock(true);
 @ m68040/mmu_test
 
 [MC68040 MMU: the second page is the one after the first]
@@ -4772,12 +4772,11 @@
 @ m68060/registers_test
 
 [MC68060: reset keeps BUSCR]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- writeBuscr060(0);
+- unit060_->pcr_ = 0;
 - if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
-- interruptHeld_ = true;
 + unit060_->pcr_ = 0;
 + if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
-+ interruptHeld_ = true;
 @ m68060/registers_test
 
 [MC68060: an interrupt before the first instruction after reset]
@@ -5100,8 +5099,8 @@
 @ m68060/cache_test
 
 [MC68060 caches: MOVE16 to a precise page is buffered]
-- if (mode == Unit040::NONCACHABLE || locked040()) writePush040(fc);
-+ if (locked040()) writePush040(fc);
+- if (mode == Unit040::NONCACHABLE || locked040()) {
++ if (locked040()) {
 @ m68060/cache_test
 
 [MC68060 caches: a bus error of the write of MOVE16 is SBE]
@@ -5852,6 +5851,288 @@
 + is040(m);
 @ m68060/state_test
 
+# LOCK of BUSCR on the 68060 (M14.10): tests/m68060/lock_test
+
+[MC68060 BUSCR: MOVEC with L locks the bus at once]
+- else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
++ else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ON);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a MOVEC that clears L leaves the bus locked]
+- if (!(v & BUSCR_L)) setLock060(LOCK_NONE);
++ if (!(v & BUSCR_L)) unit060_->lock_ = LOCK_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a MOVEC with L = 1 during the sequence locks the bus again]
+- else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
++ else setLock060(LOCK_ARMED);
+@ m68060/lock_test
+
+[MC68060 BUSCR: busLock() at every change of the state]
+- if (before != after && !busLocked_) bus_->busLock(after);
++ if (!busLocked_) bus_->busLock(after);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the lock leaves the operands on the fast way]
+- lock060_ = state == LOCK_ARMED || state == LOCK_ON;
++ lock060_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write with LE does not end the lock]
+- setLock060(LOCK_ENDED);
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: any write ends the lock]
+- (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON
++ unit060_->lock_ == LOCK_ON
+@ m68060/lock_test
+
+[MC68060 BUSCR: the accesses of a table search take the lock]
+- if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
++ if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED) setLock060(LOCK_ON);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a read does not take the lock]
+- lockOperand060();
+- while (left > 0) {
+- if (MODEL == 6) unit().cycleAddr_ = pa;
++ while (left > 0) {
++ if (MODEL == 6) unit().cycleAddr_ = pa;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a write does not take the lock]
+- lockOperand060();
+- while (left > 0) {
+- CycleClass c;
+- uint8_t* p = cyclePage(addr, fc, true, c);
++ while (left > 0) {
++ CycleClass c;
++ uint8_t* p = cyclePage(addr, fc, true, c);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write of TAS does not end the lock]
+- bus_->tasWrite(pa, v, fcData());
+- return lockWritten060();
++ bus_->tasWrite(pa, v, fcData());
++ return;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the read of MOVE16 does not take the lock]
+- u.fillCount_ = 0;
+- lockOperand060();
+- readLongs040(pa, fc, p, c);
++ u.fillCount_ = 0;
++ readLongs040(pa, fc, p, c);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write of MOVE16 does not end the lock]
+- writePush040(fc, !lock060_);
+- lockWritten060();
++ writePush040(fc, !lock060_);
+@ m68060/lock_test
+
+[MC68060 BUSCR: TAS and CAS end the lock of BUSCR]
+- if (u.lock_ == LOCK_ON) return;
++ if (false) return;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the read of TAS or CAS does not count as the first operand]
+- u.lock_ = LOCK_ON;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the update of U in a table search ends the lock]
+- const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
++ const bool lock = !busLocked_;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a locked read in a fast page does not call the Bus]
+- if (MODEL == 6 && lock060_) fast = false;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a locked write in a fast page does not call the Bus]
+- if (lock060_) fast = false;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the locked read of MOVE16 in a fast page does not call the Bus]
+- if (MODEL == 6 && lock060_) p = nullptr;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the locked write of MOVE16 in a fast page does not call the Bus]
+- writePush040(fc, !lock060_);
++ writePush040(fc);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an FP exception with a frame of its own leaves the lock]
+- if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
+- setFaultPc(pc_);
++ if (writeFaults_) restart060();
++ setFaultPc(pc_);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a bit field under the lock goes past the Bus]
+- const bool fast = !lock060_;
++ const bool fast = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first part of an operand]
+- lockHeld060_ = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock in the middle of an operand]
+- !lockHeld060_)
++ true)
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the part of a write in the first line]
+- const bool held = holdLock060();
+- writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
++ const bool held = lockHeld060_;
++ writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of an FP double]
+- const bool held = MODEL == 6 && one && holdLock060();
++ const bool held = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the end of the whole operand does not end the lock]
+- lockHeld060_ = held;
+- lockWritten060();
++ lockHeld060_ = held;
+@ m68060/lock_test
+
+[Bus lock: the lock of a table search's update of U is not known to endBusLock()]
+- if (lock) walkLocked_ = false, bus_->busLock(false);
++ if (lock) bus_->busLock(false);
+@ m68060/lock_test
+
+[MC68060 saved state: LOCK ended without LE is accepted]
+- if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
+@ m68060/saved_state_fields_test
+
+[Bus lock: reset() leaves the lock of a callback that left step()]
+- endBusLock();
+- vbr_ = 0;
++ vbr_ = 0;
+@ m68060/lock_test
+
+[Bus lock: loadState() leaves the external lock]
+- core()->endBusLock();
+@ m68060/lock_test
+
+[Bus lock: a change of model leaves the lock of a callback that left step()]
+- old->endBusLock();
+@ m68060/lock_test
+
+[Bus lock: the lock of TAS and CAS is not ended from outside]
+- bool on = busLocked_ | walkLocked_;
++ bool on = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: loadState() disarms L]
+- lockHeld060_ = false;
+- setLock060(LOCK_ARMED);
++ lockHeld060_ = false;
++ setLock060(LOCK_NONE);
+@ m68060/lock_test
+
+[MC68060 saved state: LOCK of BUSCR is not saved]
+- s.lock = u.lock_;
+@ m68060/saved_state_fields_test
+
+[MC68060 saved state: LOCK without L is accepted]
+- if (s.lock > LOCK_ENDED || (s.lock != LOCK_NONE) != ((s.control.buscr & BUSCR_L) != 0)) return false;
++ if (s.lock > LOCK_ENDED) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 saved state: LOCK of BUSCR is not loaded]
+- setLock060(s.lock);
+@ m68060/saved_state_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of a register of FMOVEM.X]
+- const bool held = holdLock060();
+- for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
++ const bool held = lockHeld060_;
++ for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of the frame of FSAVE]
+- const bool held = holdLock060();
+- for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
++ const bool held = lockHeld060_;
++ for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+@ m68060/lock_test
+
+[Bus lock: a table search left by a callback stays in progress]
+- inWalk_ = inFill_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: FMOVEM of control registers holds the lock over all of them]
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
++ fpWrite040(op, c.length, addr, data, true);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first byte of UNPK]
+- const bool held = MODEL == 6 && holdLock060();
+- a_[y] -= 1;
+- write<1>(a_[y], v & 0xff);
++ const bool held = false;
++ a_[y] -= 1;
++ write<1>(a_[y], v & 0xff);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an exception does not copy L and LE]
+- u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
++ u.buscr_ &= ~(BUSCR_L | BUSCR_LE);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an exception leaves the bus locked]
+- lockHeld060_ = false;
+- setLock060(LOCK_NONE);
+- }
++ lockHeld060_ = false;
++ u.lock_ = LOCK_NONE;
++ }
+@ m68060/lock_test
+
+[MC68060 BUSCR: SL and SLE stay when L and LE are 0]
+- if (MODEL == 6 && writeFaults_) restart060();
+- if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060();
++ if (MODEL == 6 && writeFaults_) restart060();
++ if (MODEL == 6 && (unit060_->buscr_ & (BUSCR_L | BUSCR_LE))) exceptionBuscr060();
+@ m68060/lock_test
+
+[MC68060 BUSCR: an interrupt keeps L]
+- copState_ = COP_NONE;
+- if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060();
++ copState_ = COP_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: an address error keeps L]
+- if (unit060_->buscr_) exceptionBuscr060();
+- if (hasFp060()) fpu060_->undo_ = false;
++ if (hasFp060()) fpu060_->undo_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: an access error keeps L]
+- if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
+- inGroup0_ = true;
++ inGroup0_ = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: reset leaves the bus locked]
+- writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
++ unit060_->buscr_ = 0;
++ unit060_->lock_ = LOCK_NONE;
++ lock060_ = false;
+@ m68060/lock_test
+
 # The clocks of the MC68040 (M13.15)
 
 [MC68040 time: a lead does not overlap the instruction before]
@@ -6298,7 +6579,9 @@
 
 [MC68060 access error: a lost write before an odd target is forgotten]
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - if (hasFp060()) fpu060_->undo_ = false;
++ if (unit060_->buscr_) exceptionBuscr060();
 + if (hasFp060()) fpu060_->undo_ = false;
 @ m68060/access_error_test
 
@@ -6942,8 +7225,8 @@
 @ m68060/access_error_test
 
 [MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
-- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
-+ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
 @ m68060/cache_random_test
 
 [MC68060 caches: MA of a double whose line cannot be read is that of a page fault]
@@ -6994,8 +7277,8 @@
 @ m68060/fast_path_test
 
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
-- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
-+ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
++ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, fast);
 @ m68060/access_error_test
 
 [MC68060 access error: the address of a lost double precision operand is that of its long word]
@@ -7204,6 +7487,7 @@
 [MC68060 core FP: a trace exception follows an exception]
 - noTrace_ = true;
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
 - rememberSystem040(frameInstr_);
 - const uint16_t old = getSR();
@@ -7212,6 +7496,7 @@
 - idle(4);
 - const uint32_t sp = a_[7] -= format == 4 ? 16 : 12;
 + if (writeFaults_) restart060();
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
 + rememberSystem040(frameInstr_);
 + const uint16_t old = getSR();
@@ -7343,13 +7628,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + {
 + f.undo_ = true;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of control registers ends NULL]
@@ -7358,13 +7643,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of FP registers ends NULL]
@@ -7464,29 +7749,17 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: reset leaves the FPU as it is]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- unit060_->pcr_ = 0;
 - if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 - interruptHeld_ = true;
-+ unit060_->buscr_ = unit060_->pcr_ = 0;
++ unit060_->pcr_ = 0;
 + interruptHeld_ = true;
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a change of the model leaves the FPU as it is]
-- unit060_->mmu_ = Mmu060Registers();
-- unit060_->flushAtcs();
-- unit060_->fetchFault_ = 0;
-- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
-- unit060_->clearCaches();
-- updateTranslate060();
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- updateSlow040();
 - if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
-+ unit060_->mmu_ = Mmu060Registers();
-+ unit060_->flushAtcs();
-+ unit060_->fetchFault_ = 0;
-+ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
-+ unit060_->clearCaches();
-+ updateTranslate060();
-+ unit060_->buscr_ = unit060_->pcr_ = 0;
++ updateSlow040();
 @ m68060/fpu_core_test
 
 [MC68060 FPU: setRegisters() with the values that are there ends NULL]
@@ -7627,10 +7900,10 @@
 
 [MC68060 core FP: an FP exception comes before the bus error of a buffered store]
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
-- rememberSystem040(frameInstr_);
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
-+ rememberSystem040(frameInstr_);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: RTE that takes an FP exception does not start again]

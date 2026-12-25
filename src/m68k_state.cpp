@@ -954,9 +954,55 @@ bool CpuCore::validControl060Registers(const Control060Registers& r) const {
 
 bool CpuCore::setControl060Registers(const Control060Registers& r) {
     if (!is060(model_) || !validControl060Registers(r)) return false;
-    unit060_->buscr_ = r.buscr;
+    writeBuscr060(r.buscr);
     unit060_->pcr_ = r.pcr & PCR060_BITS;
     return true;
+}
+
+// LOCK of BUSCR (UM60 7-4, 7-5). Bus::busLock() hears of the changes of the pin; TAS and CAS (busLocked_) inside a
+// sequence of BUSCR keep it asserted, and their own lock ends it only after the sequence has ended (Core::lockBus())
+void CpuCore::setLock060(uint8_t state) {
+    M68060Unit& u = *unit060_;
+    const bool before = u.lock_ == LOCK_ON, after = state == LOCK_ON;
+    u.lock_ = state;
+    if (before != after && !busLocked_) bus_->busLock(after);
+    lock060_ = state == LOCK_ARMED || state == LOCK_ON;
+    updateSlow040();
+}
+
+// A write of BUSCR (MOVEC, setControl060Registers()). L = 1 arms LOCK for the next operand access unless it is
+// asserted, also after a sequence that LE has ended; L = 0 negates it (choices: 7-5 speaks only of "setting the L-bit")
+void CpuCore::writeBuscr060(uint32_t v) {
+    unit060_->buscr_ = v;
+    lockHeld060_ = false; // of a bit field that a bus error has ended
+    if (!(v & BUSCR_L)) setLock060(LOCK_NONE);
+    else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
+}
+
+// Every exception copies L to SL and LE to SLE, clears L and LE and negates LOCK (UM60 7-5), before its frame. SLE is a
+// copy, although Figure 7-5 gives it the opposite sense ("0 = LOCKE asserted")
+void CpuCore::exceptionBuscr060() {
+    M68060Unit& u = *unit060_;
+    u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
+    lockHeld060_ = false;
+    setLock060(LOCK_NONE);
+}
+
+// The bus lock that a callback has left by leaving step() (longjmp, a C++ exception) inside TAS, CAS, CAS2 or a table
+// search, and LOCK of BUSCR, end with one busLock(false): reset(), loadState(), a change of model. With L set, LOCK of
+// BUSCR that was waiting or asserted waits for the next operand again; one that the write with LE has ended stays so
+void CpuCore::endBusLock() {
+    bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
+    busLocked_ = walkLocked_ = false;
+    inWalk_ = inFill_ = false; // the search or line fill left with it, whose iackAbort_ is gone (as assignState())
+    if (is060(model_) && lock060_) {
+        M68060Unit& u = *unit060_;
+        on |= u.lock_ == LOCK_ON;
+        u.lock_ = LOCK_NONE; // no call from setLock060(): the one below
+        lockHeld060_ = false;
+        setLock060(LOCK_ARMED); // lock060_: L is set
+    }
+    if (on) bus_->busLock(false);
 }
 
 #ifdef YAC68K_WITH_68060
@@ -969,6 +1015,7 @@ void CpuCore::saveMmu060State(Mmu060State& s) const {
     getControl060Registers(s.control);
     saveAtcs(static_cast<const Unit040&>(u), s);
     s.fetchFault = failedFetch_ ? u.fetchFault_ : 0;
+    s.lock = u.lock_;
 }
 
 // A search that fails makes no entry, and that of a user access fails if it finds S
@@ -992,6 +1039,9 @@ static bool validFetchFault060(uint32_t v, bool atc, bool supervisor) {
 bool CpuCore::validMmu060State(const Mmu060State& s) const {
     if (s.version != Mmu060State::VERSION || s.model != model_) return false;
     if (!validMmu060Registers(s.registers) || !validControl060Registers(s.control)) return false;
+    // Not 0 exactly with L; ended only with LE, whose write ends it
+    if (s.lock > LOCK_ENDED || (s.lock != LOCK_NONE) != ((s.control.buscr & BUSCR_L) != 0)) return false;
+    if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
     if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
     if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false; // nor does a search fail there
     const bool supervisor = (failedFetch_ & 2) != 0; // FC2 of the fetch: SP is only for a user access
@@ -1007,6 +1057,8 @@ void CpuCore::assignMmu060State(const Mmu060State& s) {
     assignAtcs(static_cast<Unit040&>(u), s);
     u.fetchFault_ = s.fetchFault;
     updateTranslate060();
+    lockHeld060_ = false;
+    setLock060(s.lock); // last: the Bus hears of LOCK if it changes, and sees the whole state then
 }
 
 void CpuCore::saveCache060State(Cache060State& s) const {
