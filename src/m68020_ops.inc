@@ -223,10 +223,12 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
         a_[x] -= x == 7 ? 2 : 1;
         const uint32_t b = read<1>(a_[x]);
         const uint32_t v = ((((b & 0xf0) << 4) | (b & 0x0f)) + adj) & 0xffff;
+        const bool held = MODEL == 6 && holdLock060(); // one operand of 16 bits for LE (src/m68k_core.h)
         a_[y] -= 1;
         write<1>(a_[y], v & 0xff);
         a_[y] -= 1;
         write<1>(a_[y], v >> 8);
+        if (MODEL == 6) endOperand060(held);
     }
     prefetch();
 }

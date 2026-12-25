@@ -6051,6 +6051,15 @@
 + fpWrite040(op, c.length, addr, data, true);
 @ m68060/lock_test
 
+[MC68060 BUSCR: LE ends the lock after the first byte of UNPK]
+- const bool held = MODEL == 6 && holdLock060();
+- a_[y] -= 1;
+- write<1>(a_[y], v & 0xff);
++ const bool held = false;
++ a_[y] -= 1;
++ write<1>(a_[y], v & 0xff);
+@ m68060/lock_test
+
 [MC68060 BUSCR: an exception does not copy L and LE]
 - u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
 + u.buscr_ &= ~(BUSCR_L | BUSCR_LE);

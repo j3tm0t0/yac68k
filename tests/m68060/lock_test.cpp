@@ -520,8 +520,8 @@ void testOther() {
 
     // BFSET (A0){1:32}: an operand of 5 bytes in two bus cycles, both to the Bus, LE ends the lock after the second
     for (int le = 0; le < 2; le++) {
-        start(le ? "BFSET in a fast page, L and LE" : "BFSET in a fast page, L", {MOVEC_TO, BY_D6, 0xeed0, 0x0040, READ},
-              le ? L | LE : L);
+        start(le ? "BFSET in a fast page, L and LE" : "BFSET in a fast page, L",
+              {MOVEC_TO, BY_D6, 0xeed0, 0x0040, READ}, le ? L | LE : L);
         cpu.setFastPage(true, 0, mem.m, mem.m);
         cpu.setFastPage(false, 0, mem.m, mem.m);
         steps(3);
@@ -575,9 +575,9 @@ void testOperandEnd() {
                 steps(2);
                 const std::string t = text();
                 const size_t end = t.find("L-");
-                expect("ends after its last write", end != std::string::npos && t.rfind(" w", end) != std::string::npos &&
-                                                        t.find(" w", end) == std::string::npos &&
-                                                        t.rfind('*') < end && t.find("L+") == 0);
+                const bool last = end != std::string::npos && t.rfind(" w", end) != std::string::npos &&
+                                  t.find(" w", end) == std::string::npos;
+                expect("ends after its last write", last && t.rfind('*') < end && t.find("L+") == 0);
                 if (cache) same("the same as with the cache off", t, off);
                 else off = t;
                 check("busLock() doubled", (unsigned)mem.doubled, 0);
@@ -619,6 +619,12 @@ void testOperandEnd() {
                                              t.find("w4 3104=") < end && t.find("w4 3108=") < end &&
                                              t.find('*', end) == std::string::npos);
     check("busLock() doubled", (unsigned)mem.doubled, 0);
+    // UNPK -(A0),-(A1),#0: its two bytes one operand
+    start("LE, UNPK -(A0),-(A1)", {MOVEC_TO, BY_D6, 0x8388, 0x0000, READ}, L | LE);
+    steps(3);
+    same("both bytes, then the end", text(), "L+ r1 2fff* w1 30ff=e* w1 30fe=f* L- r1 2fff r2 3000 r1 3002");
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+
     start("LE, MOVEM.L D0-D1,(A1)", {MOVEC_TO, BY_D6, 0x48d1, 0x0003, READ}, L | LE);
     steps(3);
     same("one register (choice)", text(), "L+ w4 3100=0* L- w4 3104=5 r4 3000");
@@ -964,7 +970,8 @@ void testOutside() {
             mem.log.clear();
             mem.doubled = 0;
             steps(1);
-            if (search) expect("the search locks again", text().find("L+ r4 9410* w4 9410=4009* L-") != std::string::npos);
+            if (search)
+                expect("the search locks again", text().find("L+ r4 9410* w4 9410=4009* L-") != std::string::npos);
             else same("TAS again", text(), "L+ r1 3000* w1 3000=b0* L-");
             check("busLock() doubled", (unsigned)mem.doubled, 0);
         }
