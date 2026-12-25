@@ -85,8 +85,8 @@ Complete programs, built and run by `ctest`:
   scaled index and a bit field instruction, run with the instruction cache off and on.
 - [examples/m68020_fpu.cpp](examples/m68020_fpu.cpp): the MC68020 with an MC68881 ([FPU](#an-fpu-for-the-68020)), its
   execution times, and the line F exception when there is no FPU.
-- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
-  `Cpu::translate()`.
+- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, a page
+  that a bus error handler maps, and `Cpu::translate()`.
 - [examples/m68040.cpp](examples/m68040.cpp): the MC68040 ([MC68040](#mc68040)) with its MMU, a copyback cache, a device
   that uses the memory directly, and the FPU.
 - [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
@@ -734,8 +734,10 @@ The sections above give the details.
 ### MC68030
 
 The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
-(#16). The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and RTM, so [MC68020](#mc68020)
-holds for it too, except where this section says otherwise. Choose the model before `reset()`, and check the result:
+(#16), so their interface can still change; what is missing on the 68020 is missing here too
+([Not yet](#not-yet-on-the-68020)). The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and
+RTM, so [MC68020](#mc68020) holds for it too, except where this section says otherwise. Choose the model before
+`reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -753,7 +755,7 @@ if (!cpu.setMmuRegisters(mmu)) return 1; // false for values that PMOVE would an
 ```
 
 A system's own code does the last part with PMOVE. [examples/m68030.cpp](examples/m68030.cpp) is a complete program
-that does so. "UM30" below is the MC68030 User's Manual, third edition, "PRM" the M68000 Family Programmer's Reference
+that does so, with a page that a bus error handler maps when it is needed. "UM30" below is the MC68030 User's Manual, third edition, "PRM" the M68000 Family Programmer's Reference
 Manual.
 
 #### The Bus of the 68030
