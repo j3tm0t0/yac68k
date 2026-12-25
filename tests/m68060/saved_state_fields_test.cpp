@@ -383,7 +383,7 @@ void testCounterEnd(Model model) {
     m68k::CpuState cpu;
     m68k::Registers r;
     for (uint64_t left : {9, 1000}) {
-        for (int how = 0; how < 3; how++) {
+        for (int how = 0; how < 4; how++) {
             m.cpu.setCycles(UINT64_MAX - left);
             if (how == 0) {
                 m.cpu.getRegisters(r);
@@ -391,11 +391,13 @@ void testCounterEnd(Model model) {
             } else if (how == 1) {
                 m.cpu.saveState(cpu);
                 CHECK(m.cpu.loadState(cpu), "loadState()");
-            } else {
+            } else if (how == 2) {
                 CHECK(m.cpu.setModel(Model::M68000) && m.cpu.setModel(model), "setModel()");
+            } else {
+                m.cpu.reset(); // it takes clocks
             }
             m.cpu.saveState(cpu);
-            CHECK(cpu.cycles == UINT64_MAX - left && save(m, s), "saveCache060State()");
+            CHECK((how == 3 || cpu.cycles == UINT64_MAX - left) && save(m, s), "saveCache060State()");
             CHECK(s.timing.busBusy == 0 && s.timing.lineBusy == 0 && s.timing.fpuBusy == 0,
                   "model %d, way %d, %d clocks before the end: busy for %d, %d, %d", (int)model, how, (int)left,
                   s.timing.busBusy, s.timing.lineBusy, s.timing.fpuBusy);
