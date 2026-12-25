@@ -336,11 +336,11 @@ void testThirdMark() {
     sameRegs(name, ref, regs());
 }
 
-// MOVE.L (d8,A0,D1.W),D0 or MOVE.L (d16,A1),(d8,A0,D1.W) at $1002 or $1004: a fault on the data access, then the handler
-// clears RC or RB and puts a reserved extension word (full format, bit 3 set) into the stage image. The run after
-// RTE: the next long word fails on its fetch (deferred), then the reserved word is the illegal instruction exception
-// (vector 4, stacked PC the instruction). The images were for that run only (README): when the handler of vector 4
-// returns, the instruction fetches its words from memory and completes
+// MOVE.L (d8,A0,D1.W),D0 or MOVE.L (d16,A1),(d8,A0,D1.W) at $1002 or $1004: a fault on the data access, then the
+// handler clears RC or RB and puts a reserved extension word (full format, bit 3 set) into the stage image. The run
+// after RTE: the next long word fails on its fetch (deferred), then the reserved word is the illegal instruction
+// exception (vector 4, stacked PC the instruction). The images were for that run only (README): when the handler of
+// vector 4 returns, the instruction fetches its words from memory and completes
 void testImages() {
     struct Case {
         const char* name;

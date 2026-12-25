@@ -540,14 +540,14 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     that the handler has changed does not change it. The offset and width that a bit field in memory takes from Dn are
     those of the first run too. The accesses after the failed one use the registers as the handler leaves them: with
     another data register, the last byte of a BFINS of 5 bytes is the new one's, and with another An, an operand that
-    was read at the old address is written at the new one. A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set, the bus
-    locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on after it with the
-    SR of the frame (UM 6-25). With DF set the fault address and the data output buffer of a locked sequence have no
-    effect: every access of it is made again as the instruction has it (a choice). The same is true, with DF set or
-    clear, of a fault while the frame of an exception is written that takes the place of the instruction (illegal,
-    privilege violation, line A, line F, a reserved extension word): RTE takes that exception again from its start. So
-    every completed read and write is on the bus once (the operands of a locked sequence, with DF set, and the writes of
-    such an exception frame are the exceptions).
+    was read at the old address is written at the new one. A read-modify-write sequence (TAS, CAS, CAS2) runs again
+    whole with DF set, the bus locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE
+    goes on after it with the SR of the frame (UM 6-25). With DF set the fault address and the data output buffer of a
+    locked sequence have no effect: every access of it is made again as the instruction has it (a choice). The same is
+    true, with DF set or clear, of a fault while the frame of an exception is written that takes the place of the
+    instruction (illegal, privilege violation, line A, line F, a reserved extension word): RTE takes that exception
+    again from its start. So every completed read and write is on the bus once (the operands of a locked sequence, with
+    DF set, and the writes of such an exception frame are the exceptions).
   - The frame goes on the supervisor stack below the SSP at the start of the instruction, less the bytes that the
     instruction pushes with -(A7) (all registers of MOVEM to -(A7), which moves A7 only at its end; 4 for any other
     push), as for the 68010: neither what it pushed nor what the handler pushed for it is overwritten, also by a second
@@ -555,18 +555,18 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     (this is not kept).
   - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0 and
     +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words (the reads, and
-    the Dn with the offset and width of a bit field), and the change of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
-    instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that
-    do not fit, is a format error. A handler may change the SR, the PC of $A (RTE of $B has the address of the
-    instruction in the internal words), DF, RC and RB of the SSW, the data output and input buffers, the fault address
-    and the images of stages C and B; it has to give the internal words, of $A too, back as they are. (UM30 8-29 and
-    8-30 allow less: the SR, the data input buffer, DF, RC, RB and the images. That RTE uses a changed fault address or
-    data output buffer is a choice.) RTE checks what it can of the internal words. Beyond that the result is not
-    defined, but `step()` returns, nothing is undefined behavior in C++, and the state of the CPU stays a valid one. An
-    instruction whose log does not fit takes the format error at its RTE, except RTE, which runs again from its start;
-    the fault address, the buffers and DF have no effect then (this takes a chain of $1 frames). A fault in exception
-    processing (writing a frame, reading a vector) stacks $B with the PC of the instruction it was for; RTE goes back
-    there (and takes the trace again if that was the one).
+    the Dn with the offset and width of a bit field), and the change of the SP. Bits 15-12 of +$36 hold version 1, bits
+    11-0 the SR stacked at +$00 (so that RTE runs the instruction with the changes that the handler made there); RTE of
+    a $B frame of another version, or with values that do not fit, is a format error. A handler may change the SR, the
+    PC of $A (RTE of $B has the address of the instruction in the internal words), DF, RC and RB of the SSW, the data
+    output and input buffers, the fault address and the images of stages C and B; it has to give the internal words, of
+    $A too, back as they are. (UM30 8-29 and 8-30 allow less: the SR, the data input buffer, DF, RC, RB and the images.
+    That RTE uses a changed fault address or data output buffer is a choice.) RTE checks what it can of the internal
+    words. Beyond that the result is not defined, but `step()` returns, nothing is undefined behavior in C++, and the
+    state of the CPU stays a valid one. An instruction whose log does not fit takes the format error at its RTE, except
+    RTE, which runs again from its start; the fault address, the buffers and DF have no effect then (this takes a chain
+    of $1 frames). A fault in exception processing (writing a frame, reading a vector) stacks $B with the PC of the
+    instruction it was for; RTE goes back there (and takes the trace again if that was the one).
   - A bus error in the dialog of a coprocessor instruction (any access after its first one: to an interface
     register, to an operand, to the instruction stream, or to the frame or vector of an exception that the
     coprocessor asks for) stacks $B at once, kind 7 in bits 2-0 of +$08, stacked PC the instruction. RTE goes on at
