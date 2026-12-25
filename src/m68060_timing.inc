@@ -515,13 +515,12 @@ static int eaCell060(const uint16_t* cells, const int8_t* columns, int k) {
         more = 2;
     }
     int c = columns[k];
-    if (c < 0 && k >= EA060_D16PC && k <= EA060_BDPC) c = columns[k - (EA060_D16PC - EA060_D16)];
-    if (c < 0) return -1; // a guard of cells[]: every row that an instruction takes has its cell
+    if (c < 0) c = columns[k - (EA060_D16PC - EA060_D16)]; // only a PC-relative mode can have no column
     return cells[c] + more;
 }
 
-// An FP instruction of the general type by its command word (Table 10-25 and its notes): its clocks, -1 if it has no
-// row (it takes an exception), and whether it goes on beside the integer unit after one clock in the OEP (10-8: those
+// An FP instruction of the general type by its command word (Table 10-25 and its notes), one that has a row (the
+// others take vector 11, 55 or 60 before their time): its clocks, and whether it goes on beside the integer unit after one clock in the OEP (10-8: those
 // that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended precision in memory,
 // note 1). FMOVE to memory or Dn takes its whole time in the OEP (a choice: its result goes to the integer side)
 template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const {
@@ -549,7 +548,6 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
             -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, -1, -1, -1, -1, -1, -1};
         const int row = rows[cmd & 0x7f];
-        if (row < 0) return -1; // a guard of fp060[]: the others take vector 11 or 55 before their time
         if (opclass == 0) {
             beside = true;
             return fp060[row][T60_FP_C_FPN];
