@@ -413,8 +413,7 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
 
 // The start of a table search; unit 1: instructions
 template <int MODEL> void Core<MODEL>::walk060(int unit) {
-    Timing020& t = t020_;
-    if (!t.counting) return;
+    Timing020& t = t020_; // in a unit always: the prefetch after an instruction is in it, and reset() clears TC
     unit060_->time_.walkReads = 0;
     unit060_->time_.walks++;
     if (unit060_->time_.ownWalk) return;
