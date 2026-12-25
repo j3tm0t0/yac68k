@@ -37,11 +37,10 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
     if (replaying()) return gateRead020<FAST>(S, addr, fc);
     opAddr_ = addr;
     opSize_ = S;
-    opDone_ = 0;
-    opPart_ = 0;
-    opFc_ = (uint8_t)fc;
+    opDone_ = 0; // (opPart_: only with bytes done)
     opWrite_ = false;
     opActive_ = true;
+    opFc_ = (uint8_t)fc;
     v = readCycles<S, FAST>(addr, fc);
     opActive_ = false;
     noteRead020(v);
@@ -54,11 +53,10 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::wr
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
-    opPart_ = 0; // (the frame's +$30: nothing read)
-    opValue_ = v;
-    opFc_ = (uint8_t)fc;
     opWrite_ = true;
     opActive_ = true;
+    opFc_ = (uint8_t)fc;
+    opValue_ = v;
     writeCycles<S, FAST>(addr, v, fc);
     opActive_ = false;
     istate_ += IS_CYCLE;
@@ -611,6 +609,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     (void)write;
     const bool data = opActive_, used = pfUsed_;
     opActive_ = pfUsed_ = false;
+    if (data && !opDone_) opPart_ = 0; // readOp020() leaves that of an earlier operand
     // In the dialog of a coprocessor instruction (after its first access) a fault is taken at once and its frame does
     // not continue it (README, "Coprocessor interface"): the accesses to the coprocessor are not in the log
     const bool dialog = copDialog_;

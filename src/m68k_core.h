@@ -128,8 +128,8 @@ public:
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
-    uint32_t fetchLong020(uint32_t addr, int fc);
-    uint32_t busFetch020(uint32_t addr, int fc);
+    YAC68K_HOT uint32_t fetchLong020(uint32_t addr, int fc);
+    YAC68K_HOT uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
@@ -287,7 +287,8 @@ public:
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
     // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
-    bool replaying() const { return MODEL >= 1 && (replayLeft_ | faultMode_) != 0; }
+    // (the two bytes as one number: a compiler can load them at once)
+    bool replaying() const { return MODEL >= 1 && (replayLeft_ | faultMode_ << 8) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);
     bool gateWrite(uint32_t& addr, bool word);
     uint32_t rerunAddress(bool word, bool write);

@@ -36,7 +36,7 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
 
 // The long word at addr (a multiple of 4): from the cache, or from the Bus. A bus error in the read of a miss that the
 // cache would store leaves the entry invalid (UM 5-56); with F = 1, E = 0 or CDIS the entry stays as it was
-template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
+template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
     if (fetchHook_) { // a long word whose fetch failed, or images from a $B frame (src/m68020_fault.inc)
         uint32_t v;
         if (fetchSpecial020(addr, fc, v)) return v;
@@ -56,7 +56,7 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
 }
 
 // The bus cycles of a prefetch of the long word at addr (logical): never through the data cache of the 68030
-template <int MODEL> uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
+template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     fetchLa_ = addr;       // for a bus error: the fault marks the logical address (src/m68020_fault.inc)
     const uint32_t v = readCycles<4, true, true, false>(addr, fc);

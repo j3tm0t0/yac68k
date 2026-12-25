@@ -168,8 +168,8 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
     const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
     const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (4 - off - n);
     const uint32_t mask = n == 4 ? 0xffffffffu : (1u << (8 * n)) - 1;
-    const uint8_t done = opDone_; // (plainRead() counts its bus cycles itself; a hit or a fill here)
-    const uint32_t part = opPart_;
+    const uint8_t done = opDone_; // (plainRead() counts its bytes itself; a hit or a fill here)
+    const uint32_t part = done ? opPart_ : 0;
     // The read of TAS, CAS and CAS2 always misses (UM30 6-10)
     if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
         dcDone(s, la, n, done, part);
@@ -334,39 +334,50 @@ template <int MODEL> void Core<MODEL>::dcTas(uint32_t la, uint8_t v, int fc) {
                                                                                        // invalid already)
 }
 
-// The bus cycles of the 68020 for n bytes inside one long word, without the data cache
+// The bus cycles of the 68020 for n bytes inside one long word, without the data cache. The operand can go on
+// after them: they are done then, for a bus error in the rest (readCycles() counts between its cycles only)
 template <int MODEL> uint32_t Core<MODEL>::plainRead(uint32_t addr, int n, int fc, bool fast) {
+    const uint8_t done = opDone_;
+    const uint32_t part = done ? opPart_ : 0;
+    uint32_t v;
     if (fast) {
         switch (n) {
-        case 1: return readCycles<1, true, true, false>(addr, fc);
-        case 2: return readCycles<2, true, true, false>(addr, fc);
-        case 3: return readCycles<3, true, true, false>(addr, fc);
-        default: return readCycles<4, true, true, false>(addr, fc);
+        case 1: v = readCycles<1, true, true, false>(addr, fc); break;
+        case 2: v = readCycles<2, true, true, false>(addr, fc); break;
+        case 3: v = readCycles<3, true, true, false>(addr, fc); break;
+        default: v = readCycles<4, true, true, false>(addr, fc); break;
+        }
+    } else {
+        switch (n) {
+        case 1: v = readCycles<1, false, true, false>(addr, fc); break;
+        case 2: v = readCycles<2, false, true, false>(addr, fc); break;
+        case 3: v = readCycles<3, false, true, false>(addr, fc); break;
+        default: v = readCycles<4, false, true, false>(addr, fc); break;
         }
     }
-    switch (n) {
-    case 1: return readCycles<1, false, true, false>(addr, fc);
-    case 2: return readCycles<2, false, true, false>(addr, fc);
-    case 3: return readCycles<3, false, true, false>(addr, fc);
-    default: return readCycles<4, false, true, false>(addr, fc);
-    }
+    opDone_ = (uint8_t)(done + n);
+    opPart_ = n == 4 ? v : (part << (8 * n)) | v;
+    return v;
 }
 
 template <int MODEL> void Core<MODEL>::plainWrite(uint32_t addr, int n, uint32_t v, int fc, bool fast) {
+    const uint8_t done = opDone_;
     if (fast) {
         switch (n) {
-        case 1: writeCycles<1, true, true, false>(addr, v, fc); return;
-        case 2: writeCycles<2, true, true, false>(addr, v, fc); return;
-        case 3: writeCycles<3, true, true, false>(addr, v, fc); return;
-        default: writeCycles<4, true, true, false>(addr, v, fc); return;
+        case 1: writeCycles<1, true, true, false>(addr, v, fc); break;
+        case 2: writeCycles<2, true, true, false>(addr, v, fc); break;
+        case 3: writeCycles<3, true, true, false>(addr, v, fc); break;
+        default: writeCycles<4, true, true, false>(addr, v, fc); break;
+        }
+    } else {
+        switch (n) {
+        case 1: writeCycles<1, false, true, false>(addr, v, fc); break;
+        case 2: writeCycles<2, false, true, false>(addr, v, fc); break;
+        case 3: writeCycles<3, false, true, false>(addr, v, fc); break;
+        default: writeCycles<4, false, true, false>(addr, v, fc); break;
         }
     }
-    switch (n) {
-    case 1: writeCycles<1, false, true, false>(addr, v, fc); return;
-    case 2: writeCycles<2, false, true, false>(addr, v, fc); return;
-    case 3: writeCycles<3, false, true, false>(addr, v, fc); return;
-    default: writeCycles<4, false, true, false>(addr, v, fc); return;
-    }
+    opDone_ = (uint8_t)(done + n); // (as in plainRead())
 }
 
 } // namespace detail

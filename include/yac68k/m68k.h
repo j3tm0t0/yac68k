@@ -610,6 +610,15 @@ public:
         uint16_t capped030 = 0;
         uint16_t walkClocks030 = 0, walkFirst030 = 0;
     } t020_;
+    // 68020 bus faults, what every operand, fetch or instruction uses (the others, and what these are, further down).
+    // Here for the small offset, as t020_. The constants that start an operand are together: one store
+    uint8_t opSize_ = 0, opDone_ = 0;
+    bool opWrite_ = false, opActive_ = false;
+    uint8_t opFc_ = 0;
+    bool pipeFault_ = false, fetchHook_ = false;
+    uint32_t opAddr_ = 0, opPart_ = 0, opValue_ = 0;
+    uint32_t fetchLa_ = 0;
+    uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
     // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
@@ -669,10 +678,10 @@ public:
     bool rteUnitDone_ = false; // the step's unit, the outermost RTE's, has ended (endRteUnit020())
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
+    uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones (beside replayLeft_: replaying())
     uint8_t replayPos_ = 0, replayN_ = 0;
     static constexpr int REPLAY_LOG = 64; // words: FRAME8_LOG for the 68010, up to 32 long words for the 68020
     uint16_t replayLog_[REPLAY_LOG] = {};
-    uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     // 68010 loop mode (CpuState::loopActive and the others)
     bool loopActive_ = false;
     bool loopEnding_ = false; // the DBcc that ends loop mode reads the words after it (a fault: it was in loop mode)
@@ -827,10 +836,8 @@ public:
     // 68020 bus faults (src/m68020_fault.inc). The data operand in progress: where it starts, its size, the bytes
     // done (opPart_ holds those read), the value written and its function code. opActive_ is clear for an
     // instruction fetch. opLock_: the state when a locked (read-modify-write) sequence began, else 0xffff
-    uint32_t opAddr_ = 0, opPart_ = 0, opValue_ = 0;
-    uint8_t opSize_ = 0, opDone_ = 0, opFc_ = 0;
+    // (opAddr_ to opFc_, which every operand sets, are near the start of the object: see there)
     uint16_t opLock_ = 0xffff; // bits 7-0 the operands completed, 15-8 the reads among them
-    bool opActive_ = false, opWrite_ = false;
     // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
     // data input buffer (DF clear on a read)
     uint32_t faultPart_ = 0, faultData_ = 0;
@@ -838,17 +845,15 @@ public:
     uint32_t faultOut_ = 0;
     uint16_t faultSsw_ = 0;
     uint8_t faultSize_ = 0;
-    uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
     uint8_t faultSkip_ = 0;
     // An odd branch target (pipeOdd_): the address error is taken at the instruction boundary, as a $A frame. Marked
     // long words of the instruction stream whose fetch had a bus error (pfMark_, src/m68020_fault.inc). pipeFault_:
     // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
-    bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
+    bool pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
     bool mmuDone_ = false; // 68030: an MMU instruction has done all but its last prefetch (src/m68030_fault.inc)
     uint32_t pfMark_[2] = {}, pfWord_ = 0;
     // The logical address of the long word being fetched from the Bus (the 68030's Bus sees the physical one), for its
-    // mark if the fetch fails
-    uint32_t fetchLa_ = 0;
+    // mark if the fetch fails: fetchLa_, near the start of the object
     // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
     // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
@@ -856,7 +861,6 @@ public:
     // pfLow_, bit n: pfMark_[n] is for the second word of its long word only: the first came from an image, or was
     // in the pipe already
     uint8_t pfLow_ = 0;
-    bool fetchHook_ = false;
     // No bus fault in progress or pending (setRegisters(), loadState(), reset())
     void clearFaults020() {
         pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = mmuDone_ = opActive_ = fetchHook_ = false;
