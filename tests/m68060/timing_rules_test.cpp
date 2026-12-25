@@ -24,7 +24,7 @@
 //
 // The FPU, also open in the manual, and choices of the README:
 // - FMOVE of FPCR, FPSR and FPIAR takes its row without the 3 clocks of a long word; FMOVEM of two or three of them,
-//   FSAVE and FRESTORE take the column (An), the only one there is, in each mode
+//   FSAVE and FRESTORE take the column (An), the only one there is, in each mode; FMOVE of FPIAR and An that of Dn
 // - FMOVE to memory or Dn holds the OEP for its whole time, but lets an instruction go beside it
 // - FNOP has no time: the test takes that of FBF, whose encoding it has. FBcc is predicted as Bcc
 // - 10-8 is taken to mean that an FP instruction that is not pOEP-only holds the OEP for one clock and goes on beside
@@ -1966,6 +1966,22 @@ void testFpuTimes() {
         fpSingle("FSAVE" + n, {0xf311}, clocksOf(row(FPU, "FSAVE").cells[2]));
         fillData(0);
     }
+    // Elsewhere each register of FMOVEM.X is one misaligned operand
+    for (uint32_t offset : {2, 6, 14}) {
+        m->start.a[1] = kData + 0x100 + offset;
+        const std::string n = " at " + std::to_string(offset);
+        for (int mask : {0x80, 0xe0}) {
+            const int count = mask == 0x80 ? 1 : 3;
+            fpSingle("FMOVEM ,FPx" + n, {0xf211, (uint16_t)(0xd000 | mask)},
+                     cell(row(FPU, "FMOVEM ,FPx"), FPU_COLUMNS, IND, count) + count * MISALIGNED_READ);
+            fpSingle("FMOVEM FPy," + n, {0xf211, (uint16_t)(0xf000 | mask)},
+                     cell(row(FPU, "FMOVEM FPy,"), FPU_COLUMNS, IND, count) + count * MISALIGNED_WRITE);
+        }
+        fillData(0);
+    }
+    // FPIAR is the only control register that An can be an operand of: the time is taken as that of Dn
+    fpSingle("FMOVE A2,FPIAR", {0xf20a, 0x8400}, clocksOf(row(FPU, "FMOVE ,FPCR").cells[1]));
+    fpSingle("FMOVE FPIAR,A2", {0xf20a, 0xa400}, clocksOf(row(FPU, "FMOVE FPCR,").cells[1]));
     resetRegisters();
 }
 
@@ -2309,6 +2325,19 @@ void testMisses() {
         {"MOVE.W D0,(A1)", 0x3280, 2, MISALIGNED_WRITE}, {"NOT.W (A1)", 0x4651, 2, MISALIGNED_WRITE},
         {"MOVE.B (A1),D0", 0x1011, 1, 0},
     };
+    // MOVEM: each register is an operand
+    for (uint32_t offset = 0; offset < 16; offset++) {
+        for (int isLong = 0; isLong < 2; isLong++) {
+            const uint32_t mis = offset % (isLong ? 4 : 2) != 0;
+            const std::string name =
+                std::string("MOVEM") + (isLong ? ".L" : ".W") + " of 3 at " + std::to_string(offset);
+            m->start.a[1] = kData + 0x100 + offset;
+            check(name + ", load", "clocks", m->measure({(uint16_t)(0x4c91 | isLong << 6), 0x0070}, 1)[0],
+                  clocksOf(row(LEA_PEA_MOVEM, "MOVEM Mem->Reg").cells[0], 3) + (mis ? 3 * MISALIGNED_READ : 0));
+            check(name + ", store", "clocks", m->measure({(uint16_t)(0x4891 | isLong << 6), 0x0070}, 1)[0],
+                  clocksOf(row(LEA_PEA_MOVEM, "MOVEM Reg->Mem").cells[0], 3) + (mis ? 3 * MISALIGNED_WRITE : 0));
+        }
+    }
     for (uint32_t mode = 0; mode < 2; mode++) {
         m->cacheMode(mode);
         m->warm();
