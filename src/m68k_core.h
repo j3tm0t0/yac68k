@@ -129,6 +129,7 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     YAC68K_NOINLINE uint16_t fetchMiss020(uint32_t addr, uint32_t key);
+    YAC68K_NOINLINE uint16_t fetchFill020(uint32_t addr, uint32_t key);
     YAC68K_NOINLINE uint16_t fetchHooked020(uint32_t addr, uint32_t key);
     YAC68K_HOT uint16_t hold020(uint32_t addr, uint32_t key, uint32_t v);
     YAC68K_HOT uint32_t fetchLong020(uint32_t addr, int fc);
@@ -557,6 +558,7 @@ public:
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
     void beginSnap020();
     static bool srWrite020(uint16_t op);
+    YAC68K_NOINLINE bool flowTraced020(uint16_t op) const;
     bool traced020() const;
     static int format020(int vector);
     void writeFrame020(int format, int vector, uint16_t sr, uint32_t pc);

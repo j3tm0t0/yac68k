@@ -530,6 +530,7 @@ public:
     // SR, split into fields
     uint32_t flagX_, flagN_, flagZ_, flagV_, flagC_; // 0 or 1 (flagZ_ = 1 means zero)
     bool sflag_, tflag_;
+    bool t0flag_ = false, mflag_ = false; // 68020: SR bits T0 and M
     int imask_;
 
     Bus* bus_;
@@ -618,6 +619,9 @@ public:
     bool opWrite_ = false, opActive_ = false;
     uint8_t opFc_ = 0;
     bool pipeFault_ = false, fetchHook_ = false;
+    // and other bytes that they test
+    bool cacheDisabled_ = false; // the CDIS input
+    bool inWalk_ = false; // in a table search; on the 68030 Cpu::busError() then ends it (src/m68030_mmu.inc)
     uint32_t opAddr_ = 0, opPart_ = 0, opValue_ = 0;
     uint32_t fetchLa_ = 0;
     uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
@@ -775,7 +779,6 @@ public:
     uint8_t* fastWrite_[2][FAST_PAGES];
     // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
     // every instruction keep their offsets (an offset above 4 KB takes an extra instruction on some targets)
-    bool t0flag_ = false, mflag_ = false; // SR bits T0 and M
     uint32_t otherSsp_ = 0;               // the supervisor SP that M does not select (ISP if M = 1, else MSP)
     uint32_t cacr_ = 0, caar_ = 0;
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
@@ -794,7 +797,6 @@ public:
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
-    bool cacheDisabled_ = false; // the CDIS input
     bool hasCacheDisable() const { return cacheDisableOf(model_); }
     // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled
     static bool cacheDisableOf(Model m) {
@@ -951,7 +953,6 @@ public:
     uint32_t atcData_[ATC_ENTRIES] = {};
     uint32_t atcUsed_ = 0;
     uint8_t atcNext_ = 0;
-    bool inWalk_ = false; // in a table search; on the 68030 Cpu::busError() then ends it (src/m68030_mmu.inc)
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
     bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
     bool inFill_ = false;     // in the bus cycles that only complete a cache entry: Cpu::busError() ends them

@@ -32,10 +32,25 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::hold020(uint32_t addr, uin
     return (uint16_t)((addr & 2) ? v : v >> 16);
 }
 
-// The word at addr is not in the holding register. Apart from fetch020(), and fetchHooked020() from this one, so that
-// the usual way does not save and restore host registers that only the other one needs
+// The word at addr is not in the holding register: here a hit in the cache (as in fetchLong020() and fetchLong030()).
+// Apart from fetch020(), and the other cases from this one, so that a word that is there does not save and restore
+// host registers that only they need
 template <int MODEL> uint16_t Core<MODEL>::fetchMiss020(uint32_t addr, uint32_t key) {
     if (fetchHook_) return fetchHooked020(addr, key);
+    if ((cacr_ & 1) && !cacheDisabled_) {
+        const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fcProg() >> 2);
+        if (MODEL == 3) {
+            const DirectCache<16, 4>& c = cache_.c030.inst;
+            if (!atcBad_ && c.hit(addr, tag)) return hold020(addr, key, c.data[c.slot(addr)]);
+        } else {
+            const DirectCache<64, 1>& c = cache_.inst020;
+            if (c.hit(addr, tag)) return hold020(addr, key, c.data[c.slot(addr)]);
+        }
+    }
+    return fetchFill020(addr, key);
+}
+
+template <int MODEL> uint16_t Core<MODEL>::fetchFill020(uint32_t addr, uint32_t key) {
     return hold020(addr, key, fetchLong020(addr & ~3u, fcProg()));
 }
 
