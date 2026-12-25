@@ -1966,7 +1966,7 @@ void testFpuTimes() {
         fpSingle("FSAVE" + n, {0xf311}, clocksOf(row(FPU, "FSAVE").cells[2]));
         fillData(0);
     }
-    // Elsewhere each register of FMOVEM.X is one misaligned operand
+    // Elsewhere each register of FMOVEM is one misaligned operand, and a frame of FSAVE and FRESTORE is one (choices)
     for (uint32_t offset : {2, 6, 14}) {
         m->start.a[1] = kData + 0x100 + offset;
         const std::string n = " at " + std::to_string(offset);
@@ -1977,6 +1977,17 @@ void testFpuTimes() {
             fpSingle("FMOVEM FPy," + n, {0xf211, (uint16_t)(0xf000 | mask)},
                      cell(row(FPU, "FMOVEM FPy,"), FPU_COLUMNS, IND, count) + count * MISALIGNED_WRITE);
         }
+        fillData(0);
+        for (uint16_t list : {0x1800, 0x1400, 0x0c00, 0x1c00}) {
+            const int count = list == 0x1c00 ? 3 : 2;
+            fpSingle("FMOVEM ,FPxR" + n, {0xf211, (uint16_t)(0x8000 | list)},
+                     clocksOf(row(FPU, "FMOVEM ,FPxR").cells[2]) + count * MISALIGNED_READ);
+            fpSingle("FMOVEM FPxR," + n, {0xf211, (uint16_t)(0xa000 | list)},
+                     clocksOf(row(FPU, "FMOVEM FPxR,").cells[2]) + count * MISALIGNED_WRITE);
+            fillData(0);
+        }
+        fpSingle("FRESTORE" + n, {0xf351}, clocksOf(row(FPU, "FRESTORE").cells[2]) + MISALIGNED_READ);
+        fpSingle("FSAVE" + n, {0xf311}, clocksOf(row(FPU, "FSAVE").cells[2]) + MISALIGNED_WRITE);
         fillData(0);
     }
     // FPIAR is the only control register that An can be an operand of: the time is taken as that of Dn
