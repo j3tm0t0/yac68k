@@ -9,6 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
+  illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
+  instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
   copies L and LE to SL and SLE and ends the lock before its frame, and a change of model and `loadState()` end it

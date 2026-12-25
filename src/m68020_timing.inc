@@ -337,6 +337,7 @@ template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
     case 0x2:
     case 0x3: return (uint16_t)(S_MOVE | ((op >> 12) == 2 ? T_IMM_EA : 0));
     case 0x4:
+        if (MODEL == 6 && op == 0x4acc) return R_NOP; // PULSE: the time of NOP until #200
         switch (op) {
         case 0x4afc: return R_ILLEGAL_INSTRUCTION;
         case 0x4e70: return R_RESET_INSTRUCTION;
