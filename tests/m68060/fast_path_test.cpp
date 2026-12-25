@@ -300,7 +300,7 @@ public:
     mutable Counts counts = Counts();
     uint32_t changed = 0; // for testFrames(): the FSLW of this access error of a run gets another bit; 0: none
     mutable size_t changedStep = 0;
-    m68k::Model chip = m68k::Model::M68060; // or the MC68LC060 or MC68EC060
+    m68k::Model chip = m68k::Model::M68060; // or the MC68LC060
 
     bool select(m68k::Cpu& cpu) const override {
         static m68k::M68060Unit unit;
@@ -434,16 +434,15 @@ int main(int argc, char** argv) {
     if (!testFrames()) return 1;
     M68060 model;
     if (compareRuns(model, argc, argv)) return 1;
-    // The MC68LC060, and the MC68EC060, which translates nothing: with it compareRuns() would miss the searches
+    // The MC68LC060. Not the MC68EC060: it has no table search, so the fast path never knows anything there
     int failures = 0;
     for (uint32_t seed = 1; seed <= 40 && !failures && argc < 2; seed++) {
-        for (m68k::Model chip : {m68k::Model::M68LC060, m68k::Model::M68EC060}) {
-            M68060 other;
-            other.chip = chip;
-            const Result fast = run(other, seed, 4000, true, true, true);
-            if (chip == m68k::Model::M68LC060 && !other.counts.hostRead) failures++, printf("FAIL no fast path\n");
-            if (!same(fast, run(other, seed, 4000, false, true, true), true, seed, "LC060, EC060")) failures++;
-        }
+        M68060 other;
+        other.chip = m68k::Model::M68LC060;
+        const Result fast = run(other, seed, 4000, true, true, true);
+        if (!other.counts.hostRead) failures++, printf("FAIL no fast path\n");
+        if (!same(fast, run(other, seed, 4000, false, true, true), true, seed, "LC060")) failures++;
+        if (other.counts.knownOff) failures++, printf("FAIL the LC060's fast path is in use in the run without it\n");
     }
     // The programs have to do what they are for. Of a million steps, at least
     const Counts& n = model.counts;

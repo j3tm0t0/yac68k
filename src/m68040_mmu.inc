@@ -119,6 +119,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
         uint8_t* const p = cyclePage(pa, fc, false, c); // the 68040 ignores the port width of a class
         if (p) {
             u.host_[unit][i] = p + (pa & 0xffff);
+            u.anyHost_ = true;
             known = (uint8_t)(known | M68040Unit::HOST_READ | classOf(c) << 4);
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
@@ -132,6 +133,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
 template <int MODEL>
 YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc, uint8_t need) {
     Unit& u = unit();
+    if (!u.anyHost_) return nullptr;
     const int unit = (fc & 3) - 1, i = knownEntry040(addr, fc, need);
     const uint32_t offset = addr & (pageSize040() - 1);
     if (i < 0 || offset + (uint32_t)size > pageSize040()) return nullptr;
