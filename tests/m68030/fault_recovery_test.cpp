@@ -680,6 +680,30 @@ static void testOpcodeImages() {
     }
 }
 
+// The images are for one use: a branch back to the opcode reads it from memory, where it is another one by then
+static void testOpcodeImageOnce() {
+    const char* n = "image of a failed opcode, used once";
+    const uint32_t target = PCODE + 0x1002;
+    Machine m(Model::M68EC030);
+    m.mem.put(PCODE, 2, 0x4ed0);  // JMP (A0)
+    m.mem.put(target, 2, 0x60fe); // BRA.S to itself
+    m.r.a[0] = target;
+    m.mem.failAddr = target & ~3u;
+    m.mem.failOnce = true;
+    m.go(PCODE);
+    m.step();
+    check(n, "format word", m.frame(6, 2), 0xb008);
+    m.mem.put(m.r.ssp + 0xc, 4, 0x60fe4e71);
+    m.mem.put(m.r.ssp + 0xa, 2, 0xc000);
+    m.step(); // RTE
+    m.mem.put(target, 2, 0x7011); // MOVEQ #$11,D0
+    m.step(); // BRA.S, from the image
+    check(n, "PC after the branch", m.r.pc, target);
+    m.step();
+    check(n, "PC", m.r.pc, target + 2);
+    check(n, "D0", m.r.d[0], 0x11);
+}
+
 static void testDialogFetch() {
     const char* n = "a fetch fault in a coprocessor's dialog";
     Machine m;
@@ -832,6 +856,7 @@ int main(int argc, char** argv) {
     testFrames();
     testOpcodeStages();
     testOpcodeImages();
+    testOpcodeImageOnce();
     testDialogFetch();
     testDataBehindPrefetch();
     testVersions();

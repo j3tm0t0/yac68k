@@ -7369,6 +7369,12 @@
 + jump(pc);
 @ m68030/fault_recovery_test
 
+[68030 fault: the images of a failed opcode stay after RTE]
+- jump(pc);
+- dropImages020();
++ jump(pc);
+@ m68030/fault_recovery_test
+
 [68030 fault: the prefetch after the first word of a bus error handler halts]
 - idle(2);
 - inGroup0_ = false;
