@@ -35,6 +35,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     t020_.special = true;
     noTrace_ = true;
     if (writeFaults_) restart060(); // the store of an FMOVE (src/m68060_fault.inc), as in exception020()
+    if (unit060_->buscr_) exceptionBuscr060(); // SL and SLE, the end of the lock (src/m68k_state.cpp)
     setFaultPc(pc_);
     rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68060_fault.inc)
     const uint16_t old = getSR();
@@ -186,15 +187,21 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
     f.undo_ = true; // a bus error: NULL stays NULL (UM60 6-36, D-17)
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
-        for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+        for (int i = 0; i < n; i++) { // each register an operand of 12 bytes, for the timing (src/m68060_timing.inc)
+            fpOperand060(addr + 12 * (uint32_t)i, 12);
+            for (int k = 0; k < 3; k++) data[3 * i + k] = read<4>(addr + 12 * (uint32_t)i + 4 * (uint32_t)k);
+        }
+        fpOperand060(0, 0);
         for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
     } else {
         for (int i = 0; i < n; i++) { // to -(An) the registers go down, the long words of each one up
             uint32_t data[3];
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+            fpOperand060(a, 12);
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
         }
+        fpOperand060(0, 0);
     }
     f.undo_ = false;
     fpFinishAn040(op, 12 * n);

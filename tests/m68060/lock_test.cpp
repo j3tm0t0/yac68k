@@ -20,6 +20,8 @@
 // - The operands of the sequence call the Bus, also in a fast page, as those of CAS. Instruction fetches inside the
 //   sequence are not checked.
 // - A change of model ends the lock.
+// - loadState() and setRegisters() leave BUSCR and the lock alone; the reads of RTE's frame are operands.
+// - The update of U in a table search before the first locked access has a lock of its own.
 #include <stdio.h>
 #include <string.h>
 
@@ -247,6 +249,34 @@ void testSequence() {
     same("MOVES.L (A0),D0; MOVES.L D1,(A1)", text(), "L+ r4 3000* w4 3100=5* L-");
     check("BUSCR", buscr(), 0);
 
+    // BUSCR and the lock are not part of CpuState, nor of Registers: loadState() and setRegisters() in the middle of
+    // the sequence change nothing
+    for (int how = 0; how < 2; how++) {
+        start(how ? "setRegisters() inside" : "loadState() inside", {MOVEC_TO, BY_D6, READ, MOVEC_TO, BY_D7, WRITE},
+              L, L | LE);
+        steps(2);
+        if (how) {
+            cpu.setRegisters(regs);
+        } else {
+            static m68k::CpuState st;
+            cpu.saveState(st);
+            expect("loadState() refused", cpu.loadState(st));
+        }
+        steps(2);
+        same("one sequence", text(), "L+ r4 3000* w4 3100=5* L-");
+        check("busLock() doubled", (unsigned)mem.doubled, 0);
+    }
+
+    // RTE as the first operand access: its reads of the frame are locked (choice: they are operands, UM60 4-2)
+    start("RTE first", {MOVEC_TO, BY_D6, RTE}, L);
+    mem.put(SSP, 2, 0x2700);
+    mem.put(SSP + 2, 4, CODE + 0x40);
+    mem.put(SSP + 6, 2, 0x0000);
+    mem.put(CODE + 0x40, 2, READ);
+    steps(3);
+    same("the frame and the read after it", text(), "L+ r4 8004* r4 8000* r4 3000*");
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+
     start("MOVEC BUSCR,D5", {MOVEC_TO, BY_D6, READ, MOVEC_FROM, TO_D5}, L | LE);
     steps(3);
     check("D5", regs.d[5], L | LE);
@@ -314,6 +344,24 @@ void testTableSearch() {
     expect("the search before LOCK (choice)", first != std::string::npos && t.find("r4 9") < first);
     same("the end", t.substr(first == std::string::npos ? 0 : first), "L+ w4 4100=5* L-");
     check("busLock() doubled", (unsigned)mem.doubled, 0);
+
+    // The read goes to $4100: its table search updates U while the lock is only armed. That update locks the bus for
+    // itself, then the read takes the lock of BUSCR (choice, as TAS and CAS: C-7)
+    start("a locked update of U before the first access", {MOVEC_TO, BY_D6, 0x2211, MOVEC_TO, 0x2008}, L);
+    regs.a[1] = 0x4100; // MOVE.L (A1),D1
+    cpu.setRegisters(regs);
+    tables();
+    mem.log.clear();
+    steps(3);
+    t = text();
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+    {
+        const size_t update = t.find("L+ r4 9410* w4 9410=4009* L-");
+        expect("the update with its own lock", update != std::string::npos);
+        expect("then the read under BUSCR's lock",
+               update != std::string::npos && t.substr(update + 28) == " L+ r4 4100* L-");
+    }
+    expect("U is set", (mem.get(0x9410, 4) & 8) != 0);
 
     start("a locked update of U inside the sequence", {MOVEC_TO, BY_D6, READ, 0x2211, MOVEC_TO, 0x2008}, L);
     regs.a[1] = 0x4100; // MOVE.L (A1),D1
@@ -431,6 +479,7 @@ void testExceptions() {
         {"CHK.W D2,D1 with D1 > D2", {0x4382}, 6},
         {"line A", {0xa000}, 10},
         {"line F", {0xf000}, 11},
+        {"FSIN, frame $2", {0xf200, 0x000e}, 11},
         {"JMP to an odd address", {0x41e8, 0x0001, 0x4ed0}, 3}, // LEA 1(A0),A0
         {"interrupt", {NOP}, 25},
         {"trace", {NOP}, 9},
