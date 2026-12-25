@@ -2549,6 +2549,7 @@ void testAddressRegisters() {
         0x4422, 0x5420, 0x4438, 0x5404,                 // FADD.S, FDIV.D, FCMP.S, FSQRT.D
         0x6000, 0x6400, 0x6800, 0x7000, 0x7400, 0x7800, // FMOVE.<fmt> FP0,<ea>
         0xd0c0, 0xf0c0, 0xe003, 0x9000, 0xb000, 0x9c00, // FMOVEM, FMOVE of control registers
+        0x8000, 0xa000,                                 // the empty list, which is FPIAR
     };
     for (uint16_t op = 0xf200; op < 0xf23c; op++) {
         for (uint16_t command : kFpu) {
