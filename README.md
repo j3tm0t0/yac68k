@@ -2097,7 +2097,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   you leave them out, a `Cpu` that had another model before has its MMU off and its FPU as after a reset; one that had
   the same model keeps its MMU registers, ATC and FPU, which may not fit the memory that you restore. Each function of
   `Cpu` returns false and changes nothing on another model than its own. A load function does so for another `VERSION`,
-  for a state of another model, and for contents that no program can reach (the header lists them). Each checks only its
+  for a state of another model, and for contents that no program can reach (the header lists them; of the 68060's timing in `Cache060State` only values
+  out of range or that contradict each other). Each checks only its
   own struct, but `loadMmu060State()` also compares the reason of a failed fetch with `CpuState::failedFetch`, and the
   revision in PCR with that of the `M68060Unit`. Of the 68030's replacement history only a full ATC without any history
   bit is refused; other combinations that this library never reaches are accepted and only change which entry is

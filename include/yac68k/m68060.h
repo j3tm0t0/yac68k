@@ -140,7 +140,9 @@ struct Cache060State {
         uint32_t data[512][4]; // the long words, the byte at the lowest address in bits 31-24
         uint8_t counter;       // 0 to 3: the line of a full set that is replaced next
     } inst, data;
-    // No contents of a cache, but nor is it in CpuState: what one instruction leaves for the clocks of the next
+    // No contents of a cache, but nor is it in CpuState: what one instruction leaves for the clocks of the next.
+    // loadCache060State() refuses values out of range or that contradict each other here, but does not prove that an
+    // instruction exists that leaves them: each state that it accepts is safe and takes the clocks that its fields say
     struct Timing {
         // The clocks from CpuState::cycles on for which the bus still works beside the instructions, on buffered
         // writes, pushes and lines (0 to 30000), the fill of a line of data goes on (0 to busBusy), and the FPU works
