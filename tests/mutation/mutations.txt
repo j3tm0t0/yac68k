@@ -8267,6 +8267,21 @@
 + dropImages020();
 @ m68020/fault_test
 
+[68020 faults: a value from the log has bits above the operand's size]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(size);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: the bytes read before the fault have bits above the operand's size]
+- v = (skip ? faultPart_ << (8 * rest) | low : low) & bytesMask(size);
++ v = skip ? faultPart_ << (8 * rest) | low : low;
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the size of CAS]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(S);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
 [68020 faults: a failed fetch of a long word that is marked whole is deferred again and again]
 - (pfMark_[n] == key && (pfLow_ & (1 << n)))
 + pfMark_[n] == key

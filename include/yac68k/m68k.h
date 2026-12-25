@@ -634,7 +634,8 @@ public:
     // instructions, 2 the trace exception; bit 24 restart (nothing changed yet that a run from the start would not
     // redo: RTE reading its frame); bit 25 MOVEM to registers; bit 26 snapSys_ holds T, S and the mask at the start;
     // bit 27 an interrupt taken out of STOP (IRD and IRC are STOP's, not those of the instruction at the PC); bit 28 a
-    // level 7 interrupt (taken on the edge: with the mask at 7, its request is gone once it is taken)
+    // level 7 interrupt (taken on the edge: with the mask at 7, its request is gone once it is taken); bit 29 refetch()
+    // reads the word in IRC again (68020 and 68030)
     uint32_t istate_ = 0;
     static constexpr uint32_t ISTATE_SYS = 1u << 26;
     uint16_t readLog_[64] = {};

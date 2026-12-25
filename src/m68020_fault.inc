@@ -146,13 +146,14 @@ template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int ski
 }
 
 // The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
-// one made again at the frame's fault address; a read returns its value
+// one made again at the frame's fault address; a read returns its value. The values are the frame's, which a handler
+// may have changed: only the bytes of the operand count, as a program could not have read more
 template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
     uint32_t v;
     if (replayLeft_) {
         replayLeft_--;
         const int p = replayPos_++;
-        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+        v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(size);
         noteRead020(v);
         return v;
     }
@@ -173,7 +174,7 @@ template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int 
         low = readRest020<FAST>(rest, faultAddr_, fc);
         opActive_ = false;
     }
-    v = skip ? faultPart_ << (8 * rest) | low : low;
+    v = (skip ? faultPart_ << (8 * rest) | low : low) & bytesMask(size);
     noteRead020(v);
     return v;
 }
@@ -256,7 +257,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::lockedRead020(uint32
     if (replayLeft_) {
         replayLeft_--;
         const int p = replayPos_++;
-        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+        v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(S);
     } else {
         opAddr_ = addr;
         opSize_ = S;

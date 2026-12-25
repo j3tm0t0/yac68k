@@ -1409,6 +1409,65 @@ void testRegistersWithMark() {
     if (!cpu.setModel(m68k::Model::M68020)) expect("setRegisters() with a failed fetch", "setModel back", false);
 }
 
+// The values that RTE of $B takes from the frame, with bits above the size of the operand that a handler has set: only
+// the operand's bytes count. The frame is that of MOVE.L (A0),D1; the handler puts another instruction in it
+void testValuesCutToSize() {
+    const struct {
+        const char* name;
+        uint16_t op, ext;
+        bool log;       // the value is a completed operand in the log (+$38), else in the input buffer (+$2C), DF clear
+        uint32_t value;
+        uint32_t d1;    // D1 after it ($11223344 before)
+        int vector;     // or this exception
+        uint32_t part;  // +$30: the first byte, read before the fault, if not 0; the buffer has the second one
+    } cases[] = {
+        {"DIVU.W (A0),D1, input buffer", 0x82d0, NOP, false, 0x00010000, 0, 5, 0},
+        {"DIVU.W (A0),D1, first byte", 0x82d0, NOP, false, 0, 0, 5, 0x0100},
+        {"DIVS.W (A0),D1, input buffer", 0x83d0, NOP, false, 0x00010000, 0, 5, 0},
+        {"DIVU.W (A0),D1, log", 0x82d0, NOP, true, 0x00010000, 0, 5, 0},
+        {"MOVE.B (A0),D1, input buffer", 0x1210, NOP, false, 0xaabbccdd, 0x112233dd, 0, 0},
+        {"MOVE.W (A0),D1, log", 0x3210, NOP, true, 0xaabbccdd, 0x1122ccdd, 0, 0},
+        {"MOVE.L (A0),D1, log", 0x2210, NOP, true, 0xaabbccdd, 0xaabbccdd, 0, 0},
+        {"CAS.B D1,D2,(A0), log", 0x0ad0, 0x0081, true, 0xaabbccdd, 0x112233dd, 0, 0},
+        {"CAS.W D1,D2,(A0), log", 0x0cd0, 0x0081, true, 0xaabbccdd, 0x1122ccdd, 0, 0},
+    };
+    for (int model = 0; model < 2; model++) {
+        if (model && !cpu.setModel(m68k::Model::M68030)) continue; // not in this build
+        for (const auto& c : cases) {
+            char name[96];
+            snprintf(name, sizeof name, "$B with bits above the size, 680%d0, %s", 2 + model, c.name);
+            fill();
+            const uint16_t code[] = {0x2210, c.ext};
+            start(code, 2, 0x2700);
+            mem.failKind = 'r';
+            mem.failAddr = DATA;
+            cpu.step();
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (!f) continue;
+            mem.put(CODE, 2, c.op);
+            mem.put(f + 0x1e, 2, c.op);
+            if (c.log) {
+                mem.put(f + 0x08, 2, mem.get(f + 0x08, 2) & ~8u); // no faulted operand
+                mem.put(f + 0x28, 2, 0x0101);                     // one long word in the log, one operand completed
+                mem.put(f + 0x38, 4, c.value);
+            } else {
+                mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_DF);
+                mem.put(f + 0x2a, 2, (c.op == 0x1210 ? 0x10u : 0x20u) | (c.part ? 1 : 0)); // the size, the bytes done
+                mem.put(f + 0x30, 4, c.part);
+                mem.put(f + 0x2c, 4, c.value);
+            }
+            cpu.step(); // RTE, and the instruction
+            if (c.vector) {
+                check(name, "PC", regs().pc, handler(c.vector));
+                continue;
+            }
+            check(name, "PC", regs().pc, c.ext == NOP ? CODE + 2 : CODE + 4);
+            check(name, "D1", regs().d[1], c.d1);
+        }
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect("$B with bits above the size", "setModel back", false);
+}
+
 // RTE of a $B frame whose instruction address (+$14) a handler has made odd, and of frames with random changes, also at
 // an odd SSP and with a frame in the log: step() returns, whatever the frame is, after a limited number of calls
 void testAnyFrameReturns() {
@@ -1465,6 +1524,7 @@ void testAnyFrameReturns() {
             } else {
                 printf("  %s: case %d, op %04x: step() does not end\n", name, i, op);
                 failures++;
+                mem.maxCalls = 0;
                 return;
             }
             mem.maxCalls = 0;
@@ -2589,6 +2649,7 @@ int main() {
     testImageRefetched();
     testRegistersWithMark();
     testStepReturns();
+    testValuesCutToSize();
     testAnyFrameReturns();
     testOddInstructionAddress();
     testJumpToMarked();
