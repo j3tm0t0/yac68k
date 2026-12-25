@@ -775,8 +775,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         w[0x2c / 2] = (uint16_t)(faultData_ >> 16);
         w[0x2e / 2] = (uint16_t)faultData_;
     }
-    // The bytes of a read done (opPart_ is not cleared for a write, nor between operands: what is left of an earlier
-    // one is not stacked, as it is no part of the state that saveState() keeps)
+    // The bytes of a read done: opPart_, set to 0 above when no byte of a data operand is done. For a write it can hold
+    // what is left of an earlier operand, which is not stacked: it is no part of the state that saveState() keeps
     const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : (data || cir) && !opWrite_ ? opPart_ : 0;
     w[0x30 / 2] = (uint16_t)(part >> 16);
     w[0x32 / 2] = (uint16_t)part;
