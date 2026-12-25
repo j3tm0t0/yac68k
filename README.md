@@ -756,8 +756,8 @@ if (!cpu.setMmuRegisters(mmu)) return 1; // false for values that PMOVE would an
 ```
 
 A system's own code does the last part with PMOVE. [examples/m68030.cpp](examples/m68030.cpp) is a complete program
-that does so, with a page that a bus error handler maps when it is needed. "UM30" below is the MC68030 User's Manual, third edition, "PRM" the M68000 Family Programmer's Reference
-Manual.
+that does so, with a page that a bus error handler maps when it is needed. "UM30" below is the MC68030 User's Manual,
+third edition, "PRM" the M68000 Family Programmer's Reference Manual.
 
 #### The Bus of the 68030
 
