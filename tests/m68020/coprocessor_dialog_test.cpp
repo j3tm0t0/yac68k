@@ -1922,9 +1922,18 @@ void testInvalidStates() {
     refuse("restore", restore, both);
     refuse("restore", restore,
            {{"copInterrupts", [](S& s) { s.copInterrupts = true; }},
-            {"user mode", [](S& s) { s.sflag = false; }},
             {"copInternal, an address", [](S& s) { s.copInternal |= 4; }},
             {"copInternal, other bits", [](S& s) { s.copInternal |= 8; }}});
+    // In user mode it is taken: S is checked at the start of cpRESTORE, and RTE of $B kind 7 may continue it with S
+    // cleared in the frame's SR (README)
+    {
+        S user = restore;
+        user.sflag = false;
+        if (!cpu.loadState(user)) {
+            NAME("restore, user mode");
+            check("loadState()", false, true);
+        }
+    }
 
     // The operation word decides: only cpGEN and the conditional instructions read the response register, only
     // cpRESTORE the restore register

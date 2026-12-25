@@ -242,8 +242,7 @@ with the 68000 only (`run()` checks once per call and is unchanged).
 ### MC68020
 
 The 68020 and the 68EC020 are in the build with `YAC68K_WITH_68020` ([CPU model](#cpu-model)). They are not finished
-(#14); what is missing is listed under [Not yet](#not-yet-on-the-68020). Choose the model before `reset()`, and check
-the result:
+(#14). Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -271,9 +270,10 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   device, which `Bus::portWidth(addr, fc)` returns (8, 16 or 32; default 32; a fast page counts as 32), and by the
   address. A cycle moves the bytes up to the next boundary of the port, in ascending address order. It is one call of
   `read8`, `read16` or the new `read32` (and the writes), or two calls where no single one fits: 3 bytes, or 2 bytes at
-  an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
-  `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
-  twice for one cycle, so override `read32` or give the area a 16-bit port.
+  an address 4n+1. A bus error in the second of two calls fails the whole cycle: with DF set, RTE of $B makes both
+  calls again (only completed cycles are not made again). `read16` / `write16` always get an even address, `read32` /
+  `write32` a multiple of 4. The default `read32` / `write32` make two 16-bit calls, high word first: a wait added
+  with `addCycles()` in `read16` then counts twice for one cycle, so override `read32` or give the area a 16-bit port.
 - A bus cycle (one call, or two as above) is part of the instruction's time ([Time](#time-of-the-68020)): it does not
   take 4 cycles. `Cpu::addCycles()` in a callback adds wait states, which count when the cycle happens. A bus class
   (below) gives an area its port width and wait states without asking the Bus.
@@ -536,10 +536,16 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   - RTE of $B runs the instruction again from its start, as the 68010 does with its $8 frame. What it had completed is
     replayed from the frame, not made again: reads give the logged value, writes are skipped. The faulted operand: with
     DF set its remaining bytes are made again at the frame's fault address; with DF clear the handler did them (a read
-    takes them from the data input buffer, +$2C). A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with
-    DF set, the bus locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on
-    after it with the SR of the frame (UM 6-25). So every completed read and write is on the bus once (the operands of
-    a locked sequence, with DF set, are the exception).
+    takes them from the data input buffer, +$2C). A write made again sends the data output buffer (+$18), so a register
+    that the handler has changed does not change it. The offset and width that a bit field in memory takes from Dn are
+    those of the first run too. A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set, the bus
+    locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on after it with the
+    SR of the frame (UM 6-25). With DF set the fault address and the data output buffer of a locked sequence have no
+    effect: every access of it is made again as the instruction has it (a choice). The same is true, with DF set or
+    clear, of a fault while the frame of an exception is written that takes the place of the instruction (illegal,
+    privilege violation, line A, line F, a reserved extension word): RTE takes that exception again from its start. So
+    every completed read and write is on the bus once (the operands of a locked sequence, with DF set, and the writes of
+    such an exception frame are the exceptions).
   - The frame goes on the supervisor stack below the SSP at the start of the instruction, less the bytes that the
     instruction pushes with -(A7) (all registers of MOVEM to -(A7), which moves A7 only at its end; 4 for any other
     push), as for the 68010: neither what it pushed nor what the handler pushed for it is overwritten, also by a second
@@ -551,12 +557,36 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that
     do not fit, is a format error. A handler may change the SR, the PC of $A (RTE of $B has the address of the
     instruction in the internal words), DF, RC and RB of the SSW, the data output and input buffers, the fault address
-    and the images of stages C and B; it has to give the internal words, of $A too, back as they are. RTE checks what it
-    can of them. Beyond that the result is not defined, but `step()` returns, nothing is undefined behavior in C++, and
-    the state of the CPU stays a valid one. An instruction whose log does not fit takes the format error at its RTE,
-    except RTE, which runs again from its start. A fault in exception processing (writing a frame, reading a vector)
-    stacks $B with the PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the
-    one).
+    and the images of stages C and B; it has to give the internal words, of $A too, back as they are. (UM30 8-29 and
+    8-30 allow less: the SR, the data input buffer, DF, RC, RB and the images. That RTE uses a changed fault address or
+    data output buffer is a choice.) RTE checks what it can of the internal words. Beyond that the result is not
+    defined, but `step()` returns, nothing is undefined behavior in C++, and the state of the CPU stays a valid one. An
+    instruction whose log does not fit takes the format error at its RTE, except RTE, which runs again from its start;
+    the fault address, the buffers and DF have no effect then (this takes a chain of $1 frames). A fault in exception
+    processing (writing a frame, reading a vector) stacks $B with the PC of the instruction it was for; RTE goes back
+    there (and takes the trace again if that was the one).
+  - A bus error in the dialog of a coprocessor instruction (any access after its first one: to an interface
+    register, to an operand, to the instruction stream, or to the frame or vector of an exception that the
+    coprocessor asks for) stacks $B at once, kind 7 in bits 2-0 of +$08, stacked PC the instruction. RTE goes on at
+    that point of the dialog (UM30 10.5.2.8): the accesses to the coprocessor, to operands and to the instruction
+    stream that were complete are not made again, and the one that failed is made again, or, with DF clear, not at
+    all: the handler made it (a read of an interface register or of an operand takes the data input buffer, +$2C).
+    A failed write has its data in the data output buffer (+$18), and the write made again sends that, also when the
+    handler changed the register it came from. A fault address (+$10) that the handler changed is used as for any
+    data fault when the operand is in memory (with DF set its remaining bytes go to that address), but not for an
+    interface register: which access to the coprocessor failed is in the internal words, and DF set makes it again at
+    that register. A fault on the frame or the vector of an exception in the dialog
+    (one that the coprocessor asks for, a protocol violation, the trap of cpTRAPcc, an interrupt in a wait) takes
+    that exception again after RTE, its frame and vector all made again whatever DF says, as for any exception
+    processing on the 68020. A coprocessor sees the failed access as not made (a choice: the Bus has no way to say
+    that a device took part of it). The position in the dialog is in the internal words; RTE of a frame whose
+    position does not fit the instruction (the phase, or more steps done than the primitive has) is a format error,
+    and a wait that RTE starts is one that `loadState()` takes.
+    The instruction goes on, it does not start again, so the SR of the frame does not change what was decided at its
+    start, as after frame $9: its trace comes from the T bits it started with (T1 or T0 set or cleared by the handler
+    count from the next instruction), and cpSAVE or cpRESTORE goes on also when the handler cleared S (privilege is
+    checked at the start only).
+    The frame needs nothing outside itself, so RTE may run in another `Cpu`.
   - Instruction fetches are not logged: the run after RTE fetches its words again. The stage C and B images (+$0C, +$0E)
     are used in place of fetching those two words when the handler clears RC or RB, in that run only, or for the words
     where RTE goes on, if it does not run the instruction again (a locked instruction with DF clear, a fault in
@@ -649,8 +679,7 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     except -(An), which include immediate data (PRM Table 2-4). The PRM's page for FRESTORE (6-13) does not allow it.
     This is a choice.
   - A bus error in the middle of the dialog (after the first access), also on an instruction fetch, is taken at once:
-    $B with an empty log, whose RTE is a format error, as the accesses to the coprocessor are not logged (continuing
-    the instruction: [Not yet](#not-yet-on-the-68020)).
+    $B of kind 7, whose RTE goes on in the dialog where it was ("Bus and address errors" above).
   - cpRESTORE moves the state frame that the format word read from memory describes, also when the restore register
     then answers the empty / reset format ($00xx): step M6 of UM Figure 7-18 (7-24) does not say which of the two
     format words it tests (a choice).
@@ -699,6 +728,7 @@ The sections above give the details.
 | Cache | On the 68EC020 the tag keeps A31-A24 | UM 4-1 |
 | Bus error | A bus error on a prefetch is taken when a word of its long word is used, with $A at the instruction boundary for the next opcode | UM 6.1.2 (6-4) allows either |
 | Bus error | The internal words of $B (the log of completed reads, the state to continue) are the library's own, with a version; RTE refuses another version with the format error | UM 6-24 leaves them to the chip |
+| Bus error | RTE of $B with DF set makes the faulted write again with the data output buffer of the frame, at its fault address, also if the handler has changed them; for TAS, CAS and CAS2 it runs the whole instruction again, and for the frame of an illegal instruction, privilege violation, line A or line F exception the whole exception, and neither has an effect | UM30 8-29, 8-30: the handler should change only the SR, the data input buffer, DF, RC, RB and the images; 8-31: RTE "reruns the entire instruction" |
 | Address error | An odd branch target is taken at the end of the instruction: $A, stacked PC the odd target, no bus cycle at it; DBcc whose count runs out reads the word at the even address below an odd target | UM 6.1.3, 6-22 |
 | Reset | SFC, DFC, CAAR, MSP and USP keep their values | not given |
 | Interrupt | The SR on the MSP is the SR before the interrupt, S as it was | UM 6-17 allows either |
@@ -725,14 +755,13 @@ The sections above give the details.
 | Coprocessor | A frame $9 with another operation word or other internal bits is a format error | not described |
 | Coprocessor | A busy response (null, CA = 1) ends the step; the next step reads the response register again | the chip keeps reading it (UM 7.4.4) |
 | Coprocessor | CpID 0 is a coprocessor | UM 6-7, 5.4.3 against 7.1.3 |
+| Coprocessor | An access in the dialog that has a bus error had no effect on the coprocessor: RTE of $B makes it again | UM30 10.5.2.8 says only that the CPU returns to the point of the fault |
+| Bus error | An access of an exception's frame or vector fails (also one in a coprocessor dialog): that exception comes again after RTE, its accesses all made again; DF is not looked at | UM 6.4 describes the completion of operand cycles by software, not that of exception processing |
+| Coprocessor | RTE of $B kind 7 goes on with the trace and the privilege that the instruction had at its start, not with the T bits and S of the frame's SR | not described |
 | Coprocessor | cpRESTORE #<data> is line F | PRM 6-6 text against its table, UM 7-24 |
 | Coprocessor | cpRESTORE moves the frame of the format word from memory | UM Figure 7-18, step M6 (7-24) |
 | Time | The cache case, a share of (worst - cache) per long word of code, 3 clocks per extra bus cycle, an overlap of 1 clock plus the waits after a write | UM 8-1, 8-9: no exact times; the examples of UM 8-4 to 8-11 |
 | Time | The rows for cases without one: see [Time](#time-of-the-68020) | UM section 8 |
-
-#### Not yet on the 68020
-
-- Continuing a coprocessor instruction after a bus error in the middle of its dialog (#222).
 
 ### MC68030
 

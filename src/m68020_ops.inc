@@ -288,13 +288,17 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
     const int kind = (op >> 8) & 7;
     const uint16_t ext = readExt();
     const int mode = MODE, reg = REG, dn = (ext >> 12) & 7;
-    const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
-    int width = (int)(((ext & 0x0020) ? d_[ext & 7] : ext) & 31);
+    uint32_t addr = mode != 0 ? ea<1>(mode, reg) : 0;
+    uint32_t offsetReg = d_[(ext >> 6) & 7], widthReg = d_[ext & 7];
+    if (mode != 0 && (ext & 0x0800)) offsetReg = latch020(offsetReg); // (src/m68020_fault.inc)
+    if (mode != 0 && (ext & 0x0020)) widthReg = latch020(widthReg);
+    const int32_t offset = (ext & 0x0800) ? (int32_t)offsetReg : (ext >> 6) & 31;
+    int width = (int)(((ext & 0x0020) ? widthReg : ext) & 31);
     if (width == 0) width = 32;
     if (MODEL == 4) t020_.var = ext & 0x0820 ? 2 : 0; // for the timing of a field in Dn
     const uint32_t ones = width == 32 ? 0xffffffffu : (1u << width) - 1;
     uint32_t field;
-    uint32_t rot = 0, addr = 0; // register: the value rotated so that the field starts at bit 31
+    uint32_t rot = 0;           // register: the value rotated so that the field starts at bit 31
     int n = 0, shift = 0;       // memory: bytes, and the position of the field's lowest bit in them
     uint64_t data = 0;
     int off = 0;
@@ -307,7 +311,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
         const int64_t o = offset;
         const int64_t bytes = o >= 0 ? o / 8 : -((-o + 7) / 8); // rounded down
         const int bit = (int)(o - bytes * 8);
-        addr = ea<1>(mode, reg) + (uint32_t)bytes;
+        addr += (uint32_t)bytes;
         n = (bit + width + 7) / 8;
         t020_.var = n == 5; // the timing's case
         if (MODEL == 4) t020_.var = (addr & 3) + (uint32_t)n > 4; // src/m68040_timing.inc

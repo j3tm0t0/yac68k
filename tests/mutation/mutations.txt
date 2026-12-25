@@ -1295,8 +1295,8 @@
 @ m68020/bitfield_test
 
 [68020: bit fields: an offset in a register counts modulo 32]
-- const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
-+ const int32_t offset = ((ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : ext >> 6) & 31;
+- const int32_t offset = (ext & 0x0800) ? (int32_t)offsetReg : (ext >> 6) & 31;
++ const int32_t offset = ((ext & 0x0800) ? (int32_t)offsetReg : ext >> 6) & 31;
 @ m68020/bitfield_test
 
 [68020: bit fields: a negative offset is rounded towards zero]
@@ -2066,20 +2066,26 @@
 @ m68060/fp_software_test
 
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
-- a_[reg] -= (uint32_t)len;
+- if (copStep()) {
+-     a_[reg] -= (uint32_t)len;
+-     copDone();
+- }
 - copMove(a_[reg], len, true, false);
 + copMove(a_[reg], len, true, false);
-+ a_[reg] -= (uint32_t)len;
++ if (copStep()) {
++     a_[reg] -= (uint32_t)len;
++     copDone();
++ }
 @ m68020/fpu_test
 
 [68020 with the FPU: FSAVE writes from the lowest address up]
-- for (uint32_t i = size; i >= 4; i -= 4) write<4>(addr + i, copRead(0x10, 4));
-+ for (uint32_t i = 4; i <= size; i += 4) write<4>(addr + i, copRead(0x10, 4));
+- for (uint32_t i = size; i >= 4; i -= 4) {
++ for (uint32_t i = 4; i <= size; i += 4) {
 @ m68020/fpu_test
 
 [68020 with the FPU: an immediate byte comes from the upper half of its word]
-- copWrite(0x10, 1, readExt() & 0xff);
-+ copWrite(0x10, 1, readExt() >> 8);
+- copHeld_ = readExt() & 0xff;
++ copHeld_ = readExt() >> 8;
 @ m68020/fpu_test
 
 [68020 with the FPU: a byte with A7 moves it by 1]
@@ -2104,18 +2110,17 @@
 
 [68020 with the FPU: FBcc does not branch]
 - if (tf)
-- jump(base + disp);
+-     jump(base + (type == 3 ? copHeld_ : sext16(copHeld_)));
 - else
-- prefetch();
+-     prefetch();
 + prefetch();
 @ m68020/fpu_test
 
 [68020 with the FPU: FDBcc counts but does not branch]
-- if (count != 0xffff) return jump(base + disp);
-- }
-- return prefetch();
-+ }
-+ return prefetch();
+- setD<2>(reg, count);
+- taken = count != 0xffff;
++ setD<2>(reg, count);
++ taken = false;
 @ m68020/fpu_test
 
 [68020 decoder: PACK with -(Ay),-(Ax) is not an instruction]
@@ -2174,7 +2179,7 @@
 @ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
-- if (is030(s.model) && (s.copOp & 0x0e00) == 0) return false;
+- if (is030(model) && (op & 0x0e00) == 0) return false;
 +
 @ m68030/state_test
 
@@ -5755,9 +5760,9 @@
 
 [68020 coprocessor: supervisor check lets the user state through]
 - if (!sflag_) {
--     copWrite(0x02, 2, 1);
+-     if (copStep()) {
 + if (false) {
-+     copWrite(0x02, 2, 1);
++     if (copStep()) {
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: transfer operation word sends the next word]
@@ -5766,9 +5771,9 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: an odd length from the instruction stream]
-- if ((conditional && !ca) || (w & 1)) return copTake(13, 9);
+- if ((conditional && !ca) || (w & 1)) return copTake(13, 9), COP_ENDED;
 - copFromStream(w & 0xff);
-+ if (conditional && !ca) return copTake(13, 9);
++ if (conditional && !ca) return copTake(13, 9), COP_ENDED;
 + copFromStream(w & 0xff);
 @ m68020/coprocessor_dialog_test
 
@@ -5778,9 +5783,8 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: take address replaces the evaluated address]
-- copMove(copRead(0x1c, 4), w & 0xff, (w & 0x2000) != 0, false);
-+ copEa_ = copRead(0x1c, 4);
-+ copMove(copEa_, w & 0xff, (w & 0x2000) != 0, false);
+- copSel_ = copRead(0x1c, 4);
++ copSel_ = copEa_ = copRead(0x1c, 4);
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: top of stack moves A7 by 1 for a byte]
@@ -5789,8 +5793,8 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: top of stack without CA in a conditional instruction]
-- if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9);
-+ if (len != 1 && len != 2 && len != 4) return copTake(13, 9);
+- if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9), COP_ENDED;
++ if (len != 1 && len != 2 && len != 4) return copTake(13, 9), COP_ENDED;
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: the control register USP in the user state is the inactive stack pointer]
@@ -5806,10 +5810,10 @@
 [68020 coprocessor: an unknown control register select code is VBR]
 - default: return false;
 - }
-- if (!toCpu) {
+- if (!copStep()) return true;
 + default: r = &vbr_; break;
 + }
-+ if (!toCpu) {
++ if (!copStep()) return true;
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: multiple main processor registers from A0]
@@ -5818,10 +5822,22 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: SR before the scanPC to the coprocessor]
-- if (sp) copWrite(0x18, 4, pc_ + 2);
-- copWrite(0x10, 2, getSR());
-+ copWrite(0x10, 2, getSR());
-+ if (sp) copWrite(0x18, 4, pc_ + 2);
+- if (sp && copStep()) {
+-     copWrite(0x18, 4, pc_ + 2);
+-     copDone();
+- }
+- if (copStep()) {
+-     copWrite(0x10, 2, getSR());
+-     copDone();
+- }
++ if (copStep()) {
++     copWrite(0x10, 2, getSR());
++     copDone();
++ }
++ if (sp && copStep()) {
++     copWrite(0x18, 4, pc_ + 2);
++     copDone();
++ }
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: SR from the coprocessor keeps the prefetched word]
@@ -5843,15 +5859,113 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: SR and scanPC in a conditional instruction]
-- if (conditional) return copTake(13, 9);
+- if (conditional) return copTake(13, 9), COP_ENDED;
 - copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
 + copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: a wait forgets the change of flow of SR and scanPC]
+- instrPc_ = frameInstr_ = copPc_;
+- const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
 - flow_ = (copInternal_ & COP_FLOW) != 0;
++ instrPc_ = frameInstr_ = copPc_;
++ const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
 + flow_ = false;
 @ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: RTE of $B kind 7 makes the steps that were done again]
+- copSkip_ = c[4];
++ copSkip_ = 0;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: a step that is done is not marked]
+- copStep_++;
+- copMark();
++ copStep_++;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: an interface register cycle that the handler made is made again]
+- copHandlerDid_ = cirFailed && !df;
++ copHandlerDid_ = false;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: a fault on an exception's frame in the dialog completes the operand]
+- gate = data && !(c[2] & 0x100);
++ gate = data;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: a fault on the frame of an interrupt in a wait completes the next operand]
+- copStepPc_ = pc_;
+- copExc_ = true;
++ copStepPc_ = pc_;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 fetches the words that the handler gave]
+- ird_ = stepIrd;
+- irc_ = imgKey_[0] == (((stepPc + 2) & busMask()) | 1) ? imgVal_[0] : fetch(stepPc + 2);
++ ird_ = stepIrd;
++ dropImages020();
++ irc_ = fetch(stepPc + 2);
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 sends the register of now in place of the failed write's data]
+- copResend_ = cirFailed && df && cirWrite;
++ copResend_ = false;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: a failed fetch of a post-instruction exception's handler loses the trace]
+- copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
++ copTraceTake_ = false;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes any ending for an instruction]
+- if (phase == COPP_END && sel != (((op >> 6) & 7) ? (sel & 1) | 2 : 0)) return false;
++ (void)0;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes all steps done without an exception after them]
+- if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
++ if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && false))
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: the write pending after RTE of $B kind 7 goes to another register]
+- const bool same = copPending(cir, size, true);
++ const bool same = true;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 tells the failed interface register by the fault address (+$10)]
+- copPendingCir_ = (uint8_t)(cirWord & 0x1f);
++ copPendingCir_ = (uint8_t)(w[0x12 / 2] & 0x1f);
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes a failed access to an interface register of any size]
+- if ((cirWord & COP_CIR_FAILED) ? (w[0x08 / 2] & 8) || cirSize < 1 || cirSize > 4 : cirWord != 0) return false;
++ if ((cirWord & COP_CIR_FAILED) ? (w[0x08 / 2] & 8) != 0 : cirWord != 0) return false;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: a word displacement of cpBcc from the frame is taken whole]
+- jump(base + (type == 3 ? copHeld_ : sext16(copHeld_)));
++ jump(base + copHeld_);
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes the phase of cpSAVE for any instruction]
+- return (op & 0xf1c0) == 0xf100 && ea && (internal & ~(COP_T1 | COP_T0)) == 0;
++ return true;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes a phase that does not exist]
+- const int limit = phase > COPP_RESTORE ? -1 : copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2]);
+- const bool exc = (w[0x3c / 2] & 0x100) != 0;
+- if (phase > COPP_RESTORE || w[0x40 / 2] > limit
++ const int limit = phase > COPP_RESTORE ? 0xffff : copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2]);
++ const bool exc = (w[0x3c / 2] & 0x100) != 0;
++ if (w[0x40 / 2] > limit
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes any number of steps done]
+- if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
++ if (phase > COPP_RESTORE)
+@ m68020/fault_sweep_test
 
 [68020 coprocessor: loadState() takes a change of flow for a conditional instruction]
 - if (internal & COP_FLOW) return false;
@@ -8185,8 +8299,8 @@
 @ m68020/fault_test
 
 [68020 faults: MOVES writes its operand again through the fast pages]
-- return gateWrite020<FAST>(S, addr, v, fc);
-+ return gateWrite020(S, addr, v, fc);
+- return gateWrite020<FAST>(addr, fc);
++ return gateWrite020(addr, fc);
 @ m68020/fault_test
 
 [68020 faults: a failed write to the coprocessor has no data output buffer]
@@ -8251,9 +8365,9 @@
 @ m68030/fault_recovery_test
 
 [68030 fault: a write of MOVES made again in the space of DFC]
-- const int rest = size - skip;
+- const int skip = faultSkip_, rest = faultSize_ - skip;
 - if (MODEL == 3) fc = faultSsw_ & 7;
-+ const int rest = size - skip;
++ const int skip = faultSkip_, rest = faultSize_ - skip;
 @ m68030/fault_recovery_test
 
 [68030 fault: FB not set for two words of the failed long word]
@@ -8740,6 +8854,29 @@
 + unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 @ m68060/saved_state_fields_test
 
+[68020 faults: a failed write to an interface register has no data in the DOB]
+- uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
++ uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 traces the instruction by the T bits of the frame's SR]
+- instrOp_ = copOp_;
+- const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
++ instrOp_ = copOp_;
++ const bool t1 = tflag_, t0 = t0flag_;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes a step opcode (+$54) that is not the instruction's]
+- if (!prefetched && w[0x54 / 2] != op) return false;
++ (void)prefetched;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: a wait that RTE of $B kind 7 starts with IRD not the operation word]
+- ird_ = copOp_;
+- if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
++ if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
+@ m68020/fault_sweep_test
+
 [68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
 - clearRerun();
 - forgetXlat();
@@ -8825,6 +8962,26 @@
 +     finishTiming020();
 + }
 + dropImages020();
+@ m68020/fault_test
+
+[68020 faults: a write made again by RTE sends the instruction's value, not the data output buffer]
+- writeRest020<FAST>(rest, faultAddr_, faultOut_, fc);
++ writeRest020<FAST>(rest, faultAddr_, d_[1], fc);
+@ m68020/fault_test
+
+[68020 faults: a bit field made again by RTE has the width that the handler left in Dn]
+- widthReg = latch020(widthReg);
++ latch020(widthReg);
+@ m68020/fault_test
+
+[68020 faults: a bit field made again by RTE has the offset that the handler left in Dn]
+- offsetReg = latch020(offsetReg);
++ latch020(offsetReg);
+@ m68020/fault_test
+
+[68020 faults: a second fault in a write made again by RTE stacks the instruction's value in the data output buffer]
+- opValue_ = faultOut_;
++ opValue_ = d_[1];
 @ m68020/fault_test
 
 [68020 faults: a value from the log has bits above the operand's size]

@@ -50,7 +50,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
     if (!FAULT020) return writeCycles<S, FAST>(addr, v, fc);
-    if (replaying()) return gateWrite020<FAST>(S, addr, v, fc);
+    if (replaying()) return gateWrite020<FAST>(addr, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -83,7 +83,7 @@ template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
 
 template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint32_t v) {
     if (!FAULT020) return writeRest020(size, addr, v, 7);
-    if (replaying()) return gateWrite020(size, addr, v, 7);
+    if (replaying()) return gateWrite020(addr, 7);
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
     opDone_ = 0;
@@ -145,6 +145,20 @@ template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int ski
     return ((frame ^ addr) & busMask()) == 0 ? addr : frame;
 }
 
+// A register that says which operands an instruction has (the offset and width of a bit field): in the log as a read
+// that is completed, so that a rerun has the same operands, and in the same number, as the run that the frame is of,
+// also if the handler has changed the register
+template <int MODEL> uint32_t Core<MODEL>::latch020(uint32_t v) {
+    if (!FAULT020) return v;
+    if (replayLeft_) {
+        replayLeft_--;
+        const int p = replayPos_++;
+        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+    }
+    noteRead020(v);
+    return v;
+}
+
 // The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
 // one made again at the frame's fault address; a read returns its value. The values are the frame's, which a handler
 // may have changed: only the bytes of the operand count, as a program could not have read more
@@ -180,7 +194,10 @@ template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int 
     return v;
 }
 
-template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
+// The faulted write made again sends the frame's data output buffer (the bytes still to do, right-justified), not the
+// value that the instruction has in this run: RTE runs the faulted access again (UM30 8-29, 8-31), and the handler may
+// have changed a register, or the buffer (UM30 8-30 advises against the latter; README). Its size is the frame's too
+template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(uint32_t addr, int fc) {
     if (replayLeft_) {
         replayLeft_--;
         istate_ += IS_CYCLE;
@@ -189,18 +206,17 @@ template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int siz
     const uint8_t mode = faultMode_;
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_RERUN) {
-        const int skip = faultSkip_ < size ? faultSkip_ : 0;
-        const int rest = size - skip;
+        const int skip = faultSkip_, rest = faultSize_ - skip; // (checked in rteB020(): 1 to 4)
         if (MODEL == 3) fc = faultSsw_ & 7; // the SSW's space: a handler may have changed DFC (UM30 8-29)
         opAddr_ = operandAddr020(addr, skip);
-        opSize_ = (uint8_t)size;
+        opSize_ = faultSize_;
         opDone_ = (uint8_t)skip;
         opPart_ = 0;
-        opValue_ = v;
+        opValue_ = faultOut_;
         opFc_ = (uint8_t)fc;
         opWrite_ = true;
         opActive_ = true;
-        writeRest020<FAST>(rest, faultAddr_, v & bytesMask(rest), fc);
+        writeRest020<FAST>(rest, faultAddr_, faultOut_, fc); // (its bus cycles take rest bytes of it)
         opActive_ = false;
     }
     istate_ += IS_CYCLE;
@@ -611,21 +627,27 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     (void)write;
     const bool data = opActive_, used = pfUsed_;
     opActive_ = pfUsed_ = false;
-    // In the dialog of a coprocessor instruction (after its first access) a fault is taken at once and its frame does
-    // not continue it (README, "Coprocessor interface"): the accesses to the coprocessor are not in the log
+    // In the dialog of a coprocessor instruction (after its first access) a fault is taken at once: $B of kind 7, which
+    // holds the position in the dialog, and whose RTE goes on there (src/m68020_cop.inc)
     const bool dialog = copDialog_;
     copDialog_ = false;
     const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
     // A fetch marks its logical address: the Bus of the 68030 has seen the physical one
     const uint32_t fetchAddr = t020_.fetching ? fetchLa_ : addr;
     if (!data && !used && !dialog) deferFetch020(fetchAddr, fc); // returns if taken now
+    // Taken now in copTake() (the fetch of the handler, two long words marked already): its RTE goes back to the
+    // instruction, which is traced when it ends then, so aborted() does not stack the trace on this frame
+    if (HAS_COP) copTraceTake_ = false;
     faultTiming020(vector, true); // the unit becomes the exception processing: Bus Cycle Fault (Long), UM 8-40
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
     keepMovem020();
     // Stage C, the word after the first, of a long word whose fetch failed, and not used yet: RC without FC
     // (UM30 8-28: "a fault occurred during a prefetch for the corresponding stage"), so that RTE fetches it again
-    const bool noStageC = !used && pfMarked020(instrPc_ + 2, (startSR() & 0x2000) ? 6 : 2);
+    // Kind 7: the stages after the PC of the step, whose IRC is the stage C image (snapIrc_, copMark()), as RTE fetches
+    // them first
+    const uint32_t stagePc = dialog ? (copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_) : instrPc_;
+    const bool noStageC = !used && pfMarked020(stagePc + 2, (startSR() & 0x2000) ? 6 : 2);
     clearFaults020();
     updateAttention();
     // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
@@ -633,6 +655,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     replayLeft_ = 0;
     const uint8_t pending = data ? (uint8_t)FAULT_NONE : faultMode_; // a faulted operand of an earlier frame, not reached yet
     faultMode_ = FAULT_NONE;
+    copResend_ = false;
     const uint32_t st = istate_;
     const bool inInstr = ((st >> 16) & 0xff) == 1, inTrace = ((st >> 16) & 0xff) == 2;
     const bool restart = (st & IS_RESTART) != 0, inMovem = (st & IS_MOVEM) != 0;
@@ -663,7 +686,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         fits = false;
         logN = 0;
     }
-    const int kind = dialog ? 2 : !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
+    const int kind = dialog ? 7 : !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
     const uint16_t snapSr = startSR();
     // The stack pointers at the start (S and M from the SR then) and now: USP, the SSP that M selects now (the frame
     // goes there: a fault does not change M), and the other SSP
@@ -684,7 +707,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // instruction or by the handler, nor what is still to be pushed. Other data below the SP is not kept, as with an
     // interrupt (the UM puts the frame at SP). Distances from the start SSP, modulo 2^32: the SSP can wrap
     if ((int32_t)(a_[7] - startHere) > 0) a_[7] = startHere;
-    if (wasSuper && superNow && sameM) {
+    if (wasSuper && superNow && sameM && !dialog) { // (kind 7 goes on from the step: what it pushed stays pushed)
         const uint32_t pushed = predecA7Bytes(instrOp_, snapIrc_, true);
         if (startHere - a_[7] < pushed) a_[7] = startHere - pushed;
     }
@@ -720,7 +743,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         ssw = (uint16_t)((ssw & ~0x01ffu) | (faultSsw_ & ~0x0100u) | (pending == FAULT_RERUN ? 0x0100 : 0));
         out = faultOut_;
     }
-    const uint32_t instr = instrPc_;
+    const uint32_t instr = dialog ? copPc_ : instrPc_;
     uint16_t w[FRAME_B_SIZE / 2] = {};
     w[0x00 / 2] = old;
     w[0x02 / 2] = (uint16_t)(instr >> 16);
@@ -737,10 +760,10 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x18 / 2] = (uint16_t)(out >> 16);
     w[0x1a / 2] = (uint16_t)out;
     w[0x1c / 2] = snapSr;
-    w[0x1e / 2] = instrOp_;
+    w[0x1e / 2] = dialog ? copOp_ : instrOp_;
     w[0x20 / 2] = (uint16_t)(delta >> 16);
     w[0x22 / 2] = (uint16_t)delta;
-    uint32_t stageB = used ? pfWord_ + 2 : instr + 4; // stage B address (UM 6-22); stage C is the word before
+    uint32_t stageB = used ? pfWord_ + 2 : (dialog ? stagePc : instr) + 4; // stage B address (UM 6-22); C is before it
     if (MODEL == 3 && !data && !cir && !used && inInstr) { // a fetch fault taken at once: the long word that failed
         stageB = (fetchAddr & ~3u) + 2;
         w[0x0c / 2] = 0;
@@ -761,6 +784,17 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x34 / 2] = (uint16_t)(pc_ + 2 - instr); // kind 5: the length of the instruction (its extension words read)
     w[0x36 / 2] = (uint16_t)(FRAME_B_VERSION << 12 | packSR020(old)); // the SR at +$00 as stacked: what RTE sees changed
     int k = 0x38 / 2;
+    if (dialog) { // kind 7: the position in the dialog (copMark(), src/m68020_cop.inc)
+        const uint32_t stepPc = copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_;
+        const uint32_t v[] = {(uint32_t)copIrc_ << 16 | copInternal_,
+                              (uint32_t)(copPhase_ | (copExc_ ? 0x100 : 0)) << 16 | copResp_,
+                              (uint32_t)copStep_ << 16 | copFormat_, stepPc, copEa_, copSel_, copHeld_,
+                              (uint32_t)(copPhase_ == COPP_RESPONSE ? ird_ : copStepIrd_) << 16 | copCirWord(cir)};
+        for (uint32_t x : v) {
+            w[k++] = (uint16_t)(x >> 16);
+            w[k++] = (uint16_t)x;
+        }
+    }
     if (kind == 4) {
         w[k++] = (uint16_t)(movemBase_ >> 16);
         w[k++] = (uint16_t)movemBase_;
@@ -834,6 +868,40 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     jumpImages020(pc);
 }
 
+// Kind 7: a position in the dialog that the instruction can go on from (a handler may have changed the frame)
+template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
+    const uint16_t op = w[0x1e / 2], internal = w[0x3a / 2];
+    const int phase = w[0x3c / 2] & 0xff;
+    if (w[0x3c / 2] & 0xfe00) return false;
+    if (MODEL == 3 && (op & 0x0e00) == 0) return false; // the 68030's MMU has no dialog
+    // +$56: a failed access to an interface register (copCirWord()), only in a fault that was not on an operand
+    const uint16_t cirWord = w[0x56 / 2];
+    if (cirWord & ~(COP_CIR_FAILED | COP_CIR_WRITE | 0x071f)) return false;
+    const int cirSize = (cirWord >> 8) & 7;
+    if ((cirWord & COP_CIR_FAILED) ? (w[0x08 / 2] & 8) || cirSize < 1 || cirSize > 4 : cirWord != 0) return false;
+    // The steps done: at most those that the phase can have (all of them when the fault was on an exception's frame)
+    // (fewer when the fault was on a step's own access: the last step done is followed by something that can fail only
+    // where an exception follows, or the response read)
+    const uint32_t sel = (uint32_t)w[0x4c / 2] << 16 | w[0x4e / 2];
+    const int limit = phase > COPP_RESTORE ? -1 : copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2]);
+    const bool exc = (w[0x3c / 2] & 0x100) != 0;
+    if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
+        return false;
+    // The opcode of the step (+$54) is the instruction's, except after the last step of an end, of cpSAVE and of
+    // cpRESTORE (the prefetch of the next instruction: an exception after it)
+    const bool prefetched = w[0x40 / 2] == limit && (phase == COPP_END || phase == COPP_SAVE || phase == COPP_RESTORE);
+    if (!prefetched && w[0x54 / 2] != op) return false;
+    // The end of a conditional instruction has its condition in bits 1-0 of the selector, a general one nothing
+    if (phase == COPP_END && sel != (((op >> 6) & 7) ? (sel & 1) | 2 : 0)) return false;
+    if (phase == COPP_SAVE) { // cpSAVE with a control alterable mode or -(An)
+        const int mode = (op >> 3) & 7, reg = op & 7;
+        const bool ea = mode == 2 || mode == 4 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1);
+        return (op & 0xf1c0) == 0xf100 && ea && (internal & ~(COP_T1 | COP_T0)) == 0;
+    }
+    if (phase == COPP_RESTORE) return copRestoreOp(op) && (internal & ~(COP_T1 | COP_T0)) == 0;
+    return copResumable(op, internal);
+}
+
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
 // first: up to there a bus error is an ordinary one (the faulty frame stays). After it, one is a double fault
 template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_t lo) {
@@ -877,8 +945,8 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const int n = w[0x28 / 2] & 0xff, logN = w[0x28 / 2] >> 8;
     const int skip = w[0x2a / 2] & 7, size = (w[0x2a / 2] >> 4) & 7;
     const int first = kind == 4 ? 2 : 0;
-    if (kind == 2 || kind > (MODEL == 3 ? 6 : 5) || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
-        (data && (size < 1 || size > 4 || skip >= size))) {
+    if (kind == 2 || (kind == 6 && MODEL != 3) || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
+        (data && (size < 1 || size > 4 || skip >= size)) || (kind == 7 && !copFrameValid(w))) {
         noTrace_ = true;
         exception(14, frameInstr_, 4);
         return;
@@ -908,10 +976,46 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         return;
     }
     setSR(startSr);
+    bool gate = data && kind != 5 && kind != 3;
     // The pipe: stage C and B from their images where RC / RB are clear, else fetched again. The rerun reads its
-    // extension words from there
+    // extension words from there; kind 7 goes on from its step, whose words may be among them
     setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
-    if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
+    if (kind == 7) { // the dialog of a coprocessor instruction goes on at the step that failed (src/m68020_cop.inc)
+        const uint16_t* c = &w[0x38 / 2];
+        copOp_ = w[0x1e / 2];
+        copPc_ = instr;
+        copIrc_ = c[0];
+        copInternal_ = c[1];
+        copPhase_ = (uint8_t)c[2];
+        gate = data && !(c[2] & 0x100); // not when it was on the frame or vector of an exception: written again
+        copResp_ = c[3];
+        copSkip_ = c[4];
+        copFormat_ = c[5];
+        const uint32_t stepPc = (uint32_t)c[6] << 16 | c[7];
+        copEa_ = (uint32_t)c[8] << 16 | c[9];
+        copSel_ = (uint32_t)c[10] << 16 | c[11];
+        copHeld_ = (uint32_t)c[12] << 16 | c[13];
+        const uint16_t stepIrd = c[14];
+        holdKey_ = 0;
+        replayLeft_ = replayN_ = 0;
+        movemResume_ = false;
+        faultMode_ = FAULT_NONE;
+        pc_ = stepPc;
+        ird_ = stepIrd;
+        irc_ = imgKey_[0] == (((stepPc + 2) & busMask()) | 1) ? imgVal_[0] : fetch(stepPc + 2);
+        // The failed access to an interface register (+$56, written by fault020(); the fault address and the SSW's RW
+        // and FC, which a handler may change, do not say which): DF clear, the handler made it, so it is not made
+        // again; DF set, it is, a write with what the frame's data output buffer holds, not the value of now
+        const uint16_t cirWord = c[15];
+        const bool cirFailed = (cirWord & COP_CIR_FAILED) != 0, cirWrite = (cirWord & COP_CIR_WRITE) != 0;
+        copHandlerDid_ = cirFailed && !df;
+        copHandlerValue_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
+        copResend_ = cirFailed && df && cirWrite;
+        copResendValue_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
+        copPendingWrite_ = cirWrite;
+        copPendingCir_ = (uint8_t)(cirWord & 0x1f);
+        copPendingSize_ = (uint8_t)((cirWord >> 8) & 7);
+    } else if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
         jumpImages020(instr);
         if (w[0x08 / 2] & 0x200) {
             frameInstr_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
@@ -920,19 +1024,21 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         }
         return;
     }
-    holdKey_ = 0;
-    pc_ = instr;
-    ird_ = w[0x1e / 2];
-    irc_ = imgKey_[0] == (((instr + 2) & busMask()) | 1) ? imgVal_[0] : fetch(instr + 2);
-    replayLeft_ = (uint8_t)(kind == 3 ? 0 : n); // 3: nothing had changed, it runs from its start
-    replayN_ = (uint8_t)logN;
-    replayPos_ = 0;
-    for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
-    movemResume_ = kind == 4;
-    movemBase_ = (uint32_t)w[0x38 / 2] << 16 | w[0x3a / 2];
-    movemSkip_ = (uint8_t)movemDone;
+    if (kind != 7) {
+        holdKey_ = 0;
+        pc_ = instr;
+        ird_ = w[0x1e / 2];
+        irc_ = imgKey_[0] == (((instr + 2) & busMask()) | 1) ? imgVal_[0] : fetch(instr + 2);
+        replayLeft_ = (uint8_t)(kind == 3 ? 0 : n); // 3: nothing had changed, it runs from its start
+        replayN_ = (uint8_t)logN;
+        replayPos_ = 0;
+        for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
+        movemResume_ = kind == 4;
+        movemBase_ = (uint32_t)w[0x38 / 2] << 16 | w[0x3a / 2];
+        movemSkip_ = (uint8_t)movemDone;
+    }
     faultMode_ = FAULT_NONE;
-    if (data && kind != 5 && kind != 3) {
+    if (gate) {
         faultMode_ = df ? FAULT_RERUN : FAULT_DONE;
         faultAddr_ = (uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2];
         faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
@@ -946,16 +1052,24 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     rerunDepth_++;
     noTrace_ = false;
     const uint16_t op = ird_;
-    beginInstr020(op);
-    saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
-    handlers_[index_[op]](this, op);
+    bool traced;
+    if (kind == 7) {
+        saveRteTiming020(rerunDepth_ - 1);
+        traced = copContinue();
+        copHandlerDid_ = copResend_ = false;
+    } else {
+        beginInstr020(op);
+        saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
+        handlers_[index_[op]](this, op);
+        traced = (startSr & 0xc000) && !noTrace_ && traced020(); // traced as it was at its start
+    }
     if (!rteUnitDone_) rteTiming020(rerunDepth_ - 1);
     rerunDepth_--;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
     dropImages020();
-    if ((startSr & 0xc000) && !noTrace_ && traced020()) trace020(); // traced as it was at its start
+    if (traced) trace020();
     noTrace_ = true; // (execOne() ends the step: endStep020())
 }
 

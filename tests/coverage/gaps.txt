@@ -79,3 +79,10 @@ all src/m68030_timing.inc never-false@060 1 for (int i = readsBefore; i < readsB
 all src/m68030_timing.inc never-false@069 1 for (int i = readsBefore; i < readsBefore + rEa && i < 4 && i < t.reads030; i++)
 all src/m68030_timing.inc never-false@013 1 if (fetches > 0) total += (int64_t)extra * t.fetchLongs / fetches;
 all src/m68030_timing.inc never-true@009 1 if (total < 0) total = 0;
+
+# A coprocessor instruction starts to wait only where copWaitValid() holds: RTE of $B kind 7 refuses a frame whose
+# operation word and internal word could not wait (copFrameValid()), and the dialog adds only bits that the same
+# instruction can wait with. The check keeps a changed frame that might get past those from leaving a state that
+# loadState() refuses.
+all src/m68020_cop.inc never-true@009 1 if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
+all src/m68020_cop.inc line 1 return copTake(14, 0);

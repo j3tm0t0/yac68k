@@ -9,6 +9,14 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68020 and 68030: a bus error in the dialog of a coprocessor instruction (any access after its first one) stacks $B of
+  a new kind (7 in bits 2-0 of +$08) whose RTE goes on in the dialog where it was: the accesses that were complete are
+  not made again, the one that failed is made again with the frame's data, or not when the handler cleared DF. Its RTE
+  was a format error before. A failed write to an interface register has its data in the data output buffer.
+  `sizeof(Cpu)` grows by 40 bytes on a 64-bit host ([README](README.md#mc68020), #222).
+- 68020 and 68030: a bus error on the frame or the vector of an exception that a coprocessor instruction takes (line F
+  when no coprocessor answers, or one that the coprocessor asks for) in user mode no longer can write the supervisor
+  SP into the USP, and its $B frame has the SR and the SP change of the instruction's start (#181).
 - The README has a section for the 68060 ([MC68060](README.md#mc68060)): how to switch it on, its `Bus`, what is exact
   and what approximate, access errors, and all choices in one table. `examples/m68060.cpp` shows the MMU with a page on
   demand, a copyback page and the snoop functions (#201).
@@ -18,6 +26,10 @@ the changes listed under "Unreleased".
   prefetch of the long word after that of a bus error handler's first word no longer halts; PMOVE, PFLUSH, PLOAD and
   PTEST are not run twice when their last prefetch fails. `sizeof(Cpu)` does not change
   ([README](README.md#mc68030), #140).
+- 68020 and 68030: a data write that RTE of a $B frame makes again (DF set) sends the frame's data output buffer (+$18),
+  not the value that the instruction has in that run, so a register that the bus error handler has changed does not
+  change it; nor does one with the offset or width of a bit field. TAS, CAS and CAS2 run again whole, as before
+  ([README](README.md#mc68020), #222).
 - 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
   illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
   instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.
