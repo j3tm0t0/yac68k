@@ -48,7 +48,7 @@ option(YAC68K_WITH_68040 "Include the MC68040, MC68LC040 and MC68EC040 (Model::M
 if(YAC68K_WITH_68040)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68040)
 endif()
-option(YAC68K_WITH_68060 "Include the MC68060 (Model::M68060, with Cpu::set68060()); not finished" OFF)
+option(YAC68K_WITH_68060 "Include the MC68060, MC68LC060 and MC68EC060 (Model::M68060 ..., with Cpu::set68060()); not finished" OFF)
 if(YAC68K_WITH_68060)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68060)
 endif()
@@ -279,9 +279,9 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
     # interrupts; the instructions of vector 61, LPSTOP; the FP instructions; programs with software for vector 61,
-    # against other models; the caches; the lock of BUSCR; the timing
-    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test lock_test timing_test
-            timing_rules_test)
+    # against other models; the caches; the lock of BUSCR; saving and loading the state after every step; the timing
+    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test lock_test
+            saved_state_test saved_state_fields_test timing_test timing_rules_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)
@@ -305,6 +305,14 @@ if(YAC68K_BUILD_TESTS)
       target_link_libraries(yac68k_m68060_state_test PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::fpu_060)
       add_test(NAME m68060_state_test COMMAND yac68k_m68060_state_test)
     endif()
+    # The MC68LC060 and MC68EC060. Without yac68k::fpu_060: they must link and run without an FPU
+    add_executable(yac68k_m68060_lc_ec_test tests/m68060/lc_ec_test.cpp)
+    target_link_libraries(yac68k_m68060_lc_ec_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68060_lc_ec_test COMMAND yac68k_m68060_lc_ec_test)
+    # The two against a 68060 with its FPU disabled, for every line F word
+    add_executable(yac68k_m68060_lc_ec_compare_test tests/m68060/lc_ec_compare_test.cpp)
+    target_link_libraries(yac68k_m68060_lc_ec_compare_test PRIVATE yac68k::yac68k yac68k::fpu_060)
+    add_test(NAME m68060_lc_ec_compare_test COMMAND yac68k_m68060_lc_ec_compare_test)
   endif()
   if(YAC68K_WITH_68020)
     # The programming model of the MC68020: SR, the stack pointers, control registers, reset, saving the state
@@ -355,6 +363,10 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_m68030_mmu_model_test tests/m68030/mmu_model_test.cpp)
   target_compile_features(yac68k_m68030_mmu_model_test PRIVATE cxx_std_11)
   add_test(NAME m68030_mmu_model_test COMMAND yac68k_m68030_mmu_model_test)
+  # The copy of the MC68030's timing tables for the tests, against the rules and examples of the manual. No library code
+  add_executable(yac68k_m68030_timing_tables_test tests/m68030/timing_tables_test.cpp)
+  target_compile_features(yac68k_m68030_timing_tables_test PRIVATE cxx_std_11)
+  add_test(NAME m68030_timing_tables_test COMMAND yac68k_m68030_timing_tables_test)
   if(YAC68K_WITH_68020)
     # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB
     add_executable(yac68k_m68020_ext_test tests/m68020/ext_test.cpp)
@@ -401,6 +413,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_ec_test tests/m68030/ec_test.cpp)
     target_link_libraries(yac68k_m68030_ec_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_ec_test COMMAND yac68k_m68030_ec_test)
+    # The clocks of the MC68030 against the tables, the table searches and the examples of UM30 section 11
+    add_executable(yac68k_m68030_timing_test tests/m68030/timing_test.cpp)
+    target_link_libraries(yac68k_m68030_timing_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_timing_test COMMAND yac68k_m68030_timing_test)
     # The fast path of translated accesses: random programs with and without it
     add_executable(yac68k_m68030_fast_path_test tests/m68030/fast_path_test.cpp)
     target_link_libraries(yac68k_m68030_fast_path_test PRIVATE yac68k::yac68k)
@@ -490,6 +506,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_mmu_test tests/m68060/mmu_test.cpp)
     target_link_libraries(yac68k_m68060_mmu_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_mmu_test COMMAND yac68k_m68060_mmu_test)
+    # Cpu::translate() on the MC68060 against the same model
+    add_executable(yac68k_m68060_translate_test tests/m68060/translate_test.cpp)
+    target_link_libraries(yac68k_m68060_translate_test PRIVATE yac68k::yac68k yac68k::fpu_060)
+    add_test(NAME m68060_translate_test COMMAND yac68k_m68060_translate_test)
     # Access errors of the MC68060: frame $4, restart, and the writes of the store buffer (M14.8)
     add_executable(yac68k_m68060_access_error_test tests/m68060/access_error_test.cpp)
     target_link_libraries(yac68k_m68060_access_error_test PRIVATE yac68k::yac68k yac68k::fpu_060)
@@ -498,6 +518,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_cache_random_test tests/m68060/cache_random_test.cpp)
     target_link_libraries(yac68k_m68060_cache_random_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_cache_random_test COMMAND yac68k_m68060_cache_random_test)
+    # The fast path of translated accesses: random programs with and without it
+    add_executable(yac68k_m68060_fast_path_test tests/m68060/fast_path_test.cpp)
+    target_link_libraries(yac68k_m68060_fast_path_test PRIVATE yac68k::yac68k yac68k::fpu_060)
+    add_test(NAME m68060_fast_path_test COMMAND yac68k_m68060_fast_path_test)
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
@@ -565,12 +589,12 @@ if(YAC68K_BUILD_TESTS)
   endif()
   # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)
-  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k yac68k::fpu_040)
+  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::fpu_060)
   add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
   target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
-  if(YAC68K_WITH_68030 OR YAC68K_WITH_68040)
+  if(YAC68K_WITH_68030 OR YAC68K_WITH_68040 OR YAC68K_WITH_68060)
     add_executable(yac68k_mmu_bench tests/bench/mmu_bench.cpp)
-    target_link_libraries(yac68k_mmu_bench PRIVATE yac68k::yac68k yac68k::fpu_040)
+    target_link_libraries(yac68k_mmu_bench PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::fpu_060)
   endif()
 
   # SingleStepTests/m68000 (docs/testing.md). The runner (POSIX <dirent.h>) is built where that header exists; the test
@@ -648,7 +672,7 @@ if(YAC68K_BUILD_TESTS)
     foreach(test ${targets})
       get_target_property(libraries ${test} LINK_LIBRARIES)
       if(test MATCHES "^yac68k_.*(_test|_runner)$"
-         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m680[34]0_fast_path)_test$"
+         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m680[346]0_fast_path)_test$"
          AND "yac68k::yac68k" IN_LIST libraries)
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)

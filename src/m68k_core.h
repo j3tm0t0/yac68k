@@ -118,6 +118,8 @@ public:
     // ---- bus access ----
     YAC68K_HOT uint16_t readWordRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeWordRaw(uint32_t addr, uint16_t v, int fc);
+    YAC68K_HOT uint32_t readLongRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeLongRaw(uint32_t addr, uint32_t v, int fc);
     YAC68K_HOT uint8_t readByteRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeByteRaw(uint32_t addr, uint8_t v, int fc);
     template <int S> YAC68K_HOT uint32_t read(uint32_t addr, bool prog = false);
@@ -257,6 +259,32 @@ public:
     void eaRes060(int f, int slot, Res060& r) const;
     void resources060(uint16_t op, Res060& r) const;
     int dispatch060(uint16_t op, int clocks);
+    // The 68030's (src/m68030_timing.inc). Parts030: the rows of a unit (see charge030()), op 0 for none
+    struct Parts030 {
+        uint64_t ea = 0, op = 0;
+        unsigned how = 0;
+    };
+    static uint16_t classify030(uint16_t op);
+    static void noteEntry030(int entry, uint16_t code);
+    void noteIndexed030(uint16_t ext);
+    void cycle030(const CycleClass& c, int n, bool write);
+    void burstCycle030(const CycleClass& c);
+    void busCycle030(int waits, bool write);
+    void noteRead030(int waits);
+    void hitRead030();
+    void walkTime030(int what);
+    void walkAbort030();
+    void begin030();
+    void charge030(uint64_t pre, uint64_t ea, uint64_t op, unsigned how);
+    void chargeUnknown030();
+    void endInstr030();
+    void finishTiming030();
+    Parts030 exceptionTime030(int vector, uint16_t op);
+    int eaKind030(int f, int slot, bool immLong) const;
+    Parts030 moveParts030(int src, int dst) const;
+    bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
+    Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
+    Parts030 rowTime030(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;
@@ -517,10 +545,12 @@ public:
         Core* core;
         bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
             d = core->walkRead(pa);
+            core->t020_.walkFirst030 = core->t020_.walkClocks030; // its long words can be on different ports
             lo = size == 8 ? core->walkRead(pa + 4) : d;
             return true;
         }
         void write(uint32_t pa, uint32_t v) const { core->walkWrite(pa, v); }
+        void time(int what) const { core->walkTime030(what); } // src/m68030_timing.inc
     };
     struct PeekWalk { // for a search with a probe, which writes nothing
         const Core* core;
@@ -530,6 +560,7 @@ public:
             return size != 8 || core->peekLong(pa + 4, lo);
         }
         void write(uint32_t, uint32_t) const {}
+        void time(int) const {}
     };
     template <class WALK>
     YAC68K_NOINLINE uint32_t searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const;
@@ -627,6 +658,7 @@ public:
     bool fpDisabled060() const;
     uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
     void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    void fpDisabledGeneral060(uint16_t op);
     bool fpPending060();
     void opFpGeneral060(uint16_t op);
     void fpMovem060(uint16_t op, uint16_t word);
@@ -690,7 +722,8 @@ public:
     bool exception040() const { return inGroup0_ || (undo040_ & UNDO_SYSTEM); } // writes the frame of an exception
     // 68040, address translation (src/m68040_mmu.inc)
     static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
-    static uint32_t tcOf(const M68060Unit& u) { return u.mmu_.tc; }
+    // MC68EC060: E and P have no effect (UM60 B-1), so no search is made and nothing makes an entry in an ATC
+    uint32_t tcOf(const M68060Unit& u) const { return model_ == Model::M68EC060 ? u.mmu_.tc & ~0xc000u : u.mmu_.tc; }
     uint32_t pageSize040() const { return tcOf(unit()) & 0x4000 ? 0x2000 : 0x1000; }
     // The bits of the number of a set. 68060: half of the sets with FOTC (data, unit 0) or FITC (UM60 4-4). The manual
     // does not say which 32 entries stay: here the number loses its highest bit, and a change flushes nothing
@@ -707,17 +740,21 @@ public:
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     // The accesses of searchTables040(). false: a bus error, or for PeekWalk040 a descriptor that cannot be read
     struct BusWalk040 {
+        static constexpr bool ANY_PAGE = false;
         Core* core;
         bool read(uint32_t pa, uint32_t& d) const { return core->walkRead040(pa, d); }
         bool write(uint32_t pa, uint32_t d) const { return core->walkWrite040(pa, d); }
         bool setUsed(uint32_t pa, uint32_t& d) const { return core->walkSetUsed040(pa, d); }
     };
-    struct PeekWalk040 { // writes nothing
+    template <bool ANY> struct ReadWalk040 { // writes nothing
+        static constexpr bool ANY_PAGE = ANY; // 68060: finds a supervisor page for a user access too
         const Core* core;
         bool read(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, false); }
         bool write(uint32_t, uint32_t) const { return true; }
         bool setUsed(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, true); }
     };
+    typedef ReadWalk040<false> PeekWalk040;
+    typedef ReadWalk040<true> PageWalk060;
     template <class WALK> uint32_t searchTables040(WALK walk, uint32_t la, int fc, bool write) const;
     bool walkSetUsed040(uint32_t at, uint32_t& d);
     void translateOnly040(uint32_t la, int fc, bool write, Translation& t) const;

@@ -528,11 +528,23 @@ void testFpu(Machine& m) {
     EXPECT(unimp, false, s.frame[0] = 0x40300000);
     busy = idle;
     busy.frame[0] = 0x41600000;
+    busy.frame[16] = 0x4c220000; // FADD.P <ea>,FP0: packed
     busy.frame[18] = 0x04000000;
     busy.pending = 55;
     EXPECT(busy, true, (void)s);
+    EXPECT(busy, true, s.frame[16] = 0x6c000000); // FMOVE.P FP0,<ea>{#k}
+    EXPECT(busy, true, s.frame[16] = 0x7c000000); // the same with {Dn}
+    EXPECT(busy, false, s.frame[16] = 0x44220000); // FADD.S, both operands normalized: not vector 55
+    EXPECT(busy, true, s.frame[16] = 0x44220000; s.pending = 54);
+    EXPECT(busy, true, s.frame[16] = 0x44220000; s.frame[15] = 0x80000000); // STAG: denormalized
+    EXPECT(busy, true, s.frame[16] = 0x44220000; s.frame[17] = 0x80000000); // DTAG
+    EXPECT(busy, false, s.frame[16] = 0x44220000; s.frame[15] = s.frame[17] = 0x60000000); // NANs
+    // The same in an UNIMP frame: what is after its end does not count
+    EXPECT(busy, false, s.frame[0] = 0x41300000; s.frame[4] = 0x4c220000; s.frame[6] = 0x04000000);
     EXPECT(busy, false, s.pending = 56);
-    EXPECT(busy, false, s.frame[18] = 0x02000000); // E3 alone is never vector 55
+    EXPECT(busy, false, s.frame[18] = 0x02000000); // with E3 it is never vector 55
+    EXPECT(busy, false, s.frame[18] = 0x06000000);
+    EXPECT(busy, true, s.frame[18] = 0x06000000; s.pending = 53);
     EXPECT(busy, true, s.frame[18] = 0x02000000; s.pending = 53);
     EXPECT(busy, false, s.frame[18] = 0);
     odd = unimp;

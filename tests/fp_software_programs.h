@@ -426,12 +426,18 @@ const Literal kLiterals[] = {
     {"FACOS 2", 0, {0, 0}, {0x4000, kTop}, {0xf200, 0x041c}, 2,
      Literal::kFp0, {0x7fff0000, 0xffffffff, 0xffffffff}, 0x01002080, 52, 0, 0},
     {"FLOGN 0", 0, {0, 0}, {0, 0}, {0xf200, 0x0414}, 2, Literal::kFp0, {0xffff0000, 0, 0}, 0x0a000410, 50, 0, 0},
+    {"FSIN, negative signaling NAN", 0, {0, 0}, {0xffff, kTop | 1}, {0xf200, 0x040e}, 2,
+     Literal::kFp0, {0xffff0000, 0xc0000000, 1}, 0x09004080, 54, 0, 0},
     {"FMOVECR 10^0", 0, {0, 0}, {0, 0}, {0xf200, 0x5c32}, 2, Literal::kFp0, {0x3fff0000, 0x80000000, 0}, 0, 0, 0, 0},
     // Unsupported operands
     {"FADD.P 1.5 to 1", 0, {0x3fff, kTop}, {0, 0}, {0xf23c, 0x4c22, 0, 1, 0x5000, 0, 0, 0}, 8,
      Literal::kFp0, {0x40000000, 0xa0000000, 0}, 0, 0, 0, 0},
     {"FADD, denormalized", 0, {0, 0x4000000000000000ULL}, {0, 0x4000000000000000ULL}, {0xf200, 0x0422}, 2,
      Literal::kFp0, {0, 0x80000000, 0}, 0, 0, 0, 0},
+    {"FADD, denormalized, to a signaling NAN", 0, {0x7fff, kTop | 1}, {0, 1}, {0xf200, 0x0422}, 2,
+     Literal::kFp0, {0x7fff0000, 0xc0000000, 1}, 0x01004080, 54, 0, 0},
+    {"FDIV.P, -1 / 0", 0, {0xbfff, kTop}, {0, 0}, {0xf23c, 0x4c20, 0, 0, 0, 0, 0, 0}, 8,
+     Literal::kFp0, {0xffff0000, 0, 0}, 0x0a000410, 50, 0, 0},
     {"FMOVE.S 2^-149", 0, {0, 0}, {0, 0}, {0xf23c, 0x4400, 0, 1}, 4,
      Literal::kFp0, {0x3f6a0000, 0x80000000, 0}, 0, 0, 0, 0},
     {"FMOVE.D -2^-1074", 0, {0, 0}, {0, 0}, {0xf23c, 0x5400, 0x8000, 0, 0, 1}, 6,
@@ -474,7 +480,9 @@ const Literal kLiterals[] = {
 #undef TO_MEMORY
 #undef STORED
 
-inline void testLiterals(Comparison& c) {
+// Returns how many results in a state frame it has compared
+inline unsigned long testLiterals(Comparison& c) {
+    unsigned long results = 0;
     static_assert(kStored == 0x6100, "the address in the instructions");
     for (const Literal& l : kLiterals) {
         for (int enabled = 0; enabled < 2; enabled++) {
@@ -512,14 +520,15 @@ inline void testLiterals(Comparison& c) {
                     c.check(what, "vector", (unsigned)e.vector, (unsigned)l.vector);
                     c.check(what, "stacked PC", e.pc, next); // of the FNOP
                     c.check(what, "FPIAR", e.fpiar, at);
-                    c.check(what, "EXC and AEXC", e.fpsr & 0xffff, l.fpsr & 0xffff);
+                    c.check(what, "FPSR for the handler", e.fpsr, l.fpsr);
                     if (l.vector == 49 && e.software) { // only emulated instructions; a choice of the package
+                        results++;
                         const fpu_cases::Words w = fpu_cases::wordsOf(e.operand);
                         for (int i = 0; i < 3; i++) c.check(what, "result in the state frame", w.w[i], l.want[i]);
                     }
                 }
-                // An enabled SNAN, OPERR or DZ leaves an FP register and the condition codes alone (UM881 6-7, 6-8,
-                // 6-14)
+                // An enabled SNAN, OPERR or DZ leaves an FP register alone (UM881 6-7, 6-8, 6-13). The condition codes
+                // are those of the result in either case (UM881 2-4, 4-14; UM40 9-4; UM60 6-5)
                 const bool kept = enabled && l.where == Literal::kFp0 && l.vector >= 50 && l.vector != 51 &&
                                   l.vector != 53;
                 const fpu_cases::Words before = fpu_cases::wordsOf(l.fp0);
@@ -530,10 +539,11 @@ inline void testLiterals(Comparison& c) {
                     const uint32_t got = l.where == Literal::kD0 ? r.d[0] : m->ram.get(from + 4 * (uint32_t)i, 4);
                     c.check(what, "result", got, kept ? before.w[i] : l.want[i]);
                 }
-                c.check(what, "FPSR", m->ram.get(kResults + 100, 4), kept ? l.fpsr & 0xffff : l.fpsr);
+                c.check(what, "FPSR", m->ram.get(kResults + 100, 4), l.fpsr);
             }
         }
     }
+    return results;
 }
 
 // FMOVE.B of a number that rounds to -128 is no operand error, but inexact (UM40 9-30, UM60 6-27)

@@ -34,13 +34,21 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     if (unit < 0 || unit > 1) return true;
     mode = Unit040::WRITE_THROUGH;
     if (!translate040_) return true;
+    const int k = knownEntry040(la, fc, write ? Unit040::KNOWN_WRITE : Unit040::KNOWN_READ);
+    if (k >= 0) { // the fast path (src/m68040_mmu.inc)
+        const uint32_t e = u.atcData_[unit][k], in = pageSize040() - 1;
+        u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+        pa = (e & ~in) | (la & in);
+        mode = (e >> 5) & 3;
+        return true;
+    }
     if (const uint32_t t = matchTtr040(la, fc)) {
         mode = (t >> 5) & 3;
         const bool denied = write && (t & mmu040::W);
         u.fault_ = denied ? mmu060::TTR | mmu060::WP : mmu060::TTR;
         return !denied;
     }
-    const uint32_t tc = u.mmu_.tc;
+    const uint32_t tc = tcOf(u);
     if (!(tc & TC040_E)) { // DCO 9-8, DWO 5, DCI 4-3
         mode = (tc >> (unit == 0 ? 8 : 3)) & 3;
         if (!(write && (tc & 0x20))) return true;
@@ -70,8 +78,10 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
         if (hit || !(tc & (0x2000u >> unit))) { // NAD, NAI; a write still updates the entry that is there (4-4)
             u.atcTag_[unit][i] = atcTag040(la, fc);
             u.atcData_[unit][i] = d;
+            hit = true;
         }
     }
+    if (hit) learnEntry040(i, la, fc);
     pa = (la & offset) | (d & ~offset);
     mode = (d >> 5) & 3;
     return true;

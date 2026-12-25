@@ -40,20 +40,49 @@ all src/m68k_decode.inc line 1 continue;
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
 
-# The 68060's CINV and CPUSH run only as privilege violations or line F exceptions so far, which do not count as run to
-# the end: they come with #194.
-all opcodes-68060 not-executed f408-f40f,f448-f44f,f488-f48f,f4c8-f4cf CINVL
-all opcodes-68060 not-executed f410-f417,f450-f457,f490-f497,f4d0-f4d7 CINVP
-all opcodes-68060 not-executed f418-f41f,f458-f45f,f498-f49f,f4d8-f4df CINVA
-all opcodes-68060 not-executed f428-f42f,f468-f46f,f4a8-f4af,f4e8-f4ef CPUSHL
-all opcodes-68060 not-executed f430-f437,f470-f477,f4b0-f4b7,f4f0-f4f7 CPUSHP
-all opcodes-68060 not-executed f438-f43f,f478-f47f,f4b8-f4bf,f4f8-f4ff CPUSHA
-
-# On the 68060 no instruction writes an operand before an exception that comes through exception020(): the odd target of
-# BSR and JSR and the exceptions of the FPU have checks of their own. Kept for the pushes of the data cache (#194), after
-# which CHK, TRAPcc or DIVU can follow.
-all src/m68020_exc.inc never-true@023 1 if (MODEL == 6 && writeFaults_) restart060(); // src/m68060_fault.inc
-
 # PeekWalk is the walk of Cpu::translate(). Its search has a probe, so it never writes; the function is there because
 # searchTables() is a template whose other walk does.
 all src/m68k_core.h line 1 void write(uint32_t, uint32_t) const {}
+
+# C030() packs a row of the 68030's timing tables. It is constexpr, and runs only at compile time.
+all src/m68030_timing.inc line 1 unsigned w, unsigned opHead) {
+all src/m68030_timing.inc line 1 return (uint64_t)cc | (uint64_t)ncc << 12 | (uint64_t)head << 24 | (uint64_t)tail << 32 | (uint64_t)p << 40 |
+all src/m68030_timing.inc line 1 (uint64_t)r << 43 | (uint64_t)w << 49 | (uint64_t)opHead << 55;
+
+# The rows that follow another one (RTE, TRAPcc) have a head that is not below the tail of the row before them.
+all src/m68030_timing.inc never-true@022 1 const int over = head30(b) < tail30(a) ? head30(b) : tail30(a);
+
+# No instruction has more than two indexed addressing modes. The check guards the array.
+all src/m68030_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
+
+# Outside a unit (reset) there are no data reads that the data cache answers.
+all src/m68030_timing.inc never-true@009 1 if (!t.counting) return;
+
+# The switch has a case for every value of Walk030.
+all src/m68030_timing.inc never-true@013 1 switch (what) {
+
+# An instruction whose row has a write makes one; if it ends in a bus error before, the unit has another row.
+all src/m68030_timing.inc never-false@032 1 } else if (writes30(op) && t.writes030) {
+
+# RTE sets var to a format that has a row, or to RTE_FORMAT_ERROR, which is above 15. The check guards the table.
+all src/m68030_timing.inc never-true@027 1 if (t.var > 15 || rows[t.var] < 0) return s;
+
+# Guards of charge030() that no unit reaches: an operand read that was not made (the unit ended before it), a read past
+# the four whose wait states are kept or the eight hit bits, a unit whose rows have no prefetch but that fetched (the
+# division), and a negative sum. They keep the arrays, the division and the clocks safe.
+all src/m68030_timing.inc never-false@045 1 if ((how & H30_FETCH) && rEa > 0 && i < t.reads030) {
+all src/m68030_timing.inc never-false@017 1 if (i < 8 && (t.hitBits030 >> i & 1)) { // 11-16 rule 1
+all src/m68030_timing.inc never-false@024 1 } else if (i < 4) {
+all src/m68030_timing.inc never-false@060 1 for (int i = readsBefore; i < readsBefore + rEa && i < 4 && i < t.reads030; i++)
+all src/m68030_timing.inc never-false@069 1 for (int i = readsBefore; i < readsBefore + rEa && i < 4 && i < t.reads030; i++)
+all src/m68030_timing.inc never-false@013 1 if (fetches > 0) total += (int64_t)extra * t.fetchLongs / fetches;
+all src/m68030_timing.inc never-true@009 1 if (total < 0) total = 0;
+
+# A unit without a row makes bus cycles (CPU space, its operands); the check keeps cycles() going if one does not.
+all src/m68030_timing.inc never-true@009 1 if (total == 0) total = 1;
+
+# The tables of the 68030 lack a cell (NONE30) only for an immediate word: a calculate table has no row for one, and
+# takes that of the fetch table. The check keeps 0 for any other cell that a table might lack.
+all src/m68030_timing.inc never-false@027 1 if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;
+all src/m68030_timing.inc never-true@044 1 if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;
+all src/m68030_timing.inc never-false@044 1 if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;

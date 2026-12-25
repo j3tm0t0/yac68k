@@ -25,7 +25,7 @@ namespace detail {
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
     if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
-    fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
+    if (hasFp060()) fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -82,7 +82,7 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->lock_ = LOCK_NONE;
     lock060_ = false;
     updateSlow040();
-    fpu060_->calls_->reset(*fpu060_);
+    if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 }
 
 // Reset (UM60 8-14 to 8-16, Figure 8-5; 4-4, 7-5): TC, BUSCR and the PCR's bits are cleared, and the E bits of the four
@@ -98,7 +98,7 @@ template <int MODEL> void Core<MODEL>::reset060() {
     updateTranslate060();
     writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
     unit060_->pcr_ = 0;
-    fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
+    if (hasFp060()) fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
     interruptHeld_ = true; // reset() updates attention_
 }
 

@@ -16,7 +16,12 @@
 // handler: the trace handler (T was set), or that of CHK or of a division by zero, with the frame $2 that these
 // exceptions have.
 //
-// Limits: VBR is 0. In supervisor mode an operand below A7 cannot work, -(A7) included: the exception frame is there.
+// PC-relative operands, and the pointers of the PC memory indirect modes, are program references (PRM 2.1, 2.2.11 to
+// 2.2.15): SFC gets the code of the program space. The MC68060 makes a data access of it (UM Table 4-2).
+//
+// Limits: VBR is 0. The next handler starts with the interrupt mask of the program, but with the X, N, Z, V and C of
+// this code; those of the program are in its frame. In supervisor mode an operand below A7
+// cannot work, -(A7) included: the exception frame is there.
 #pragma once
 #include <stdint.h>
 
@@ -84,15 +89,17 @@ const uint16_t kProgram[] = {
     0x4e7b, 0x0008, 0x6000, 0xff72, // a2 MOVEC D0,BUSCR; BRA.W the NOP
     0x203c, 0xa000, 0x0000,         // aa the next write is the last one: MOVE.L #$A0000000,D0 (L and LE)
     0x4e7b, 0x0008, 0x6000, 0xff64, // b0
-    0x7000,                         // b8 the end: MOVEQ #0,D0
-    0x4e7b, 0x0008, 0x6000, 0xff5a, // ba
-    0x2e6f, 0x0004,                 // c2 exit: MOVEA.L 4(A7),A7
-    0x201f, 0x4e7b, 0x0001,         // c6 MOVE.L (A7)+,D0; MOVEC D0,DFC
-    0x201f, 0x4e7b, 0x0000,         // cc MOVE.L (A7)+,D0; MOVEC D0,SFC
-    0x205f, 0x4e60,                 // d2 MOVEA.L (A7)+,A0; MOVE A0,USP
-    0x4cdf, 0x7fff,                 // d6 MOVEM.L (A7)+,D0-D7/A0-A6
-    0x4e75,                         // da RTS: to the next handler, or here:
-    0x588f, 0x4e73                  // dc ADDQ.L #4,A7; RTE
+    0x7000,                         // b8 the end, and the interrupt mask as before (UM C-7): MOVEQ #0,D0
+    0x4e7b, 0x0008,                 // ba MOVEC D0,BUSCR
+    0x202f, 0x000c, 0x46c0,         // be MOVE.L 12(A7),D0; MOVE D0,SR
+    0x6000, 0xff54,                 // c4 BRA.W the NOP
+    0x2e6f, 0x0004,                 // c8 exit: MOVEA.L 4(A7),A7
+    0x201f, 0x4e7b, 0x0001,         // cc MOVE.L (A7)+,D0; MOVEC D0,DFC
+    0x201f, 0x4e7b, 0x0000,         // d2 MOVE.L (A7)+,D0; MOVEC D0,SFC
+    0x205f, 0x4e60,                 // d8 MOVEA.L (A7)+,A0; MOVE A0,USP
+    0x4cdf, 0x7fff,                 // dc MOVEM.L (A7)+,D0-D7/A0-A6
+    0x4e75,                         // e0 RTS: to the next handler, or here:
+    0x588f, 0x4e73                  // e2 ADDQ.L #4,A7; RTE
 };
 enum Routine : uint32_t { // offsets in kProgram
     kHook = 0x1a,
@@ -105,8 +112,8 @@ enum Routine : uint32_t { // offsets in kProgram
     kLock = 0x98,
     kLastWrite = 0xaa,
     kUnlock = 0xb8,
-    kExit = 0xc2,
-    kReturn = 0xdc
+    kExit = 0xc8,
+    kReturn = 0xe2
 };
 
 // ---- What the package does at the NOP ----
@@ -117,6 +124,7 @@ class Package {
 public:
     uint32_t undefined = 0; // the flags that the PRM leaves undefined after the last instruction; they are unchanged
     unsigned long done = 0, locked = 0; // instructions, and those of them with a locked sequence
+    uint32_t lockedAt = 0;              // the address of the last one with a locked sequence
     bool failed = false;                // an instruction that this package does not know
 
     void install(Ram& ram, uint32_t at) {
@@ -157,6 +165,7 @@ public:
         }
         done++;
         locked += lockSeen_;
+        if (lockSeen_) lockedAt = pc_;
         // The frame ends where the program's A7 is now
         const uint32_t end = supervisor() ? a7_ : sp + kFrame + 8;
         const uint32_t image = end - 8 - kImageSize;
@@ -185,6 +194,7 @@ private:
     uint32_t routine_ = 0, code_ = 0, address_ = 0, value_ = 0, lockBits_ = 0;
     uint32_t r_[15], a7_ = 0, usp_ = 0, sfc_ = 0, dfc_ = 0, pc_ = 0, next_ = 0;
     uint32_t sr_ = 0;
+    uint32_t space_ = 0; // the function code for the operand that ea() has found
 
     bool supervisor() const { return (sr_ & 0x2000) != 0; }
     uint32_t& reg(uint32_t n) { return n == 15 ? a7_ : r_[n]; } // D0 to D7, A0 to A7
@@ -232,7 +242,7 @@ private:
 
     // The locked sequence. The operands in aligned pieces: "the final operand write cycle must not be misaligned"
     void lock() { step(kLock, 0, 0, 0), lockSeen_ = true; }
-    void unlock() { step(kUnlock, 0, 0, 0); }
+    void unlock() { step(kUnlock, 0, 0, 0x2000 | (sr_ & 0x1700)); } // no trace of this code
     static int piece(uint32_t a, int size) { return a & 1 ? 1 : size >= 4 && !(a & 2) ? 4 : size >= 2 ? 2 : 1; }
     uint32_t readPieces(uint32_t a, int size) {
         uint32_t v = 0;
@@ -254,6 +264,7 @@ private:
 
     // The address of an operand of size bytes (PRM section 2). (An)+ and -(An) change An. Mode 0 and #data: operand()
     uint32_t ea(uint32_t mode, uint32_t n, int size) {
+        space_ = data();
         uint32_t& an = reg(8 + n);
         const uint32_t step = (uint32_t)(size == 1 && n == 7 ? 2 : size);
         switch (mode) {
@@ -268,8 +279,8 @@ private:
         switch (n) {
         case 0: return extended(word(), 2);
         case 1: return longWord();
-        case 2: return at + extended(word(), 2);
-        case 3: return indexed(at);
+        case 2: space_ = data() + 1; return at + extended(word(), 2);
+        case 3: space_ = data() + 1; return indexed(at);
         default: failed = true; return 0;
         }
     }
@@ -285,13 +296,14 @@ private:
         if (!(w & 7)) return a + i;
         const uint32_t outer = od == 2 ? extended(word(), 2) : od == 3 ? longWord() : 0;
         const bool post = (w & 4) != 0;
-        return read(a + (post ? 0 : i), 4, data()) + (post ? i : 0) + outer;
+        return read(a + (post ? 0 : i), 4, space_) + (post ? i : 0) + outer;
     }
     uint32_t operand(uint32_t op) { // a long word
         const uint32_t mode = op >> 3 & 7, n = op & 7;
         if (mode == 0) return r_[n];
         if (mode == 7 && n == 4) return longWord();
-        return read(ea(mode, n, 4), 4, data());
+        const uint32_t a = ea(mode, n, 4); // sets space_
+        return read(a, 4, space_);
     }
 
     void setFlags(uint32_t flags, uint32_t unknown = 0) { // N, Z, V, C
@@ -335,7 +347,7 @@ private:
     Outcome chk2(uint32_t op, int size) { // PRM 4-71, 4-82
         const uint32_t w = word();
         const uint32_t a = ea(op >> 3 & 7, op & 7, size);
-        uint32_t low = read(a, size, data()), high = read(a + (uint32_t)size, size, data());
+        uint32_t low = read(a, size, space_), high = read(a + (uint32_t)size, size, space_);
         uint32_t v = reg(w >> 12), m = mask(size);
         if (w & 0x8000) low = extended(low, size), high = extended(high, size), m = 0xffffffff;
         v &= m;
@@ -394,7 +406,7 @@ private:
         const bool isSigned = (w & 0x800) != 0;
         const uint32_t s = operand(op);
         if (s == 0) {
-            setFlags(0, N | Z | V);
+            setFlags(0, N | Z | V); // "C - Always cleared" (PRM 4-92, 4-96), with no exception for this case
             return Outcome{5};
         }
         const uint64_t d = (uint64_t)r_[dr] << 32 | r_[dq];

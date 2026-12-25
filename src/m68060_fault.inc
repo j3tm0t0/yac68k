@@ -12,13 +12,14 @@
 // The exception are the bus errors on buffered writes (UM60 8-27, 8-28): the write is lost, and the access error comes
 // after the instruction, with the address of the next one (writeFaults_, finishWrites060()). They are
 // - writes through the store buffer (writeBuffered060()), with SBE: with ESB in the CACR, unless the page is
-//   noncachable precise or the operand locked. Of a write in several bus cycles, those after the one that failed are done
+//   noncachable precise or the operand locked. Of a write in several bus cycles, those after the one that failed are
+//   done
 // - pushes of dirty lines, and the write of MOVE16 to a page that is not noncachable precise (8-27), with PBE, with or
 //   without ESB. The bus cycles after the error are not done
 // Neither buffer is there, as every other bus access would wait until they are empty (5-14).
 // If the instruction does not get to its end, because of another access error, an odd branch target or a trap, the
-// error of the write comes instead, and the instruction starts again, so that the other exception comes then (a choice: UM60
-// 8-28 discards the other exception, and says that the PC has no relationship to the write). More choices:
+// error of the write comes instead, and the instruction starts again, so that the other exception comes then (a choice:
+// UM60 8-28 discards the other exception, and says that the PC has no relationship to the write). More choices:
 // - A copyback write that goes to memory (the data cache is off, or NAD) is buffered too: 8-27 counts copyback to the
 //   imprecise modes. MOVES with the function codes 0, 3, 4 and 7 is not
 // - The writes of exception processing are not buffered; a push that fails there ends it, and it starts again after RTE
@@ -94,6 +95,12 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
+    if (fast && translate040_ && !dataCache040()) {
+        if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
+            for (int i = size - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+            return;
+        }
+    }
     noteAccess040(addr, size, v, fc, true);
     if (!busLocked_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
@@ -108,7 +115,7 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
 // n bytes of the operand in progress, on its first or second page, at pa: through the data cache with that page's mode
 template <int MODEL>
 void Core<MODEL>::writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast) {
-    if (n > 0) writeData040(pa, v, n, fc, fast, unit060_->mode_[page]);
+    writeData040(pa, v, n, fc, fast, unit060_->mode_[page]);
 }
 
 // A part of a write that goes to memory, for writeData040(). False is only for the 68040
@@ -158,7 +165,8 @@ template <int MODEL> void Core<MODEL>::lose060(uint32_t fslw, uint32_t addr) {
 
 // A push of a dirty line failed. In exception processing it ends that; after a second fault the CPU halts
 template <int MODEL> void Core<MODEL>::latePush060() {
-    if (!inGroup0_) lose060(FSLW_PBE | FSLW_WRITE | FSLW_LONG | FSLW_WORD | FSLW_WE, unit060_->pushAddr_);
+    const uint32_t lock = locked040() ? FSLW_LK : 0; // not for the lines of TAS and CAS: they go before the lock
+    if (!inGroup0_) lose060(lock | FSLW_PBE | FSLW_WRITE | FSLW_LONG | FSLW_WORD | FSLW_WE, unit060_->pushAddr_);
     if (exception040()) pushFault040();
 }
 
@@ -174,11 +182,12 @@ template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     u.access_.why = 0;
 }
 
-// The line of pa could not be read as far as the operand needs it: fillCount_ long words, the first one that of pa
+// The line of pa could not be read as far as the operand needs it: fillCount_ long words, the first one that of pa. Not
+// in exception processing: its accesses make no new line
 template <int MODEL> void Core<MODEL>::fillFault060(uint32_t pa) {
     M68060Unit& u = *unit060_;
     u.cycleAddr_ = u.fillCount_ ? (pa & ~3u) + 4u * u.fillCount_ : pa;
-    if (!inGroup0_) u.access_.why = Unit040::FILL;
+    u.access_.why = Unit040::FILL;
     group0(2, u.access_.addr, u.access_.write, u.access_.fc);
 }
 
@@ -197,12 +206,14 @@ template <int MODEL> void Core<MODEL>::finishWrites060() {
 template <int MODEL> void Core<MODEL>::noteFetch060(bool atc) {
     M68060Unit& u = *unit060_;
     u.fetchFault_ = atc ? u.fault_ : FSLW_RE | (translate040_ ? u.fault_ & mmu060::TTR : 0);
+    if (locked040()) u.fetchFault_ |= FSLW_LK; // when the word was fetched, not when it is used
 }
 
 // The FSLW of the access in access_ (UM60 8-22 to 8-24). Choices:
-// - LK is that of the access that failed: the operand of TAS and CAS, and of a table search only its locked
-//   read-modify-write (Figure 4-9), which searchTables040() notes. 8-22 lists "table searches" without more. The
-//   translation for TAS and CAS comes before their lock
+// - LK is that of the access that failed: every one while BUSCR.L is set, instruction fetches and pushes too; else the
+//   operand of TAS and CAS, and of a table search only its locked read-modify-write (Figure 4-9), which
+//   searchTables040() notes. 8-22 lists "table searches" without more. The translation for TAS and CAS and the pushes
+//   of their lines come before their lock
 // - An instruction fetch has SIZE = long
 // - A copyback write whose line cannot be read has RW = write, or both, and RE
 // - A bit field in more than one byte has SIZE = long if it is not in 2 bytes; the two parts of one in 5 bytes are the
@@ -242,7 +253,7 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
         v |= FSLW_LONG | FSLW_WORD; // SIZE = 11
         // The bytes of the long word in access_ before the one that failed. On the second page the difference of the
         // physical addresses is another number, but not a small one: always a later access
-        const uint32_t done = !a.why ? u.cycleAddr_ - (slow040_ ? u.physical_[0] : a.addr)
+        const uint32_t done = !(a.why & Unit040::ATC_FAULT) ? u.cycleAddr_ - (slow040_ ? u.physical_[0] : a.addr)
                               : a.why & Unit040::SECOND_PAGE ? u.firstPart_
                               : 0;
         later = a.addr + done - u.fieldAddr_ >= 8 - (u.fieldAddr_ & 7);

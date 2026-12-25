@@ -92,11 +92,34 @@ void Fpu060::reset() {
 }
 
 bool Fpu060::setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
-    if (!isControl(fpcr) || !isStatus(fpsr)) return false;
+    if (!validControlRegisters(fpcr, fpsr)) return false;
     fpcr_ = fpcr;
     fpsr_ = fpsr;
     fpiar_ = fpiar;
     used_ = true;
+    return true;
+}
+
+bool Fpu060::validControlRegisters(uint32_t fpcr, uint32_t fpsr) { return isControl(fpcr) && isStatus(fpsr); }
+
+bool Fpu060::resume(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar, bool used, int pending, Extended operand,
+                    bool waits) {
+    if (!validControlRegisters(fpcr, fpsr)) return false;
+    if (!used && (pending || (fpcr | fpsr | fpiar))) return false; // what writes them ends the state after reset
+    if (pending) {
+        if (pending < kVectorBsun || pending > kVectorUnsupportedType) return false;
+        if (!waits && (pending == kVectorBsun || pending == kVectorDivideByZero)) return false; // restoreFrame()
+    } else if (waits || operand.signExp || operand.mant) {
+        return false;
+    }
+    reset();
+    fpcr_ = fpcr;
+    fpsr_ = fpsr;
+    fpiar_ = fpiar;
+    pending_ = (uint8_t)pending;
+    used_ = used;
+    operand_ = operand;
+    waits_ = waits;
     return true;
 }
 
@@ -217,13 +240,13 @@ void Fpu060::operate(const Command& c, const uint32_t data[3]) {
     if (isFalseUnderflow(base, r)) context.exc |= kUnfl;
     fpsr_ = withExceptions(fpsr_, context.exc);
     const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
-    if (!trapping || (!(trapping & ~(kInex2 | kInex1)) && storesInexact(c.word))) {
-        if (writes) {
-            codes = conditionCodes(r);
-            fp_[n] = r;
-        }
+    // The condition codes are set at the end of every operation (UM 6.1.3.1), also if the register is not modified. Not
+    // with OVFL and UNFL: the software for them makes the result
+    if (!(trapping & (kOvfl | kUnfl))) {
+        if (writes) codes = conditionCodes(r);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
     }
+    if (writes && (!trapping || (!(trapping & ~(kInex2 | kInex1)) && storesInexact(c.word)))) fp_[n] = r;
     if (trapping) trap(vectorOf(trapping), c.word, src, true);
 }
 

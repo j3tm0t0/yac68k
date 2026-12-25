@@ -144,6 +144,7 @@ Mem mem;
 m68k::Cpu cpu(&mem);
 m68k::M68060Unit unit;
 m68k::M68060Fpu fpu;
+m68k::Model model = m68k::Model::M68060; // main() runs all tests on the MC68LC060 and MC68EC060 too
 Mode bankMode[4] = {WRITETHROUGH, WRITETHROUGH, WRITETHROUGH, WRITETHROUGH};
 
 // The data calls as text: "r4 1000048 w4 1000040=12345678"; with values of writes
@@ -215,7 +216,7 @@ void setMode(uint32_t a, Mode m) { setModes((a >> 24 & 3) == 1 ? m : bankMode[1]
 
 void emptyCaches() { // (choice)
     expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
-    expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+    expect("setModel() refused", cpu.setModel(model));
 }
 
 uint32_t pattern(uint32_t a) { return (a & 0xffff) * 0x01010101u ^ (a >> 24) * 0x11111111u; }
@@ -995,6 +996,46 @@ Frame frame() {
                  mem.get(sp + 12, 4)};
 }
 
+// Every opcode with a scope: all registers, the caches that it names and no other. The line of A is in both caches, in
+// the data cache dirty
+void testCacheOpcodes() {
+    fresh("CINV and CPUSH, every opcode");
+    for (uint32_t op = 0xf400; op < 0xf500; op++) {
+        if (!(op & 0x18)) continue; // scope 0: line F (exceptions_test)
+        static char name[32];
+        snprintf(name, sizeof name, "opcode %04x", op);
+        title = name;
+        emptyCaches();
+        setModes(COPYBACK, WRITETHROUGH);
+        for (uint32_t i = 0; i < 16; i += 2) mem.put(A + i, 2, NOP);
+        setCacr(EIC);
+        fetchLine(A);
+        setCacr(EDC);
+        writeL(A + 12, 0x12345678);
+        const uint32_t dirty[4] = {0x4e714e71, 0x4e714e71, 0x4e714e71, 0x12345678};
+
+        cpu.getRegisters(regs);
+        mem.put(CODE, 2, op);
+        regs.pc = CODE;
+        regs.sr = 0x2700;
+        for (uint32_t& a : regs.a) a = BANK2; // the other registers: another line and page
+        regs.ssp = BANK2;
+        ((op & 7) == 7 ? regs.ssp : regs.a[op & 7]) = A + 6;
+        regs.prefetch[0] = (uint16_t)op;
+        regs.prefetch[1] = NOP;
+        cpu.setRegisters(regs);
+        mem.log.clear();
+        cpu.step();
+        cpu.getRegisters(regs);
+        check("PC", regs.pc, CODE + 2);
+        const bool data = op & 0x40, code = op & 0x80, pushes = op & 0x20;
+        same("CPUSH of the data cache pushes", calls(), data && pushes ? push(A, dirty) : "");
+        check("the line in the data cache", cached(A), !data);
+        setCacr(EIC);
+        check("the line in the instruction cache", fetchLine(A).empty(), !code);
+    }
+}
+
 // The instruction at CODE, as run(); a second step if the first did not end in the access error handler (an error
 // that comes after the instruction may be taken at the next boundary). True if the handler of vector 2 was reached
 bool runToError(std::initializer_list<uint16_t> words, uint32_t a0, uint32_t a1 = 0, uint32_t d1 = 0) {
@@ -1072,6 +1113,38 @@ void testBufferedWrites() {
         check("RTE: the instruction again", regs.pc, CODE + 2);
         check("RTE: the write is made", mem.get(A, 4), 0x11223344);
     }
+}
+
+// Buffered writes in a fast page: no call of the Bus, so none can fail. MOVES calls the Bus there too
+void testBufferedFastPage() {
+    for (Mode m : {WRITETHROUGH, IMPRECISE})
+        for (uint32_t offset : {0u, 1u}) {
+            fresh(m == IMPRECISE ? "fast page: cache-inhibited imprecise" : "fast page: writethrough");
+            cpu.setFastPage(true, 0, mem.m[0], mem.m[0]);
+            setDefault(m);
+            setCacr(EDC | ESB);
+            const uint32_t a = 0x9040 + offset;
+            writeL(a, 0x11223344);
+            same("no call", calls(), "");
+            check("the write", mem.get(a, 4), 0x11223344);
+            check("PC", regs.pc, CODE + 2);
+
+            m68k::ControlRegisters c;
+            cpu.getControlRegisters(c);
+            c.dfc = 5;
+            expect("setControlRegisters() refused", cpu.setControlRegisters(c));
+            run({0x0e90, 0x1800}, a, 0, 0x55667788); // MOVES.L D1,(A0)
+            check("MOVES: calls", (unsigned)mem.log.size(), offset ? 3 : 1);
+            check("MOVES: the write", mem.get(a, 4), 0x55667788);
+            mem.fails.push_back({'w', a});
+            if (expect("the access error", runToError({0x0e90, 0x1800}, a, 0, 0x99aabbcc))) {
+                const Frame f = frame();
+                check("stacked PC: the next instruction", f.pc, CODE + 4);
+                check("SBE and WE", f.fslw & KINDS, SBE | WE);
+                check("the first byte is lost", mem.get(a, 1), 0x55);
+            }
+            cpu.setFastPage(true, 0, nullptr, nullptr);
+        }
 }
 
 void testPrecise() {
@@ -1251,6 +1324,24 @@ void testPushErrors() {
         rte(true);
         check("RTE: TRAP again", regs.pc, handler(32));
     }
+    // The frame of an access error hits a dirty line of a writethrough stack, and its push fails: a double fault (UM60
+    // 8-7, 8-21)
+    fresh("a push while the frame of an access error is written");
+    setCacr(EDC);
+    setDefault(COPYBACK);
+    writeL(SSP - 8, 0x12345678);
+    setDefault(WRITETHROUGH);
+    mem.fails.push_back({'r', A});
+    mem.fails.push_back({'w', SSP - 16});
+    run({0x2010}, A); // MOVE.L (A0),D0
+    if (!cpu.halted()) cpu.step();
+    check("halted", cpu.halted(), true);
+    check("the push ends at once, and nothing else is written", writesTo(0, 0xffffffff), 1);
+    check("the vector is not read", mem.log.empty() ? 0 : mem.log.back().kind, 'w');
+    // The frame's first long word goes to the same address: the value tells that it was the push
+    check("the push has the cached long word", mem.log.empty() ? 0 : mem.log.back().value, pattern(SSP - 16));
+    cpu.reset();
+    check("not halted after a reset", cpu.halted(), false);
 }
 
 void testReadErrors() {
@@ -1453,6 +1544,125 @@ void testBuscrLock() {
     }
 }
 
+void setLock(bool on) {
+    m68k::Control060Registers c;
+    cpu.getControl060Registers(c);
+    c.buscr = on ? 0x80000000 : 0;
+    expect("setControl060Registers()", cpu.setControl060Registers(c));
+}
+
+// LK of a push that fails: set in a sequence locked by BUSCR.L (UM60 7-5, 8-22), once an operand access has begun it.
+// TAS and CAS push a dirty line of their operand before they lock the bus: LK clear (choice)
+void testLockedPush() {
+    const struct {
+        const char* name;
+        std::initializer_list<uint16_t> words;
+        bool lock;
+    } kCases[] = {
+        {"LK: BUSCR.L, a read that hits a dirty line", {0x2010}, true}, // MOVE.L (A0),D0
+        {"LK: BUSCR.L, CPUSHL", {0xf468}, true},                        // CPUSHL DC,(A0)
+        {"LK: CPUSHL without BUSCR.L", {0xf468}, false},
+        {"LK: the push before TAS", {0x4ad0}, false},                   // TAS (A0)
+        {"LK: the push before CAS", {0x0ed0, 0x0040}, false},           // CAS.L D0,D1,(A0)
+    };
+    for (const auto& k : kCases) {
+        fresh(k.name);
+        setMode(A, COPYBACK);
+        setCacr(EDC);
+        writeL(A + 4, 0x13572468);
+        setLock(k.lock);
+        if (k.lock) check("the operand before it", readL(BANK2), pattern(BANK2));
+        mem.fails.push_back({'w', A});
+        if (expect("the access error", runToError(k.words, A))) {
+            const Frame f = frame();
+            check("PBE and WE", f.fslw & KINDS, PBE | WE);
+            check("LK", f.fslw & LK, k.lock ? LK : 0);
+        }
+        setLock(false);
+        mem.fails.clear();
+    }
+}
+
+// A bit field of 5 bytes on two pages with different cache modes: each part is written as its own page says (UM60 5-14),
+// copyback into the cache alone, writethrough and cache-inhibited to memory
+void testFieldOnTwoPages() {
+    const uint32_t at = 0x01fffffe, one = at & ~3u, two = BANK2; // banks 1 and 2 meet here
+    for (Mode m1 : {WRITETHROUGH, COPYBACK, PRECISE, IMPRECISE})
+        for (Mode m2 : {WRITETHROUGH, COPYBACK, PRECISE, IMPRECISE}) {
+            fresh("BFINS D1,(A0){4:32} on two pages");
+            const uint32_t old1 = mem.get(one, 4), old2 = mem.get(two, 4);
+            const uint32_t new1 = (old1 & 0xfffff000) | 0x123, new2 = 0x45678000 | (old2 & 0xfff);
+            setModes(m1, m2);
+            setCacr(EDC);
+            run({0xefd0, 0x1100}, at, 0, 0x12345678);
+            check("PC", regs.pc, CODE + 4);
+            check("memory, first page", mem.get(one, 4), m1 == COPYBACK ? old1 : new1);
+            check("memory, second page", mem.get(two, 4), m2 == COPYBACK ? old2 : new2);
+            uint32_t v = 0;
+            check("first page cached", cached(one, &v), m1 <= COPYBACK);
+            check("first page, value", v, new1);
+            check("second page cached", cached(two, &v), m2 <= COPYBACK);
+            check("second page, value", v, new2);
+        }
+}
+
+// Exceptions of FP instructions: the vector is read as for any other one (UM60 5-9, 5.4.3), without a new line, so no
+// dirty line has to go. All four lines of its set are dirty, in bank 2
+void testFpVectors() {
+    const struct {
+        const char* name;
+        std::initializer_list<uint16_t> words;
+        int vector;
+        uint32_t pcr, fpcr;
+    } kCases[] = {
+        {"the vector of the disabled FPU", {0xf200, 0x0000}, 11, 2, 0},              // FMOVE FP0,FP0, PCR.DFP
+        {"the vector of FSIN", {0xf200, 0x000e}, 11, 0, 0},                          // FSIN FP0
+        {"the vector of a store with an overflow", {0xf210, 0x7400}, 53, 0, 0x1000}, // FMOVE.D FP0,(A0)
+    };
+    for (Mode m : {WRITETHROUGH, COPYBACK})
+        for (const auto& k : kCases) {
+            if (k.vector != 11 && model != m68k::Model::M68060) continue; // without an FPU it is always vector 11
+            fresh(k.name);
+            const uint32_t at = 4 * (uint32_t)k.vector, B = BANK2 + (at & ~15u);
+            setDefault(m);
+            setModes(PRECISE, COPYBACK);
+            setCacr(EDC);
+            for (int w = 0; w < 4; w++) writeL(way(B, w), 0xd0000000u + (uint32_t)w);
+            m68k::Control060Registers c;
+            cpu.getControl060Registers(c);
+            c.pcr |= k.pcr;
+            expect("setControl060Registers()", cpu.setControl060Registers(c));
+            m68k::M68060FpuRegisters f;
+            memset(&f, 0, sizeof f);
+            f.fpcr = k.fpcr;
+            f.fp[0].signExp = 0x7000;
+            f.fp[0].mant = 0x8000000000000000ull;
+            expect("setRegisters() of the FPU", fpu.setRegisters(f));
+            run(k.words, A);
+            check("the handler", regs.pc, handler(k.vector));
+            uint32_t reads = 0, wrong = 0;
+            for (const Call& call : mem.log)
+                if (call.kind == 'r') (call.addr == at && call.size == 4 ? reads : wrong)++;
+            check("one read of the vector", reads, 1);
+            check("other reads", wrong, 0);
+            check("no push", writesTo(BANK2, BANK2 + 0x10000), 0);
+            c.pcr &= ~2u;
+            expect("setControl060Registers()", cpu.setControl060Registers(c));
+            check("the vector is not in the cache", cached(at), false);
+            for (int w = 0; w < 4; w++) check("the dirty line is still there", cached(way(B, w)), true);
+        }
+    m68k::M68060FpuRegisters f;
+    memset(&f, 0, sizeof f);
+    expect("setRegisters() of the FPU", fpu.setRegisters(f));
+    // A vector that is in the cache comes from there ("handled in the normal manner")
+    fresh("the vector of FSIN, in the cache");
+    setCacr(EDC);
+    readL(44);
+    run({0xf200, 0x000e}, 0);
+    check("the handler", regs.pc, handler(11));
+    for (const Call& call : mem.log) check("no read", call.kind == 'r', false);
+}
+
 // FIC: half the instruction cache, as FOC for data (choice: index bits 9-4)
 void testHalfInstructionCache() {
     for (int half = 0; half < 2; half++) {
@@ -1481,6 +1691,22 @@ void testState() {
     check("a dirty line", cpu.hasDirtyCacheLines(), true);
     cpush(1, 3, 0);
     check("after CPUSHA", cpu.hasDirtyCacheLines(), false);
+    // Without a TTR and with the default mode writethrough: the caches alone decide which way an access takes
+    fresh("a cache switched on under CDIS");
+    m68k::Mmu060Registers none;
+    memset(&none, 0, sizeof none);
+    expect("setMmu060Registers()", cpu.setMmu060Registers(none));
+    expect("setCacheDisabled(true)", cpu.setCacheDisabled(true));
+    setCacr(EDC);
+    run({0x2010, 0x2010, 0x2010}, A); // MOVE.L (A0),D0, three times; nothing but setCacheDisabled() between them
+    same("CDIS: a bus read", calls(), "r4 1000040");
+    expect("setCacheDisabled(false)", cpu.setCacheDisabled(false));
+    mem.log.clear();
+    cpu.step();
+    same("a line read", calls(), lineRead(A));
+    mem.log.clear();
+    cpu.step();
+    same("a hit", calls(), "");
     fresh("loadState()");
     setMode(A, COPYBACK);
     setCacr(EDC);
@@ -1554,27 +1780,37 @@ int main() {
     mem.inhibitLine = 1;
     mem.cpu = &cpu;
     expect("set68060() refused", cpu.set68060(&unit, &fpu));
-    testReadMiss();
-    testReadHit();
-    testWriteMiss();
-    testWriteHit();
-    testCinvCpush();
-    testInstructionCache();
-    testCacr();
-    testSpecial();
-    testMove16Dirty();
-    testRandom();
-    testBufferedWrites();
-    testPrecise();
-    testPushErrors();
-    testReadErrors();
-    testOneInstruction();
-    testPushErrorAndException();
-    testLateErrors();
-    testBuscrLock();
-    testHalfInstructionCache();
-    testState();
-    testSnoop();
+    for (m68k::Model m : {m68k::Model::M68060, m68k::Model::M68LC060, m68k::Model::M68EC060}) {
+        const int before = failures;
+        model = m;
+        testReadMiss();
+        testReadHit();
+        testWriteMiss();
+        testWriteHit();
+        testCinvCpush();
+        testCacheOpcodes();
+        testInstructionCache();
+        testCacr();
+        testSpecial();
+        testMove16Dirty();
+        testRandom();
+        testBufferedWrites();
+        testBufferedFastPage();
+        testPrecise();
+        testPushErrors();
+        testReadErrors();
+        testOneInstruction();
+        testPushErrorAndException();
+        testLateErrors();
+        testBuscrLock();
+        testLockedPush();
+        testFpVectors();
+        testFieldOnTwoPages();
+        testHalfInstructionCache();
+        testState();
+        testSnoop();
+        if (failures != before) printf("  %d failures on model %d\n", failures - before, (int)m);
+    }
     printf("m68060 cache_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures != 0;
 }
