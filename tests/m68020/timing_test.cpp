@@ -1015,9 +1015,12 @@ void testUnits() {
     }
     s = usual();
 
-    // A bus error and an address error end the instruction: the short bus fault in its place. Its row has one read and
-    // ten writes; frames of this size or less add nothing
-    const int fault = find("Bus Cycle Fault (Short)")->cache.clocks;
+    // A bus error ends the instruction: the long bus fault in its place (the $B frame, M10.8). Its row has one read and
+    // 24 writes; frames of this size or less add nothing. An odd target is taken at the boundary after the instruction:
+    // its time, then the short bus fault (the $A frame), whose row has one read and ten writes
+    const int faultLong = find("Bus Cycle Fault (Long)")->cache.clocks;
+    const int faultShort = find("Bus Cycle Fault (Short)")->cache.clocks;
+    const int jmpAbsW = sum(find("JMP")->cache, JUMP[ABSW].cache).clocks;
     for (int kind = 0; kind < 3; kind++) {
         static const char* const names[] = {"bus error, read", "bus error, write", "address error"};
         Code c = Code().add(0x2211);                     // MOVE.L (A1),D1
@@ -1025,18 +1028,23 @@ void testUnits() {
         if (kind == 2) c = Code().add(0x4ef8).add(TARGET + 1); // JMP to an odd address
         const char* const name = names[kind];
         bus.failAt = kind < 2 ? DATA + 0x40 : 1;
+        // The $A frame of an odd target is a unit of its own after the JMP's, in the same step: in its bus cycles,
+        // cycles() has the JMP's time too, which the check of the Bus does not expect
+        const bool wrongBefore = bus.wrong;
         const Result r = measure(name, c, s, true, 0, NOTHING, 0);
         m68k::Registers now;
         cpu.getRegisters(now);
         expect(now.pc == HANDLER && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER);
         // The cycle that failed is not one of the exception's
-        const int extra = 3 * larger(0, r.data - (kind < 2) - 11);
+        const int fault = kind < 2 ? faultLong : jmpAbsW + faultShort;
+        const int extra = 3 * larger(0, r.data - (kind < 2) - (kind < 2 ? 25 : 11));
         expect(r.clocks == fault + extra, name, "clocks", r.clocks, fault + extra);
         // Whether the cycle that fails has its wait states is left open
         const Result slow = measure(name, c, s, true, 0, NOTHING, 5);
         const int most = fault + extra + 5 * slow.data, least = most - (kind < 2 ? 5 : 0);
         expect(slow.clocks == most || slow.clocks == least, name, "clocks with 5 waits", slow.clocks, most);
         measure(name, c, s, true, 0, WRITE, 5); // cycles() does not go back
+        if (kind == 2) bus.wrong = wrongBefore;
         bus.failAt = 1;
         runs++;
     }
@@ -1312,9 +1320,10 @@ void testCoprocessor() {
         m68k::Registers now;
         cpu.getRegisters(now);
         expect(now.pc == HANDLER && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER);
-        // The cycle that failed is not one of the exception's; the row has 11, more than there are
-        const int fault = find("Bus Cycle Fault (Short)")->cache.clocks;
-        const int most = fault + 3 * larger(0, f.data + bus.spaceCalls - 11);
+        // The cycle that failed is not one of the exception's, nor are the accesses to the coprocessor before it (the
+        // fault ends the instruction's unit); the long row ($B) has 25, more than there are
+        const int fault = find("Bus Cycle Fault (Long)")->cache.clocks;
+        const int most = fault + 3 * larger(0, f.data - 1 - 25);
         expect(f.clocks == most, name, "clocks", f.clocks, most);
         bus.failAt = 1;
         runs++;

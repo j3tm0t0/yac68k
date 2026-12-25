@@ -237,19 +237,19 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
 // The bytes of a bit field in memory: n = 1 to 5 bytes from addr, big-endian, as one operand. 1 to 4 bytes are one
 // operand of that size, split into bus cycles as any other; 5 bytes are split at the long word boundary inside them
 template <int MODEL> uint32_t Core<MODEL>::bfReadPart(uint32_t addr, int n, int fc) {
-    switch (n) {
-    case 1: return readCycles<1>(addr, fc);
-    case 2: return readCycles<2>(addr, fc);
-    case 3: return readCycles<3>(addr, fc);
-    default: return readCycles<4>(addr, fc);
+    switch (n) { // through readOp020(): a bus error can be continued (src/m68020_fault.inc)
+    case 1: return readOp020<1>(addr, fc);
+    case 2: return readOp020<2>(addr, fc);
+    case 3: return readOp020<3>(addr, fc);
+    default: return readOp020<4>(addr, fc);
     }
 }
 template <int MODEL> void Core<MODEL>::bfWritePart(uint32_t addr, int n, uint32_t v, int fc) {
     switch (n) {
-    case 1: writeCycles<1>(addr, v, fc); break;
-    case 2: writeCycles<2>(addr, v, fc); break;
-    case 3: writeCycles<3>(addr, v, fc); break;
-    default: writeCycles<4>(addr, v, fc); break;
+    case 1: writeOp020<1>(addr, v, fc); break;
+    case 2: writeOp020<2>(addr, v, fc); break;
+    case 3: writeOp020<3>(addr, v, fc); break;
+    default: writeOp020<4>(addr, v, fc); break;
     }
 }
 template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) {
@@ -377,17 +377,19 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     }
     const uint32_t m = Mask<S>::v;
     if (MODEL >= 4) checkLocked040(addr, S); // src/m68040_mmu.inc
-    lockBus(true);
-    const uint32_t v = readCycles<S, false>(addr, fcData());
+    const bool again = lockStart020(); // completed before a bus error after it (src/m68020_fault.inc)
+    if (!again) lockBus(true);
+    const uint32_t v = lockedRead020<S>(addr);
     cmp<S>(d_[dc], v);
     if (flagZ_) {
-        writeCycles<S, false>(addr, d_[du] & m, fcData());
+        lockedWrite020<S>(addr, d_[du] & m);
     } else {
         d_[dc] = (d_[dc] & ~m) | v;
         // 68040: the value read is written back, so that the locked sequence ends with a write (UM40 7-26)
         if (MODEL >= 4) writeCycles<S, false>(addr, v, fcData());
     }
-    lockBus(false);
+    if (!again) lockBus(false);
+    opLock_ = 0xffff;
     prefetch();
 }
 
@@ -410,20 +412,22 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
         checkLocked040(a1, S);
         checkLocked040(a2, S);
     }
-    lockBus(true);
-    const uint32_t v1 = readCycles<S, false>(a1, fcData());
-    const uint32_t v2 = readCycles<S, false>(a2, fcData());
+    const bool again = lockStart020(); // completed before a bus error after it (src/m68020_fault.inc)
+    if (!again) lockBus(true);
+    const uint32_t v1 = lockedRead020<S>(a1);
+    const uint32_t v2 = lockedRead020<S>(a2);
     cmp<S>(d_[dc1], v1);
     if (flagZ_) cmp<S>(d_[dc2], v2);
     if (flagZ_) {
-        writeCycles<S, false>(a1, d_[du1] & m, fcData());
-        writeCycles<S, false>(a2, d_[du2] & m, fcData());
+        lockedWrite020<S>(a1, d_[du1] & m);
+        lockedWrite020<S>(a2, d_[du2] & m);
     } else {
         d_[dc2] = (d_[dc2] & ~m) | v2;
         d_[dc1] = (d_[dc1] & ~m) | v1;
         if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26; PRM 4-68: 1)
     }
-    lockBus(false);
+    if (!again) lockBus(false);
+    opLock_ = 0xffff;
     prefetch();
 }
 
