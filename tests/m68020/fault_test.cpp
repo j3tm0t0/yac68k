@@ -1535,6 +1535,30 @@ void testStepReturns() {
     if (!cpu.setModel(m68k::Model::M68020)) expect(name, "setModel back", false);
 }
 
+// A handler gives a $B frame an odd instruction address: the address error of the run again has the same long word each
+// time, so it is taken and not deferred for ever (step() would not return, without any bus cycle)
+void testOddInstructionAddress() {
+    const char* name = "RTE of $B with an odd instruction address";
+    for (int model = 0; model < 2; model++) {
+        if (model && !cpu.setModel(m68k::Model::M68030)) continue; // not in this build
+        for (uint32_t odd = 1; odd < 8; odd += 2) {
+            fill();
+            const uint16_t code[] = {0x2210}; // MOVE.L (A0),D1
+            start(code, 1, 0x2700);
+            mem.failKind = 'r';
+            mem.failAddr = DATA;
+            cpu.step();
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (!f) continue;
+            mem.put(f + 0x14, 4, CODE + odd);
+            cpu.step(); // RTE
+            for (int i = 0; i < 4 && regs().pc != handler(3); i++) cpu.step();
+            expect(name, "no address error", regs().pc == handler(3));
+        }
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect(name, "setModel back", false);
+}
+
 // Stage C filled with JMP (A1) to the word of stage B, whose long word (that of both) cannot be read: the failed word
 // is not read again before its fault
 void testJumpToMarked() {
@@ -2566,6 +2590,7 @@ int main() {
     testRegistersWithMark();
     testStepReturns();
     testAnyFrameReturns();
+    testOddInstructionAddress();
     testJumpToMarked();
     testImagesAndHandlers();
     testDataAndPrefetchFault();
