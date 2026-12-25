@@ -279,7 +279,8 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
 - CPU space (function code 7): one `cpuSpaceRead()` / `cpuSpaceWrite()` call per operand, of size 1, 2 or 4, for MOVES
   with SFC / DFC = 7, BKPT (its answer is executed), CALLM / RTM with access level hardware, and the coprocessor
   interface (an FPU, for example). Each is described below; by default nothing answers.
-- `busLock(true)` and `busLock(false)` around the read-modify-write cycles of CAS, CAS2 and TAS.
+- `busLock(true)` and `busLock(false)` around the read-modify-write cycles of CAS, CAS2 and TAS. On the 68060 also for
+  L in the BUSCR, where the lock can last over several instructions and their fetches ([CPU model](#cpu-model)).
 - Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
 
   ```cpp
@@ -1474,6 +1475,34 @@ bool start060(m68k::Cpu& cpu) {
   `m68k::Control060Registers` (`getControl060Registers()`, `setControl060Registers()`, which refuses another
   identification or revision). Neither is part of `CpuState`. Reset clears TC, BUSCR, the PCR's bits and E of the four
   transparent translation registers (UM60 8-14).
+- BUSCR (UM60 7-4, 7-5) drives `Bus::busLock()`. `busLock(true)` comes before the bus cycles of the next operand access
+  after L is set, after the push of a line that the access hits and after its table search (choices, as for TAS and CAS:
+  UM60 C-7). `busLock(false)` comes after the bus cycles of the first operand write while LE is set, or when a MOVEC
+  clears L. Choices:
+  - After that write the accesses are not locked while L stays set; a MOVEC that writes L = 1 again starts a new
+    sequence. LE without L does nothing. The lock ends after the whole operand, also when it is misaligned (the manual
+    forbids it for the last write) and its bus cycles are in two lines or pages, with the data cache on or off; an FP
+    operand of 8 or 12 bytes, each register of FMOVEM.X, the frame of FSAVE, the two bytes of UNPK to memory and a bit
+    field in 5 bytes are one operand each; MOVEM and FMOVEM of FPCR, FPSR and FPIAR have one operand for each register (a choice), MOVE16 one for its
+    line. (MOVEP, CAS2 and CHK2 are not on the 68060: vector 61.)
+  - The operands of the sequence call the Bus, also in a fast page and in a page that the fast path knows, as those of
+    CAS. TAS, CAS and the update of U in a table search make no calls of their own inside the sequence.
+  - Every exception copies L to SL and LE to SLE, clears L and LE, and calls `busLock(false)` if the lock was asserted:
+    before its frame, and for an interrupt before the acknowledge cycle. SLE is a copy, although Figure 7-5 gives it the
+    opposite sense. A second exception, a bus error on the frame for example, copies again. Reset and a change of
+    model end the lock too.
+  - `setControl060Registers()` writes BUSCR as MOVEC does: with L set, LOCK comes with the next operand access unless
+    it is asserted already. `Mmu060State` has BUSCR and the state of LOCK; `loadMmu060State()` calls `busLock()` if
+    that changes whether LOCK is asserted, as its last step. `setRegisters()` leaves BUSCR and the lock alone.
+    `loadState()`, also of the same model, keeps BUSCR (it is not part of `CpuState`) but negates LOCK with
+    `busLock(false)` if it is asserted: with L set, the next operand access asserts it again; a lock that the write
+    with LE has ended stays ended. Load `Mmu060State` after it to have the saved state of LOCK again.
+  - `reset()`, `loadState()` and a change of model also end, with one `busLock(false)`, a lock that a Bus callback
+    left behind when it left `step()` with `longjmp` inside TAS, CAS, CAS2 or a table search (on every model).
+  - The reads of RTE's frame are operands: as the first access after L is set, they are locked. A table search whose
+    update of U comes before the first locked access locks the bus for that update on its own.
+  - LK in the FSLW: for an access error while L is set (UM60 8-22), also after the write with LE, and also for a push
+    and an instruction word fetched while L was set (see the access errors below).
 - Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
   choice for PC-relative operands, as the instruction MMU serves the prefetches). The Bus sees operands in aligned
   pieces, as on the 68040.
@@ -1512,7 +1541,8 @@ bool start060(m68k::Cpu& cpu) {
   - With NAD or NAI in the CACR a miss makes no line. DPI: CPUSH leaves the lines of the data cache valid. EBC is kept,
     CABC and CUBC do nothing: there is no branch cache, which programs could tell only by the time.
   - The lines of TAS and CAS are pushed before the lock. While L in the BUSCR is set, every operand goes past the data
-    cache as those of TAS and CAS do (UM60 5-5).
+    cache as those of TAS and CAS do: a line that it hits is pushed if dirty and invalidated, a miss makes no line
+    (UM60 5-5).
   - The table searches go past the data cache, so the tables must not be in copyback pages (UM60 5-9, 8-26).
   - A line of instructions is read from the long word on that is needed.
 
@@ -1631,9 +1661,8 @@ bool start060(m68k::Cpu& cpu) {
   - MC68EC060 (UM60 B-1): there is no table search. The transparent translation registers and the default attributes of
     TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
     PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
-- Not yet: the copy of BUSCR's L and LE to SL and SLE on an exception and `busLock()` for L (#195), and the 68060 timing
-  (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The
-  design is in #18.
+- Not yet: the 68060 timing (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of
+  STOP and a bus cycle). The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1863,7 +1892,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Mmu040State` (`yac68k/m68040.h`) | `saveMmu040State()`, `loadMmu040State()` | the MMU registers and both ATCs (68EC040: the access control registers, and no entry) |
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
-  | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
+  | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, the state of LOCK, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
   | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines; about 20 Kbytes |
   | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 

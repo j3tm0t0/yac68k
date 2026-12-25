@@ -97,7 +97,7 @@ template <> struct Functions<m68k::Mmu060State> {
     template <class S> static void add(Fields& f, const S& s) {
         const auto& r = s.registers;
         for (uint32_t v : {s.version, (uint32_t)s.model, r.tc, r.urp, r.srp, r.itt0, r.itt1, r.dtt0, r.dtt1,
-                           s.control.buscr, s.control.pcr, s.fetchFault})
+                           s.control.buscr, s.control.pcr, s.fetchFault, (uint32_t)s.lock})
             f.push_back(v);
         addAtc(f, s.inst), addAtc(f, s.data);
     }

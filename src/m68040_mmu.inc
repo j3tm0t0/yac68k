@@ -308,10 +308,13 @@ uint32_t Core<MODEL>::searchTables040(WALK walk, uint32_t la, int fc, bool write
 // Sets U in the page descriptor at the address at with a locked read-modify-write (UM40 3-21); d: what it read. In CAS2
 // the lock can be there already, if one of its operands took the place of the other in the ATC. False: bus error
 template <int MODEL> bool Core<MODEL>::walkSetUsed040(uint32_t at, uint32_t& d) {
-    const bool lock = !busLocked_;
-    if (lock) bus_->busLock(true);
+    // A locked read-modify-write (UM40 3-21). 68060: or inside that of BUSCR, which this write does not end (LE ends it
+    // with an operand's write only)
+    // walkLocked_: so that endBusLock() ends it if a callback leaves step() in between
+    const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
+    if (lock) walkLocked_ = true, bus_->busLock(true);
     const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
-    if (lock) bus_->busLock(false);
+    if (lock) walkLocked_ = false, bus_->busLock(false);
     return ok;
 }
 
@@ -331,6 +334,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryRead040(uint32_t pa, u
 // The bus cycles of a part of an operand (1 to 4 bytes inside a page) at a physical address
 template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, int fc, bool fast) {
     uint32_t v = 0;
+    lockOperand060();
     while (left > 0) {
         if (MODEL == 6) unit().cycleAddr_ = pa;
         CycleClass c;
@@ -382,6 +386,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         const uint32_t v = readTranslated040(addr, n, fc, fast);
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
+    if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     if (fast && translate040_ && !dataCache040()) {
         if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
             uint32_t v = 0;

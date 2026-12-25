@@ -38,7 +38,8 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     readExt();
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     if (op & 1) {
-        *reg = rn & bits;
+        if (reg == &u.buscr_) writeBuscr060(rn & bits); // src/m68k_state.cpp
+        else *reg = rn & bits;
         updateTranslate060();
         // The instructions after a change of the translation come through the new one (a choice, as on the 68040)
         const int c = ext & 0xfff; // TC, the TTRs, URP and SRP

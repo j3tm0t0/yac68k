@@ -762,6 +762,7 @@ template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int f
 // ---------------------------------------------------------------- execution
 
 template <int MODEL> void Core<MODEL>::reset() {
+    endBusLock(); // of a callback that has left step() inside TAS, CAS or a table search (src/m68k_state.cpp)
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;

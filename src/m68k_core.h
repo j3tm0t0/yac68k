@@ -582,6 +582,28 @@ public:
     }
     void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    // LOCK of BUSCR (src/m68k_state.cpp): asserted before the first bus cycle of an operand, after a line push and the
+    // table search; negated after the bus cycles of a write with LE set. Not by the accesses of a table search
+    // (inIack_)
+    void lockOperand060() {
+        if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
+    }
+    // LE ends the lock only after the whole operand, not after its part of a line or a page: holdLock060() before its
+    // parts, endOperand060(held) after them
+    bool holdLock060() {
+        const bool held = lockHeld060_;
+        lockHeld060_ = true;
+        return held;
+    }
+    void endOperand060(bool held) {
+        lockHeld060_ = held;
+        lockWritten060();
+    }
+    void lockWritten060() {
+        if (MODEL == 6 && lock060_ && (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON && !inIack_ &&
+            !lockHeld060_)
+            setLock060(LOCK_ENDED);
+    }
     void finishWrites060();
     void noteFetch060(bool atc);
     // Whether a failed fetch of the long word at a (logical or physical), in the processing of an access error, an
@@ -735,7 +757,7 @@ public:
     int findLine040(int cache, uint32_t pa) const;
     int victim040(int cache, uint32_t pa) const;
     void takeLine040(int i);
-    void writePush040(int fc);
+    void writePush040(int fc, bool fast = true);
     bool pushCycles040(int fc);
     bool tryPush040(int fc = FC_SUPER_DATA);
     void cleanLine060(int i);
@@ -775,7 +797,8 @@ public:
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
     uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false);
-    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    // one: the long words are one operand (68060: for LE), not one for each control register
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool one = true);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();
     bool fpCondition040(uint16_t predicate, bool& result);
