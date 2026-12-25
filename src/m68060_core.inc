@@ -36,7 +36,7 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     write<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
     write<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
     write<4>(sp + 8, addr & ~1u);
-    jumpVector(read<4>(vectorAddress(3)));
+    jumpVector(readVector(3));
     faultPcSet_ = false;
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
@@ -75,6 +75,7 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->flushAtcs();
     unit060_->fetchFault_ = 0; // a fetch that failed on the 68040 waits still (CpuCore::failedFetch_)
     unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+    unit060_->clearCaches();
     updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
     if (hasFp060()) fpu060_->calls_->reset(*fpu060_);

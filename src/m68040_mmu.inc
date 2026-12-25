@@ -20,6 +20,7 @@
 // straight to the host memory (hostOperand040()). The replacement counter steps and the bus cycles count as ever.
 // The accesses of TAS, CAS and CAS2 count as writes in translate040(), and never go to the host memory.
 // CpuCore::forgetXlat() drops what is known; updateTranslate040() calls it for every change of TC and the TTRs.
+// The 68060 has no fast path yet.
 //
 // The MC68EC040 (UM40 B-5 to B-12) has no paged translation: its access control registers are the transparent
 // translation registers, and unit040_->tc_ is 0, whatever its TC holds. So there is no table search, and its ATCs
@@ -462,6 +463,9 @@ template <int MODEL> void Core<MODEL>::checkLocked040(uint32_t addr, int size) {
     if (MODEL != 6 && !translate040_) return;
     noteAccess040(addr, size, 0, fcData(), false);
     if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why | M68040Unit::LOCKED);
+    // Its line leaves the data cache before the lock (UM60 5-5, C-7). There is one: opCas() leaves a misaligned operand
+    // to software
+    if (MODEL == 6) tasLine040(unit().physical_[0]);
 }
 
 // Before FSAVE writes its first long word: the pages of all n have to be there (UM40 7-38). No write-back

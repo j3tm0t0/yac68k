@@ -48,9 +48,9 @@ public:
 
     // Address of exception vector v: from address 0 on the 68000, from VBR on the 68010 and later
     uint32_t vectorAddress(int v) const { return (MODEL >= 1 ? vbr_ : 0) + (uint32_t)v * 4; }
-    // The handler's address, for the 68020 and later. On the 68040 a miss makes no line in the data cache (UM40 4-7)
+    // The handler's address, for the 68020 and later. 68040, 68060: a miss makes no line in the data cache (UM40 4-7)
     uint32_t readVector(int v) {
-        if (MODEL == 4 && slow040_) return readTranslated040(vectorAddress(v), 4, fcData(), true, false);
+        if (MODEL >= 4 && slow040_) return readTranslated040(vectorAddress(v), 4, fcData(), true, false);
         return read<4>(vectorAddress(v));
     }
     // 68010 and later: the format / vector offset word of an exception stack frame (format in bits 15-12, then the
@@ -576,8 +576,8 @@ public:
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
     void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);
-    bool buffered060(int fc, uint8_t mode) const {
-        return (cacr_ & 0x20000000) && (mode == 0 || mode == 3) && (fc & 3) == 1 && !busLocked_ && !inGroup0_ &&
+    bool buffered060(int fc, uint8_t mode) const { // every mode but noncachable precise and BYPASS
+        return (cacr_ & CACR060_ESB) && (mode <= 1 || mode == 3) && (fc & 3) == 1 && !locked040() && !inGroup0_ &&
                !(undo040_ & UNDO_SYSTEM);
     }
     void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
@@ -592,11 +592,16 @@ public:
     void beginDouble060(uint32_t addr);
     void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
     [[noreturn]] void restart060();
+    bool writeMemory040(uint32_t pa, uint32_t v, int left, int fc, bool fast, uint8_t mode);
+    void lose060(uint32_t fslw, uint32_t addr);
+    void latePush060();
+    void moveLine060(int fc, uint8_t mode);
+    [[noreturn]] void fillFault060(uint32_t pa);
     // Bits of the FSLW (UM60 Figure 8-6); those of the translation are in mmu060
     static constexpr uint32_t FSLW_MA = 0x08000000, FSLW_LK = 0x02000000, FSLW_READ = 0x01000000,
                               FSLW_WRITE = 0x00800000, FSLW_LONG = 0x00400000, FSLW_WORD = 0x00200000,
-                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_SBE = 0x2000,
-                              FSLW_RE = 0x20, FSLW_WE = 0x10;
+                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_SBE = 0x2000, FSLW_PBE = 0x4000,
+                              FSLW_LINE = 0x00080000, FSLW_RE = 0x20, FSLW_WE = 0x10;
     [[noreturn]] void addressError060(uint32_t addr);
     void rte060();
     void movec060(uint16_t op);
@@ -666,9 +671,15 @@ public:
     M68040Unit* unitOf(const M68040Unit*) const { return unit040_; }
     M68060Unit* unitOf(const M68060Unit*) const { return unit060_; }
     Unit& unit() const { return *unitOf(static_cast<const Unit*>(nullptr)); }
-    // The caches of src/m68040_cache.inc. The 68060, whose CACR has EDC and EIC in the same bits, has none yet (#194)
-    bool dataCache040() const { return MODEL != 6 && CpuCore::dataCache040(); }
-    bool instCache040() const { return MODEL != 6 && CpuCore::instCache040(); }
+    // The number of the set for pa in a cache (0: data, 1: instructions). 68060: with FOC or FIC only half of the sets;
+    // as with atcSets040(), the number loses its highest bit, and a change flushes nothing
+    int cacheSet040(int cache, uint32_t pa) const {
+        const bool half = MODEL != 6 || (cacr_ & (cache ? CACR060_FIC : CACR060_FOC));
+        return (int)((pa >> 4) & (half ? 63 : 127));
+    }
+    // The operand is locked: it goes past the data cache. 68060: also with BUSCR.L (UM60 5-5)
+    bool locked040() const { return busLocked_ || (MODEL == 6 && (unit060_->buscr_ & BUSCR_L)); }
+    bool exception040() const { return inGroup0_ || (undo040_ & UNDO_SYSTEM); } // writes the frame of an exception
     // 68040, address translation (src/m68040_mmu.inc)
     static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
     // MC68EC060: E and P have no effect (UM60 B-1), so no search is made and nothing makes an entry in an ATC
@@ -725,7 +736,10 @@ public:
     int victim040(int cache, uint32_t pa) const;
     void takeLine040(int i);
     void writePush040(int fc);
+    bool pushCycles040(int fc);
     bool tryPush040(int fc = FC_SUPER_DATA);
+    void cleanLine060(int i);
+    void writeThrough060(int i, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     bool dropLine040(int i);
     [[noreturn]] void pushFault040();
     void addPush040();

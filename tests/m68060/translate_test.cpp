@@ -275,6 +275,21 @@ void testFields(m68k::Model model) {
                   (int)t.cacheMode == (c.physical ? 2 : 0),
               "case %d: W %d, S %d, mode %d", line, t.writeProtected, t.supervisorOnly, (int)t.cacheMode);
 
+        // The same with the page descriptor in a dirty line of the data cache: a table search does not look there
+        // (UM60 5-9), so memory has to count
+        m68k::ControlRegisters control;
+        m.cpu.getControlRegisters(control);
+        control.cacr = 0x80000000;
+        CHECK(m.cpu.setControlRegisters(control), "setControlRegisters()");
+        static m68k::Cache060State cache;
+        CHECK(m.cpu.saveCache060State(cache), "saveCache060State()");
+        cache.data.tag[(PAGES >> 4 & 127) * 4] = (PAGES & 0xfffffc00) | 0x1f;
+        for (uint32_t& v : cache.data.data[(PAGES >> 4 & 127) * 4]) v = 0x00b00001;
+        CHECK(m.cpu.loadCache060State(cache), "loadCache060State()");
+        const Translation cached = ask(m, LOGICAL + 0x234, c.fc, c.write);
+        CHECK(cached.fault == t.fault && cached.physical == t.physical, "case %d with the data cache: fault %d, %08x",
+              line, (int)cached.fault, cached.physical);
+
         // A descriptor that cannot be read. If only the second look at a protected page needs it, the fault stays
         for (int fail = 0; fail < 3; fail++) {
             m.bus.peeks = 0;

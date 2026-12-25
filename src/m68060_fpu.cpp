@@ -99,6 +99,8 @@ void M68060Fpu::saveState(Fpu060State& s) const {
 
 bool M68060Fpu::loadState(const Fpu060State& s) {
     if (s.version != Fpu060State::VERSION || s.used > 1 || s.waits > 1) return false;
+    for (int i = 0; i < 8 && !s.used; i++) // as after reset: NANs (what writes a register ends that state)
+        if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
     fpu::Extended operand;
     operand.signExp = s.operand.signExp;
     operand.mant = s.operand.mant;

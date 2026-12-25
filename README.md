@@ -1203,7 +1203,7 @@ bus cycle happens.
     writes memory also where a line has newer data. When it is false again, the lines are used as they were, also where
     memory was written since. To set it later without that, call `cacheSnoopRead(0, 0xffffffff)` and then
     `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
-    68020, the 68030 and the 68040.
+    68020, the 68030, the 68040 and the 68060.
   - The caches cost host time: in the measurement of #237, programs took 2.2 to 3.8 times as many host
     instructions as with the caches off.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill
@@ -1440,11 +1440,11 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 
 ### MC68060
 
-The 68060 is at its start (#18); for now it runs as the 68040 above without its caches, with its own FPU and the
-differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
+The 68060 is at its start (#18); for now it runs as the 68040 above, with its own caches and FPU and the differences
+below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
 
 ```cpp
-#include "yac68k/m68060.h"     // M68060Unit: the MMU registers, BUSCR and PCR
+#include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches (about 22 KB), BUSCR, PCR
 #include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (library yac68k::fpu_060)
 
 static m68k::M68060Unit unit; // each Cpu needs its own two objects
@@ -1505,6 +1505,27 @@ bool start060(m68k::Cpu& cpu) {
     with `loadState()` alone its frame has PF, or RE for a bus error.
   - If memory gives another page descriptor at the locked read before U is set than at the read before it, the later one
     is used, and its S and W count (a choice).
+- Caches (UM60 section 5) as on the 68040, but 8 Kbytes each, with these differences:
+  - One dirty bit for a line: a push always writes 16 bytes.
+  - A write-through access, a read too, that hits a dirty line pushes it first; the line stays valid (UM60 5-10).
+  - With NAD or NAI in the CACR a miss makes no line. DPI: CPUSH leaves the lines of the data cache valid. EBC is kept,
+    CABC and CUBC do nothing: there is no branch cache, which programs could tell only by the time.
+  - The lines of TAS and CAS are pushed before the lock. While L in the BUSCR is set, every operand goes past the data
+    cache as those of TAS and CAS do (UM60 5-5).
+  - The table searches go past the data cache, so the tables must not be in copyback pages (UM60 5-9, 8-26).
+  - A line of instructions is read from the long word on that is needed.
+
+  Choices:
+  - The replacement counters step as on the 68040; the manual says only "pseudo round-robin" (UM60 5-4).
+  - Half a cache (FOC, FIC) uses the first 64 of the 128 sets. A change of these bits flushes nothing, so a
+    program should use CPUSHA first: otherwise a line can be in the cache twice, and dirty data can be lost. CINV and
+    CPUSH work on all lines, also on those that no access finds with this bit.
+  - MOVE16 that hits a dirty line follows the general rules (UM60 5-10, 5-14): at its source on a write-through page the
+    line is pushed and stays valid; at its destination it is pushed before the write, but on a copyback page only
+    invalidated (UM60 5-9).
+  - CPUSH lets no interrupt in (on the chip it may, UM60 5-7).
+  - `cacheSnoopRead()` and `cacheSnoopWrite()` work as on the 68040, with whole lines, also for data in copyback pages.
+    The snooping of the chip only invalidates, for reads too, and gives no guarantee for copyback pages (UM60 5-10).
 - Exceptions (UM60 section 8):
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
@@ -1519,40 +1540,50 @@ bool start060(m68k::Cpu& cpu) {
     counts when it is used, with the PC of its own instruction (UM60 5-12, 8-5, 8-21), also behind the first word of
     the handler of an access error, an address error or a reset; only the long word with that first word is a double
     fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes are those of before the
-    instruction, which starts again after RTE. BPE is never set (no branch cache), PBE not yet (#194). Choices:
-    - LK is set for a bus error in a locked access: the operand of TAS and CAS, and the read-modify-write of a table
-      search that sets U in a page descriptor. Not for the search's other accesses, nor for a fault of the translation
-      for TAS and CAS, which comes before their lock (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
-      set for each fault of an access that a transparent translation register matched.
+    instruction, which starts again after RTE. BPE is never set (no branch cache). Choices:
+    - LK is set for a bus error in a locked access: the operand of TAS and CAS, every access while L in the BUSCR is set
+      (also a push, and an instruction word that was fetched then), and the read-modify-write of a table search that
+      sets U in a page descriptor. Not for the search's other accesses, nor for a fault of the translation for TAS and
+      CAS, which comes before their lock (UM60 Figure 4-9; 8-22 names "table searches"). TTR is set for each fault of an
+      access that a transparent translation register matched.
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
-    - An instruction fetch has SIZE = long word.
+    - An instruction fetch has SIZE = long word. MOVE16 never sets MA.
     - A bit field in 5 bytes is one long word operand at the address of its first byte.
     - A double precision operand has SIZE = double (8-23: "the original access size") and the address of its first byte.
       MA is set only if this address is not a multiple of 8, for the bytes from the next multiple of 8 on. The manual
       names no size for 12 bytes: each long word of an extended precision or packed decimal operand and of FMOVEM is an
       operand of its own.
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
-    - When a later bus cycle of a write fails, the bytes before it are written. The instruction starts again and is not
+    - A copyback write whose line cannot be read has RE and RW = 01 (or 11), and the instruction starts again.
+    - When a later bus cycle of a write fails, the bytes before it are written (in memory or in the
+      cache). The instruction starts again and is not
       recoverable if it reads them: a read-modify-write, or a MOVE whose operands overlap, as on the chip (UM60 8-25,
       8-28).
-  - The store buffer (ESB of the CACR) has no effect on the order of the writes. With it, a bus error on a write to a
-    write-through or a cache-inhibited imprecise page comes after the instruction: SBE and WE are set, the PC is that of
-    the next instruction, the instruction's other writes are done, and the failed one is lost (UM60 8-21, 8-27).
+  - The store buffer (ESB of the CACR) and the push buffer have no effect on the order of the writes. But a bus error
+    on a buffered write comes after the instruction: the PC is that of the next instruction, WE is set, and the write
+    is lost (UM60 8-21, 8-27, 8-28). With ESB, writes to all pages but the cache-inhibited precise ones are buffered:
+    SBE, and the instruction's other writes are done. Pushes of dirty lines, and the writes of MOVE16 but to
+    cache-inhibited precise pages (its data is in the push buffer, UM60 8-27), do not need ESB: PBE, and the rest of
+    the line is not written.
     Choices:
-    - The fault address is that of the operand ("meaningless" in UM60 8-28), and of several failed writes the first
-      counts. A trace exception of the instruction does not come.
-    - If another access of the same instruction has an access error, its target is odd, or an FMOVE has a floating-point
-      exception of its own, the frame has SBE and the write's address, but the PC of the instruction, which starts
-      again. If the write works then, the other exception comes; if it fails again, so does this access error.
-    - Exception frames, TAS, CAS and MOVES with function code 0, 3, 4 or 7 do not use the buffer, nor do copyback pages
-      while there is no data cache.
+    - A copyback write that goes to memory, as with the data cache off, is buffered (8-27 counts copyback to the
+      imprecise modes; 5-6 names only write-through and cache-inhibited imprecise).
+    - The fault address is that of the operand, for a push the physical one of the line ("meaningless" in UM60 8-28).
+      For a push SIZE is 11, TT and TM are 0. The line is then as after a push without an error.
+    - Of several failed writes the first counts, with both SBE and PBE if there was one of each kind. A trace exception
+      of the instruction does not come.
+    - If another access of the same instruction has an access error, its target is odd, it takes a trap, or an FMOVE
+      has a floating-point exception of its own, the frame describes the lost write, but has the PC of the
+      instruction, which starts again. If the write works then, the other exception comes; if it fails again, so does
+      this access error.
+    - Exception frames, TAS, CAS, MOVES with function code 0, 3, 4 or 7, and operands while L in the BUSCR is set do not
+      use the store buffer. A push that fails in exception processing ends it, and the exception comes again.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
-- Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode; the
-  last two are line F exceptions otherwise until they exist (#194). PTEST is a line F exception, and so are CINV and
-  CPUSH with scope 00. This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060
-  does not recognize, "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12
-  (CPUSH) and PRM 6-4 (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 is a line F exception until it
-  exists.
+- Line F: PFLUSH, PLPAR, PLPAW, and CINV and CPUSH with a scope other than 00 are privilege violations in user mode.
+  PTEST is a line F exception, and so are CINV and CPUSH with scope 00. This is a choice, as the manual contradicts
+  itself: by UM60 8-9 a line F word that the 68060 does not recognize, "e.g., PTEST", takes vector 11, but 11-4 calls
+  PTEST an illegal instruction, and UM60 D-12 (CPUSH) and PRM 6-4 (CINV) say that scope 00 "causes illegal
+  instruction trap".
 - The FPU (UM60 section 6, 8-8, 8-9) is the `M68060Fpu`, in the library `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`,
   `YAC68K_FPU_060_SRCS`); a 68060 build of the core links without it. `Cpu::reset()` and a change to the 68060 reset
   it, and `M68060Fpu::getRegisters()` and `setRegisters()` reach its registers. FSAVE and FRESTORE are privileged and
@@ -1598,9 +1629,9 @@ bool start060(m68k::Cpu& cpu) {
   - MC68EC060 (UM60 B-1): there is no table search. The transparent translation registers and the default attributes of
     TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
     PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
-- Not yet: the lock of BUSCR (#195: L makes writes precise and sets LK in the fault status long word, and an exception
-  copies L and LE to SL and SLE), the caches, and the 68060 timing (the times of the 68020
-  for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The design is in #18.
+- Not yet: the copy of BUSCR's L and LE to SL and SLE on an exception and `busLock()` for L (#195), and the 68060 timing
+  (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The
+  design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1831,6 +1862,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
   | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
+  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines; about 20 Kbytes |
   | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 
   With them, a 68030, 68040 or 68060 continues exactly as without the interruption: the same bus cycles, table searches
@@ -1844,10 +1876,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   revision in PCR with that of the `M68060Unit`. Of the 68030's replacement history only a full ATC without any history
   bit is refused; other combinations that this library never reaches are accepted and only change which entry is
   replaced next. If one of a group fails, load the state from before again, or use a new `Cpu`.
-- **Data in dirty lines of the 68040 is not in memory.** It is lost if you save the CPU and the memory while
-  `hasDirtyCacheLines()` is true. Save `Cache040State` too, or call `cacheSnoopRead(0, 0xffffffff)` before you save
-  them, which writes it to memory unless there is a bus error.
-  `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
+- **Data in dirty lines of the 68040 and 68060 is not in memory.** It is lost if you save the CPU and the memory while
+  `hasDirtyCacheLines()` is true. Save `Cache040State` or `Cache060State` too, or call
+  `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
+  `loadState()` of a 68030, 68040 or 68060 state empties both caches (a choice), so that the CPU reads the memory that you
   restore and nothing from after the state was saved; it does not write dirty lines to memory. Without the state of the
   caches, a program that goes on after `saveState()` and `loadState()` into the same `Cpu` therefore reads its lines
   again, with more Bus calls and clocks. The 68020's instruction cache keeps its entries, as in 1.1.0.
@@ -1913,8 +1945,9 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
   data does not reach the read, and the answer is that of the `read` buffer. If only one of the two is a buffer and the
   other the Bus, the library cannot know whether they are the same memory: the result is `Unreadable` if the pushed
   descriptor and the one to be read differ.
-- 68060: a search for a write ends at the first descriptor with W, and a user access at one with S. `translate()` looks
-  further then, so that `t.physical` has the page; it is 0 if there is none or if a descriptor cannot be read.
+- 68060: a table search goes past the data cache, so a descriptor in a dirty line is not seen. A search for a write ends
+  at the first descriptor with W, and a user access at one with S. `translate()` looks further then, so that
+  `t.physical` has the page; it is 0 if there is none or if a descriptor cannot be read.
 - An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 of the 68030 match it only with RWM = 1. A
   read that hits in a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
 - A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if

@@ -1,6 +1,6 @@
-// MC68060, MC68LC060 and MC68EC060: Mmu060State and Fpu060State field by field: which values the load functions accept, that a refused state
-// changes nothing and an accepted one is saved again as it was, and that a load alone brings back everything. The
-// programs that are saved and loaded after each step are in saved_state_test.cpp.
+// MC68060, MC68LC060 and MC68EC060: Mmu060State, Cache060State and Fpu060State field by field: which values the load
+// functions accept, that a refused state changes nothing and an accepted one is saved again as it was, and that a load
+// alone brings back everything. The programs that are saved and loaded after each step are in saved_state_test.cpp.
 #include <stdio.h>
 #include <string.h>
 
@@ -74,6 +74,8 @@ struct Machine {
 // The names of save and load
 bool save(Machine& m, m68k::Mmu060State& s) { return m.cpu.saveMmu060State(s); }
 bool load(Machine& m, const m68k::Mmu060State& s) { return m.cpu.loadMmu060State(s); }
+bool save(Machine& m, m68k::Cache060State& s) { return m.cpu.saveCache060State(s); }
+bool load(Machine& m, const m68k::Cache060State& s) { return m.cpu.loadCache060State(s); }
 bool save(Machine& m, m68k::Fpu060State& s) { return m.fpu.saveState(s), true; }
 bool load(Machine& m, const m68k::Fpu060State& s) { return m.fpu.loadState(s); }
 
@@ -88,6 +90,16 @@ Fields fields(const m68k::Mmu060State& s) {
     const m68k::Mmu060Registers& r = s.registers;
     Fields f = {s.version, (uint64_t)s.model, r.tc,   r.urp,           r.srp,         r.itt0,
                 r.itt1,    r.dtt0,            r.dtt1, s.control.buscr, s.control.pcr, s.fetchFault};
+    add(f, s.inst), add(f, s.data);
+    return f;
+}
+void add(Fields& f, const m68k::Cache060State::Lines& l) {
+    f.insert(f.end(), l.tag, l.tag + 512);
+    for (const auto& line : l.data) f.insert(f.end(), line, line + 4);
+    f.push_back(l.counter);
+}
+Fields fields(const m68k::Cache060State& s) {
+    Fields f = {s.version, (uint64_t)s.model};
     add(f, s.inst), add(f, s.data);
     return f;
 }
@@ -177,14 +189,67 @@ void testMmu(Model model) {
         cpu.failedFetchAtc = atc != 0;
         CHECK(m.cpu.loadState(cpu), "a failed fetch");
         EXPECT(s0, true, s.fetchFault = 0);
-        for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x40u, 0x02000040u})
+        for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x40u, 0x02000040u, 0x02000200u, 0x02001000u})
             EXPECT(s0, atc != 0 && pages, s.fetchFault = why);
         EXPECT(s0, atc != 0 && pages && !supervisor, s.fetchFault = 0x100); // SP
         EXPECT(s0, atc == 0, s.fetchFault = 0x20);
         EXPECT(s0, atc == 0, s.fetchFault = 0x28);
-        for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000200u, 0x02000020u, 0x10u, 0x80000000u})
+        EXPECT(s0, atc == 0, s.fetchFault = 0x02000028); // LK: with BUSCR.L
+        for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000000u, 0x02000300u, 0x10u, 0x80000000u})
             EXPECT(s0, false, s.fetchFault = why);
     }
+}
+
+void testCaches(Model model) {
+    Machine m(model);
+    static m68k::Cache060State s0; // static, like the others: 20 Kbytes
+    clear(s0);
+    CHECK(save(m, s0), "saveCache060State()");
+    s0.data.tag[4 * 9 + 2] = 0x1234541f; // dirty
+    s0.data.tag[4 * 9 + 3] = 0x22345001;
+    s0.data.tag[511] = 0x1234541f;
+    s0.inst.tag[4 * 9] = 0x12345401; // the same address as in the other cache
+    for (uint32_t i = 0; i < 4; i++) s0.data.data[4 * 9 + 2][i] = 0x01020304 * (i + 1);
+    s0.inst.data[4 * 9][3] = 0x4e714e71;
+    s0.data.counter = 3;
+    s0.inst.counter = 1;
+    CHECK(!m.cpu.hasDirtyCacheLines(), "a dirty line after reset()");
+#define CACHE(accepted, ...)                                                                                          \
+    do {                                                                                                              \
+        static m68k::Cache060State s;                                                                                 \
+        memcpy(static_cast<void*>(&s), &s0, sizeof s);                                                                \
+        __VA_ARGS__;                                                                                                  \
+        expect(m, s, accepted, #__VA_ARGS__);                                                                         \
+    } while (0)
+    CACHE(true, (void)s);
+    CACHE(false, s.version = 0);
+    CACHE(false, s.version = m68k::Cache060State::VERSION + 1);
+    for (Model other : {Model::M68040, Model::M68060, Model::M68LC060, Model::M68EC060})
+        CACHE(other == model, s.model = other);
+    CACHE(false, s.data.counter = 4);
+    CACHE(false, s.inst.counter = 4);
+    for (uint32_t d = 1; d < 15; d++) CACHE(false, s.data.tag[38] = 0x12345401 | d << 1); // one D bit for a line
+    CACHE(false, s.data.tag[40] = 0x1e; s.data.data[40][0] = 0);                          // dirty, but not valid
+    CACHE(false, s.inst.tag[36] |= 0x1e);
+    CACHE(false, s.data.tag[38] |= 0x20);
+    CACHE(false, s.inst.tag[36] |= 0x200);
+    CACHE(false, s.data.tag[39] = 0x12345401); // the address of line 38
+    CACHE(false, s.inst.tag[37] = 0x12345401);
+    // Bit 10 of the address: sets 64 to 127 have only addresses with it, sets 0 to 63 those without it, or all (FOC, FIC)
+    CACHE(true, s.data.tag[4 * 64 + 1] = 0x12345401);
+    CACHE(false, s.data.tag[4 * 64 + 1] = 0x12345001);
+    CACHE(true, s.inst.tag[4 * 127] = 0x12345401);
+    CACHE(false, s.inst.tag[4 * 127] = 0x12345801);
+    CACHE(true, s.inst.tag[4 * 63] = 0x12345801);
+
+    // The dirty lines come back, and loadState() drops them
+    m68k::CpuState cpu;
+    m.cpu.saveState(cpu);
+    CHECK(load(m, s0) && m.cpu.hasDirtyCacheLines(), "no dirty line after a load");
+    CHECK(m.cpu.loadState(cpu) && !m.cpu.hasDirtyCacheLines(), "a dirty line after loadState()");
+    CHECK(load(m, s0) && m.cpu.cacheSnoopRead(0x12345400, 0x800) && !m.cpu.hasDirtyCacheLines(), "cacheSnoopRead()");
+    CHECK(m.memory.get(0x5490, 4) == 0x01020304 && m.memory.get(0x549c, 4) == 0x04080c10, "the line in memory");
+    CHECK(m.cpu.setModel(Model::M68000) && !save(m, s0) && !load(m, s0), "a state of the 68060 on a 68000");
 }
 
 void testFpu() {
@@ -195,6 +260,8 @@ void testFpu() {
     EXPECT(s0, true, (void)s);
     EXPECT(s0, false, s.version = m68k::Fpu060State::VERSION + 1);
     EXPECT(s0, false, s.used = 2);
+    EXPECT(s0, false, s.fp[0].signExp = 0x3fff); // after reset each register is a NAN
+    EXPECT(s0, false, s.fp[7].mant = 0);
     EXPECT(s0, false, s.fpcr = 0x10);
     EXPECT(s0, false, s.fpsr = 8);
     EXPECT(s0, false, s.fpiar = 2);
@@ -345,7 +412,7 @@ int main() {
         printf("SKIP: no MC68060 in this build\n");
         return 0;
     }
-    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testMmu(model);
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testMmu(model), testCaches(model);
     testFpu();
     testLoad(Model::M68060);
     testLoad(Model::M68LC060);

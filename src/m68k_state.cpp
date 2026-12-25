@@ -486,14 +486,17 @@ void CpuCore::assignState(const CpuState& s) {
     if (unit060_) unit060_->fetchFault_ = 0; // not in the state: loadMmu060State() has it. Without: faultStatus060()
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()
-    // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
-    // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
+    // The caches of the 68030, 68040 and 68060 are not in the state: empty, so that nothing reads data from after the
+    // state was saved. Dirty lines are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (is030(model_)) clear030(CACR_CD | CACR_CI);
 #ifdef YAC68K_WITH_68040
     if (is040(model_)) {
         unit040_->clearCaches();
         unit040_->busFree_ = unit040_->fpFree_ = cycles_; // nor are these in the state
     }
+#endif
+#ifdef YAC68K_WITH_68060
+    if (is060(model_)) unit060_->clearCaches();
 #endif
     updateSlow040();
     updateAttention();
@@ -774,6 +777,53 @@ template <class ATC> static bool validAtc(const ATC& atc, bool halfSets, bool (*
     }
     return true;
 }
+
+// Both caches, for Cache040State and Cache060State. Lines that are not valid are saved as 0
+template <int SETS, class STATE> static void saveLines(const CacheUnit040<SETS>& u, STATE& s) {
+    typename STATE::Lines* const to[2] = {&s.data, &s.inst};
+    for (int cache = 0; cache < 2; cache++) {
+        for (int i = 0; i < 4 * SETS; i++) {
+            const uint32_t tag = to[cache]->tag[i] = u.cacheTag_[cache][i]; // 0 if it is not valid
+            for (int n = 0; n < 4; n++) to[cache]->data[i][n] = tag ? u.cacheData_[cache][i][n] : 0;
+        }
+        to[cache]->counter = u.cacheCounter_[cache] & 3;
+    }
+}
+
+template <int SETS, class STATE> static void assignLines(CacheUnit040<SETS>& u, const STATE& s) {
+    const typename STATE::Lines* const from[2] = {&s.data, &s.inst};
+    for (int cache = 0; cache < 2; cache++) {
+        for (int i = 0; i < 4 * SETS; i++) {
+            const bool valid = (from[cache]->tag[i] & CacheUnit040<SETS>::LINE_VALID) != 0;
+            u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
+            for (int n = 0; n < 4 && valid; n++) u.cacheData_[cache][i][n] = from[cache]->data[i][n];
+        }
+        u.cacheCounter_[cache] = from[cache]->counter;
+    }
+}
+
+// Whether a program can reach these lines
+template <int SETS, class STATE> static bool validLines(const STATE& s) {
+    typedef CacheUnit040<SETS> Unit;
+    if (s.inst.counter > 3 || s.data.counter > 3) return false;
+    for (int i = 0; i < Unit::LINES; i++) {
+        const uint32_t inst = s.inst.tag[i], data = s.data.tag[i];
+        if (inst & Unit::LINE_DIRTY) return false;
+        if ((data & Unit::LINE_DIRTY) && !(data & Unit::LINE_VALID)) return false;
+        if (((inst & Unit::LINE_VALID) && (inst & 0x3e0)) || ((data & Unit::LINE_VALID) && (data & 0x3e0)))
+            return false;
+        // Bit 10 of the address is in the tag and the number of the set, on the 68060 (128 sets). With FOC or FIC, or if
+        // the line is from a time with it, the set is one of the first 64 whatever the bit is
+        if (i >= 4 * 64 && (inst & Unit::LINE_VALID) && !(inst & 0x400)) return false;
+        if (i >= 4 * 64 && (data & Unit::LINE_VALID) && !(data & 0x400)) return false;
+        for (int k = i & ~3; k < i; k++) {
+            if ((inst & Unit::LINE_VALID) && s.inst.tag[k] == inst) return false;
+            if ((data & Unit::LINE_VALID) && !((s.data.tag[k] ^ data) & ~(uint32_t)Unit::LINE_DIRTY))
+                return false;
+        }
+    }
+    return true;
+}
 #endif
 
 // The MMUs and the caches of the 68040
@@ -811,14 +861,7 @@ void CpuCore::saveCache040State(Cache040State& s) const {
     const M68040Unit& u = *unit040_;
     s.version = Cache040State::VERSION;
     s.model = model_;
-    Cache040State::Lines* const to[2] = {&s.data, &s.inst};
-    for (int cache = 0; cache < 2; cache++) {
-        for (int i = 0; i < 256; i++) {
-            const uint32_t tag = to[cache]->tag[i] = u.cacheTag_[cache][i]; // 0 if it is not valid
-            for (int n = 0; n < 4; n++) to[cache]->data[i][n] = tag ? u.cacheData_[cache][i][n] : 0;
-        }
-        to[cache]->counter = u.cacheCounter_[cache] & 3;
-    }
+    saveLines(static_cast<const CacheUnit040<64>&>(u), s);
     // A time that is over is a large difference, also when cycles_ wraps
     const uint64_t bus = u.busFree_ - cycles_, fpu = u.fpFree_ - cycles_;
     s.busBusy = bus <= BUS_AHEAD040 ? (uint8_t)bus : 0;
@@ -826,34 +869,14 @@ void CpuCore::saveCache040State(Cache040State& s) const {
 }
 
 bool CpuCore::validCache040State(const Cache040State& s) {
-    if (s.version != Cache040State::VERSION || s.inst.counter > 3 || s.data.counter > 3) return false;
+    if (s.version != Cache040State::VERSION) return false;
     if (s.busBusy > BUS_AHEAD040 || (s.fpuBusy != 0 && s.model != Model::M68040)) return false;
-    for (int i = 0; i < 256; i++) {
-        const uint32_t inst = s.inst.tag[i], data = s.data.tag[i];
-        if (inst & M68040Unit::LINE_DIRTY) return false;
-        if ((data & M68040Unit::LINE_DIRTY) && !(data & M68040Unit::LINE_VALID)) return false;
-        if (((inst & M68040Unit::LINE_VALID) && (inst & 0x3e0)) || ((data & M68040Unit::LINE_VALID) && (data & 0x3e0)))
-            return false;
-        for (int k = i & ~3; k < i; k++) {
-            if ((inst & M68040Unit::LINE_VALID) && s.inst.tag[k] == inst) return false;
-            if ((data & M68040Unit::LINE_VALID) && !((s.data.tag[k] ^ data) & ~(uint32_t)M68040Unit::LINE_DIRTY))
-                return false;
-        }
-    }
-    return true;
+    return validLines<64>(s);
 }
 
 void CpuCore::assignCache040State(const Cache040State& s) {
     M68040Unit& u = *unit040_;
-    const Cache040State::Lines* const from[2] = {&s.data, &s.inst};
-    for (int cache = 0; cache < 2; cache++) {
-        for (int i = 0; i < 256; i++) {
-            const bool valid = (from[cache]->tag[i] & M68040Unit::LINE_VALID) != 0;
-            u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
-            for (int n = 0; n < 4 && valid; n++) u.cacheData_[cache][i][n] = from[cache]->data[i][n];
-        }
-        u.cacheCounter_[cache] = from[cache]->counter;
-    }
+    assignLines(static_cast<CacheUnit040<64>&>(u), s);
     u.busFree_ = cycles_ + s.busBusy;
     u.fpFree_ = cycles_ + s.fpuBusy;
 }
@@ -905,7 +928,7 @@ bool CpuCore::setControl060Registers(const Control060Registers& r) {
 }
 
 #ifdef YAC68K_WITH_68060
-// The MMUs of the 68060
+// The MMUs and the caches of the 68060
 void CpuCore::saveMmu060State(Mmu060State& s) const {
     const M68060Unit& u = *unit060_;
     s.version = Mmu060State::VERSION;
@@ -923,13 +946,15 @@ static bool validData060(uint32_t tag, uint32_t data) {
 }
 
 // The bits of the FSLW that an instruction fetch leaves (Core::noteFetch060(), UM60 8-22 to 8-24): those of a fault of
-// the MMU, of which there is one, or RE, with TTR if a transparent translation register matched
+// the MMU, of which there is one, or RE, with TTR if a transparent translation register matched.
+// LK: BUSCR.L was set then, or it was the locked read of a table search
 static bool validFetchFault060(uint32_t v, bool atc, bool supervisor) {
     enum : uint32_t { LK = 0x02000000, PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, TWE = 0x40,
                       RE = 0x20, TTR = 8 };
     if (v == 0) return true; // not known
+    v &= ~(uint32_t)LK;
     if (!atc) return (v & ~(uint32_t)TTR) == RE;
-    return v == PTA || v == PTB || v == IL || v == PF || (v == SP && !supervisor) || v == TWE || v == (TWE | LK);
+    return v == PTA || v == PTB || v == IL || v == PF || (v == SP && !supervisor) || v == TWE;
 }
 
 bool CpuCore::validMmu060State(const Mmu060State& s) const {
@@ -951,12 +976,33 @@ void CpuCore::assignMmu060State(const Mmu060State& s) {
     u.fetchFault_ = s.fetchFault;
     updateTranslate060();
 }
+
+void CpuCore::saveCache060State(Cache060State& s) const {
+    s.version = Cache060State::VERSION;
+    s.model = model_;
+    saveLines(static_cast<const CacheUnit040<128>&>(*unit060_), s);
+}
+
+// A line of the 68060 has one D bit
+bool CpuCore::validCache060State(const Cache060State& s) {
+    if (s.version != Cache060State::VERSION) return false;
+    for (int i = 0; i < M68060Unit::LINES; i++) {
+        const uint32_t dirty = s.data.tag[i] & M68060Unit::LINE_DIRTY;
+        if (dirty != 0 && dirty != M68060Unit::LINE_DIRTY) return false;
+    }
+    return validLines<128>(s);
+}
+
+void CpuCore::assignCache060State(const Cache060State& s) { assignLines(static_cast<CacheUnit040<128>&>(*unit060_), s); }
 #endif
 
 bool CpuCore::dirtyLines040() const {
-    if (!is040(model_)) return false;
-    for (int i = 0; i < 256; i++)
-        if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
+    const uint32_t* tags = is040(model_)   ? unit040_->cacheTag_[0]
+                           : is060(model_) ? unit060_->cacheTag_[0]
+                                           : nullptr;
+    const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
+    for (int i = 0; tags && i < n; i++)
+        if (tags[i] & M68040Unit::LINE_DIRTY) return true;
     return false;
 }
 
@@ -1003,6 +1049,7 @@ constexpr uint32_t Cache030State::VERSION;
 constexpr uint32_t Mmu040State::VERSION;
 constexpr uint32_t Mmu060State::VERSION;
 constexpr uint32_t Cache040State::VERSION;
+constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 

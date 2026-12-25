@@ -45,6 +45,7 @@ class M68040Fpu;        // yac68k/m68040_fpu.h
 struct Mmu040Registers; // yac68k/m68040.h
 struct Mmu040State;
 struct Cache040State;
+struct Cache060State;
 class M68060Unit;       // yac68k/m68060.h: the parts of the MC68060 that the program supplies
 class M68060Fpu;        // yac68k/m68060_fpu.h
 struct Mmu060Registers; // yac68k/m68060.h
@@ -750,9 +751,9 @@ public:
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
     bool hasCacheDisable() const { return cacheDisableOf(model_); }
-    // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled. Not the 68060 (until its caches, #194)
+    // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled
     static bool cacheDisableOf(Model m) {
-        return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m);
+        return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m) || is060(m);
     }
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
@@ -893,6 +894,9 @@ public:
     void updateTranslate040();
     // 68040: DE and IE of CACR (src/m68040_cache.inc)
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
+    // 68060: EDC and EIC are the same bits. NAD, ESB, DPI, FOC, NAI and FIC (UM60 5-5, 5-6)
+    enum : uint32_t { CACR060_NAD = 0x40000000u, CACR060_ESB = 0x20000000u, CACR060_DPI = 0x10000000u,
+                      CACR060_FOC = 0x08000000u, CACR060_NAI = 0x4000u, CACR060_FIC = 0x2000u };
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
     void updateSlow040() {
@@ -915,7 +919,8 @@ public:
     // The bits of the 68060's registers (UM60 Figures 4-3 to 4-5, 7-5 and 3-5). PCR060_ID: identification and revision,
     // which no write changes; the MC68060's identification is $0430, that of the MC68LC060 and MC68EC060 $0431 (UM60
     // A-1, B-1)
-    enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, PCR060_BITS = 0x83u, PCR060_ID = 0xffffff00u,
+    enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, BUSCR_L = 0x80000000u,
+                      PCR060_BITS = 0x83u, PCR060_ID = 0xffffff00u,
                       PCR060_MC68060 = 0x04300000u, PCR060_MC68LC060 = 0x04310000u };
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) {
         if (is060(model_)) return false;
@@ -934,6 +939,9 @@ public:
     void saveMmu060State(Mmu060State& s) const;
     bool validMmu060State(const Mmu060State& s) const;
     void assignMmu060State(const Mmu060State& s);
+    void saveCache060State(Cache060State& s) const;
+    static bool validCache060State(const Cache060State& s); // except the model
+    void assignCache060State(const Cache060State& s);
 
     // The fast path of translated accesses (src/m68030_mmu.inc, "The fast path"): what is known of the entries of the
     // 68030's ATC, one bit per entry. xlatRead_ / xlatWrite_: an ordinary read / write that finds the entry needs no
@@ -1002,11 +1010,12 @@ public:
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
     // Not in the state: the MMU, the caches and the FPU. They have functions of their own, below (the FPU: M68040Fpu),
-    // for after loadState(). Data of the 68040 that is only in dirty lines is lost without its Cache040State: save that
-    // too, or call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory, and go on only if it returns
-    // true. loadState() empties the caches of the 68030 and 68040, without a write of dirty lines; the 68020's keeps its
-    // entries, and the MMU and the FPU stay as they are if the model does not change (README, "Saving and restoring
-    // state").
+    // for after loadState(). Data of the 68040 or 68060 that is only in dirty lines is lost without its Cache040State or
+    // Cache060State: save that too, or call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory, and go
+    // on only if it returns true.
+    // loadState() empties the caches of the 68030, 68040 and 68060, without a write of dirty lines; the 68020's keeps
+    // its entries, and the MMU and the FPU stay as they are if the model does not change (README, "Saving and
+    // restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -1074,7 +1083,7 @@ public:
     // 68060, isp is its one SSP and msp is 0.
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The CDIS input of the 68020, 68030 and 68040 (README, "MC68020", "MC68030", "MC68040"): while true the caches
+    // The CDIS input from the 68020 on (README, the chapters of the models): while true the caches
     // are not used and keep their entries, those of the 68040 also data that is not in memory yet. Returns false, and
     // changes nothing, on another model. Not in a Bus callback
     bool setCacheDisabled(bool disabled);
@@ -1171,18 +1180,21 @@ public:
     // two entries for one address in a set, and a fetchFault that does not fit CpuState::failedFetch.
     bool saveMmu060State(Mmu060State& s) const;
     YAC68K_NODISCARD bool loadMmu060State(const Mmu060State& s);
-    // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before
-    // saveState() without saveCache040State(), or before your program reads the emulated memory directly. It looks at
-    // all 256 lines, and costs nothing while the CPU runs
+    // The caches of the 68060, 68LC060 and 68EC060 (Cache060State): the rules of saveCache040State()
+    bool saveCache060State(Cache060State& s) const;
+    YAC68K_NODISCARD bool loadCache060State(const Cache060State& s);
+    // Whether the data cache of the 68040 or 68060 holds data that is not in memory yet; false on the other models. Ask
+    // before saveState() without saveCache040State() or saveCache060State(), or before your program reads the emulated
+    // memory directly. It looks at all lines, and costs nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
-    // For a device, or your program, that uses the emulated memory directly while the 68040 has its data cache on:
-    // call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it writes
-    // them. The first writes data that is only in the cache to memory; the second makes the lines there invalid in
-    // both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback, but
-    // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
-    // but the device must not go on, as the data is still only in the cache. Both work on caches that are off too; a
-    // range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they were
-    // (README, "MC68040"). On the other models true, without effect
+    // For a device, or your program, that uses the emulated memory directly while the 68040 or 68060 has its data cache
+    // on: call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it
+    // writes them. The first writes data that is only in the cache to memory; the second makes the lines there invalid
+    // in both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback,
+    // but not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is
+    // lost, but the device must not go on, as the data is still only in the cache. Both work on caches that are off
+    // too; a range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they
+    // were (README, "MC68040"). On the other models true, without effect
     YAC68K_NODISCARD bool cacheSnoopRead(uint32_t physical, uint32_t length);
     YAC68K_NODISCARD bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
