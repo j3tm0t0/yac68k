@@ -120,7 +120,7 @@ struct Mmu060State {
 
 // The contents of the 68060's caches (Cpu::saveCache060State() / loadCache060State()), apart from CpuState: about 20
 // Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
-// loadCache060State() ignores what is in them. Also for the 68LC060 and 68EC060
+// loadCache060State() ignores what is in them, but refuses one that is dirty. Also for the 68LC060 and 68EC060
 struct Cache060State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveCache060State() writes VERSION; loadCache060State() accepts only it

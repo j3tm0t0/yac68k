@@ -365,6 +365,60 @@ void testSetModel(Model model) {
           "model %d: fault status %08x, %08x", (int)model, frame[0][3], frame[1][3]);
 }
 
+// An instruction fetch that fails while BUSCR.L is set, by a bus error or in the MMU: its word is not used yet when the
+// state is saved and loaded, and L is clear when it is. LK is in the fault status, as the fetch was locked
+void testLockedFetch(Model model, bool page) {
+    const uint32_t ROOT = 0x2000, POINTERS = 0x2200, PAGES = 0x2400, HANDLER = CODE + 0x80;
+    const uint32_t start = page ? DATA + 0xff0 : CODE, why = page ? 0x02000200 : 0x02000020; // LK, PF or RE
+    Machine from(model), to(model);
+    for (Machine* m : {&from, &to}) {
+        m->memory.put(8, 4, HANDLER);
+        for (uint32_t a = PHYSICAL; a < PHYSICAL + 0x1000; a += 2) m->memory.put(a, 2, 0x4e71);
+        m->memory.put(ROOT + 4 * (DATA >> 25), 4, POINTERS | 0xa);
+        m->memory.put(POINTERS, 4, PAGES | 0xa);
+        m->memory.put(PAGES, 4, PHYSICAL | 0x19); // and the next page is not there
+        if (!page) m->memory.fail = CODE + 0x10;
+    }
+    m68k::Mmu060Registers mmu;
+    mmu.urp = mmu.srp = ROOT;
+    mmu.itt0 = mmu.dtt0 = 0x0000a040; // supervisor accesses below 16 Mbytes
+    if (page) mmu.tc = 0x8000;
+    else mmu.itt0 = 0; // no TTR in the fault status
+    CHECK(from.cpu.setMmu060Registers(mmu), "setMmu060Registers()");
+    m68k::Control060Registers control;
+    from.cpu.getControl060Registers(control);
+    control.buscr = 0x80000000;
+    CHECK(from.cpu.setControl060Registers(control), "setControl060Registers()");
+    m68k::Registers r;
+    from.cpu.getRegisters(r);
+    r.pc = start;
+    r.prefetch[0] = r.prefetch[1] = 0x4e71;
+    from.cpu.setRegisters(r);
+    m68k::CpuState cpu;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch) break;
+    }
+    m68k::Mmu060State s;
+    CHECK(cpu.failedFetch && cpu.failedFetchAtc == page && from.cpu.pc() != HANDLER, "no failed fetch that waits");
+    CHECK(save(from, s) && s.fetchFault == why, "model %d: fetchFault %08x", (int)model, s.fetchFault);
+    CHECK(to.cpu.loadState(cpu) && load(to, s), "model %d: the state is refused", (int)model);
+    uint32_t frame[2][4];
+    for (int i = 0; i < 2; i++) {
+        Machine& m = i ? to : from;
+        control.buscr = 0;
+        CHECK(m.cpu.setControl060Registers(control), "setControl060Registers()");
+        for (int k = 0; k < 10 && m.cpu.pc() != HANDLER; k++) m.cpu.step();
+        CHECK(m.cpu.pc() == HANDLER, "model %d: no access error", (int)model);
+        for (uint32_t k = 0; k < 4; k++) frame[i][k] = m.memory.get(STACK - 16 + 4 * k, 4);
+    }
+    CHECK(!memcmp(frame[0], frame[1], sizeof frame[0]), "model %d: another frame after the load", (int)model);
+    CHECK((frame[1][3] & 0x02001fe8) == (why & 0x02001fe8) && (frame[1][3] & 0x20) == (why & 0x20) &&
+              frame[1][2] == start + 0x10,
+          "model %d: address %08x, fault status %08x", (int)model, frame[1][2], frame[1][3]);
+}
+
 // The page descriptor changes between its read and the locked read that sets U: the later one is used, and its S and W
 // count. So a user's entry never has S, and each state that is saved can be loaded. MOVES.L (A0),D1 or D1,(A0)
 void testChangedDescriptor() {
@@ -439,6 +493,9 @@ int main() {
     testSetModel(Model::M68LC060);
     testSetModel(Model::M68EC060);
     testChangedDescriptor();
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testLockedFetch(model, false);
+    testLockedFetch(Model::M68060, true);
+    testLockedFetch(Model::M68LC060, true);
     if (failures) {
         printf("%d FAILED\n", failures);
         return 1;

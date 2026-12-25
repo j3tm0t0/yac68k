@@ -1482,8 +1482,8 @@ bool start060(m68k::Cpu& cpu) {
   - After that write the accesses are not locked while L stays set; a MOVEC that writes L = 1 again starts a new
     sequence. LE without L does nothing. The lock ends after the whole operand, also when it is misaligned (the manual
     forbids it for the last write) and its bus cycles are in two lines or pages, with the data cache on or off; an FP
-    operand of 8 or 12 bytes, each register of FMOVEM.X, the frame of FSAVE and a bit field in 5 bytes are one operand
-    each; MOVEM and FMOVEM of FPCR, FPSR and FPIAR have one operand for each register (a choice), MOVE16 one for its
+    operand of 8 or 12 bytes, each register of FMOVEM.X, the frame of FSAVE, the two bytes of UNPK to memory and a bit
+    field in 5 bytes are one operand each; MOVEM and FMOVEM of FPCR, FPSR and FPIAR have one operand for each register (a choice), MOVE16 one for its
     line. (MOVEP, CAS2 and CHK2 are not on the 68060: vector 61.)
   - The operands of the sequence call the Bus, also in a fast page and in a page that the fast path knows, as those of
     CAS. TAS, CAS and the update of U in a table search make no calls of their own inside the sequence.
