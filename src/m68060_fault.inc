@@ -3,8 +3,8 @@
 // The bus cycles are the code of the 68040 (src/m68040_fault.inc), but every access that fails, also a write, ends its
 // instruction, which starts again after RTE (UM60 8-21): RTE reads only the SR, the PC and the format.
 //
-// So the registers go back to what they were when the instruction began. They are all copied then
-// (rememberRegisters060()), not one by one as on the 68040, because an instruction that writes has changed its
+// So the registers go back to what they were when the instruction began. They are all copied then (beginInstruction(),
+// shared with the 68010 and 68020), not one by one as on the 68040, because an instruction that writes has changed its
 // condition codes, and MOVEM its registers. Exception processing notes the SR and the stack pointers in addition
 // (rememberSystem040()): the exception comes again after RTE; but a trace exception is lost, as the traced instruction
 // is complete and the frame has no bit for it (a choice).
@@ -29,18 +29,6 @@
 
 namespace m68k {
 namespace detail {
-
-// Before each instruction. The copies are those of the 68010, which has another use for them
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::rememberRegisters060() {
-    for (int i = 0; i < 8; i++) snapD_[i] = d_[i];
-    for (int i = 0; i < 8; i++) snapA_[i] = a_[i];
-    snapFlags_[0] = flagX_;
-    snapFlags_[1] = flagN_;
-    snapFlags_[2] = flagZ_;
-    snapFlags_[3] = flagV_;
-    snapFlags_[4] = flagC_;
-    undo040_ = UNDO_REGISTERS;
-}
 
 // For undoInstr040(), after the SR and the stack pointers of UNDO_SYSTEM. Not after an interrupt or a trace exception,
 // which come between two instructions
@@ -96,7 +84,6 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     if (lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
-    operand060(); // src/m68060_timing.inc
     if (fast && translate040_ && !dataCache040()) {
         if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
             for (int i = size - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;

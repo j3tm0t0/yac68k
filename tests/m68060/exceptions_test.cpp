@@ -1115,6 +1115,8 @@ void testOpcodeMap() {
                     if (op >= 0xf000) e = lineF(op, (sr & S) != 0);
                     else if (op >= 0xa000 && op <= 0xafff) e = Expected{kException, 10};
                     else if (unimplementedInteger(op, ext, odd != 0)) e = Expected{kException, 61};
+                    else if (op == 0x4ac8) e = Expected{kException, sr & S ? 4 : 8}; // HALT (UM 9-30; a choice)
+                    else if (op == 0x4acc) continue; // PULSE: NOP's handler, unimplemented_test.cpp
                     if (e.rule == kLater) {
                         later++;
                         if ((sr & S) && op >= 0xf000 && lineF(op, false).vector == 8) {

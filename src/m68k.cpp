@@ -75,6 +75,21 @@ void clearMissing(detail::CpuCore* c) {
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();
     c->copInterrupts_ = false;
+    // Failed fetches of the 68020 and 68030 that are not taken yet (CpuState::failedFetch, failedFetchNext): the
+    // 68000 and 68010 have no such state, nor the 68040 (frames of its own). They are dropped; the words in the pipe
+    // stay as they are (0). One of the 68040 becomes their mark: taken when its word is used
+    const bool marks = detail::CpuCore::hasMarks(c->model_);
+    if (!marks) c->clearFaults020();
+    c->clearRerun();
+    if (marks && c->failedFetch_) {
+        c->pfMark_[0] = c->failedFetch_;
+        c->pfMark_[1] = 0;
+        c->pfLow_ = 0;
+        c->fetchHook_ = c->pipeFault_ = true;
+        c->failedFetch_ = 0;
+        c->failedFetchAtc_ = false; // (a bus error on these models, whatever the 68040's cause was)
+        c->updateAttention();
+    }
     if (!c->hasMaster()) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
@@ -95,7 +110,20 @@ void clearMissing(detail::CpuCore* c) {
     c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> and later mask with addrMask_; the other cores with
     // 0xffffff)
+    const uint32_t oldMask = c->addrMask_;
     c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
+    // The marks and the images of fetches (src/m68020_fault.inc) hold bus addresses: made those of the new width.
+    // Their long words are near the PC (the words of the instruction and those after it): the address is the PC's
+    // plus the distance that the old width gives, signed, so that a carry past bit 23 counts (PC $00FFFFFE, the long
+    // word at $01000000, 0 in 24 bits). Bits 0 and 1 (valid, the FC's S) are inside both masks
+    const uint32_t pc = c->pc_ & ~3u;
+    uint32_t* keys[] = {&c->pfMark_[0], &c->pfMark_[1], &c->imgKey_[0], &c->imgKey_[1]};
+    for (uint32_t* k : keys) {
+        if (!*k) continue;
+        uint32_t d = ((*k & ~3u) - pc) & oldMask;
+        if (d > (oldMask >> 1)) d |= ~oldMask; // behind the PC (the long word of the PC itself is at distance 0)
+        *k = ((pc + d) | (*k & 3u)) & c->addrMask_;
+    }
 }
 
 void switchTo(unsigned char* storage, Model model) {

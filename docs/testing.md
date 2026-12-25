@@ -77,10 +77,11 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
   model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
-  47,978 and 47,979 instructions). An instruction must not have the illegal instruction, line A or line F handler,
+  47,978 and 47,980 instructions). An instruction must not have the illegal instruction, line A or line F handler,
   every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
   F until it comes); whoever adds it removes the mark. The
-  68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
+  68030's words of coprocessor ID 0 that are no PMMU instruction, and the 68060's HALT, are `PRIVILEGED`: a privilege
+  violation in user mode.
 - `sweep_test` (with the 68010 to 68060): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
   these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
   68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
@@ -139,7 +140,10 @@ cd build && ctest
 - `m68060_timing_rules_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 core against these tables and the
   rules of section 10, written without reading the core: each row and addressing mode with hits, the misses of 10.3 with
   0 to 3 wait states, misaligned operands, exceptions, all operation words (with the time of their kind, or a bound;
-  those with a memory operand also during a line fill), buffered writes during a line fill, double faults,
+  those with a memory operand also during a line fill; all after ADDQ to each
+  address register, and before TST.L with the registers that they change), buffered writes,
+  double faults, synchronizing and FP instructions while the FPU or the bus is busy, caches, translation and fast pages
+  on and off,
   the FPU beside the integer unit, and random programs with ESS on and off (pairs and stalls), also with `saveState()`,
   `loadState()`, `setRegisters()` and `setCycles()` between two instructions. The choices that it takes from the README
   are in its first lines. Arguments: the number of programs and the first one.

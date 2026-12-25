@@ -431,7 +431,7 @@ void testState() {
         cpu.setRegisters(first);
         cpu.step();
         cpu.step(); // ADDQ.L #4
-        expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
         expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
         setCacr(EDC | EIC);
         copyback(true);
@@ -691,7 +691,7 @@ void testFpu() {
             case 0: expect("loadState() refused", cpu.loadState(st)); break;
             case 1: cpu.setRegisters(r); break;
             case 2:
-                expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+                expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
                 expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
                 setCacr(EDC | EIC); // no setRegisters(): it would clear what is left as well
                 break;
@@ -1228,6 +1228,200 @@ void testReview3() {
         check("clocks", movem, 25);
         check("as 16 x MOVE.L D0,(A1)+", movem, moves);
     }
+    // The stall of a register used for an address lies inside the wait for a fill (10.2, 3.; 10.3.4): ADD.L (A0),D0
+    // misses with 3 wait states on each read, ADDQ.L #1,A1 or ADDQ.L #1,D3, then MOVE.L (A1),D1 hits another line and
+    // waits as long with its stall of 2 as without
+    {
+        uint64_t t[2] = {0, 0};
+        alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+        for (int stall = 0; stall < 2; stall++) {
+            program(stall ? "ADDQ.L #1,A1, MOVE.L (A1),D1 after a miss" : "ADDQ.L #1,D3, MOVE.L (A1),D1 after a miss",
+                    {0xd090, (uint16_t)(stall ? 0x5289 : 0x5283), 0x2211});
+            setCacr(EDC | EIC);
+            copyback(true);
+            expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+            m68k::BusClass slow;
+            slow.portWidth = 32;
+            slow.waits.read32 = 3;
+            expect("setBusClass() refused", cpu.setBusClass(1, slow));
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 1));
+            first.a[1] = B - 1; // (A1) at B after the ADDQ, or B - 1: the same line
+            if (!stall) first.a[1] = B;
+            measure(true, 3);
+            first.a[0] = A + 0xe00; // a line not in the cache
+            t[stall] = measure(false, 3);
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 0));
+        }
+        title = "MOVE.L (A1),D1 during a fill";
+        expect("it waits for the fill", t[0] > 2);
+        check("with a stall of 2 as without", t[1], t[0]);
+    }
+}
+
+// Wait states on every access of the 64 KB of the test (0: none)
+void waitStates(int read, int write) {
+    alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+    expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+    m68k::BusClass slow;
+    slow.portWidth = 32;
+    slow.waits.read8 = slow.waits.read16 = slow.waits.read32 = (uint8_t)read;
+    slow.waits.write8 = slow.waits.write16 = slow.waits.write32 = (uint8_t)write;
+    expect("setBusClass() refused", cpu.setBusClass(1, slow));
+    expect("setPageClass() refused", cpu.setPageClass(0, 1, read || write ? 1 : 0));
+}
+
+// The clocks of the instructions words after the NOP and with the NOP after them (steps: the instructions), in the
+// second run; FP registers set for each run
+uint64_t clocksOf(const char* name, std::initializer_list<uint16_t> words, int steps, uint32_t cacr, int read = 0,
+                  int write = 0, void (*setup)() = nullptr) {
+    program(name, words);
+    setCacr(cacr);
+    waitStates(read, write);
+    if (setup) setup();
+    mem.put(A, 4, 3); // no divide by zero
+    mem.put(A + 4, 4, 3);
+    mem.put(B, 4, 3);
+    uint64_t t = 0;
+    for (int run = 0; run < 2; run++) {
+        fpRegisters(0);
+        cpu.setRegisters(first);
+        cpu.step();
+        const uint64_t c = cpu.cycles();
+        for (int i = 0; i <= steps; i++) cpu.step();
+        t = cpu.cycles() - c;
+    }
+    waitStates(0, 0);
+    return t;
+}
+
+// The fourth review of #200 (astra's six): the classes of one time line, one place for every operand, the registers of
+// every effective address
+void testReview4() {
+    // MOVEM.L D0-A7,(A1) with the caches and translation off goes through the same time line (the direct path of a
+    // write): as 16 x MOVE.L D0,(A1)+, both with the NOP after them
+    {
+        const uint64_t movem = clocksOf("MOVEM.L D0-A7,(A1), caches off", {0x48d1, 0xffff}, 1, EIC | ESB);
+        const uint64_t moves = clocksOf("16 x MOVE.L D0,(A1)+, caches off",
+                                        {0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0,
+                                         0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0},
+                                        16, EIC | ESB);
+        title = "MOVEM.L D0-A7,(A1), caches off";
+        check("as 16 x MOVE.L D0,(A1)+", movem, moves);
+        check("and NOP", movem, 41);
+        // With the instruction cache off too (no cache: the direct path), only the fetches cost more, about as for
+        // ADDI.W #1,D3 of the same length (the time line of the writes adds no 15 clocks)
+        const uint64_t m0 = clocksOf("MOVEM.L D0-A7,(A1), no cache", {0x48d1, 0xffff}, 1, ESB);
+        const uint64_t a0 = clocksOf("ADDI.W #1,D3, no cache", {0x0643, 0x0001}, 1, ESB);
+        const uint64_t a1 = clocksOf("ADDI.W #1,D3", {0x0643, 0x0001}, 1, EIC | ESB);
+        expect("no cache: the fetches cost", a0 > a1);
+        expect("no cache: only the fetches cost more", m0 - movem < 2 * (a0 - a1));
+    }
+    // MOVE16 waits for the bus that a buffered write before it uses: MOVE.L D0,(A0) or MOVE.L D0,D3 before it, 30 wait
+    // states on writes; the difference is the time left of the write (2 + 30, less the 1 of MOVE.L)
+    {
+        const uint64_t after = clocksOf("MOVE.L D0,(A0), MOVE16 (A1)+,(A2)+", {0x2080, 0xf621, 0xa000}, 2, EIC | ESB, 0,
+                                        30);
+        const uint64_t alone = clocksOf("MOVE.L D0,D3, MOVE16 (A1)+,(A2)+", {0x2600, 0xf621, 0xa000}, 2, EIC | ESB, 0,
+                                        30);
+        title = "MOVE16 after a buffered write";
+        check("it waits for the write", after - alone, 2 + 30 - 1);
+    }
+    // The wait for the FPU comes before the first operand: after FSQRT.X FP1,FP0, FMOVEM.L (A1),FPCR/FPSR takes as
+    // much more than FMOVE.L (A1),FPCR as it does alone
+    {
+        const uint64_t two = clocksOf("FSQRT, FMOVEM.L (A1),FPCR/FPSR", {0xf200, 0x0404, 0xf211, 0x9800}, 2, EIC | EDC);
+        const uint64_t one = clocksOf("FSQRT, FMOVE.L (A1),FPCR", {0xf200, 0x0404, 0xf211, 0x9000}, 2, EIC | EDC);
+        const uint64_t twoAlone = clocksOf("FMOVEM.L (A1),FPCR/FPSR", {0xf211, 0x9800}, 1, EIC | EDC);
+        const uint64_t oneAlone = clocksOf("FMOVE.L (A1),FPCR", {0xf211, 0x9000}, 1, EIC | EDC);
+        title = "FMOVEM.L (A1),FPCR/FPSR after FSQRT";
+        check("the second register as alone", two - one, twoAlone - oneAlone);
+    }
+    // TAS waits for the FPU before its own bus cycles (10.2, 6.): after FSQRT their wait states add as much as alone
+    {
+        const uint64_t slow = clocksOf("FSQRT, TAS (A0), 10 wait states", {0xf200, 0x0404, 0x4ad0}, 2, EIC, 10, 10);
+        const uint64_t fast = clocksOf("FSQRT, TAS (A0)", {0xf200, 0x0404, 0x4ad0}, 2, EIC);
+        const uint64_t slowAlone = clocksOf("TAS (A0), 10 wait states", {0x4ad0}, 1, EIC, 10, 10);
+        const uint64_t fastAlone = clocksOf("TAS (A0)", {0x4ad0}, 1, EIC);
+        title = "TAS (A0) after FSQRT";
+        expect("wait states cost", slowAlone > fastAlone);
+        check("its wait states as alone", slow - fast, slowAlone - fastAlone);
+    }
+    // PFLUSHA has no effective address: no stall after ADDQ.L #1,A0 ($F518 is no (A0)+)
+    check("PFLUSHA after ADDQ.L #1,A0", clocksOf("ADDQ.L #1,A0, PFLUSHA", {0x5288, 0xf518}, 2, EIC),
+          clocksOf("ADDQ.L #1,A1, PFLUSHA", {0x5289, 0xf518}, 2, EIC));
+    // MULU.L (A0),D1 and DIVU.L (A0),D1 use A0 for the address: 2 clocks of stall after ADDQ.L #4,A0 (10.2, 3.)
+    {
+        static const char* const names[2] = {"MULU.L (A0),D1", "DIVU.L (A0),D1"};
+        static const uint16_t ops[2] = {0x4c10, 0x4c50};
+        for (int k = 0; k < 2; k++) {
+            const uint64_t a0 = clocksOf(names[k], {0x5888, ops[k], 0x1001}, 2, EIC | EDC);
+            const uint64_t a2 = clocksOf(names[k], {0x588a, ops[k], 0x1001}, 2, EIC | EDC);
+            title = names[k];
+            check("a stall of 2 after ADDQ.L #4,A0", a0 - a2, 2);
+        }
+    }
+}
+
+// The registers used for an address that are not in an effective address (10.2, 3.): a push of the stack and
+// MOVE16 (Ay)+ are address results, as -(An) and (An)+, so a later use of the register as a base does not stall
+void testReview5() {
+    check("MOVE.L (A7),D1 after PEA (A0)", clocksOf("PEA (A0), MOVE.L (A7),D1", {0x4850, 0x2217}, 2, EIC | EDC),
+          clocksOf("PEA (A0), MOVE.L (A1),D1", {0x4850, 0x2211}, 2, EIC | EDC));
+    check("MOVE.L (A0),D1 after MOVE16 (A0)+,$3200",
+          clocksOf("MOVE16 (A0)+,$3200, MOVE.L (A0),D1", {0xf600, 0, 0x3200, 0x2210}, 2, EIC | EDC),
+          clocksOf("MOVE16 (A0)+,$3200, MOVE.L (A1),D1", {0xf600, 0, 0x3200, 0x2211}, 2, EIC | EDC));
+}
+
+// The fifth review of #200 (astra's three at 78b1b806)
+void testReview6() {
+    // BKPT synchronizes before its exception (10.2, 6.): the wait states of its frame writes come after FSQRT's end,
+    // as alone (the steps: FSQRT, BKPT, the RTE of the handler)
+    {
+        const uint64_t slow = clocksOf("FSQRT, BKPT #0, 10 wait states", {0xf200, 0x0404, 0x4848}, 2, EIC, 0, 10);
+        const uint64_t fast = clocksOf("FSQRT, BKPT #0", {0xf200, 0x0404, 0x4848}, 2, EIC);
+        const uint64_t slowAlone = clocksOf("BKPT #0, 10 wait states", {0x4848}, 1, EIC, 0, 10);
+        const uint64_t fastAlone = clocksOf("BKPT #0", {0x4848}, 1, EIC);
+        title = "BKPT #0 after FSQRT";
+        expect("wait states cost", slowAlone > fastAlone);
+        check("its wait states as alone", slow - fast, slowAlone - fastAlone);
+    }
+    {
+        // The operands of a bit field on the time line are those of its row in Table 10-16 (README): BFCHG of 5 bytes
+        // (4/2) writes from row clock 4, of 4 bytes (2/1) from row clock 2, also with the caches on (writeField060()).
+        // With ESB and 10 wait states each write is buffered and takes 2 + 10 of the bus; the NOP after waits for it
+        const uint64_t five = clocksOf("BFCHG (A0){1:32}", {0xead0, 0x0040}, 1, EIC | EDC | ESB, 0, 10);
+        const uint64_t four = clocksOf("BFCHG (A0){0:32}", {0xead0, 0x0000}, 1, EIC | EDC | ESB, 0, 10);
+        title = "BFCHG (A0){1:32}, 10 wait states";
+        check("one more write of 2 + 10 than BFCHG (A0){0:32}, 2 clocks later", five - four, 12 + 2);
+    }
+    // Each part of a bit field of 5 bytes is an operand of its own, also with the caches on (writeField060()): from a
+    // copyback page into a writethrough page only its second part goes to the bus, at row clock 5 (Table 10-16: after
+    // the 4 reads and the first write); the other way only its first, at row clock 4. With ESB and 10 wait states the
+    // write is buffered (1 byte or 1 long word: one cycle of 2 + 10) and the NOP after waits for it: 1 clock more
+    {
+        struct Field {
+            static void pages(uint32_t a0) {
+                mmu(0x38); // A's page (0x3000) copyback (CM = 01), the others writethrough
+                first.a[0] = a0;
+            }
+            static void forward() { pages(0x3fff); } // 1 byte at 0x3FFF (copyback), 4 at 0x4000 (writethrough)
+            static void back() { pages(0x2fff); }    // 1 byte at 0x2FFF (writethrough), 4 at 0x3000 (copyback)
+        };
+        const uint64_t forward = clocksOf("BFCHG (A0){1:32}, copyback to writethrough", {0xead0, 0x0040}, 1,
+                                          EIC | EDC | ESB, 0, 10, Field::forward);
+        const uint64_t back = clocksOf("BFCHG (A0){1:32}, writethrough to copyback", {0xead0, 0x0040}, 1,
+                                       EIC | EDC | ESB, 0, 10, Field::back);
+        title = "BFCHG (A0){1:32} across two pages, 10 wait states";
+        check("the second part 1 clock after the first", forward - back, 1);
+    }
+    // MOVE USP,A0 names A0 as its result also when A0 keeps its value (MOVE A0,USP before it): MOVE.L (A0),D1 after it
+    // stalls 2 clocks (10.2, 3.), MOVE.L (A1),D1 does not
+    {
+        const uint64_t a0 = clocksOf("USP, MOVE.L (A0),D1", {0x4e60, 0x4e68, 0x2210}, 3, EIC | EDC);
+        const uint64_t a1 = clocksOf("USP, MOVE.L (A1),D1", {0x4e60, 0x4e68, 0x2211}, 3, EIC | EDC);
+        title = "MOVE.L (A0),D1 after MOVE USP,A0 of the same value";
+        check("a stall of 2", a0 - a1, 2);
+    }
 }
 
 int main() {
@@ -1242,6 +1436,9 @@ int main() {
     testFpu();
     testReview();
     testReview3();
+    testReview4();
+    testReview5();
+    testReview6();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

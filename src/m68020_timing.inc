@@ -148,8 +148,8 @@ template <int MODEL> void Core<MODEL>::beginTrace020() {
 }
 
 // A group 0 exception: the unit becomes its exception processing. What the ended instruction did is not counted,
-// other than the wait states already added
-template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
+// other than the wait states already added. frameB: the $B frame (Bus Cycle Fault (Long)), else $A (Short)
+template <int MODEL> void Core<MODEL>::faultTiming020(int vector, bool frameB) {
     Timing020& t = t020_;
     // 68060: the bus cycles of the unit that it stops, the failed one too, took their time (README); after a unit that
     // ended, charge060() cleared t.data
@@ -162,6 +162,7 @@ template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     t.carryNext = 0;
     t.fetching = false;
     t.exc = (int16_t)vector;
+    t.row = frameB ? (int16_t)R_BUS_CYCLE_FAULT_LONG : (int16_t)-1;
     t.bkpt = false;
     t.special = t.counting = true;
     if (MODEL == 6) beginUnit060();
@@ -178,6 +179,13 @@ template <int MODEL> void Core<MODEL>::chargeUnit020(uint64_t v) {
     }
     // No row: the bus cycles alone (there are some: the coprocessor's registers, RTE's frame)
     endUnit020(3 * (int64_t)(t020_.data + t020_.fetchCycles));
+}
+
+// A double fault ends the unit (group0()): the tables have no row for that, so its bus cycles so far count, 3 clocks
+// each (68030: 2), and at least 1 clock: time goes on in every step
+template <int MODEL> void Core<MODEL>::endHalted020() {
+    if (MODEL == 3) return chargeUnknown030(); // src/m68030_timing.inc
+    chargeUnit020(UNKNOWN_T);
 }
 
 // The end of a unit with a row, whose cells sum to v
@@ -225,8 +233,8 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
     if (MODEL == 6) return finishTiming060();
     const Timing020& t = t020_;
     uint64_t v;
-    if (t.exc == 2 || t.exc == 3) {
-        v = instr020[R_BUS_CYCLE_FAULT_SHORT];
+    if (t.exc == 2 || t.exc == 3) { // $B: the long row (fault020()), $A the short one
+        v = instr020[t.row == R_BUS_CYCLE_FAULT_LONG ? R_BUS_CYCLE_FAULT_LONG : R_BUS_CYCLE_FAULT_SHORT];
     } else if (t.row >= 0) {
         v = instr020[t.row];
     } else if (t.exc >= 0) {

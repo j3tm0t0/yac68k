@@ -1457,6 +1457,28 @@ void testWaitingFetch() {
         cpu.reset();
     }
     mem.undo();
+    // The 68020 and 68030 take it as their own failed fetch: a bus error when its word is used, here at once (the
+    // opcode), with the 68020's frame $A or $B
+    const m68k::Model others[] = {m68k::Model::M68020, m68k::Model::M68030};
+    for (m68k::Model m : others) {
+        if (!m68k::Cpu::modelAvailable(m)) continue;
+        title = m == m68k::Model::M68020 ? "setModel(M68020) after a failed fetch" : "setModel(M68030) after a failed fetch";
+        if (startFetch(CODE)) {
+            mem.badCode = 0;
+            expect("setModel() refused", cpu.setModel(m));
+            m68k::CpuState st;
+            cpu.saveState(st);
+            check("failedFetch on the new model", st.failedFetch & ~2u, CODE | 1);
+            cpu.step();
+            cpu.getRegisters(s.r);
+            check("PC (the bus error handler)", s.r.pc, handler(2));
+            const uint32_t format = mem.get(s.r.ssp + 6, 2) >> 12;
+            expect("frame $A or $B", format == 0xa || format == 0xb);
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+            cpu.reset();
+        }
+        mem.undo();
+    }
     // STOP with a failed fetch behind it: it stops, an interrupt ends it, and the word is needed after the RTE
     for (int change = 0; change < 2; change++) {
         title = change ? "STOP before a failed fetch, then setModel()" : "STOP before a failed fetch";

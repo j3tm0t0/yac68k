@@ -36,7 +36,7 @@
 //
 // What the manual does not give, and the choices here (README, "MC68060"):
 // - The stalls take the maxima of 10.2 (3.): "may be incurred" is always. A register counts as changed if the
-//   instruction names it as its result or its value is not that at the start.
+//   instruction names it as its result, by its opcode and extension word (not by its value).
 // - A time printed "<= k" is k. MULS.L and MULU.L, DIVS.W and DIVU.W, the two rows of Scc: the manual gives the same.
 // - Tables without columns for the PC-relative modes take those of An (BTST, the bit fields). An immediate source of
 //   TST, MOVE to CCR and the dynamic BTST takes the column "Register" or "Memory" as the manual's (xxx) does.
@@ -161,7 +161,8 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
         case 0x4e7b: return C60_MOVEC_TO;
         }
         switch (op & 0xfff8) {
-        case 0x4848: return C60_NONE; // BKPT: the illegal instruction exception
+        case 0x4848: return C60_SYNC_NONE; // BKPT: the illegal instruction exception
+        case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE; // HALT, PULSE
         case 0x4808: return C60_LINK_L;
         case 0x4840: return C60_SWAP;
         case 0x4880: return C60_EXT_W;
@@ -336,17 +337,24 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busBeside060(int clo
     m.busFree = (left <= M68060Unit::BUS_AHEAD ? m.busFree : now) + (uint64_t)clocks;
 }
 
-// An operand of the unit, before its translation and bus cycles (readTranslated040(), writeSlow060()): the row has 1
-// clock for each operand before it (an estimate, README), and the operand waits for the rest of the fill of a data
-// line that an instruction before started, also if it hits another line (10.3.4); not in exception processing, which
-// waits for the bus at its end (charge060())
+// An operand of the unit, before its translation and bus cycles (readCycles040(), writeCycles040(), TAS, MOVE16): the
+// row has 1 clock for each operand before it (an estimate, README), and the operand waits for the rest of the fill of
+// a data line that an instruction before started, also if it hits another line (10.3.4). Not outside a unit (reset())
+// nor in exception processing, whose vector and frame are in its row and which waits for the bus at its end
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::operand060() {
     Timing060& m = unit060_->time_;
     const Timing020& t = t020_;
+    if (!t.counting || t.exc >= 0 || t.row >= 0) return;
     if (m.operand) m.passed++;
     m.operand = true;
-    if (!t.counting || t.exc >= 0 || t.row >= 0) return;
     m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
+}
+
+// BFCHG, BFCLR and BFSET read their field twice (Table 10-16: (2/1) for less than 5 bytes, (4/2) for 5), the core
+// once: the operands of the second reading on the time line, before the writes (README)
+template <int MODEL> void Core<MODEL>::readAgain060(int parts) {
+    Timing060& m = unit060_->time_;
+    m.passed = (uint16_t)(m.passed + parts);
 }
 
 // One bus cycle (busCycle020()); its wait states go to cycles_ at once if the instruction waits for it
@@ -374,6 +382,7 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
     // The operands of MOVE16, CPUSH, CAS, TAS: in the row's time; an instruction fetch is not (10.3.3), but for the
     // fetch again after CINV and CPUSH, in the maxima of Table 10-24 (a choice)
     if (m.own && (!t.fetching || m.ownFetch)) {
+        if (!t.fetching) busWait060(); // a buffered write or a push before it (MOVE16: no synchronization)
         cycles_ += (uint64_t)waits;
         if (t.fetching) return;
         if (!write) m.ownReads++;
@@ -470,7 +479,7 @@ template <int MODEL> void Core<MODEL>::beginUnit060() {
     m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
     m.ownBase = 0;
-    m.operand = false;
+    m.operand = m.synced = false;
     m.passed = m.fillWaited = 0;
     m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
@@ -665,7 +674,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
     case T60H_MOVES:
         clocks = eaCell060(moves060[r.b + (t.var ? 2 : 0) + (sz == 2)], r.ea, eaKind060(f, 0));
         break;
-    case T60H_FP: {
+    default: { // T60H_FP
         bool beside;
         const int time = fpTime060(op, beside);
         clocks = beside ? 1 : time; // the rest beside the integer unit (charge060())
@@ -693,24 +702,41 @@ struct Res060 {
     uint16_t base = 0, index = 0, slow = 0, ab = 0, exec = 0, addr = 0;
     uint8_t cls = PO;
     bool mem = false;      // a memory operand
+    bool ea = false;       // eaRes060() has seen the effective address in bits 5-0
     bool secondary = true; // test 3: no (bd,An,Xi*SF), memory indirect or PC-relative mode
     bool quick = false;    // its exec register can be used for an address without a stall (10.2, 3.)
     bool loaded = false;   // MOVE.L <mem>,An
     uint8_t moveL = 0xff, opL = 0xff, moveDx = 0xff; // MOVE.L to Rx; <op>.L to Dx; MOVE.L Dx,<mem>
 };
 
+// Whether bits 5-0 of op are an effective address, by groups of opcodes (instructions that take an exception before
+// their time, as MOVEP and CAS2 with vector 61, do not matter)
+static bool hasEa060(uint16_t op) {
+    switch (op >> 12) {
+    case 0x4: return (op & 0xffc0) != 0x4e40; // $4E40-$4E7F: TRAP, LINK, UNLK, MOVE USP, RTS, MOVEC, ...
+    case 0x5: return false; // ADDQ, SUBQ and Scc have theirs above; DBcc and TRAPcc have none
+    case 0x6:
+    case 0x7: return false; // Bcc, BSR, MOVEQ
+    case 0xe: return (op & 0xc0) == 0xc0; // shifts of memory, bit fields; not those of a register
+    case 0xf: // FSAVE and FRESTORE (the general type has its own above; FScc, FDBcc and FTRAPcc take a line F
+        return (op & 0xff80) == 0xf300; // exception, vector 11: UM60 6-20); not FBcc, CINV, CPUSH, PFLUSH, PLPA, MOVE16
+    default: return true;
+    }
+}
+
 // The effective address in bits 5-0 of f. slot: the indexed modes before it
 template <int MODEL> void Core<MODEL>::eaRes060(int f, int slot, Res060& r) const {
     const int mode = (f >> 3) & 7, reg = f & 7;
     const Timing060& m = unit060_->time_;
+    if (!slot) r.ea = true;
     if (mode <= 1 || f == 0x3c) return;
     r.mem = true;
     if (mode == 7 && reg <= 1) return;
     if (mode == 7) r.secondary = false; // the PC
     if (mode == 6 || f == 0x3b) {
-        const int k = slot < t020_.ixCount ? t020_.ixKind[slot] : (int)EA060_D8X;
-        if (k != EA060_D8X) r.secondary = false;
+        // The bound of ixKind[]: an indexed mode that indexed020() did not decode (tests/coverage/gaps.txt)
         if (slot < t020_.ixCount) {
+            if (t020_.ixKind[slot] != EA060_D8X) r.secondary = false;
             if (m.ixReg[slot] < 16) {
                 r.index |= (uint16_t)(1u << m.ixReg[slot]);
                 if (m.ixSlow[slot]) r.slow |= (uint16_t)(1u << m.ixReg[slot]);
@@ -741,7 +767,20 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             }
             break;
         }
-        if (sz == 3 || k == 7 || (op & 0xbf) == 0x3c) break; // (MOVEP: vector 61)
+        const uint16_t ext = unit060_->time_.ext;
+        // (MOVEP, CHK2, CMP2 and CAS2 take vector 61, other words here are illegal: no dispatch)
+        if (sz == 3) { // CAS: Dc, also when it compares equal (a choice)
+            r.exec = (uint16_t)(1u << (ext & 7));
+            break;
+        }
+        if (k == 7) { // MOVES: Rn of the extension word when it is the destination
+            if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
+            break;
+        }
+        if ((op & 0xbf) == 0x3c) { // ORI, ANDI, EORI to CCR or to SR
+            if (op & 0x40) r.exec = 0x8000; // a new S may select another A7
+            break;
+        }
         // ORI, ANDI, SUBI, ADDI, EORI, CMPI
         r.cls = mode <= 4 ? Res060::PS : Res060::UL;
         eaRes060(f, 0, r);
@@ -816,6 +855,17 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 r.exec = rn;
             } else if ((op & 0xff00) == 0x4000 && sz != 3 && mode == 0) { // NEGX Dn
                 r.exec = rn;
+            } else if (mode == 0 && ((op & 0xffc0) == 0x4800 || (op & 0xfdc0) == 0x40c0 || (op & 0xffc0) == 0x4ac0)) {
+                r.exec = rn; // NBCD, MOVE from SR, MOVE from CCR, TAS Dn
+            } else if ((op & 0xfff8) == 0x4e68) { // MOVE USP,An
+                r.exec = (uint16_t)(0x100u << reg);
+            } else if ((op & 0xfff8) == 0x4e58) { // UNLK An
+                r.exec = (uint16_t)(0x100u << reg | 0x8000);
+            } else if ((op & 0xffc0) == 0x46c0) { // MOVE to SR: a new S may select another A7 (STOP: an exception
+                                                   // ends it, and that clears what it changed)
+                r.exec = 0x8000;
+            } else if (op == 0x4e74) { // RTD
+                r.exec = 0x8000;
             } else if (op == 0x4e7a) { // MOVEC to Rn
                 r.exec = (uint16_t)(1u << (ext >> 12));
             }
@@ -823,7 +873,10 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         break;
     case 0x5:
         if (sz == 3) {
-            if (mode == 1) break; // DBcc
+            if (mode == 1) { // DBcc: its counter is a Dn
+                r.exec = (uint16_t)(1u << reg);
+                break;
+            }
             if (mode == 7 && reg >= 2) {
                 if (((op >> 8) & 15) == 1) r.cls = Res060::PS; // TRAPF
                 break;
@@ -864,13 +917,13 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             if (line == 0xb) { // CMPM
                 r.cls = Res060::UL;
                 r.mem = true;
-                r.addr = (uint16_t)(an | 0x100u << reg);
+                r.base = r.addr = (uint16_t)(an | 0x100u << reg);
             } else if (line == 0xc && (opmode == 5 || opmode == 6)) { // EXG
                 r.exec = (uint16_t)((opmode == 5 && mode == 0 ? dn : an) | rn);
                 if (opmode == 6) r.exec = (uint16_t)(dn | rn);
             } else if (mode == 1) { // ABCD, SBCD, ADDX, SUBX, PACK, UNPK -(Ay),-(Ax)
                 r.mem = true;
-                r.addr = (uint16_t)(an | 0x100u << reg);
+                r.base = r.addr = (uint16_t)(an | 0x100u << reg);
             } else {
                 r.exec = dn;
             }
@@ -916,18 +969,35 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             bool beside;
             fpTime060(op, beside);
             if (beside || opclass == 3) r.cls = Res060::AS;
-            if (opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00))) break; // no operand in <ea>
+            r.ea = opclass == 0; // no operand in <ea> (an empty list of control registers is FPIAR)
+            if (r.ea) break;
             eaRes060(f, 0, r);
             if (mode <= 1) {
                 if (opclass == 3 || opclass == 5) r.exec = rn; // FMOVE to Dn (or An: FPIAR)
                 else r.ab = rn;
             }
-        } else if ((op & 0xff80) != 0xf280) { // FSAVE, FRESTORE, and the rest that has an <ea>
-            eaRes060(f, 0, r);
+        } else if (((op & 0xff00) == 0xf400 && (op & 0x18) != 0x18) || (op & 0xfff0) == 0xf500 ||
+                   (op & 0xffb8) == 0xf588) {
+            r.base = (uint16_t)(0x100u << reg); // CINV, CPUSH of a line or a page, PFLUSH(N) (An), PLPA (An)
+            if ((op & 0xffb8) == 0xf588) r.exec = r.base; // PLPA: the physical address in An
+        } else if ((op & 0xffe0) == 0xf600) { // MOVE16 (Ay)+ or (Ay) with an absolute address
+            r.base = (uint16_t)(0x100u << reg);
+            if (!(op & 0x10)) r.addr = r.base;
+        } else if ((op & 0xfff8) == 0xf620) { // MOVE16 (Ax)+,(Ay)+, Ay in the extension word
+            r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
         }
         break;
     default: break;
     }
+    // Every other instruction whose bits 5-0 are an effective address (hasEa060()): the registers of its address
+    if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
+    // A7 of the stack is an address too (10.2, 3.): pushes and pulls as -(A7) and (A7)+ (PEA, JSR, BSR, RTS, RTR,
+    // RTE), and LINK and RTD, which add to it; UNLK An uses An only
+    const bool push = ((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+                      op == 0x4e75 || op == 0x4e77 || op == 0x4e73;
+    if (push) r.addr |= 0x8000;
+    if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+    if ((op & 0xfff8) == 0x4e58) r.base |= (uint16_t)(0x100u << reg);
     // <op>.L to Dx, for the second exception of test 6 (10-9): an instruction of the size long whose one result is a Dn
     const int line = op >> 12, opm = (op >> 6) & 7;
     const bool lng = line == 7 || (line == 0x4 && ((op & 0xfff8) == 0x48c0 || (op & 0xfff8) == 0x49c0)) ||
@@ -971,12 +1041,8 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
         paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
     }
-    // The registers changed: the results that the instruction names, and any other that has a new value
-    uint16_t changed = (uint16_t)(r.exec | r.addr);
-    for (int i = 0; i < 8; i++) {
-        if (d_[i] != snapD_[i]) changed |= (uint16_t)(1u << i);
-        if (a_[i] != snapA_[i]) changed |= (uint16_t)(0x100u << i);
-    }
+    // The registers changed: the results that the instruction names (by its opcode and extension word, not by value)
+    const uint16_t changed = (uint16_t)(r.exec | r.addr);
     if (paired) {
         // It waits with the first for a register that the dispatch before them changed (10.2, 3.)
         const int stall = stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded);
@@ -1036,22 +1102,25 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
     return clocks;
 }
 
+// An FP instruction, and one that synchronizes the pipeline (10.2, 6.: TAS and CAS too, and an exception), waits for
+// the FPU (10-8); the second waits for the bus as well, for whichever is done last. An instruction waits before its
+// first operand (beginInstr060()), an exception at its end
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::sync060(unsigned flags) {
+    Timing060& m = unit060_->time_;
+    m.synced = true;
+    if (!(flags & (T60F_SYNC | T60F_FP))) return;
+    uint64_t end = m.fpFree;
+    const uint64_t now = now060(), fp = end - now, bus = m.busFree - now;
+    if (fp > M68060Unit::BUS_AHEAD) end = now;
+    if ((flags & T60F_SYNC) && bus <= M68060Unit::BUS_AHEAD && bus > end - now) end = m.busFree;
+    waitUntil060(end);
+}
+
 // The end of a unit of so many clocks
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks, unsigned flags) {
     Timing020& t = t020_;
     Timing060& m = unit060_->time_;
-    if (flags & (T60F_SYNC | T60F_FP)) {
-        // An FP instruction, and one that synchronizes the pipeline (an exception too), waits for the FPU (10-8); the
-        // second waits for the bus as well, for whichever is done last
-        const uint64_t now = cycles_ + t.data;
-        uint64_t left = m.fpFree - now;
-        if (left > M68060Unit::BUS_AHEAD) left = 0;
-        if (flags & T60F_SYNC) {
-            const uint64_t bus = m.busFree - now;
-            if (bus <= M68060Unit::BUS_AHEAD && bus > left) left = bus;
-        }
-        t.data = (uint16_t)(t.data + left);
-    }
+    if (!m.synced) sync060(flags); // an exception: at its end
     int time = clocks + t.data;
     if (time == 0 && (t.carry & 1)) time = 1; // two in a row never take 0 together
     t.carry = (uint8_t)(time == 0);
@@ -1079,6 +1148,7 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
     // An exception that the unit took: special is set only with one (BKPT: the illegal instruction's)
     const int clocks = exceptionTime060(t.exc, t.op);
     unit060_->time_.fpPost = false;
+    unit060_->time_.synced = false;
     charge060(clocks, T60F_SYNC);
 }
 
@@ -1086,6 +1156,7 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
 // vector) takes its row of Table 10-26 (an access error: 19) on top of the bus cycles before it, and waits for the FPU
 // and the bus, as when it does not halt (a choice: no row for it)
 template <int MODEL> void Core<MODEL>::endHalted060() {
+    unit060_->time_.synced = false;
     charge060(exceptionTime060(t020_.exc, t020_.op), T60F_SYNC);
 }
 
@@ -1097,6 +1168,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr060(uint16
     m.ownWalk = (flags & T60F_WALK) != 0;
     m.ext = irc_;
     m.lineWait = m.lineFree;
+    sync060(flags);
 }
 
 } // namespace detail

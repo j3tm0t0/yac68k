@@ -63,10 +63,12 @@ public:
     // functions). The 68060 has no T0, and stores M without a second stack (UM60 3-4, 11-1)
     uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
     void setSR(uint16_t sr) {
-        if (MODEL == 6)
+        if (MODEL == 6) {
             mflag_ = (sr & 0x1000) != 0;
-        else if (MODEL >= 2)
+        } else if (MODEL >= 2) {
+            saveSys(); // before T0 and M change (setSR68000() saves too late for them)
             setSR68020(sr);
+        }
         setSR68000(sr);
     }
     void setMaster(bool m) {
@@ -129,6 +131,7 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     uint32_t fetchLong020(uint32_t addr, int fc);
+    uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
@@ -136,6 +139,7 @@ public:
     uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast, bool more, bool& kept, uint32_t& held, bool& noCbreq);
     static bool burstLine(const DirectCache<16, 4>& c, uint32_t addr, uint32_t tag);
     bool burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc, bool fast, uint32_t* held);
+    void dcDone(int s, uint32_t la, int k, uint8_t done, uint32_t part);
     uint32_t chunkRead(uint32_t la, int off, int fc, bool fast, uint8_t& got);
     bool fillRest(uint32_t la, int fc, bool fast, uint8_t got);
     YAC68K_NOINLINE void dcWrite(uint32_t addr, int size, uint32_t v, int fc, bool fast);
@@ -210,7 +214,8 @@ public:
     void finishTiming020();
     void endInstr020();
     void chargeUnit020(uint64_t v);
-    void faultTiming020(int vector);
+    void endHalted020();
+    void faultTiming020(int vector, bool frameB = false);
     int eaKind020(int f, int slot, bool immLong) const;
     uint64_t exceptionTime020(int vector, uint16_t op);
     uint64_t rowTime020(uint16_t op);
@@ -239,6 +244,8 @@ public:
     uint64_t now060() const;
     uint64_t waitUntil060(uint64_t end);
     void operand060();
+    void readAgain060(int parts);
+    void sync060(unsigned flags);
     void busWait060();
     void busBeside060(int clocks);
     void bufferWait060(int clocks);
@@ -288,9 +295,24 @@ public:
     Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
     Parts030 rowTime030(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
+    // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
         inGroup0_ = false;
-        if (MODEL >= 2 && t020_.counting) finishTiming020();
+        if (FAULT020 && prefetchRerun_) {
+            rerunFetch020();
+        } else if (MODEL >= 2) {
+            if (FAULT020 && rerunDepth_) endRteUnit020(); // a longjmp out of the run again by RTE of $B (reservedEa())
+            rerunDepth_ = 0;
+            if (t020_.counting) finishTiming020();
+        }
+        endStep020();
+    }
+    // 68020: the end of every step, the one place for it (execOne(), both ways out, and aborted() after a longjmp to
+    // abort_): an odd target, or the next opcode whose fetch failed, takes its $A now (UM 6.1.3), as a unit of its
+    // own. Not while a coprocessor instruction waits (pc_ is then inside it), nor when halted. pipeOdd_ is not in
+    // CpuState: no step ends with it set
+    void endStep020() {
+        if (FAULT020 && pipeFault_ && !copState_ && !halted_) pipeBoundary020();
     }
 
     // ---- exceptions ----
@@ -300,13 +322,14 @@ public:
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
     // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
-    bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
+    bool replaying() const { return MODEL >= 1 && (replayLeft_ | faultMode_) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);
     bool gateWrite(uint32_t& addr, bool word);
     uint32_t rerunAddress(bool word, bool write);
     enum : uint32_t { IS_CYCLE = 1, IS_READ = 0x100, IS_INSTR = 0x10000, IS_TRACE = 0x20000, IS_RESTART = 1u << 24,
                       IS_MOVEM = 1u << 25,
-                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28 };
+                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28,
+                      IS_REFETCH = 1u << 29 }; // refetch(): the word in IRC is read again
     void noteRead(uint16_t v) {
         if (MODEL == 1) {
             const uint32_t st = istate_;
@@ -314,17 +337,24 @@ public:
             istate_ = st + (IS_CYCLE | IS_READ);
         }
     }
-    // The bytes that an instruction's -(A7) operands take below SP at most (4 for each; MOVEM: its transfers, the mask
-    // is the extension word). Also counts a few opcodes whose bits only look like -(A7), such as Bcc with displacement
-    // $27: their frame then goes a little lower, which RTE undoes
-    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
+    // The bytes that an instruction pushes with -(A7) below SP at most (4 for each, whatever the size; MOVEM: its
+    // transfers, the mask is the extension word). Also counts a few opcodes whose bits only look like it, such as Bcc
+    // with displacement $27: their frame then goes a little lower, which RTE undoes. 68010 and 68020; pushes (the
+    // 68020's frame): also MOVE to -(A7) and the pushes of PEA, JSR, BSR and LINK, which a run again by RTE makes from
+    // the start SSP (on the 68010 they are made when its address error comes, and A7 is below them already)
+    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext, bool pushes) {
         if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
             uint32_t n = 0;
             for (uint16_t m = ext; m; m &= (uint16_t)(m - 1)) n++;
             return n * ((op & 0x40) ? 4 : 2);
         }
-        // The effective address field (MOVE to -(A7) moves A7 before its write: the frame goes below it anyway)
+        // The effective address field, and MOVE's destination
         uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
+        if (pushes && (op & 0xc000) == 0 && (op & 0x3000) != 0 && (op & 0x0fc0) == 0x0f00) bytes += 4;
+        // PEA, JSR, BSR, LINK.W, LINK.L: the return address or An
+        if (pushes && ((op & 0xffc0) == 0x4840 || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+                       (op & 0xfff0) == 0x4e50 || (op & 0xfff8) == 0x4808))
+            bytes += 4;
         // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
         if ((op & 0xa000) == 0x8000 && (op & 0x0138) == 0x0108 && (op & 0xc0) != 0xc0) {
             if ((op & 7) == 7) bytes += 4;
@@ -493,7 +523,59 @@ public:
     uint8_t sbcd(uint8_t s, uint8_t d);
 
     // ---- 68020 exceptions (src/m68020_exc.inc) ----
+    // 68020 bus and address errors (src/m68020_fault.inc)
+    static constexpr int FRAME_A_SIZE = 32, FRAME_B_SIZE = 92, FRAME_B_LOG = 9; // FRAME_B_LOG: long words of reads
+    static constexpr uint16_t FRAME_B_VERSION = 1;
+    void noteRead020(uint32_t v);
+    template <int S, bool FAST = true> uint32_t readOp020(uint32_t addr, int fc);
+    template <int S, bool FAST = true> void writeOp020(uint32_t addr, uint32_t v, int fc);
+    // A data operand in CPU space (fc 7): one Bus::cpuSpaceRead / cpuSpaceWrite call of size 1, 2 or 4, which a bus
+    // error continues as any other operand (MOVES; the coprocessor interface)
+    uint32_t cpuRead020(uint32_t addr, int size);
+    void cpuWrite020(uint32_t addr, int size, uint32_t v);
+    // FAST as for readOp020(): the operand made again by RTE goes where the first try went (MOVES: always the Bus)
+    template <bool FAST = true> uint32_t readRest020(int n, uint32_t addr, int fc);
+    template <bool FAST = true> void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
+    template <bool FAST = true> uint32_t gateRead020(int size, uint32_t addr, int fc);
+    template <bool FAST = true> void gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
+    bool lockBegin020(uint32_t addr, uint8_t& v);
+    void lockWrite020(uint32_t v);
+    bool lockStart020();
+    template <int S> uint32_t lockedRead020(uint32_t addr);
+    template <int S> void lockedWrite020(uint32_t addr, uint32_t v);
+    void lockEnd020(uint8_t v);
+    void oddTarget020(uint32_t addr);
+    bool pfMarked020(uint32_t addr, int fc) const;
+    void useWord020(uint32_t addr);
+    bool heldImage020(uint32_t addr) const;
+    bool image020(uint32_t addr, uint16_t& v) const;
+    void setImages020(uint32_t stageB, uint16_t ssw, uint16_t c, uint16_t b);
+    void dropImages020();
+    void jumpImages020(uint32_t pc);
+    bool pipeBoundary020();
+    // 68020 and 68030: the instruction takes the word in IRC as data without readExt() (src/m68020_fault.inc: its
+    // fetch may have failed); where the 68040 does not check it (useWord() checks on both)
+    void useIrc() {
+        if (FAULT020 && pipeFault_) useWord020(pc_ + 2);
+    }
+    bool fetchSpecial020(uint32_t addr, int fc, uint32_t& v);
+    void deferFetch020(uint32_t addr, int fc);
+    void rerunFetch020();
+    void saveRteTiming020(int depth);
+    void endRteUnit020();
+    void dropRerun020();
+    void rteTiming020(int depth);
+    void trace020(); // the trace exception at the end of a run of an instruction by RTE: a unit of its own
+    void keepMovem020();
+    static uint16_t packSR020(uint16_t sr);
+    static uint16_t unpackSR020(uint16_t w);
+    uint32_t operandAddr020(uint32_t addr, int skip) const;
+    void frameA020(int vector, uint16_t ssw);
+    [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
+    void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);
+    void rteB020(uint32_t sp, uint32_t hi, uint32_t lo);
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
+    void beginSnap020();
     static bool srWrite020(uint16_t op);
     bool traced020() const;
     static int format020(int vector);
@@ -504,6 +586,9 @@ public:
 
     // ---- 68020 coprocessor interface (src/m68020_cop.inc) ----
     static constexpr bool HAS_COP = MODEL == 2 || MODEL == 3; // the 68040 has none
+    // The 68020's bus and address errors, $A and $B frames and their continuation (src/m68020_fault.inc): the 68020
+    // and, until its own frames (#140), the 68030. The 68040 has its own (src/m68040_core.inc)
+    static constexpr bool FAULT020 = MODEL == 2 || MODEL == 3;
     void opCpGen(uint16_t op);
     void opCpBcc(uint16_t op);
     void opCpScc(uint16_t op);
@@ -604,7 +689,6 @@ public:
     bool translate060(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     void opPlpa060(uint16_t op);
     void writeField060(uint32_t addr, uint64_t v);
-    void rememberRegisters060();
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
     void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);
@@ -664,6 +748,7 @@ public:
     void opUnimplemented060(uint16_t op);
     void unimplemented060();
     void opLpstop060(uint16_t op);
+    void opHalt060(uint16_t op);
     // 68060, the FP instructions (src/m68060_fp.inc)
     void fpException060(int format, int vector, uint32_t pc, uint32_t address);
     void fpOwnException060(int format, int vector, uint32_t address);
@@ -706,8 +791,10 @@ public:
     bool fetchPhysical040(uint32_t pa, int fc);
     bool tryFetch040(uint32_t pa, int fc);
     void failFetch040(uint32_t addr, int fc, bool atc);
-    // The word at addr is used next (a word that is taken from IRC). Nothing on the other models
+    // The word at addr is used next (a word that is taken from IRC): its fetch may have failed (68020 and 68030:
+    // src/m68020_fault.inc; 68040: src/m68040_fault.inc). Nothing on the 68000 and 68010
     void useWord(uint32_t addr) {
+        if (FAULT020 && pipeFault_) useWord020(addr);
         if (MODEL >= 4 && failedFetch_) needWord040(addr);
     }
     void needWord040(uint32_t addr);

@@ -368,6 +368,9 @@ const ModelForm kLaterForms[] = {
     {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, FROM_68040, INSTRUCTION, 0},
     // LPSTOP (UM60 D-19). Its second word is $01C0; with another one it is a line F word
     {{"LPSTOP", 0xffff, 0xf800, nullptr}, M68060, INSTRUCTION, 0},
+    // PULSE, in both modes, and HALT, privileged (UM60 9-29, 9-30)
+    {{"PULSE", 0xffff, 0x4acc, nullptr}, M68060, INSTRUCTION, 0},
+    {{"HALT", 0xffff, 0x4ac8, nullptr}, M68060, PRIVILEGED, 0},
 };
 
 struct Match {

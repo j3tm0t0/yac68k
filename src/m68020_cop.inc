@@ -100,6 +100,7 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
         inIack_ = false;
     }
     if (!answered) return false;
+    copDialog_ = true;
     if (!w) *out = value & 0xffff;
     return true;
 }
@@ -107,6 +108,10 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
 template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
     plainCycle(false);
     const uint32_t a = copAddr(cir);
+    opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
+    opSize_ = (uint8_t)size;
+    opPart_ = 0;
+    opWrite_ = false;
     uint32_t v = 0;
     if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
     return size == 4 ? v : v & ((1u << (8 * size)) - 1);
@@ -115,6 +120,10 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
     plainCycle(true);
     const uint32_t a = copAddr(cir);
+    opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
+    opSize_ = (uint8_t)size;
+    opValue_ = v; // the data output buffer
+    opWrite_ = true;
     if (!bus_->cpuSpaceWrite(a, size, size == 4 ? v : v & ((1u << (8 * size)) - 1))) busError(a, true, 7);
 }
 
@@ -133,6 +142,7 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     const uint32_t scan = pc_ + 2;
     setFaultPc(pc_);
     const uint16_t old = getSR();
+    saveSys(); // a bus error on the frame or the vector puts S, M and the trace bits back (src/m68020_fault.inc)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(4);
@@ -148,7 +158,13 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     // with DR = 1 (UM20 7.5.2.5), the only one that sets flow_ before this in a cpGEN; so after a post-instruction
     // exception only then. A conditional instruction that takes one is traced, as a trap that is taken (TRAPcc) is
     const bool statusIn = flow_;
-    jumpVector(read<4>(vectorAddress(vector)));
+    const uint32_t handler = read<4>(vectorAddress(vector));
+    // The frame is written: a failed fetch of the handler is one of exception processing, as after an interrupt
+    // (src/m68020_fault.inc: marked, taken when the handler uses the word), not one in the dialog, nor one of the
+    // instruction, which would run again from its start without the coprocessor's answers
+    copDialog_ = false;
+    setInInstr(0);
+    jumpVector(handler);
     if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
 }
 
@@ -199,6 +215,7 @@ template <int MODEL> void Core<MODEL>::rteCop(uint32_t sp, uint32_t hi, uint32_t
     // operation word is read too (copIrc_), so that Registers shows the instruction from its start while it waits
     setFaultPc(pc_ + 2); // as jump() of the other RTEs (nothing set it before in this RTE)
     flowChanged();       // RTE loads the PC: the holding register is emptied, and T0 sees a change of flow
+    copDialog_ = true;   // a bus error on these fetches is one in the dialog (src/m68020_fault.inc, #222)
     copIrc_ = fetch(pc + 2);
     pc_ = scan - 2;
     ird_ = op;
@@ -337,6 +354,9 @@ template <int MODEL> void Core<MODEL>::copResume() {
     const int state = copState_;
     copState_ = COP_NONE;
     updateAttention();
+    beginSnap020(); // the state now, for a bus fault (src/m68020_fault.inc)
+    setInInstr(IS_INSTR);
+    copDialog_ = true;
     curOp_ = copOp_;
     instrPc_ = frameInstr_ = copPc_;
     const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;

@@ -88,6 +88,7 @@ template <int MODEL> void Core<MODEL>::noteAccess040(uint32_t addr, int size, ui
 }
 
 template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles040(uint32_t addr, int fc) {
+    if (MODEL == 6) operand060(); // every operand, on every path (src/m68060_timing.inc)
     if (slow040_) return readTranslated040(addr, S, fc, FAST); // src/m68040_mmu.inc
     uint32_t v = 0;
     uint32_t at = addr;
@@ -172,6 +173,7 @@ template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint
 }
 
 template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles040(uint32_t addr, uint32_t v, int fc) {
+    if (MODEL == 6) operand060(); // every operand, on every path (src/m68060_timing.inc)
     if (slow040_) return writeSlow040(addr, v, S, fc, FAST); // src/m68040_mmu.inc
     CycleClass c;
     uint8_t* p = FAST ? cyclePage(addr, fc, true, c) : nullptr;
