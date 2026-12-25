@@ -718,6 +718,67 @@ void testHistory() {
     check("the second long word", get(t.bus.ram, 0x21000, 4), 0xf0000000);
 }
 
+// MOVEC to TC: the next instruction comes through the new translation, although its words had been read before
+void testNewTranslation() {
+    NAME("MOVEC D0,TC turns the translation on: the next instruction is that of the new page");
+    put(t.bus.ram, 0x22004, 4, 0x74024e71); // MOVEQ #2,D2 in the page that the table has for kCode
+    runWords({0x4e7b, 0x0003, 0x7401, 0x4e71}, 1, 0); // MOVEC D0,TC; MOVEQ #1,D2
+    mapPages(64);
+    put(t.bus.ram, kPages + 4 * 1, 4, 0x22019);
+    m68k::Mmu060Registers m;
+    t.cpu.getMmu060Registers(m);
+    m.tc = 0;
+    check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+    t.r.d[0] = kTcE;
+    t.cpu.setRegisters(t.r);
+    t.cpu.step();
+    t.cpu.step();
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    check("D2", now.d[2], 2);
+    check("PC", now.pc, kCode + 6);
+    put(t.bus.ram, 0x22004, 4, 0);
+}
+
+// The table searches go past the data cache (UM60 5-9): they read a descriptor from memory although a dirty line has
+// another one, and their write of M does not change the line
+void testSearchPastCache() {
+    const uint32_t descriptor = kPages + 4 * 33;
+    m68k::ControlRegisters c;
+    t.cpu.getControlRegisters(c);
+    for (int write = 0; write < 2; write++) {
+        NAME("a search for a %s, the descriptor in a line of the data cache", write ? "write" : "read");
+        runWords({0xf4d8, 0x4e71}, 1, 1); // CINVA BC
+        put(t.bus.ram, 0x21000, 4, 0x11111111);
+        put(t.bus.ram, 0x22000, 4, 0x22222222);
+        // MOVE.L D1,(A0) or MOVE.L (A0),D3; MOVE.L (A1),D2 or MOVE.L D1,(A1); MOVE.L (A0),D4
+        runWords({write ? 0x2610u : 0x2081u, write ? 0x2281u : 0x2411u, 0x2810, 0x4e71}, 1, 0);
+        mapPages(64);
+        put(t.bus.ram, kPages + 4 * (kPages >> 12), 4, (kPages & ~0xfffu) | 0x39); // its own page: copyback
+        put(t.bus.ram, descriptor, 4, write ? 0x21009 : 0x21019); // M clear for the write
+        t.flush();
+        c.cacr = 0x80000000; // EDC
+        check("setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        t.r.a[0] = descriptor;
+        t.r.d[1] = 0x22019;
+        t.cpu.setRegisters(t.r);
+        for (int i = 0; i < 3; i++) t.cpu.step();
+        m68k::Registers now;
+        t.cpu.getRegisters(now);
+        check("PC", now.pc, kCode + 6);
+        if (write) {
+            check("the descriptor in memory", get(t.bus.ram, descriptor, 4), 0x21019);
+            check("the descriptor in the line", now.d[4], 0x21009);
+        } else {
+            check("the page of the descriptor in memory", now.d[2], 0x11111111);
+            check("the descriptor in the line", now.d[4], 0x22019);
+        }
+        c.cacr = 0;
+        check("setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+    }
+    runWords({0xf4d8, 0x4e71}, 1, 1);
+}
+
 // Sets the registers for the instruction of runWords() at A1 on mapPages(), U and M of its pages clear, `tc` in TC
 void onPages(uint32_t a1, uint32_t tc) {
     mapPages(64, 0x01);
@@ -1283,6 +1344,8 @@ int main(int argc, char** argv) {
     testUnimplemented();
     testHandlerFetch();
     testHistory();
+    testNewTranslation();
+    testSearchPastCache();
     testEachAccess();
     testHalfFastPage();
     testBusErrors();
