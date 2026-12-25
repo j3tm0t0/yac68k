@@ -243,6 +243,8 @@ static H decodeMove(uint16_t op) {
 
 static H decodeLine4(uint16_t op) {
     int sz = (op >> 6) & 3;
+    if (MODEL == 6 && op == 0x4acc) return &C::template thunk<&C::opNop>;     // PULSE (src/m68060_ops.inc)
+    if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>; // HALT
     switch (op) {
     case 0x4afc: return &C::template thunk<&C::opIllegal>;
     case 0x4e70: return &C::template thunk<&C::opReset>;
@@ -450,6 +452,7 @@ static H decodeFp060(uint16_t op) {
 static H decodeLineF(uint16_t op) {
     if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
     if (MODEL == 4) return decodeCache040(op);
+    if (MODEL == 6 && op >= 0xf600 && op < 0xf628) return &C::template thunk<&C::opMove16>;
     if (MODEL == 6 && (op & 0x0e00) == 0x0200) return decodeFp060(op);
     if (MODEL == 6 && op == 0xf800) return &C::template thunk<&C::opLpstop060>;
     if (MODEL == 6) return C::privileged060(op) ? &C::template thunk<&C::opPrivileged060> : nullptr;

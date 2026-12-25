@@ -30,14 +30,21 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16
     if (MODEL == 6) undo040_ = UNDO_REGISTERS; // those of beginSnap020() (src/m68060_fault.inc)
     traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
     beginSnap020(); // (instrPc_ too)
-    setInInstr(IS_INSTR);
+    if (FAULT020) setInInstr(IS_INSTR);
 }
 
 // The snapshot for a bus error (src/m68020_fault.inc), at the start of an instruction or of exception processing
 // between two: the registers, the flags, IRC and the address (beginInstruction(), shared with the 68010) and the third
-// stack pointer. T1, T0, S, M and the mask are saved only when they change (saveSys(); startSR())
+// stack pointer. T1, T0, S, M and the mask are saved only when they change (saveSys(); startSR()).
+// The 68040 uses only the address: it notes what an instruction changes (src/m68040_fault.inc). The 68060 uses the
+// registers and the flags (undoRegisters060())
 template <int MODEL> void Core<MODEL>::beginSnap020() {
+    if (MODEL == 4) {
+        instrPc_ = pc_;
+        return;
+    }
     beginInstruction();
+    if (MODEL == 6) return;
     snapOtherSsp_ = otherSsp_;
     copDialog_ = false;
 }
@@ -87,6 +94,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     // The 68020 stacks both
     if (MODEL >= 4 && vector != 9) noTrace_ = true; // and the 68060 (UM60 8-11)
     if (MODEL == 6 && writeFaults_) restart060(); // src/m68060_fault.inc
+    if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
     // A bus error on the frame of a trap runs the instruction again; on that of a trace, RTE goes to the next one
     if (vector == 9) {
         beginSnap020();
@@ -117,6 +125,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     // Between two reads of the response CIR of a coprocessor instruction: frame $9, which RTE continues (UM20 7.5.2.6)
     const bool cop = HAS_COP && copState_ == COP_RESPONSE;
     copState_ = COP_NONE;
+    if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060(); // before the acknowledge cycle (src/m68k_state.cpp)
     if (MODEL >= 4) {
         frameInstr_ = pc_; // for an address error at an odd vector (src/m68040_core.inc)
         undo040_ = UNDO_INTERRUPT;

@@ -38,7 +38,8 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     readExt();
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     if (op & 1) {
-        *reg = rn & bits;
+        if (reg == &u.buscr_) writeBuscr060(rn & bits); // src/m68k_state.cpp
+        else *reg = rn & bits;
         updateTranslate060();
         // The instructions after a change of the translation come through the new one (a choice, as on the 68040)
         const int c = ext & 0xfff; // TC, the TTRs, URP and SRP
@@ -53,18 +54,18 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
 // $F5C8-$F5CF, and CINV and CPUSH with a scope (bits 4-3) other than 00. The FP instructions, FSAVE and FRESTORE are
 // in decodeFp060(). Every other line F word but LPSTOP is the line F exception: PTEST, which UM60 8-9 gives as the
 // example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH with the
-// scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not there yet (#194)
+// scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not privileged (decodeLineF())
 template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
     return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
 }
 
-// The privileged line F instructions. The others do nothing yet: in supervisor mode the line F exception
+// The line F words of privileged060()
 template <int MODEL> void Core<MODEL>::opPrivileged060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     if ((op & 0xffe0) == 0xf500) return opPflush040(op); // src/m68040_mmu.inc
     if ((op & 0xffb8) == 0xf588) return opPlpa060(op);   // src/m68060_mmu.inc
-    opLineF(op);
+    opCache040(op);                                      // CINV and CPUSH: src/m68040_cache.inc
 }
 
 // The instructions that the 68060 leaves to software (UM60 8-8, C-5): MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
@@ -79,6 +80,15 @@ template <int MODEL> void Core<MODEL>::opUnimplemented060(uint16_t) {
 
 template <int MODEL> void Core<MODEL>::unimplemented060() {
     exception(61, frameInstr_, 0);
+}
+
+// HALT (UM60 9-30, $4AC8): privileged, a privilege violation in user mode. In supervisor mode it would stop the
+// processor until the debug port restarts it; there is no debug port here, so it is the illegal instruction exception,
+// as on the other models (a choice). PULSE (UM60 9-30, $4ACC) only drives the PSTx pins, in both modes: it has NOP's
+// handler (src/m68k_decode.inc), and for now NOP's time
+template <int MODEL> void Core<MODEL>::opHalt060(uint16_t op) {
+    if (!sflag_) return privilegeViolation();
+    opIllegal(op);
 }
 
 // LPSTOP #imm (UM60 D-19, D-20, 7-38): $F800, $01C0, the immediate. With another second word it is a line F word, in

@@ -34,6 +34,14 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     if (unit < 0 || unit > 1) return true;
     mode = Unit040::WRITE_THROUGH;
     if (!translate040_) return true;
+    const int k = knownEntry040(la, fc, write ? Unit040::KNOWN_WRITE : Unit040::KNOWN_READ);
+    if (k >= 0) { // the fast path (src/m68040_mmu.inc)
+        const uint32_t e = u.atcData_[unit][k], in = pageSize040() - 1;
+        u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+        pa = (e & ~in) | (la & in);
+        mode = (e >> 5) & 3;
+        return true;
+    }
     if (const uint32_t t = matchTtr040(la, fc)) {
         mode = (t >> 5) & 3;
         const bool denied = write && (t & mmu040::W);
@@ -69,8 +77,10 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
         if (hit || !(tc & (0x2000u >> unit))) { // NAD, NAI; a write still updates the entry that is there (4-4)
             u.atcTag_[unit][i] = atcTag040(la, fc);
             u.atcData_[unit][i] = d;
+            hit = true;
         }
     }
+    if (hit) learnEntry040(i, la, fc);
     pa = (la & offset) | (d & ~offset);
     mode = (d >> 5) & 3;
     return true;
@@ -78,15 +88,19 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
 
 // The write of a bit field in 5 bytes, v, with slow040_: one operand, whose first bytes, up to the long word boundary,
 // are a bus cycle or more of their own. Every page is translated once, before the first write. After it a search could
-// fail (with NAD each access searches), and the instruction would start again with a part changed
+// fail (with NAD each access searches), and the instruction would start again with a part changed. Under the lock of
+// BUSCR both parts go to the Bus, and LE ends it after the second one
 template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) {
     const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
     noteAccess040(addr, 5, (uint32_t)v, fc, true);
     if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
-    writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, true);
-    if (u.firstPart_ == 5) return writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
-    writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
+    const bool fast = !lock060_;
+    const bool held = holdLock060(); // until the last part (cleared also by writeBuscr060() and exceptionBuscr060())
+    writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, fast);
+    if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
+    else writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
+    endOperand060(held);
 }
 
 // PLPAW (An) and PLPAR (An) (bit 6) (UM60 4-30, D-23), in supervisor mode: An becomes the physical address of An in the

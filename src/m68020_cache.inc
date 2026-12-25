@@ -21,6 +21,12 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
         if (MODEL >= 4) {
             if (!fetchLong040(addr & ~3u, fc)) return 0; // src/m68040_fault.inc
         } else {
+            // The second word of a long word whose first one is not wanted (a jump there): an image is enough for it,
+            // and one whose fetch failed gives 0 without a bus cycle, although the first word may be good
+            if (fetchHook_ && (addr & 2)) {
+                uint16_t image = 0;
+                if (image020(addr, image) || pfMarked020(addr, fc)) return image;
+            }
             holdData_ = fetchLong020(addr & ~3u, fc);
         }
         holdKey_ = key;

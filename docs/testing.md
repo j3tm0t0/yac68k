@@ -77,10 +77,11 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
   model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
-  47,978 and 47,939 instructions). An instruction must not have the illegal instruction, line A or line F handler,
+  47,978 and 47,980 instructions). An instruction must not have the illegal instruction, line A or line F handler,
   every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
   F until it comes); whoever adds it removes the mark. The
-  68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
+  68030's words of coprocessor ID 0 that are no PMMU instruction, and the 68060's HALT, are `PRIVILEGED`: a privilege
+  violation in user mode.
 - `sweep_test` (with the 68010 to 68060): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
   these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
   68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
@@ -118,8 +119,12 @@ cd build && ctest
 - `m68060_access_error_test` (with `YAC68K_WITH_68060`): a bus error at each bus access of the opcodes below line F
   (four of the eight registers in bits 2-0, all of them for MOVEM), in user and in supervisor mode, with three kinds of
   extension words: the frame, RTE, and the result of a run without the error. The same with the store buffer, where the
-  write is lost. The fault status long word of single instructions, among them the operands of the FPU, and the test for
-  a device of UM 8-21, with literal values.
+  write is lost, and both again with the caches on. The fault status long word of single instructions, among them the
+  operands of the FPU, and the test for a device of UM 8-21, with literal values.
+- `m68060_cache_random_test` (with `YAC68K_WITH_68060`): random programs on two `Cpu`s, one with the caches off, the other
+  with cache modes and CACR bits that change while it runs, with bus errors, also on pushes and buffered writes, and
+  with a device beside it (the snoop functions). The reference is the same core without caches, so it tests the caches,
+  not the instructions. Arguments: the number of programs and the first one.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -145,6 +150,12 @@ cd build && ctest
 - `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
   waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
   the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state
+- `m68030_fault_recovery_test` (with `YAC68K_WITH_68030`): short programs across page boundaries, once without a fault
+  and again with an invalid page, a write-protected page, a page outside the limit, and a bus error on each bus call,
+  table searches included. The bus error handler repairs what its frame names, or does the access itself; registers,
+  memory, the MMU registers, other exceptions and data cycles have to be those of the first run, also when a new `Cpu`
+  takes over the state after each step. Then single frames, and which faults halt. `--full` runs eight times as many (3
+  minutes)
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
   takes a TC whose four index fields are all used
@@ -188,6 +199,15 @@ cd build && ctest
   class, a fast page and `Bus::cacheInhibit()` for both caches, and bursts of both caches: `BusClass::termination`,
   the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN on the first part of an
   operand and on each later cycle of a burst, a bus error on each cycle, and nothing invalidated without a bus cycle
+- `m68030_fault_test` (with `YAC68K_WITH_68030`): the 68030's bus and address errors, from the User's Manual: the
+  fields of the frames $A and $B, with logical addresses; what the handler supplies in the input buffer and the stage
+  images; skipped and used prefetch faults; which faults halt the processor and which are ordinary bus errors in another
+  exception; RTE's checks of the frame; failed table searches; a paging handler as a program; bursts.
+  Also both caches in the handler and after RTE: which long words of a burst are valid, and which are read again.
+- `m68030_continuation_test` (with `YAC68K_WITH_68030`): each Bus call of 45 programs fails in turn, on every port width
+  and alignment, with and without the MMU and the caches, and after RTE (the CPU runs the cycle again, or the handler
+  did it) registers, memory and the later bus cycles are those of the run without the fault. Then all pages of the
+  program are absent or write-protected, and a handler finds them by the frame alone.
 - `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
   accesses: after each instruction the same registers, clocks, ATC entries, history bits and Bus calls, and the
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
@@ -269,10 +289,11 @@ cd build && ctest
   saved after each step and loaded into another `Cpu`; clocks, calls of the `Bus` and registers stay the same, also
   with STOP, LPSTOP, trace, interrupts, bus errors, BUSCR and FP instructions. An instruction fetch that fails, for each
   cause in the fault status long word. States that are damaged, impossible, of an older version or of another model. The
-  states of the MMU, the caches and the FPU are tested as soon as the headers declare them.
-- `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State` and `Fpu060State` field by field: which
-  values are accepted and refused, that a refused state changes nothing, and that a load alone brings back BUSCR, PCR,
-  the MMU registers and the ATCs. `Mmu060State` also on the MC68LC060, and on the MC68EC060, which refuses each entry.
+  states of the MMU, the caches and the FPU are saved and loaded with them.
+- `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State`, `Cache060State` and `Fpu060State`
+  field by field: which values are accepted and refused, that a refused state changes nothing, and that a load alone
+  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. The first two also on the MC68LC060 and MC68EC060;
+  the latter refuses each ATC entry.
 - `m68060_translate_test` (with `YAC68K_WITH_68060`): `Cpu::translate()` for reads and writes with each function code on
   random trees with random bits in TC, against the reference model of the MMU, and against the accesses of MOVES and
   PLPA in the core. Then every field after the faults that end a search early, and descriptors that cannot be read, also

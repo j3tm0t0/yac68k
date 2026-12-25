@@ -1,6 +1,6 @@
-// MC68060, MC68LC060 and MC68EC060: Mmu060State and Fpu060State field by field: which values the load functions accept, that a refused state
-// changes nothing and an accepted one is saved again as it was, and that a load alone brings back everything. The
-// programs that are saved and loaded after each step are in saved_state_test.cpp.
+// MC68060, MC68LC060 and MC68EC060: Mmu060State, Cache060State and Fpu060State field by field: which values the load
+// functions accept, that a refused state changes nothing and an accepted one is saved again as it was, and that a load
+// alone brings back everything. The programs that are saved and loaded after each step are in saved_state_test.cpp.
 #include <stdio.h>
 #include <string.h>
 
@@ -74,6 +74,8 @@ struct Machine {
 // The names of save and load
 bool save(Machine& m, m68k::Mmu060State& s) { return m.cpu.saveMmu060State(s); }
 bool load(Machine& m, const m68k::Mmu060State& s) { return m.cpu.loadMmu060State(s); }
+bool save(Machine& m, m68k::Cache060State& s) { return m.cpu.saveCache060State(s); }
+bool load(Machine& m, const m68k::Cache060State& s) { return m.cpu.loadCache060State(s); }
 bool save(Machine& m, m68k::Fpu060State& s) { return m.fpu.saveState(s), true; }
 bool load(Machine& m, const m68k::Fpu060State& s) { return m.fpu.loadState(s); }
 
@@ -87,7 +89,17 @@ void add(Fields& f, const m68k::Mmu060State::Atc& a) {
 Fields fields(const m68k::Mmu060State& s) {
     const m68k::Mmu060Registers& r = s.registers;
     Fields f = {s.version, (uint64_t)s.model, r.tc,   r.urp,           r.srp,         r.itt0,
-                r.itt1,    r.dtt0,            r.dtt1, s.control.buscr, s.control.pcr, s.fetchFault};
+                r.itt1,    r.dtt0,            r.dtt1, s.control.buscr, s.control.pcr, s.fetchFault, s.lock};
+    add(f, s.inst), add(f, s.data);
+    return f;
+}
+void add(Fields& f, const m68k::Cache060State::Lines& l) {
+    f.insert(f.end(), l.tag, l.tag + 512);
+    for (const auto& line : l.data) f.insert(f.end(), line, line + 4);
+    f.push_back(l.counter);
+}
+Fields fields(const m68k::Cache060State& s) {
+    Fields f = {s.version, (uint64_t)s.model};
     add(f, s.inst), add(f, s.data);
     return f;
 }
@@ -133,7 +145,7 @@ void testMmu(Model model) {
     EXPECT(s0, false, s.registers.srp = 0x100);
     EXPECT(s0, true, s.registers.dtt1 = 0xffffe364);
     EXPECT(s0, false, s.registers.itt0 = 0x10);
-    EXPECT(s0, true, s.control.buscr = 0xf0000000);
+    EXPECT(s0, true, s.control.buscr = 0xf0000000; s.lock = 1);
     EXPECT(s0, false, s.control.buscr = 0x08000000);
     EXPECT(s0, true, s.control.pcr |= 0x83);
     EXPECT(s0, false, s.control.pcr |= 4);
@@ -167,6 +179,14 @@ void testMmu(Model model) {
     clear(again);
     CHECK(load(m, s) && save(m, again) && fields(again) == fields(s0), "an entry that is not valid");
 
+    // LOCK of BUSCR: not 0 exactly with L, at most 3
+    EXPECT(s0, false, s.lock = 1);
+    for (uint8_t lock = 1; lock <= 3; lock++) EXPECT(s0, true, s.control.buscr = 0xa0000000; s.lock = lock);
+    for (uint8_t lock = 1; lock <= 2; lock++) EXPECT(s0, true, s.control.buscr = 0x80000000; s.lock = lock);
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 3); // only the write with LE ends it
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 0);
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 4);
+
     // Why a fetch failed: only with CpuState::failedFetch, and of its kind
     EXPECT(s0, false, s.fetchFault = 0x200);
     m68k::CpuState cpu;
@@ -177,14 +197,79 @@ void testMmu(Model model) {
         cpu.failedFetchAtc = atc != 0;
         CHECK(m.cpu.loadState(cpu), "a failed fetch");
         EXPECT(s0, true, s.fetchFault = 0);
-        for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x40u, 0x02000040u})
+        for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x40u, 0x02000040u, 0x02000200u, 0x02001000u})
             EXPECT(s0, atc != 0 && pages, s.fetchFault = why);
         EXPECT(s0, atc != 0 && pages && !supervisor, s.fetchFault = 0x100); // SP
         EXPECT(s0, atc == 0, s.fetchFault = 0x20);
         EXPECT(s0, atc == 0, s.fetchFault = 0x28);
-        for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000200u, 0x02000020u, 0x10u, 0x80000000u})
+        EXPECT(s0, atc == 0, s.fetchFault = 0x02000028); // LK: with BUSCR.L
+        for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000000u, 0x02000300u, 0x10u, 0x80000000u})
             EXPECT(s0, false, s.fetchFault = why);
     }
+}
+
+void testCaches(Model model) {
+    Machine m(model);
+    static m68k::Cache060State s0; // static, like the others: 20 Kbytes
+    clear(s0);
+    CHECK(save(m, s0), "saveCache060State()");
+    s0.data.tag[4 * 9 + 2] = 0x1234541f; // dirty
+    s0.data.tag[4 * 9 + 3] = 0x22345001;
+    s0.data.tag[511] = 0x1234541f;
+    s0.inst.tag[4 * 9] = 0x12345401; // the same address as in the other cache
+    for (uint32_t i = 0; i < 4; i++) s0.data.data[4 * 9 + 2][i] = 0x01020304 * (i + 1);
+    s0.inst.data[4 * 9][3] = 0x4e714e71;
+    s0.data.counter = 3;
+    s0.inst.counter = 1;
+    CHECK(!m.cpu.hasDirtyCacheLines(), "a dirty line after reset()");
+#define CACHE(accepted, ...)                                                                                          \
+    do {                                                                                                              \
+        static m68k::Cache060State s;                                                                                 \
+        memcpy(static_cast<void*>(&s), &s0, sizeof s);                                                                \
+        __VA_ARGS__;                                                                                                  \
+        expect(m, s, accepted, #__VA_ARGS__);                                                                         \
+    } while (0)
+    CACHE(true, (void)s);
+    CACHE(false, s.version = 0);
+    CACHE(false, s.version = m68k::Cache060State::VERSION + 1);
+    for (Model other : {Model::M68040, Model::M68060, Model::M68LC060, Model::M68EC060})
+        CACHE(other == model, s.model = other);
+    CACHE(false, s.data.counter = 4);
+    CACHE(false, s.inst.counter = 4);
+    for (uint32_t d = 1; d < 15; d++) CACHE(false, s.data.tag[38] = 0x12345401 | d << 1); // one D bit for a line
+    CACHE(false, s.data.tag[40] = 0x1e; s.data.data[40][0] = 0);                          // dirty, but not valid
+    CACHE(false, s.inst.tag[36] |= 0x1e);
+    CACHE(false, s.data.tag[38] |= 0x20);
+    CACHE(false, s.inst.tag[36] |= 0x200);
+    CACHE(false, s.data.tag[39] = 0x12345401); // the address of line 38
+    CACHE(false, s.inst.tag[37] = 0x12345401);
+    // Bit 10 of the address: sets 64 to 127 have only addresses with it, sets 0 to 63 those without it, or all (FOC, FIC)
+    CACHE(true, s.data.tag[4 * 64 + 1] = 0x12345401);
+    CACHE(false, s.data.tag[4 * 64 + 1] = 0x12345001);
+    CACHE(true, s.inst.tag[4 * 127] = 0x12345401);
+    CACHE(false, s.inst.tag[4 * 127] = 0x12345801);
+    CACHE(true, s.inst.tag[4 * 63] = 0x12345801);
+
+    // Each line counts for hasDirtyCacheLines(), also the last one alone
+    for (int line : {0, 255, 256, 511}) {
+        static m68k::Cache060State s;
+        clear(s);
+        s.version = m68k::Cache060State::VERSION;
+        s.model = model;
+        s.data.tag[line] = 0x1234541f;
+        CHECK(load(m, s) && m.cpu.hasDirtyCacheLines(), "line %d is dirty", line);
+        s.data.tag[line] = 0x12345401;
+        CHECK(load(m, s) && !m.cpu.hasDirtyCacheLines(), "line %d is clean", line);
+    }
+
+    // The dirty lines come back, and loadState() drops them
+    m68k::CpuState cpu;
+    m.cpu.saveState(cpu);
+    CHECK(load(m, s0) && m.cpu.hasDirtyCacheLines(), "no dirty line after a load");
+    CHECK(m.cpu.loadState(cpu) && !m.cpu.hasDirtyCacheLines(), "a dirty line after loadState()");
+    CHECK(load(m, s0) && m.cpu.cacheSnoopRead(0x12345400, 0x800) && !m.cpu.hasDirtyCacheLines(), "cacheSnoopRead()");
+    CHECK(m.memory.get(0x5490, 4) == 0x01020304 && m.memory.get(0x549c, 4) == 0x04080c10, "the line in memory");
+    CHECK(m.cpu.setModel(Model::M68000) && !save(m, s0) && !load(m, s0), "a state of the 68060 on a 68000");
 }
 
 void testFpu() {
@@ -195,6 +280,8 @@ void testFpu() {
     EXPECT(s0, true, (void)s);
     EXPECT(s0, false, s.version = m68k::Fpu060State::VERSION + 1);
     EXPECT(s0, false, s.used = 2);
+    EXPECT(s0, false, s.fp[0].signExp = 0x3fff); // after reset each register is a NAN
+    EXPECT(s0, false, s.fp[7].mant = 0);
     EXPECT(s0, false, s.fpcr = 0x10);
     EXPECT(s0, false, s.fpsr = 8);
     EXPECT(s0, false, s.fpiar = 2);
@@ -278,6 +365,60 @@ void testSetModel(Model model) {
           "model %d: fault status %08x, %08x", (int)model, frame[0][3], frame[1][3]);
 }
 
+// An instruction fetch that fails while BUSCR.L is set, by a bus error or in the MMU: its word is not used yet when the
+// state is saved and loaded, and L is clear when it is. LK is in the fault status, as the fetch was locked
+void testLockedFetch(Model model, bool page) {
+    const uint32_t ROOT = 0x2000, POINTERS = 0x2200, PAGES = 0x2400, HANDLER = CODE + 0x80;
+    const uint32_t start = page ? DATA + 0xff0 : CODE, why = page ? 0x02000200 : 0x02000020; // LK, PF or RE
+    Machine from(model), to(model);
+    for (Machine* m : {&from, &to}) {
+        m->memory.put(8, 4, HANDLER);
+        for (uint32_t a = PHYSICAL; a < PHYSICAL + 0x1000; a += 2) m->memory.put(a, 2, 0x4e71);
+        m->memory.put(ROOT + 4 * (DATA >> 25), 4, POINTERS | 0xa);
+        m->memory.put(POINTERS, 4, PAGES | 0xa);
+        m->memory.put(PAGES, 4, PHYSICAL | 0x19); // and the next page is not there
+        if (!page) m->memory.fail = CODE + 0x10;
+    }
+    m68k::Mmu060Registers mmu;
+    mmu.urp = mmu.srp = ROOT;
+    mmu.itt0 = mmu.dtt0 = 0x0000a040; // supervisor accesses below 16 Mbytes
+    if (page) mmu.tc = 0x8000;
+    else mmu.itt0 = 0; // no TTR in the fault status
+    CHECK(from.cpu.setMmu060Registers(mmu), "setMmu060Registers()");
+    m68k::Control060Registers control;
+    from.cpu.getControl060Registers(control);
+    control.buscr = 0x80000000;
+    CHECK(from.cpu.setControl060Registers(control), "setControl060Registers()");
+    m68k::Registers r;
+    from.cpu.getRegisters(r);
+    r.pc = start;
+    r.prefetch[0] = r.prefetch[1] = 0x4e71;
+    from.cpu.setRegisters(r);
+    m68k::CpuState cpu;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch) break;
+    }
+    m68k::Mmu060State s;
+    CHECK(cpu.failedFetch && cpu.failedFetchAtc == page && from.cpu.pc() != HANDLER, "no failed fetch that waits");
+    CHECK(save(from, s) && s.fetchFault == why, "model %d: fetchFault %08x", (int)model, s.fetchFault);
+    CHECK(to.cpu.loadState(cpu) && load(to, s), "model %d: the state is refused", (int)model);
+    uint32_t frame[2][4];
+    for (int i = 0; i < 2; i++) {
+        Machine& m = i ? to : from;
+        control.buscr = 0;
+        CHECK(m.cpu.setControl060Registers(control), "setControl060Registers()");
+        for (int k = 0; k < 10 && m.cpu.pc() != HANDLER; k++) m.cpu.step();
+        CHECK(m.cpu.pc() == HANDLER, "model %d: no access error", (int)model);
+        for (uint32_t k = 0; k < 4; k++) frame[i][k] = m.memory.get(STACK - 16 + 4 * k, 4);
+    }
+    CHECK(!memcmp(frame[0], frame[1], sizeof frame[0]), "model %d: another frame after the load", (int)model);
+    CHECK((frame[1][3] & 0x02001fe8) == (why & 0x02001fe8) && (frame[1][3] & 0x20) == (why & 0x20) &&
+              frame[1][2] == start + 0x10,
+          "model %d: address %08x, fault status %08x", (int)model, frame[1][2], frame[1][3]);
+}
+
 // The page descriptor changes between its read and the locked read that sets U: the later one is used, and its S and W
 // count. So a user's entry never has S, and each state that is saved can be loaded. MOVES.L (A0),D1 or D1,(A0)
 void testChangedDescriptor() {
@@ -345,13 +486,16 @@ int main() {
         printf("SKIP: no MC68060 in this build\n");
         return 0;
     }
-    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testMmu(model);
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testMmu(model), testCaches(model);
     testFpu();
     testLoad(Model::M68060);
     testLoad(Model::M68LC060);
     testSetModel(Model::M68LC060);
     testSetModel(Model::M68EC060);
     testChangedDescriptor();
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testLockedFetch(model, false);
+    testLockedFetch(Model::M68060, true);
+    testLockedFetch(Model::M68LC060, true);
     if (failures) {
         printf("%d FAILED\n", failures);
         return 1;

@@ -49,6 +49,12 @@ jobs:
           cd build-010
           ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: Cache itest and ftest of the M68060 Software Package
+        uses: actions/cache@v4
+        with:
+          path: build-itest
+          # the pinned commit and the checksums, which it compares with cached files too, are in fetch.sh
+          key: itest-${{ hashFiles('tests/itest/fetch.sh') }}
       - name: Fetch itest and ftest of the M68060 Software Package
         run: tests/itest/fetch.sh
       - name: With the 68020 (YAC68K_WITH_68020, off by default), alone and with the 68010, itest and ftest
@@ -349,14 +355,20 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          # The exhaustive continuation test takes about 15 minutes here (the job's limit): parts of it below. The
-          # build jobs run it whole without the sanitizers
-          ctest -j 4 --no-tests=error --output-on-failure -E '^m68010_continuation_test$' | tee ctest.log
+          # The exhaustive continuation tests take about 15 and 6 minutes here: parts of them below. The build jobs run
+          # them whole without the sanitizers
+          ctest -j 4 --no-tests=error --output-on-failure -E '^m680[12]0_continuation_test$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
           ./yac68k_m68010_continuation_test 4ca0 4cff
           ./yac68k_m68010_continuation_test 0000 00ff
           ./yac68k_m68010_continuation_test 2e00 2eff
           ./yac68k_m68010_continuation_test 4e70 4e7f
+          ./yac68k_m68020_continuation_test 0000 00ff
+          ./yac68k_m68020_continuation_test 0e00 0eff
+          ./yac68k_m68020_continuation_test 2e00 2eff
+          ./yac68k_m68020_continuation_test 4c80 4cff
+          ./yac68k_m68020_continuation_test 4e70 4e7f
+          ./yac68k_m68020_continuation_test e0c0 e0ff
 
   # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
