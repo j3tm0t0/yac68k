@@ -25,29 +25,37 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
     return (uint16_t)((addr & 2) ? holdData_ : holdData_ >> 16);
 }
 
-// The word at addr is not in the holding register; key is the register's for it. Apart, so that a word that is there
-// does not save and restore the host registers that only this needs
-template <int MODEL> uint16_t Core<MODEL>::fetchMiss020(uint32_t addr, uint32_t key) {
-    const int fc = fcProg();
-    // The second word of a long word whose first one is not wanted (a jump there): an image is enough for it,
-    // and one whose fetch failed gives 0 without a bus cycle, although the first word may be good
-    if (fetchHook_ && (addr & 2)) {
-        uint16_t image = 0;
-        if (image020(addr, image) || pfMarked020(addr, fc)) return image;
-    }
-    const uint32_t v = fetchLong020(addr & ~3u, fc);
+// The long word v goes to the holding register, key is the register's for it; the word at addr is returned
+template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::hold020(uint32_t addr, uint32_t key, uint32_t v) {
     holdData_ = v;
     holdKey_ = key;
     return (uint16_t)((addr & 2) ? v : v >> 16);
 }
 
+// The word at addr is not in the holding register. Apart from fetch020(), and fetchHooked020() from this one, so that
+// the usual way does not save and restore host registers that only the other one needs
+template <int MODEL> uint16_t Core<MODEL>::fetchMiss020(uint32_t addr, uint32_t key) {
+    if (fetchHook_) return fetchHooked020(addr, key);
+    return hold020(addr, key, fetchLong020(addr & ~3u, fcProg()));
+}
+
+// The same when there is a long word whose fetch failed, or images from a $B frame (src/m68020_fault.inc)
+template <int MODEL> uint16_t Core<MODEL>::fetchHooked020(uint32_t addr, uint32_t key) {
+    const int fc = fcProg();
+    // The second word of a long word whose first one is not wanted (a jump there): an image is enough for it,
+    // and one whose fetch failed gives 0 without a bus cycle, although the first word may be good
+    if (addr & 2) {
+        uint16_t image = 0;
+        if (image020(addr, image) || pfMarked020(addr, fc)) return image;
+    }
+    uint32_t v;
+    if (!fetchSpecial020(addr & ~3u, fc, v)) v = fetchLong020(addr & ~3u, fc);
+    return hold020(addr, key, v);
+}
+
 // The long word at addr (a multiple of 4): from the cache, or from the Bus. A bus error in the read of a miss that the
 // cache would store leaves the entry invalid (UM 5-56); with F = 1, E = 0 or CDIS the entry stays as it was
 template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
-    if (fetchHook_) { // a long word whose fetch failed, or images from a $B frame (src/m68020_fault.inc)
-        uint32_t v;
-        if (fetchSpecial020(addr, fc, v)) return v;
-    }
     if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc); // src/m68030_cache.inc
     DirectCache<64, 1>& c = cache_.inst020;
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
@@ -63,7 +71,7 @@ template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::fetchLong020(uint32_t addr
 }
 
 // The bus cycles of a prefetch of the long word at addr (logical): never through the data cache of the 68030
-template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
+template <int MODEL> uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     fetchLa_ = addr;       // for a bus error: the fault marks the logical address (src/m68020_fault.inc)
     const uint32_t v = readCycles<4, true, true, false>(addr, fc);

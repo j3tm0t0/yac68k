@@ -118,48 +118,57 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
     }
 }
 
-// The physical address of an operand of S bytes that is one bus cycle if it is in a fast page: inside one long word
-// and the first 16 MB, no extension block (so no classes) and no translation; -1 otherwise. readCycles() and
-// writeCycles() then make that cycle without their loop, which gives the same
-template <int MODEL> template <int S> YAC68K_HOT int64_t Core<MODEL>::plainOffset(uint32_t addr) const {
-    if (extMem_ || (MODEL == 3 && ((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) != 0)) return -1;
-    const uint32_t a = addr & busMask();
-    if ((a >> 16) >= (uint32_t)FAST_PAGES || (int)(a & 3) + S > 4) return -1;
-    return a;
+// No extension block (so no classes) and no translation
+template <int MODEL> YAC68K_HOT bool Core<MODEL>::plainBus() const {
+    return !extMem_ && !(MODEL == 3 && ((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) != 0);
 }
 
-// An operand of S bytes at any address. On the 68030 each bus cycle is translated (src/m68030_mmu.inc): a cycle stays
-// inside its long word, so inside one page, while the operand may not
+// An operand of S bytes at any address. Most are one bus cycle, made here; the others, and all with an extension block
+// or a translation, go to readLoop(). Both do the same for the same cycle
 template <int MODEL>
 template <int S, bool FAST, bool XLATE, bool DATA>
 uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL >= 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
-    uint32_t v = 0;
-    if (FAST && MODEL <= 3) { // most operands, at once
-        const int64_t at = plainOffset<S>(addr);
-        if (at >= 0) {
-            if (const uint8_t* p = fastRead_[(fc >> 2) & 1][at >> 16]) {
-                p += at & 0xffff;
-                chargeCycle(CycleClass{0, nullptr, 0, 0}, S, false);
-                for (int i = 0; i < S; i++) v = (v << 8) | p[i];
-                return v;
-            }
+    int width = 0;
+    if ((S == 1 || (int)(addr & 3) + S <= 4) && plainBus()) {
+        const uint32_t a = addr & busMask(), page = a >> 16;
+        const uint8_t* p = FAST && page < (uint32_t)FAST_PAGES ? fastRead_[(fc >> 2) & 1][page] : nullptr;
+        if (!p) width = bus_->portWidth(a, fc);
+        if (p || cycleBytes(a, fc, false, width ? width : 32) >= S) {
+            chargeCycle(CycleClass{0, nullptr, 0, 0}, S, false);
+            if (!p) return busReadCycle(a, S, fc);
+            p += a & 0xffff;
+            uint32_t v = p[0];
+            for (int i = 1; i < S; i++) v = (v << 8) | p[i];
+            return v;
         }
     }
     if (MODEL == 3 && XLATE && FAST && hostRead_) {
         if (const uint8_t* p = hostOperand<S>(addr, fc, false)) { // src/m68030_mmu.inc
+            uint32_t v = 0;
             for (int i = 0; i < S; i++) v = (v << 8) | p[i];
             return v;
         }
     }
+    return readLoop<S, FAST, XLATE>(addr, fc, width);
+}
+
+// width: what the Bus has said for the first cycle, which is not in a fast page; 0: not asked. On the 68030 each bus
+// cycle is translated (src/m68030_mmu.inc): a cycle stays inside its long word, so inside one page, while the operand
+// may not
+template <int MODEL>
+template <int S, bool FAST, bool XLATE>
+uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
+    uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         if (MODEL == 3 && XLATE) a = translate(a, fc, false, busLocked_);
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
-        if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        if (!FAST || width) p = nullptr;
+        int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
+        width = 0;
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -191,15 +200,17 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
         dcWrite(addr, S, v, fc, FAST);
         return;
     }
-    if (FAST && MODEL <= 3) { // most operands, at once
-        const int64_t at = plainOffset<S>(addr);
-        if (at >= 0) {
-            if (uint8_t* p = fastWrite_[(fc >> 2) & 1][at >> 16]) {
-                p += at & 0xffff;
-                chargeCycle(CycleClass{0, nullptr, 0, 0}, S, true);
-                for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
-                return;
-            }
+    int width = 0;
+    if ((S == 1 || (int)(addr & 3) + S <= 4) && plainBus()) { // (as in readCycles())
+        const uint32_t a = addr & busMask(), page = a >> 16;
+        uint8_t* p = FAST && page < (uint32_t)FAST_PAGES ? fastWrite_[(fc >> 2) & 1][page] : nullptr;
+        if (!p) width = bus_->portWidth(a, fc);
+        if (p || cycleBytes(a, fc, false, width ? width : 32) >= S) {
+            chargeCycle(CycleClass{0, nullptr, 0, 0}, S, true);
+            if (!p) return busWriteCycle(a, S, S < 4 ? v & ((1u << (8 * (S & 3))) - 1) : v, fc);
+            p += a & 0xffff;
+            for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+            return;
         }
     }
     if (MODEL == 3 && XLATE && FAST && hostWrite_) {
@@ -208,13 +219,20 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
             return;
         }
     }
+    writeLoop<S, FAST, XLATE>(addr, v, fc, width);
+}
+
+template <int MODEL>
+template <int S, bool FAST, bool XLATE>
+void Core<MODEL>::writeLoop(uint32_t addr, uint32_t v, int fc, int width) {
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
-        if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        if (!FAST || width) p = nullptr;
+        int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
+        width = 0;
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));
@@ -225,8 +243,7 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
         } else {
             busWriteCycle(a, n, part, fc);
         }
-        if (FAULT020 && XLATE && left > n)
-            opDone_ = (uint8_t)(opDone_ + n); // (as in readCycles())
+        if (FAULT020 && XLATE && left > n) opDone_ = (uint8_t)(opDone_ + n); // (as in readLoop())
         addr += (uint32_t)n;
         left -= n;
     }

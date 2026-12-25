@@ -558,13 +558,15 @@ public:
     bool lockHeld060_ = false; // the first part of a bit field in 5 bytes: LE ends the lock only after the last one
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
-    bool faultPcSet_ = false;  // reset per instruction
+    // Reset per instruction: faultPcSet_, noTrace_, flow_ and copDialog_, together for one store. flow_: 68020, the
+    // instruction changed the flow of control (jump()). copDialog_: 68020, in the dialog of a coprocessor instruction
+    // now (a bus fault there: src/m68020_fault.inc)
+    bool faultPcSet_ = false, noTrace_ = false, flow_ = false, copDialog_ = false;
     void setFaultPc(uint32_t pc) {
         faultPc_ = pc;
         faultPcSet_ = true;
     }
     bool faultNotInstr_ = false;
-    bool noTrace_ = false;
     // In an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT. 68040: also in a write or an
     // instruction fetch whose bus error does not end the instruction (src/m68040_fault.inc)
     bool inIack_ = false;
@@ -620,24 +622,24 @@ public:
     uint32_t fetchLa_ = 0;
     uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
-    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
-    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
+    // frame (kept apart from instrPc_, which other code may move), traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
     uint32_t frameInstr_ = 0;
-    bool flow_ = false, traceFlow_ = false;
+    bool traceFlow_ = false;
     // The bus cycle in progress, for the special status word and the data output buffer of the 68010's format $8
     // frame. Set by the 68010 only; not part of the saved state (it is used only inside a bus cycle)
     enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8, CYCLE_PROG = 16 }; // PROG: program space
     uint8_t cycleKind_ = 0;   // CYCLE_DATA: a data read (else, for a read, an instruction fetch)
     uint16_t cycleValue_ = 0; // the word or byte being written
-    uint32_t instrPc_ = 0;    // address of the instruction being executed (68010, 68020 and 68030)
     // 68010: continuing an instruction after RTE of a format $8 frame. The instruction is run again from its start,
     // and the bus cycles it had completed before the fault are replayed from a log kept in the frame. Nothing of this
-    // outlives a step(): the frame holds it in between
+    // outlives a step(): the frame holds it in between. snapD_ to snapFlags_ are in the order of what they copy (d_ to
+    // flagC_), so that a compiler can copy them in large pieces
     static constexpr int FRAME8_LOG = 7; // words of read data in the frame
     uint32_t snapD_[8] = {}, snapA_[8] = {}, snapInactiveSp_ = 0; // registers at the start of the instruction
-    uint32_t snapFlags_[5] = {};                                   // X N Z V C at the start (getSR() costs more)
+    uint32_t instrPc_ = 0; // address of the instruction being executed (68010, 68020 and 68030)
+    uint16_t instrOp_ = 0, snapIrc_ = 0; // instrOp_: its first word (curOp_ may change in MOVE)
+    uint32_t snapFlags_[5] = {};         // X N Z V C at the start (getSR() costs more)
     uint32_t snapSys_ = 0; // T1, T0, S, M and the mask at the start, kept when they first change (ISTATE_SYS)
-    uint16_t snapIrc_ = 0, instrOp_ = 0; // instrOp_: its first word (curOp_ may change in MOVE)
     // The state of the instruction, reset with one store: bits 7-0 the bus cycles completed, 15-8 the reads among them
     // (their data in readLog_), 23-16 1 an instruction handler is running, 0 exception processing between
     // instructions, 2 the trace exception; bit 24 restart (nothing changed yet that a run from the start would not
@@ -892,7 +894,6 @@ public:
     static bool copRestoreOp(uint16_t op);
     // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
     bool copInterrupts_ = false;
-    bool copDialog_ = false; // in the dialog of the instruction now (a bus fault there: src/m68020_fault.inc)
     uint8_t writeFaults_ = 0; // 68040, below
     bool failedFetchAtc_ = false, translate040_ = false, slow040_ = false;
     // 68060: exception processing has ended and the first instruction of the handler has not run yet; no interrupt

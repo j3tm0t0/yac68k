@@ -25,12 +25,12 @@ namespace detail {
 // the instruction)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
     frameInstr_ = pc_;
-    flow_ = false;
     if (MODEL == 4) undo040_ = 0; // src/m68040_fault.inc
     if (MODEL == 6) undo040_ = UNDO_REGISTERS; // those of beginSnap020() (src/m68060_fault.inc)
     traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
     beginSnap020(); // (instrPc_ too)
     if (FAULT020) setInInstr(IS_INSTR);
+    flow_ = false; // (last, beside execOne()'s flags: one store)
 }
 
 // The snapshot for a bus error (src/m68020_fault.inc), at the start of an instruction or of exception processing

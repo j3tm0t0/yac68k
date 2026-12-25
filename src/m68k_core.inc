@@ -609,22 +609,23 @@ template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
 // 68010 to 68030: the start of an instruction, or of the exception processing between two. The 68060: only what it
 // needs (beginSnap020())
 template <int MODEL> void Core<MODEL>::beginInstruction() {
-    instrPc_ = pc_;
     // A plain copy measures as well as keeping only the registers an instruction can change, or those it writes
     for (int i = 0; i < 8; i++) {
         snapD_[i] = d_[i];
         snapA_[i] = a_[i];
+    }
+    if (MODEL != 6) snapInactiveSp_ = inactiveSp_;
+    instrPc_ = pc_;
+    if (MODEL != 6) {
+        instrOp_ = ird_;
+        snapIrc_ = irc_;
     }
     snapFlags_[0] = flagX_;
     snapFlags_[1] = flagN_;
     snapFlags_[2] = flagZ_;
     snapFlags_[3] = flagV_;
     snapFlags_[4] = flagC_;
-    if (MODEL == 6) return;
-    snapInactiveSp_ = inactiveSp_;
-    instrOp_ = ird_;
-    snapIrc_ = irc_;
-    istate_ = 0;
+    if (MODEL != 6) istate_ = 0;
 }
 
 // RTE of a format $8 frame at sp (UM 6.4). The format word has been read. The manuals do not give the order of the
