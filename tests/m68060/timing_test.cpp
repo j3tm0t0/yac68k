@@ -1294,6 +1294,71 @@ uint64_t clocksOf(const char* name, std::initializer_list<uint16_t> words, int s
     return t;
 }
 
+// The stall of a register used for an address (10.2, 3.) lies before the operands: inside a wait for the bus time or the
+// store buffer that was there before the instruction, but not inside one for its own writes. ADDQ.L #4,A1 or ADDQ.L
+// #4,A3, then a write to (A1), with a stall of 2 after the first
+void testStallInWait() {
+    const auto clocks = [](const char* name, std::initializer_list<uint16_t> words, int steps, int write) {
+        return clocksOf(name, words, steps - 1, EIC | ESB, 0, write); // without the NOP
+    };
+    title = "a stall inside the wait for the store buffer";
+    // MOVE.L D0,(A2) four times, with 10 wait states: the next write waits
+    const uint64_t dep = clocks("ADDQ.L #4,A1, MOVE.L D0,(A1)", {0x2480, 0x2480, 0x2480, 0x2480, 0x5889, 0x2280}, 6, 10);
+    const uint64_t free = clocks("ADDQ.L #4,A3, MOVE.L D0,(A1)", {0x2480, 0x2480, 0x2480, 0x2480, 0x588b, 0x2280}, 6, 10);
+    const uint64_t before = clocks("MOVE.L D0,(A2), ADDQ.L #4,A3", {0x2480, 0x2480, 0x2480, 0x2480, 0x588b}, 5, 10);
+    check("the write waits", free - before, 8);
+    check("no longer with the stall", dep, free);
+
+    title = "a stall before writes that fill the store buffer";
+    const uint64_t own1 = clocks("ADDQ.L #4,A1, MOVEM.L D0-A7,(A1)", {0x5889, 0x48d1, 0xffff}, 2, 0);
+    const uint64_t own0 = clocks("ADDQ.L #4,A3, MOVEM.L D0-A7,(A1)", {0x588b, 0x48d1, 0xffff}, 2, 0);
+    check("the whole stall", own1 - own0, 2);
+
+    // The write of MOVE.L D0,(A2) takes 2 + 1 on the bus: 1 is left after it and ADDQ
+    title = "a stall longer than the bus is busy";
+    const uint64_t part1 = clocks("MOVE.L, ADDQ.L #4,A1, MOVEM.L", {0x2480, 0x5889, 0x48d1, 0xffff}, 3, 1);
+    const uint64_t part0 = clocks("MOVE.L, ADDQ.L #4,A3, MOVEM.L", {0x2480, 0x588b, 0x48d1, 0xffff}, 3, 1);
+    check("the rest of the stall", part1 - part0, 1);
+
+    // With ESS: MOVE USP,A1 or A3 (pOEP-only), MOVEQ #1,D4 and beside it MOVE.L D0,(A1); before them the four writes
+    // with 10 wait states, or without: then the bus is free, and the stall counts
+    title = "the stall of a second instruction inside its wait";
+    uint64_t second[2][2];
+    for (int k = 0; k < 4; k++)
+        second[k >> 1][k & 1] = clocksOf("MOVE USP,An, MOVEQ, MOVE.L D0,(A1)",
+                                         {0x2480, 0x2480, 0x2480, 0x2480, (uint16_t)(k & 1 ? 0x4e6b : 0x4e69), 0x7801,
+                                          0x2280},
+                                         6, EIC | ESB, 0, k & 2 ? 10 : 0, [] {
+                                             setPcr(1);
+                                             first.usp = B;
+                                         });
+    check("with the bus free it counts", second[0][0] - second[0][1], 2);
+    check("no longer with the stall", second[1][0], second[1][1]);
+
+    // The instruction's own cycles beside it begin later with the stall: a NOP after the write waits as long as without
+    title = "a buffered write after a stall";
+    const uint64_t nop1 = clocksOf("ADDQ.L #4,A1, MOVE.L D0,(A1), NOP", {0x5889, 0x2280}, 2, EIC | ESB, 0, 10);
+    const uint64_t nop0 = clocksOf("ADDQ.L #4,A3, MOVE.L D0,(A1), NOP", {0x588b, 0x2280}, 2, EIC | ESB, 0, 10);
+    check("the bus is free later", nop1 - nop0, 2);
+
+    // And the fill of a line of data: ADD.L (A0),D0 misses, MOVE.L (A2),D1 hits another line and waits for it
+    uint64_t fill[2];
+    for (int stall = 0; stall < 2; stall++) {
+        program(stall ? "ADDQ.L #4,A0, ADD.L (A0),D0, MOVE.L (A2),D1" : "ADDQ.L #4,A3, ADD.L (A0),D0, MOVE.L (A2),D1",
+                {(uint16_t)(stall ? 0x5888 : 0x588b), 0xd090, 0x2212});
+        setCacr(EDC | EIC);
+        waitStates(3, 0);
+        first.a[2] = B;
+        measure(true, 3);
+        first.a[0] = A + 0x400 - (stall ? 4 : 0); // a line not in the cache
+        fill[stall] = measure(false, 3);
+        waitStates(0, 0);
+    }
+    title = "the fill of a line after a stall";
+    expect("it waits for the fill", fill[0] > 4);
+    check("the fill ends later", fill[1], fill[0]);
+}
+
 // The fourth review of #200 (astra's six): the classes of one time line, one place for every operand, the registers of
 // every effective address
 void testReview4() {
@@ -1437,6 +1502,7 @@ int main() {
     testReview();
     testReview3();
     testReview4();
+    testStallInWait();
     testReview5();
     testReview6();
     if (failures) {

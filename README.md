@@ -1753,7 +1753,10 @@ bool start060(m68k::Cpu& cpu) {
     10-9) as an operand. Test 1 always passes (10.2, 2.: the words are there).
   - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2, 3.):
     2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and none for
-    a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The registers
+    a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). The stall lies
+    before the operands: inside what the instruction waits for the bus, the store buffer, a fill or the FPU because of
+    the instructions before it, but not inside a wait for its own writes. The part of it that
+    is not inside a wait moves the buffered writes and fills of the instruction too (an estimate). The registers
     used for an address are the base and index of an effective address, both An of -(Ay),-(Ax) and (Ay)+,(Ax)+ (ABCD,
     ADDX, CMPM, PACK, ...), the An of CINV, CPUSH, PFLUSH, PLPA and MOVE16, and A7 of the stack: PEA, JSR, BSR, RTS, RTR
     and RTE use it as -(A7) or (A7)+ (an address result), LINK and RTD use it too but add to it, so a later use of A7

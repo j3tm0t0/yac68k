@@ -242,13 +242,14 @@ public:
     static void noteEntry060(int entry, uint16_t code);
     void noteIndexed060(uint16_t ext);
     uint64_t now060() const;
-    uint64_t waitUntil060(uint64_t end);
+    bool waitUntil060(uint64_t end, unsigned limit);
     void operand060();
     void readAgain060(int parts);
     void sync060(unsigned flags);
     void busWait060();
     void busBeside060(int clocks);
     void bufferWait060(int clocks);
+    int stallUnit060(int stall);
     void busCycle060(int waits, bool write);
     void walk060(int unit);
     void misaligned060(uint32_t addr, int size, uint8_t mode, bool write);

@@ -37,8 +37,13 @@ struct Timing060 {
     uint16_t ownBase = 0; // their clocks without the wait states, for an access error that stops the unit
     // The time line of the unit (now060()): the clocks of its row that have passed before the operand under way (1 for
     // each operand before it), whether it has had an operand, and what it waited for the fill of a data line
-    uint16_t passed = 0, fillWaited = 0;
-    bool operand = false;
+    uint16_t passed = 0;
+    bool operand = false, fillWaited = false;
+    // How much later the unit could have begun and still be where it is on the time line, thanks to its waits for what
+    // was there before it; and how much for the bus to be free, and the fill of a data line to end, when they are
+    // (NO_LIMIT: the unit has not used the bus, or read no line)
+    enum : uint16_t { NO_LIMIT = 0xffff };
+    uint16_t slack = 0, busSlack = NO_LIMIT, lineSlack = NO_LIMIT;
     bool synced = false; // it has waited for the FPU and the bus (sync060())
     bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
     bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())

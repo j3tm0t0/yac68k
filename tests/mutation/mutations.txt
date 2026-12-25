@@ -6643,7 +6643,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: the second of a pair waits for nothing]
-- clocks = stall > m.lastStall ? stall - m.lastStall : 0;
+- clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
 + clocks = 0;
 @ m68060/timing_test
 
@@ -8128,7 +8128,7 @@
 @ m68060/timing_rules_test
 
 [MC68060 timing: a pair while a data line fills]
-- if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
+- if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !m.fillWaited &&
 + if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) &&
 @ m68060/timing_test
 
@@ -8792,7 +8792,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: the store buffer has no end]
-- waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks);
+- waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks, unit060_->time_.busSlack);
 @ m68060/timing_test
 
 [MC68060 timing: an access error in an interrupt takes the interrupt's row]
@@ -8808,7 +8808,7 @@
 # The third review of #200
 
 [MC68060 timing: an operand does not wait for a fill]
-- m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
+- if (waitUntil060(m.lineWait, Timing060::NO_LIMIT)) m.fillWaited = true;
 @ m68060/timing_test
 
 [MC68060 timing: a read of the Bus path is no operand]
@@ -8827,9 +8827,35 @@
 - if (m.operand) m.passed++;
 @ m68060/timing_test
 
-[MC68060 timing: the stall and the wait for a fill add up]
-- clocks += stall > fill ? stall - fill : 0;
-+ clocks += stall;
+[MC68060 timing: the stall and the waits add up]
+- return stall > m.slack ? stall - m.slack : 0;
++ return stall > 0 ? stall : 0;
+@ m68060/timing_test
+
+[MC68060 timing: the stall of a second instruction and its wait add up]
+- clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
++ clocks = stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall;
++ if (clocks < 0) clocks = 0;
+@ m68060/timing_test
+
+[MC68060 timing: the writes of an instruction do not begin later with its stall]
+- if (stall > m.busSlack) m.busFree += (uint64_t)(stall - m.busSlack);
++
+@ m68060/timing_test
+
+[MC68060 timing: the fill of a line does not begin later with the stall]
+- if (stall > m.lineSlack) m.lineFree += (uint64_t)(stall - m.lineSlack);
++
+@ m68060/timing_test
+
+[MC68060 timing: the stall lies inside a wait for the instruction's own writes]
+- m.slack = (uint16_t)(slack < limit ? slack : limit);
++ m.slack = (uint16_t)slack;
+@ m68060/timing_test
+
+[MC68060 timing: a write beside the instruction takes the bus time before it for its own]
+- const uint64_t slack = m.slack + (busy ? left : 0);
++ const uint64_t slack = m.slack;
 @ m68060/timing_test
 
 [MC68060 timing: the operand of TAS does not wait for a fill]
@@ -8855,7 +8881,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: a hit waits for a push as for a fill]
-- if (!write) m.lineFree = m.busFree;
+- if (!write) m.lineFree = m.busFree, m.lineSlack = m.busSlack;
 + m.lineFree = m.busFree;
 @ m68060/timing_test
 
