@@ -94,6 +94,7 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
     if (!busLocked_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
+    misaligned060(addr, size, u.mode_[0], true); // src/m68060_timing.inc
     const int rest = size - u.firstPart_;
     const bool held = holdLock060();
     writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
@@ -111,8 +112,10 @@ void Core<MODEL>::writePart060(int page, uint32_t pa, uint32_t v, int n, int fc,
 template <int MODEL>
 bool Core<MODEL>::writeMemory040(uint32_t pa, uint32_t v, int left, int fc, bool fast, uint8_t mode) {
     if (MODEL != 6) return tryWrite040(pa, v, left, fc, fast);
-    if (buffered060(fc, mode)) writeBuffered060(pa, v, left, fc, fast);
-    else writeRest040(pa, v, left, fc, fast);
+    if (buffered060(fc, mode)) return writeBuffered060(pa, v, left, fc, fast), true;
+    unit060_->time_.kind = Timing060::PRECISE; // the instruction waits for it (src/m68060_timing.inc)
+    writeRest040(pa, v, left, fc, fast);
+    unit060_->time_.kind = Timing060::NONE;
     return true;
 }
 
@@ -120,6 +123,7 @@ bool Core<MODEL>::writeMemory040(uint32_t pa, uint32_t v, int left, int fc, bool
 // order on the bus is that of the program; but a bus error comes after the instruction, and the other writes are done
 template <int MODEL>
 void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast) {
+    unit060_->time_.kind = Timing060::BUFFERED; // beside the instruction (src/m68060_timing.inc)
     while (left > 0) {
         const int n = pieceBytes040(pa, left);
         const uint32_t part = v >> (8 * (left - n));
@@ -133,6 +137,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
         pa += (uint32_t)n;
         left -= n;
     }
+    unit060_->time_.kind = Timing060::NONE;
 }
 
 // A buffered write or a push is lost: the FSLW and the address for the frame. The first one counts, but SBE and PBE are

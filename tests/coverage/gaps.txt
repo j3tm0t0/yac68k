@@ -27,6 +27,12 @@ all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uin
 # write behind the array.
 all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
 all src/m68040_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = (uint8_t)k;
+all src/m68060_timing.inc never-true@009 1 if (t.ixCount >= 2) return;
+
+# The 68060: the kind of an indexed mode that indexed020() did not decode, because an exception came first, would be
+# read behind ixKind[] without the bound; an instruction whose timing asks for it has decoded it.
+all src/m68060_timing.inc never-false@024 1 const int ix = slot < t020_.ixCount ? t020_.ixKind[slot] : (int)EA060_D8X;
+all src/m68060_timing.inc never-false@013 1 if (slot < t020_.ixCount) {
 
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
@@ -73,9 +79,6 @@ all src/m68030_timing.inc never-false@060 1 for (int i = readsBefore; i < readsB
 all src/m68030_timing.inc never-false@069 1 for (int i = readsBefore; i < readsBefore + rEa && i < 4 && i < t.reads030; i++)
 all src/m68030_timing.inc never-false@013 1 if (fetches > 0) total += (int64_t)extra * t.fetchLongs / fetches;
 all src/m68030_timing.inc never-true@009 1 if (total < 0) total = 0;
-
-# A unit without a row makes bus cycles (CPU space, its operands); the check keeps cycles() going if one does not.
-all src/m68030_timing.inc never-true@009 1 if (total == 0) total = 1;
 
 # The tables of the 68030 lack a cell (NONE30) only for an immediate word: a calculate table has no row for one, and
 # takes that of the fetch table. The check keeps 0 for any other cell that a table might lack.

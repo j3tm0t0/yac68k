@@ -67,6 +67,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
         return false;
     }
     if (!hit || (write && !(d & mmu040::M))) {
+        walk060(unit); // src/m68060_timing.inc
         inWalk_ = true; // for the time of its bus cycles (busCycle020())
         d = searchTables040(BusWalk040{this}, la, fc, write);
         inWalk_ = false;
@@ -92,12 +93,14 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
 // BUSCR both parts go to the Bus, and LE ends it after the second one
 template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) {
     const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+    operand060(); // an operand for each part, as on the other paths: they do not pass writeCycles040()
     noteAccess040(addr, 5, (uint32_t)v, fc, true);
     if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const bool fast = !lock060_;
     const bool held = holdLock060(); // until the last part (cleared also by writeBuscr060() and exceptionBuscr060())
     writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, fast);
+    operand060();
     if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
     else writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
     endOperand060(held);
