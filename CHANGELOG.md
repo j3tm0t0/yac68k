@@ -107,8 +107,8 @@ into 1.1.
 - The 68020 and the 68030 run 14 to 29% fewer host instructions than before this change (Apple Clang, 64-bit Arm), the
   68030 with its MMU on 5 to 13% fewer; a build with the 68010 and the 68020 is 20 to 26% below 1.1.0 on the 68020
   ([numbers](docs/platforms.md#size-and-speed-of-the-models)). The emulated behaviour is the same, except that the
-  internal long word at +$30 of a $B frame is 0 when no byte of the operand had been read. `sizeof(Cpu)` shrinks by 24
-  bytes on a 64-bit host (#294).
+  internal long word at +$30 of a $B frame no longer has old values in the bytes of the operand that had not been read.
+  `sizeof(Cpu)` shrinks by 24 bytes on a 64-bit host (#294).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
