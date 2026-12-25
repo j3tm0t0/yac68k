@@ -901,6 +901,32 @@ void testReview() {
         expect("it waits for the fill", t[0] > 2);
         check("ESS: as without", t[1], t[0]);
     }
+    // fable-fpu's cases: during the fill of A0's line, a misaligned access to another line in the cache waits for the
+    // fill as an aligned one does, and then takes its 1 (read) or 2 (write) more (10.3.4, 10.2, 5.)
+    {
+        static const char* const names[3] = {"MOVE.L (d16,A1),D1", "MOVE.L D1,(d16,A1)", "FMOVE.D (d16,A1),FP0"};
+        static const uint16_t ops[3][2] = {{0x2229, 0}, {0x2341, 0}, {0xf229, 0x5400}};
+        static const uint16_t aligned[3] = {4, 4, 8}, misaligned[3] = {2, 2, 4};
+        static const int more[3] = {1, 2, 1};
+        for (int k = 0; k < 3; k++) {
+            uint64_t t[2] = {0, 0};
+            for (int mis = 0; mis < 2; mis++) {
+                const uint16_t d = mis ? misaligned[k] : aligned[k];
+                if (k == 2)
+                    program(names[k], {0xd090, ops[k][0], ops[k][1], d});
+                else
+                    program(names[k], {0xd090, ops[k][0], d});
+                setCacr(EDC | EIC);
+                copyback(true);
+                fpRegisters(0);
+                measure(true, 2);
+                first.a[0] = A + 0x800 + 0x40 * (uint32_t)mis; // a line not in the cache
+                t[mis] = measure(false, 2);
+            }
+            title = names[k];
+            check("after ADD.L (A0),D0 that misses: misaligned", t[1], t[0] + (uint64_t)more[k]);
+        }
+    }
     // An access error of the read of CAS or TAS, whose rows hold their bus cycles: 19 and the failed read (2 + w), as
     // for another instruction (README)
     {
