@@ -945,8 +945,8 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const int n = w[0x28 / 2] & 0xff, logN = w[0x28 / 2] >> 8;
     const int skip = w[0x2a / 2] & 7, size = (w[0x2a / 2] >> 4) & 7;
     const int first = kind == 4 ? 2 : 0;
-    if (kind == 2 || (kind == 6 && MODEL != 3) || kind > (HAS_COP ? 7 : 5) || logN * 2 + first > FRAME_B_LOG * 2 ||
-        movemDone > 16 || (data && (size < 1 || size > 4 || skip >= size)) || (kind == 7 && !copFrameValid(w))) {
+    if (kind == 2 || (kind == 6 && MODEL != 3) || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
+        (data && (size < 1 || size > 4 || skip >= size)) || (kind == 7 && !copFrameValid(w))) {
         noTrace_ = true;
         exception(14, frameInstr_, 4);
         return;

@@ -1975,12 +1975,14 @@ int main() {
                 {{"cpBcc.W", {0xf280, 0x0010}, 0, 0}, {0x0801}, -1, 0x1010, 1, -1},
                 // Evaluate effective address and transfer data: D0, an immediate byte, (A0)+ (its address, the read,
                 // the write, A0 moved), three bytes at (A0); the control register primitive; cpSAVE (A0)
-                {{"cpGEN D0", {0xf200, 0x1234}, 0, 0}, {0x9004, 0x0802}, 3, 0, 1, -1},
-                {{"cpGEN #imm byte", {0xf23c, 0x1234, 0x00ab}, 0, 0}, {0x9001, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN D0", {0xf200, 0x1234}, 0, 0}, {0x9504, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN #imm byte", {0xf23c, 0x1234, 0x00ab}, 0, 0}, {0x9501, 0x0802}, 3, 0, 1, -1},
+                {{"cpGEN #imm byte, next response", {0xf23c, 0x1234, 0x00ab}, 0, 0}, {0x9501, 0x0802}, 4, 0, 1, -1},
                 {{"cpGEN (A0)+", {0xf218, 0x1234}, 0, 0}, {0x9504, 0x0802}, 4, 0, 1, -1},
                 {{"cpGEN (A0) 3 bytes", {0xf210, 0x1234}, 0, 0}, {0x9503, 0x0802}, 4, 0, 1, -1},
                 {{"cpGEN control register", {0xf200, 0x1234}, 0, 0}, {0x8d00, 0x0802}, 4, 0, 1, 0x0801},
                 {{"cpSAVE (A0)", {0xf310}, 0, 0}, {}, 2, 0, 1, 0},
+                {{"cpSAVE (d16,A0)", {0xf328, 0x0010}, 0, 0}, {}, 2, 0, 1, 0},
             };
             const uint16_t answers[] = {0x0802, 0x0801, 0x0800, 0x8900, 0x0900, 0x8700, 0x8c03, 0xac03, 0x9504,
                                         0x8104, 0x1e30, 0x0100, 0x0000, 0x1c08, 0x8e00, 0xc700};
