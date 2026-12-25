@@ -3791,7 +3791,7 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: U of a page is set without a lock]
-- if (lock) bus_->busLock(true);
+- if (lock) walkLocked_ = true, bus_->busLock(true);
 @ m68040/mmu_test
 
 [MC68040 MMU: the second page is the one after the first]
@@ -5916,8 +5916,8 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: the update of U in a table search ends the lock]
-- const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
-+ const bool lock = !busLocked_;
+- const bool lock = !busLocked_ && !walkLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
++ const bool lock = !busLocked_ && !walkLocked_;
 @ m68060/lock_test
 
 [MC68060 BUSCR: a locked read in a fast page does not call the Bus]
@@ -5953,14 +5953,41 @@
 + const bool fast = true;
 @ m68060/lock_test
 
-[MC68060 BUSCR: LE ends the lock after the first part of a bit field]
+[MC68060 BUSCR: LE ends the lock after the first part of an operand]
 - lockHeld060_ = true;
 @ m68060/lock_test
 
-[MC68060 BUSCR: LE ends the lock in the middle of a bit field]
+[MC68060 BUSCR: LE ends the lock in the middle of an operand]
 - !lockHeld060_)
 + true)
 @ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the part of a write in the first line]
+- const bool held = holdLock060();
+- writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
++ const bool held = lockHeld060_;
++ writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of an FP double]
+- const bool held = MODEL == 6 && holdLock060();
++ const bool held = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the end of the whole operand does not end the lock]
+- lockHeld060_ = held;
+- lockWritten060();
++ lockHeld060_ = held;
+@ m68060/lock_test
+
+[Bus lock: the lock of a table search's update of U is not known to endBusLock()]
+- if (lock) walkLocked_ = false, bus_->busLock(false);
++ if (lock) bus_->busLock(false);
+@ m68060/lock_test
+
+[MC68060 saved state: LOCK ended without LE is accepted]
+- if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
+@ m68060/saved_state_fields_test
 
 [Bus lock: reset() leaves the lock of a callback that left step()]
 - endBusLock();

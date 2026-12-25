@@ -121,7 +121,9 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
     } else if (len == 2) {
         writeRestart<2>(addr, v);
     } else {
+        const bool held = MODEL == 6 && holdLock060(); // one operand for LE (src/m68k_core.h)
         for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
+        if (MODEL == 6) endOperand060(held);
     }
 }
 

@@ -21,8 +21,12 @@
 //   sequence are not checked.
 // - A change of model ends the lock.
 // - Everything runs on the MC68060, MC68LC060 and MC68EC060 (FP instructions take vector 11 on the last two).
-// - loadState() and setRegisters() leave BUSCR and the lock alone; the reads of RTE's frame are operands.
+// - setRegisters() leaves BUSCR and the lock alone. loadState() keeps BUSCR and negates LOCK: with L, the next operand
+//   asserts it again, and a lock that LE has ended stays ended. loadMmu060State() restores the state of LOCK, with a
+//   call of busLock() if that changes it. The reads of RTE's frame are operands.
 // - The update of U in a table search before the first locked access has a lock of its own.
+// - The write with LE ends the lock after the whole operand, also over a line or a page (one FP operand too).
+// - reset(), loadState() and a change of model end a lock that a callback left by leaving step() with longjmp.
 #include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +36,7 @@
 #include <string>
 #include <vector>
 
+#include "yac68k/m68040.h"
 #include "yac68k/m68060.h"
 #include "yac68k/m68060_fpu.h"
 #include "yac68k/m68k.h"
@@ -141,6 +146,7 @@ Mem mem;
 m68k::Cpu cpu(&mem);
 m68k::M68060Unit unit;
 m68k::M68060Fpu fpu;
+m68k::M68040Unit unit040; // a 68LC040, in builds with it
 
 std::string text() {
     std::string s;
@@ -345,6 +351,14 @@ void tables() {
     mem.put(0x9000, 4, 0x9200 | 8 | 2);
     mem.put(0x9200, 4, 0x9400 | 8 | 2);
     for (uint32_t p = 0; p < 16; p++) mem.put(0x9400 + 4 * p, 4, p << 12 | (p == 4 ? 0 : 8) | 1);
+    if (cpu.model() == m68k::Model::M68LC040) { // the same tables (UM40 3-12)
+        m68k::Mmu040Registers r;
+        cpu.getMmu040Registers(r);
+        r.urp = r.srp = 0x9000;
+        r.tc = 0x8000;
+        expect("setMmu040Registers() refused", cpu.setMmu040Registers(r));
+        return;
+    }
     m68k::Mmu060Registers r;
     cpu.getMmu060Registers(r);
     r.urp = r.srp = 0x9000;
@@ -522,6 +536,119 @@ void testOther() {
     cpu.setFastPage(false, 0, mem.m, mem.m);
     steps(5);
     same("L is still set (choice)", text(), "L+ r4 3000* w4 3100=5* L-");
+}
+
+// The MMU on, the data cache off and a fast page: the fast path of known pages would take the second access to a page
+// past the Bus (hostOperand040()); under the lock it does not
+void testFastPath() {
+    if (chip == m68k::Model::M68EC060) return; // no paged translation
+    start("the fast path of known pages", {MOVEC_TO, BY_D6, READ, READ, WRITE, WRITE, MOVEC_TO, BY_D7, WRITE, READ},
+          L, L | LE);
+    tables();
+    cpu.setFastPage(true, 0, mem.m, mem.m);
+    cpu.setFastPage(false, 0, mem.m, mem.m);
+    steps(1);
+    mem.log.clear();
+    steps(7);
+    const std::string t = text();
+    same("every operand under the lock calls the Bus", t.substr(std::min(t.find("L+"), t.size())),
+         "L+ r4 3000* r4 3000* w4 3100=5* w4 3100=5* w4 3100=5* L-");
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+}
+
+// The write with LE ends the lock after the whole operand: a word or a long word over the boundary of a line ($3010)
+// or not, with the data cache on (its parts by line) and off, give the same calls; also FMOVE.D FP0,(A1) (two long
+// words) on the 68060
+void testOperandEnd() {
+    const uint32_t addrs[] = {0x300c, 0x300d, 0x300e, 0x300f, 0x3ffe, 0x3fff};
+    for (uint32_t addr : addrs)
+        for (int size = 2; size <= 4; size += 2) {
+            std::string off;
+            for (int cache = 0; cache < 2; cache++) {
+                char name[96];
+                snprintf(name, sizeof name, "LE, MOVE.%c D1,($%x), data cache %s", size == 2 ? 'W' : 'L',
+                         (unsigned)addr, cache ? "on" : "off");
+                start(name, {MOVEC_TO, BY_D6, size == 2 ? (uint16_t)0x3281 : WRITE, READ}, L | LE);
+                regs.a[1] = addr;
+                cpu.setRegisters(regs);
+                if (cache) setCacr(EDC);
+                steps(2);
+                const std::string t = text();
+                const size_t end = t.find("L-");
+                expect("ends after its last write", end != std::string::npos && t.rfind(" w", end) != std::string::npos &&
+                                                        t.find(" w", end) == std::string::npos &&
+                                                        t.rfind('*') < end && t.find("L+") == 0);
+                if (cache) same("the same as with the cache off", t, off);
+                else off = t;
+                check("busLock() doubled", (unsigned)mem.doubled, 0);
+            }
+        }
+    if (chip != m68k::Model::M68060) return;
+    start("LE, FMOVE.D FP0,(A1)", {MOVEC_TO, BY_D6, 0xf211, 0x7400, READ}, L | LE);
+    m68k::M68060FpuRegisters f;
+    fpu.getRegisters(f);
+    f.fp[0].signExp = 0x3fff; // 1.5
+    f.fp[0].mant = 0xc000000000000000ull;
+    f.fpcr = f.fpsr = 0;
+    expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
+    steps(3);
+    same("both long words, then the end", text(), "L+ w4 3100=3ff80000* w4 3104=0* L- r4 3000");
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+}
+
+// A round trip of the state in the middle of the sequence: saveState() and saveMmu060State() after each step, loaded
+// into a second Cpu, which runs the rest: the same calls as without it (LOCK 1, 2 and 3 in Mmu060State)
+m68k::M68060Unit unit2;
+m68k::M68060Fpu fpu2;
+void testRoundTrip() {
+    static m68k::Cpu cpu2(&mem);
+    static bool set = false;
+    if (!set) expect("set68060() refused", set = cpu2.set68060(&unit2, &fpu2));
+    const std::initializer_list<uint16_t> words = {MOVEC_TO, BY_D6, READ, MOVEC_TO, BY_D7, WRITE, READ, WRITE};
+    const int n = 6;
+    start("the sequence without a load", words, L, L | LE);
+    steps(n);
+    const std::string whole = text();
+    same("the sequence", whole, "L+ r4 3000* w4 3100=5* L- r4 3000 w4 3100=5");
+    for (int k = 0; k <= n; k++) {
+        char name[64];
+        snprintf(name, sizeof name, "the state saved after %d steps", k);
+        start(name, words, L, L | LE);
+        steps(k);
+        static m68k::CpuState st;
+        static m68k::Mmu060State ms;
+        cpu.saveState(st);
+        expect("saveMmu060State() refused", cpu.saveMmu060State(ms));
+        if (k == 1) check("LOCK waits", ms.lock, 1);
+        if (k == 2) check("LOCK asserted", ms.lock, 2);
+        if (k == 4) check("LOCK ended", ms.lock, 3);
+        // The first Cpu lets go of the lock, as a machine that is switched off would
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+        const std::string before = text();
+        mem.log.clear();
+        expect("setModel() refused", cpu2.setModel(m68k::Model::M68000));
+        expect("setModel() refused", cpu2.setModel(chip));
+        mem.log.clear();
+        mem.locked = false;
+        expect("loadState() refused", cpu2.loadState(st));
+        expect("loadMmu060State() refused", cpu2.loadMmu060State(ms));
+        std::string load = text(); // L+ if LOCK was asserted
+        mem.log.clear();
+        for (int i = k; i < n; i++) cpu2.step();
+        std::string rest = text();
+        std::string got = before;
+        if (k == 2 || k == 3) { // the first Cpu's L- and the load's L+ in between
+            same("L- of the first Cpu", got.substr(got.size() - 3), " L-");
+            same("L+ of the load", load, "L+");
+            got = got.substr(0, got.size() - 3);
+        } else {
+            same("no call of the load", load, "");
+        }
+        got += (got.empty() || rest.empty() ? "" : " ") + rest;
+        same("the same calls", got, whole);
+        check("busLock() doubled", (unsigned)mem.doubled, 0);
+        expect("setModel() refused", cpu2.setModel(m68k::Model::M68000));
+    }
 }
 
 // ---- 4. Exceptions ----
@@ -732,23 +859,32 @@ void testOutside() {
     same("0 negates it", text(), "L+ r4 3000* L- r4 3000");
     check("busLock() doubled", (unsigned)mem.doubled, 0);
 
-    // A callback that leaves step() in the write of TAS: reset(), loadState() and a change of model end the lock
-    // with one busLock(false), and the next TAS locks again. Also on the 68020
-    for (int model = 0; model < 2; model++)
+    // A callback that leaves step() in the write of TAS, or in the write of U of a table search (its own lock):
+    // reset(), loadState() and a change of model end the lock with one busLock(false), and the next one locks again.
+    // On this chip, the 68020 (TAS) and the 68LC040 (the search), in builds that have them
+    const bool has020 = m68k::Cpu::modelAvailable(m68k::Model::M68020);
+    const bool has040 = m68k::Cpu::modelAvailable(m68k::Model::M68LC040);
+    const m68k::Model other = has020 ? m68k::Model::M68020 : m68k::Model::M68000;
+    for (int kind = 0; kind < 4; kind++) {
+        const bool search = kind >= 2;
+        if ((kind == 1 && !has020) || (kind == 2 && chip == m68k::Model::M68EC060) || (kind == 3 && !has040)) continue;
+        const m68k::Model model = kind == 1 ? m68k::Model::M68020 : kind == 3 ? m68k::Model::M68LC040 : chip;
         for (int how = 0; how < 3; how++) {
-            const char* const names[2][3] = {{"68060: TAS left, then reset()", "68060: TAS left, then loadState()",
-                                              "68060: TAS left, then setModel()"},
-                                             {"68020: TAS left, then reset()", "68020: TAS left, then loadState()",
-                                              "68020: TAS left, then setModel()"}};
-            start(names[model][how], {0x4ad0, 0x4ad0}, 0);
+            char name[96];
+            snprintf(name, sizeof name, "%s left on model %d, then %s", search ? "a table search" : "TAS", (int)model,
+                     how == 0 ? "reset()" : how == 1 ? "loadState()" : "setModel()");
+            start(name, {search ? (uint16_t)0x2211 : (uint16_t)0x4ad0, search ? (uint16_t)0x2211 : (uint16_t)0x4ad0},
+                  0);
+            regs.a[1] = 0x4100; // MOVE.L (A1),D1: page 4 has U = 0
+            if (model != chip) expect("setModel() refused", cpu.setModel(model));
+            cpu.setRegisters(regs);
+            if (search) tables();
             static m68k::CpuState st;
-            if (model) {
-                expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
-                cpu.setRegisters(regs);
-            }
             cpu.saveState(st);
-            mem.leaveWrite = A;
+            mem.log.clear();
+            mem.leaveWrite = search ? 0x9410 : A;
             expect("the callback left step()", leftStep());
+            expect("it was locked", mem.locked);
             mem.log.clear();
             if (how == 0) {
                 mem.put(0, 4, SSP);
@@ -757,24 +893,28 @@ void testOutside() {
             } else if (how == 1) {
                 expect("loadState() refused", cpu.loadState(st));
             } else {
-                expect("setModel() refused", cpu.setModel(model ? m68k::Model::M68000 : m68k::Model::M68020));
+                expect("setModel() refused", cpu.setModel(model == chip ? other : m68k::Model::M68000));
             }
             same("one L-", text().substr(0, 2), "L-");
             expect("only one", text().find('L', 1) == std::string::npos);
             expect("not locked", !mem.locked);
-            if (how == 2) expect("setModel() refused", cpu.setModel(model ? m68k::Model::M68020 : chip));
+            if (how == 2) expect("setModel() refused", cpu.setModel(model));
             cpu.getRegisters(regs);
             regs.pc = CODE;
             regs.sr = 0x2700;
+            regs.a[1] = 0x4100;
             regs.prefetch[0] = (uint16_t)mem.get(CODE, 2);
             regs.prefetch[1] = (uint16_t)mem.get(CODE + 2, 2);
             cpu.setRegisters(regs);
+            if (search) tables();
             mem.log.clear();
             mem.doubled = 0;
             steps(1);
-            same("TAS again", text(), "L+ r1 3000* w1 3000=b0* L-");
+            if (search) expect("the search locks again", text().find("L+ r4 9410* w4 9410=4009* L-") != std::string::npos);
+            else same("TAS again", text(), "L+ r1 3000* w1 3000=b0* L-");
             check("busLock() doubled", (unsigned)mem.doubled, 0);
         }
+    }
 
     // With L set, a callback that leaves step() under LOCK: reset() negates it once
     start("BUSCR lock left by a callback, then loadState()", {MOVEC_TO, BY_D6, READ, WRITE, READ}, L);
@@ -807,6 +947,10 @@ int main() {
         return 0;
     }
     mem.cpu = &cpu;
+    if (m68k::Cpu::modelAvailable(m68k::Model::M68LC040) && !cpu.set68040(&unit040, nullptr)) {
+        printf("set68040() refused\n");
+        return 1;
+    }
     if (!cpu.set68060(&unit, &fpu)) {
         printf("set68060() refused\n");
         return 1;
@@ -821,6 +965,9 @@ int main() {
         if (chip != m68k::Model::M68EC060) testTableSearch(); // the MC68EC060 makes no table search (UM60 B-1)
         testCache();
         testOther();
+        testFastPath();
+        testOperandEnd();
+        testRoundTrip();
         testExceptions();
         testFpStore();
         testAccessError();

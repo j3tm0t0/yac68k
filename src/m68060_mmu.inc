@@ -96,11 +96,11 @@ template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) 
     if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const bool fast = !lock060_;
-    lockHeld060_ = true; // until the last part (cleared also by writeBuscr060() and exceptionBuscr060())
+    const bool held = holdLock060(); // until the last part (cleared also by writeBuscr060() and exceptionBuscr060())
     writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, fast);
-    lockHeld060_ = false;
-    if (u.firstPart_ == 5) return writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
-    writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
+    if (u.firstPart_ == 5) writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
+    else writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
+    endOperand060(held);
 }
 
 // PLPAW (An) and PLPAR (An) (bit 6) (UM60 4-30, D-23), in supervisor mode: An becomes the physical address of An in the

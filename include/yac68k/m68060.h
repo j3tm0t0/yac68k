@@ -53,7 +53,7 @@ struct Control060Registers {
 // CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data. Also for the
 // 68LC060, and for the 68EC060, where no entry can be valid and the counters are 0
 struct Mmu060State {
-    static constexpr uint32_t VERSION = 1;
+    static constexpr uint32_t VERSION = 2; // 2: lock
     uint32_t version; // saveMmu060State() writes VERSION; loadMmu060State() accepts only it
     Model model;      // loadMmu060State() returns false for another model than the Cpu's
     Mmu060Registers registers;
@@ -70,7 +70,8 @@ struct Mmu060State {
     // 8-24). 0 if none waits, or if the reason is not known: the access error then has only PF or RE
     uint32_t fetchFault;
     // LOCK of BUSCR (README, "BUSCR"): 0 none (L is clear), 1 waits for the next operand access, 2 asserted, 3 ended
-    // by the write with LE while L stays set. Not 0 exactly when L in control.buscr is set
+    // by the write with LE while L stays set. Not 0 exactly when L in control.buscr is set; 3 only with LE.
+    // loadMmu060State() calls Bus::busLock() if that changes whether LOCK is asserted, as its last step
     uint8_t lock;
 };
 

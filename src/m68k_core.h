@@ -588,6 +588,17 @@ public:
     void lockOperand060() {
         if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
     }
+    // LE ends the lock only after the whole operand, not after its part of a line or a page: holdLock060() before its
+    // parts, endOperand060(held) after them
+    bool holdLock060() {
+        const bool held = lockHeld060_;
+        lockHeld060_ = true;
+        return held;
+    }
+    void endOperand060(bool held) {
+        lockHeld060_ = held;
+        lockWritten060();
+    }
     void lockWritten060() {
         if (MODEL == 6 && lock060_ && (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON && !inIack_ &&
             !lockHeld060_)

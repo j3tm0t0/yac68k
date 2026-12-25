@@ -958,7 +958,7 @@ void CpuCore::exceptionBuscr060() {
 
 // The bus lock that a callback has left by leaving step() (longjmp, a C++ exception) inside TAS, CAS, CAS2 or a table
 // search, and LOCK of BUSCR, end with one busLock(false): reset(), loadState(), a change of model. With L set, LOCK of
-// BUSCR waits for the next operand again (as after setControl060Registers())
+// BUSCR that was waiting or asserted waits for the next operand again; one that the write with LE has ended stays so
 void CpuCore::endBusLock() {
     bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
     busLocked_ = walkLocked_ = false;
@@ -1006,7 +1006,9 @@ static bool validFetchFault060(uint32_t v, bool atc, bool supervisor) {
 bool CpuCore::validMmu060State(const Mmu060State& s) const {
     if (s.version != Mmu060State::VERSION || s.model != model_) return false;
     if (!validMmu060Registers(s.registers) || !validControl060Registers(s.control)) return false;
+    // Not 0 exactly with L; ended only with LE, whose write ends it
     if (s.lock > LOCK_ENDED || (s.lock != LOCK_NONE) != ((s.control.buscr & BUSCR_L) != 0)) return false;
+    if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
     if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
     if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false; // nor does a search fail there
     const bool supervisor = (failedFetch_ & 2) != 0; // FC2 of the fetch: SP is only for a user access
@@ -1018,12 +1020,12 @@ void CpuCore::assignMmu060State(const Mmu060State& s) {
     M68060Unit& u = *unit060_;
     u.mmu_ = s.registers;
     u.buscr_ = s.control.buscr;
-    lockHeld060_ = false;
-    setLock060(s.lock); // the Bus hears of LOCK if it changes
     u.pcr_ = s.control.pcr & PCR060_BITS;
     assignAtcs(static_cast<Unit040&>(u), s);
     u.fetchFault_ = s.fetchFault;
     updateTranslate060();
+    lockHeld060_ = false;
+    setLock060(s.lock); // last: the Bus hears of LOCK if it changes, and sees the whole state then
 }
 
 void CpuCore::saveCache060State(Cache060State& s) const {

@@ -179,13 +179,15 @@ void testMmu(Model model) {
     clear(again);
     CHECK(load(m, s) && save(m, again) && fields(again) == fields(s0), "an entry that is not valid");
 
-    // Why a fetch failed: only with CpuState::failedFetch, and of its kind
     // LOCK of BUSCR: not 0 exactly with L, at most 3
     EXPECT(s0, false, s.lock = 1);
-    for (uint8_t lock = 1; lock <= 3; lock++) EXPECT(s0, true, s.control.buscr = 0x80000000; s.lock = lock);
+    for (uint8_t lock = 1; lock <= 3; lock++) EXPECT(s0, true, s.control.buscr = 0xa0000000; s.lock = lock);
+    for (uint8_t lock = 1; lock <= 2; lock++) EXPECT(s0, true, s.control.buscr = 0x80000000; s.lock = lock);
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 3); // only the write with LE ends it
     EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 0);
     EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 4);
 
+    // Why a fetch failed: only with CpuState::failedFetch, and of its kind
     EXPECT(s0, false, s.fetchFault = 0x200);
     m68k::CpuState cpu;
     for (int k = 0; k < 4; k++) {

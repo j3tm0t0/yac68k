@@ -310,10 +310,11 @@ uint32_t Core<MODEL>::searchTables040(WALK walk, uint32_t la, int fc, bool write
 template <int MODEL> bool Core<MODEL>::walkSetUsed040(uint32_t at, uint32_t& d) {
     // A locked read-modify-write (UM40 3-21). 68060: or inside that of BUSCR, which this write does not end (LE ends it
     // with an operand's write only)
-    const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
-    if (lock) bus_->busLock(true);
+    // walkLocked_: so that endBusLock() ends it if a callback leaves step() in between
+    const bool lock = !busLocked_ && !walkLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
+    if (lock) walkLocked_ = true, bus_->busLock(true);
     const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
-    if (lock) bus_->busLock(false);
+    if (lock) walkLocked_ = false, bus_->busLock(false);
     return ok;
 }
 
@@ -385,6 +386,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         const uint32_t v = readTranslated040(addr, n, fc, fast);
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
+    if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     if (fast && translate040_ && !dataCache040()) {
         if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
             uint32_t v = 0;
@@ -396,7 +398,6 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
     // 68060: TAS and CAS translate once, before the lock (checkLocked040()). It has no CAS2
     if (!(MODEL == 6 && busLocked_))
         if (const uint8_t why = locate040(addr, size, fc, busLocked_)) atcFault040(why);
-    if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     const Unit& u = unit();
     const int rest = size - u.firstPart_;
     const uint32_t v = readData040(u.physical_[0], u.firstPart_, fc, fast, u.mode_[0], allocate);
