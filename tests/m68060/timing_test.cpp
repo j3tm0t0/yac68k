@@ -349,6 +349,12 @@ void testPairs() {
     pair("MOVEQ #1,D0 / MOVE.L D0,(A1)", {0x7001, 0x2280}, 0);
     pair("LSR.L #1,D0 / MOVE.L D0,(A1)", {0xe288, 0x2280}, 0);
     pair("EXT.W D0 / MOVE.L D0,(A1): not long", {0x4880, 0x2280}, 1);
+    // EXTB.L is pOEP | sOEP as EXT (Table 10-2); its operation word is that of LEA with a register, which does not exist
+    pair("EXTB.L D0 / ADD.L D0,D1: test 6 fails", {0x49c0, 0xd280}, 1);
+    pair("ADD.L D1,D0 / EXTB.L D0: test 6 fails", {0xd081, 0x49c0}, 1);
+    pair("EXTB.L D0 / MOVE.L D0,(A1): <op>.L Dx and MOVE.L Dx,<mem>", {0x49c0, 0x2280}, 0);
+    pair("EXTB.L D0 / MOVE.L (A4),D1: A4 is not changed", {0x49c0, 0x2214}, 0);
+    pair("EXTB.L D0 (D0 stays 0) / MOVE.L (A0,D0.L*4),D1: 2", {0x49c0, 0x2230, 0x0c00}, 1 + 2, false);
     // The stalls (10-10), without ESS
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*4),D1: 2", {0xc1fc, 3, 0x2230, 0x0c00}, 1 + 2, false);
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*2),D1: 3", {0xc1fc, 3, 0x2230, 0x0a00}, 1 + 3, false);
