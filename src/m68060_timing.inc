@@ -350,11 +350,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::operand060() {
 }
 
 // BFCHG, BFCLR and BFSET read their field twice (Table 10-16: (2/1) for less than 5 bytes, (4/2) for 5), the core
-// once: the operands of the second reading on the time line, before the writes (README). Not if operand060() did not
-// count the first (outside a unit or in exception processing)
+// once: the operands of the second reading on the time line, before the writes (README)
 template <int MODEL> void Core<MODEL>::readAgain060(int parts) {
     Timing060& m = unit060_->time_;
-    if (m.operand) m.passed = (uint16_t)(m.passed + parts);
+    m.passed = (uint16_t)(m.passed + parts);
 }
 
 // One bus cycle (busCycle020()); its wait states go to cycles_ at once if the instruction waits for it
@@ -861,7 +860,8 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 r.exec = (uint16_t)(0x100u << reg);
             } else if ((op & 0xfff8) == 0x4e58) { // UNLK An
                 r.exec = (uint16_t)(0x100u << reg | 0x8000);
-            } else if ((op & 0xffc0) == 0x46c0 || op == 0x4e72) { // MOVE to SR, STOP: a new S may select another A7
+            } else if ((op & 0xffc0) == 0x46c0) { // MOVE to SR: a new S may select another A7 (STOP: an exception
+                                                   // ends it, and that clears what it changed)
                 r.exec = 0x8000;
             } else if (op == 0x4e74) { // RTD
                 r.exec = 0x8000;

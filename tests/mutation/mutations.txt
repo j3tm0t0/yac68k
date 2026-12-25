@@ -8608,10 +8608,10 @@
 - r.exec = (uint16_t)(0x100u << reg | 0x8000);
 @ m68060/timing_rules_test
 
-[MC68060 timing: MOVE to SR and STOP name no A7]
-- } else if ((op & 0xffc0) == 0x46c0 || op == 0x4e72) {
+[MC68060 timing: MOVE to SR names no A7]
+- } else if ((op & 0xffc0) == 0x46c0) {
 - r.exec = 0x8000;
-+ } else if ((op & 0xffc0) == 0x46c0 || op == 0x4e72) {
++ } else if ((op & 0xffc0) == 0x46c0) {
 @ m68060/timing_rules_test
 
 [MC68060 timing: RTD names no A7]

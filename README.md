@@ -1686,7 +1686,7 @@ bool start060(m68k::Cpu& cpu) {
     stalls as after any other result; UNLK uses only its An. A register counts as changed if the instruction names it as
     its result, by its opcode and extension word and whether or not its value changes: also MULx.L, DIVx.L, MOVEM,
     MOVEC, MOVES, the bit fields, DBcc, CAS (Dc), MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after
-    MOVE to SR, ANDI, EORI and ORI to SR and STOP, whose new S may select the other stack pointer.
+    MOVE to SR and ANDI, EORI and ORI to SR, whose new S may select the other stack pointer.
   - Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
     cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
     taken and one forward that is not; the others as predicted incorrectly.
