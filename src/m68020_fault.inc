@@ -726,7 +726,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         const uint32_t v[] = {(uint32_t)copIrc_ << 16 | copInternal_,
                               (uint32_t)(copPhase_ | (copExc_ ? 0x100 : 0)) << 16 | copResp_,
                               (uint32_t)copStep_ << 16 | copFormat_, stepPc, copEa_, copSel_, copHeld_,
-                              (uint32_t)(copPhase_ == COPP_RESPONSE ? ird_ : copStepIrd_) << 16};
+                              (uint32_t)(copPhase_ == COPP_RESPONSE ? ird_ : copStepIrd_) << 16 | copCirWord(cir)};
         for (uint32_t x : v) {
             w[k++] = (uint16_t)(x >> 16);
             w[k++] = (uint16_t)x;
@@ -800,6 +800,11 @@ template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
     const int phase = w[0x3c / 2] & 0xff;
     if (w[0x3c / 2] & 0xfe00) return false;
     if (MODEL == 3 && (op & 0x0e00) == 0) return false; // the 68030's MMU has no dialog
+    // +$56: a failed access to an interface register (copCirWord()), only in a fault that was not on an operand
+    const uint16_t cirWord = w[0x56 / 2];
+    if (cirWord & ~(COP_CIR_FAILED | COP_CIR_WRITE | 0x071f)) return false;
+    const int cirSize = (cirWord >> 8) & 7;
+    if ((cirWord & COP_CIR_FAILED) ? (w[0x08 / 2] & 8) || cirSize < 1 || cirSize > 4 : cirWord != 0) return false;
     // The steps done: at most those that the phase can have (all of them when the fault was on an exception's frame)
     // (fewer when the fault was on a step's own access: the last step done is followed by something that can fail only
     // where an exception follows, or the response read)
@@ -912,16 +917,19 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         ird_ = stepIrd;
         rteImages020(w, ssw); // a word that the handler gave, with RC or RB cleared, is not fetched again
         irc_ = imgKey_[0] == (((stepPc + 2) & busMask()) | 1) ? imgVal_[0] : fetch(stepPc + 2);
-        // An interface register that the handler read or wrote (DF clear): not made again
-        copHandlerDid_ = !data && (ssw & 7) == 7 && !df;
+        // The failed access to an interface register (+$56, written by fault020(); the fault address and the SSW's RW
+        // and FC, which a handler may change, do not say which): DF clear, the handler made it, so it is not made
+        // again; DF set, it is, a write with what the frame's data output buffer holds, not the value of now
+        const uint16_t cirWord = c[15];
+        const bool cirFailed = (cirWord & COP_CIR_FAILED) != 0, cirWrite = (cirWord & COP_CIR_WRITE) != 0;
+        copHandlerDid_ = cirFailed && !df;
         copHandlerValue_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
-        // A write made again (DF set) sends what the frame's data output buffer holds, not the value of now
-        const bool write = !(ssw & 0x40);
-        copResend_ = !data && (ssw & 7) == 7 && df && write;
+        copResend_ = cirFailed && df && cirWrite;
         copResendValue_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
-        copPendingWrite_ = write;
-        copPendingAddr_ = ((uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2]) & busMask();
-        faultUseOut_ = gate && write;
+        copPendingWrite_ = cirWrite;
+        copPendingCir_ = (uint8_t)(cirWord & 0x1f);
+        copPendingSize_ = (uint8_t)((cirWord >> 8) & 7);
+        faultUseOut_ = gate && !(ssw & 0x40);
     } else if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
         jump(instr);
         if (w[0x08 / 2] & 0x200) {

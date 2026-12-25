@@ -891,7 +891,8 @@ public:
     // RTE of $B kind 7 for a failed write to an interface register, DF set: it is made again with the frame's data
     // output buffer (the handler may have changed it, or the register that the value came from)
     bool copResend_ = false, copPendingWrite_ = false;
-    uint32_t copResendValue_ = 0, copPendingAddr_ = 0; // (the failed access: its CPU space address)
+    uint8_t copPendingCir_ = 0, copPendingSize_ = 0; // the failed access, from the frame's internal words (not +$10)
+    uint32_t copResendValue_ = 0;
     bool copExc_ = false;
     bool copTraceTake_ = false; // copTake() of a post-instruction exception that is traced, while it fetches the handler // exception processing in the dialog (copTake(), a trap): its frame is written again
     uint16_t copStepIrd_ = 0;

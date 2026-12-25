@@ -1737,6 +1737,73 @@ int main() {
                 }
                 if (hang) { printf("  cop position, word %x = %x: too many accesses in a step\n", o, v); fails++; }
             }
+        // The fault address (+$10) changed by the handler, to another interface register: the failed access is told by
+        // the internal words, so RTE still takes it as the one that failed. A read (transfer to D3) and a write (the
+        // operation word), DF clear (the handler made it: not made again; a read takes the data input buffer) and set
+        // (made again at the register of the step, a write with the data output buffer). On the 68020 and the 68030
+        for (Model m : {Model::M68020, Model::M68030})
+            for (int write = 0; write < 2; write++)
+                for (int dfClear = 0; dfClear < 2; dfClear++) {
+                    if (!Cpu::modelAvailable(m)) continue;
+                    gModel = m;
+                    Test t = {"cpGEN fault address", {0xf200, 0x1234}, 0, 0};
+                    setup(t, 0x2700, 32);
+                    b.resp = {(uint16_t)(write ? 0x8700 : 0xac03), 0x0802}; // operation word, or operand CIR to D3
+                    b.failAt = 3; b.dataCalls = 0; // the command, the response, the access
+                    cpu.step();
+                    Registers q; cpu.getRegisters(q);
+                    const uint32_t sp = q.ssp, cir = write ? 0x22008 : 0x22010, other = write ? 0x22010 : 0x22008;
+                    cases++;
+                    if (q.pc != HANDLER + 32 || b.r32(sp + 0x10) != cir) {
+                        printf("  cop fault address (%d, %d, %d): pc %x address %x\n", (int)m, write, dfClear, q.pc,
+                               b.r32(sp + 0x10));
+                        fails++;
+                        continue;
+                    }
+                    b.w32(sp + 0x10, other);
+                    if (dfClear) b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x0100);
+                    b.w32(sp + 0x18, 0x00001111);
+                    b.w32(sp + 0x2c, 0x12345678);
+                    b.cpuReg = 0xabcdef01;
+                    b.log.clear();
+                    cpu.step();
+                    cpu.getRegisters(q);
+                    bool atCir = false, atOther = false;
+                    for (const B::Call& c : b.log) {
+                        if (c.fc != 7) continue;
+                        if (c.a == cir && c.w == (write != 0)) atCir = true;
+                        if (c.a == other) atOther = true;
+                    }
+                    const bool ok = q.pc == 0x1004 && !atOther && atCir == !dfClear &&
+                                    (write ? b.cpuReg == (dfClear ? 0xabcdef01 : 0x1111)
+                                           : q.d[3] == (dfClear ? 0x12345678 : 0xabcdef01));
+                    if (!ok) {
+                        printf("  cop fault address changed (%d, %s, DF %s): pc %x d3 %x last write %x, at the register "
+                               "%d, at +$10 %d\n", (int)m, write ? "write" : "read", dfClear ? "clear" : "set", q.pc,
+                               q.d[3], b.cpuReg, atCir, atOther);
+                        fails++;
+                    }
+                }
+        gModel = Model::M68020;
+        // +$56, the failed access to an interface register, of a size that no access has: a format error
+        {
+            Test t = {"cpGEN operation word", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0x8700, 0x0802};
+            b.failAt = 3; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 0x56) != 0xc208) {
+                printf("  cop failed access word: pc %x word %04x\n", q.pc, b.r16(q.ssp + 0x56));
+                fails++;
+            } else {
+                b.w16(q.ssp + 0x56, 0xc008);
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc != HANDLER + 14 * 16) { printf("  cop failed access word, size 0: pc %x\n", q.pc); fails++; }
+            }
+        }
         // A continuation that waits again (busy), the state saved and loaded into a new Cpu state: it goes on
         {
             Test t = {"cpGEN", {0xf200, 0x0000}, 0, 0};

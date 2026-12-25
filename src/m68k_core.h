@@ -882,6 +882,12 @@ public:
     bool copContinue();
     void copSaveRest();
     bool copFrameValid(const uint16_t* w) const;
+    // +$56 of $B kind 7: the access to an interface register that failed (0: none, the fault was elsewhere)
+    enum : uint16_t { COP_CIR_FAILED = 0x8000, COP_CIR_WRITE = 0x4000 };
+    uint16_t copCirWord(bool cir) const {
+        return cir ? (uint16_t)(COP_CIR_FAILED | (opWrite_ ? COP_CIR_WRITE : 0) | (opSize_ & 7) << 8 | (opAddr_ & 0x1f)) : 0;
+    }
+    bool copPending(int cir, int size, bool write) const;
     static int copStepLimit(int phase, uint16_t op, uint16_t resp, uint32_t sel, uint16_t format);
     void rteImages020(const uint16_t* w, uint16_t ssw);
     void copSuspend(int state, bool interrupts);

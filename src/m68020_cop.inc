@@ -112,12 +112,17 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
     return true;
 }
 
+// The access that failed in the dialog (RTE of $B kind 7): told by the internal words, which the handler gives back
+template <int MODEL> bool Core<MODEL>::copPending(int cir, int size, bool write) const {
+    return copPendingWrite_ == write && copPendingCir_ == cir && copPendingSize_ == size;
+}
+
 template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
     const uint32_t a = copAddr(cir);
     // The failed read, done by the handler (RTE of $B kind 7 with DF clear): the first access to the coprocessor after
-    // RTE, if it is that one (a changed frame may put it elsewhere)
+    // RTE, if it is that one (register, size and direction as the frame's internal words have them; else it is made)
     if (copHandlerDid_ || copResend_) {
-        const bool did = copHandlerDid_ && !copPendingWrite_ && a == copPendingAddr_;
+        const bool did = copHandlerDid_ && copPending(cir, size, false);
         copHandlerDid_ = copResend_ = false;
         if (did) return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
     }
@@ -134,7 +139,7 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
     const uint32_t a = copAddr(cir);
     if (copHandlerDid_ || copResend_) { // the failed write (as in copRead()): made by the handler, or again with the DOB
-        const bool same = copPendingWrite_ && a == copPendingAddr_;
+        const bool same = copPending(cir, size, true);
         const bool did = copHandlerDid_ && same, resend = copResend_ && same;
         copHandlerDid_ = copResend_ = false;
         if (did) return;

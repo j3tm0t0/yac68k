@@ -558,7 +558,10 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     stream that were complete are not made again, and the one that failed is made again, or, with DF clear, not at
     all: the handler made it (a read of an interface register or of an operand takes the data input buffer, +$2C).
     A failed write has its data in the data output buffer (+$18), and the write made again sends that, also when the
-    handler changed the register it came from. A fault on the frame or the vector of an exception in the dialog
+    handler changed the register it came from. A fault address (+$10) that the handler changed is used as for any
+    data fault when the operand is in memory (with DF set its remaining bytes go to that address), but not for an
+    interface register: which access to the coprocessor failed is in the internal words, and DF set makes it again at
+    that register. A fault on the frame or the vector of an exception in the dialog
     (one that the coprocessor asks for, a protocol violation, the trap of cpTRAPcc, an interrupt in a wait) takes
     that exception again after RTE, its frame and vector all made again whatever DF says, as for any exception
     processing on the 68020. A coprocessor sees the failed access as not made (a choice: the Bus has no way to say

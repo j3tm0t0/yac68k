@@ -5604,7 +5604,7 @@
 @ m68020/coprocessor_fault_test
 
 [68020 coprocessor: an interface register cycle that the handler made is made again]
-- copHandlerDid_ = !data && (ssw & 7) == 7 && !df;
+- copHandlerDid_ = cirFailed && !df;
 + copHandlerDid_ = false;
 @ m68020/coprocessor_fault_test
 
@@ -5626,12 +5626,12 @@
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: RTE of $B kind 7 sends the register of now in place of the failed write's data]
-- copResend_ = !data && (ssw & 7) == 7 && df && write;
+- copResend_ = cirFailed && df && cirWrite;
 + copResend_ = false;
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: RTE of $B kind 7 writes the operand of now in place of the data output buffer]
-- faultUseOut_ = gate && write;
+- faultUseOut_ = gate && !(ssw & 0x40);
 + faultUseOut_ = false;
 @ m68020/fault_sweep_test
 
@@ -5651,8 +5651,18 @@
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: the write pending after RTE of $B kind 7 goes to another register]
-- const bool same = copPendingWrite_ && a == copPendingAddr_;
+- const bool same = copPending(cir, size, true);
 + const bool same = true;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 tells the failed interface register by the fault address (+$10)]
+- copPendingCir_ = (uint8_t)(cirWord & 0x1f);
++ copPendingCir_ = (uint8_t)(w[0x12 / 2] & 0x1f);
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes a failed access to an interface register of any size]
+- if ((cirWord & COP_CIR_FAILED) ? (w[0x08 / 2] & 8) || cirSize < 1 || cirSize > 4 : cirWord != 0) return false;
++ if ((cirWord & COP_CIR_FAILED) ? (w[0x08 / 2] & 8) != 0 : cirWord != 0) return false;
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: a word displacement of cpBcc from the frame is taken whole]
