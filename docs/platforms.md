@@ -91,6 +91,8 @@ Bus errors and address errors on Windows: the core leaves the Bus callback and t
 - The unwinding makes a bus error slow: roughly 1 µs each on Windows, against tens of ns on Linux and macOS. Address
   errors leave the instruction with the same `longjmp`, but their cost was not measured. This matters only for
   programs that take very many bus errors (for example, probing memory in a loop).
+- A `YAC68K_LONGJMP` of your own that sets `Frame` in the `jmp_buf` to 0 avoids the unwinding on x64 (tens of ns), but
+  it is not a general solution: in a program linked with `/guard:cf`, and on ARM64, the process ends there.
 
 `tests/bench/bench.cpp` (`yac68k_bench`, built with the tests, not run by ctest) measures this; CI prints its output
 for each platform in the job summary. In one run (CI machines, so only a rough comparison):

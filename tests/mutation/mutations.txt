@@ -866,18 +866,18 @@
 @ fpu_040_test
 
 [MC68040 FPU frames: a UNIMP frame with an unsupported operand has vector 55]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (!s.e3) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (!s.e3 && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: E3 does not come before an unsupported operand]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (trap_ == kFrameBusy) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (trap_ == kFrameBusy && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: the tag of the destination is not looked at]
-- if (packed || s.stag >= kTagDenormalized || s.dtag >= kTagDenormalized)
-+ if (packed || s.stag >= kTagDenormalized)
+- return packed || stag >= kTagDenormalized || dtag >= kTagDenormalized;
++ return packed || stag >= kTagDenormalized;
 @ fpu_040_test
 
 [MC68040 FPU frames: a packed source does not count]
@@ -4221,7 +4221,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, the second of two writes is not in the frame]
-- n > 1 ? &u.writes_[n - 1] : nullptr);
+- n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
 + n > 1 ? &u.writes_[1] : nullptr);
 @ m68040/cache_test
 
@@ -4497,7 +4497,7 @@
 @ m68060/mmu_test
 
 [MC68060 MMU: a user's access to a supervisor page makes an entry]
-- if (MODEL == 6 && denied) return mmu060::SP;
+- if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
 @ m68060/mmu_test
 
 [MC68060 MMU: always 16 sets]
@@ -4689,7 +4689,8 @@
 @ m68060/registers_test
 
 [MC68060: setControl060Registers() takes another identification]
-- if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false;
+- return (r.pcr & PCR060_ID) == (pcr060() & PCR060_ID);
++ return true;
 @ m68060/registers_test
 
 [MC68060: setControlRegisters() ignores an MSP]
@@ -4995,7 +4996,10 @@
 @ m68060/cache_test
 
 [MC68060 caches: CINV and CPUSH are line F words]
-- if ((op & 0xff00) == 0xf400) return opCache040(op);
+- if ((op & 0xffb8) == 0xf588) return opPlpa060(op);
+- opCache040(op);
++ if ((op & 0xffb8) == 0xf588) return opPlpa060(op);
++ opLineF(op);
 @ m68060/cache_test
 
 [MC68060 caches: the fetch of a vector makes a line]
@@ -5004,12 +5008,7 @@
 @ m68060/cache_test
 
 [MC68060 caches: the line of TAS stays in the data cache]
-- if (MODEL == 6) {
-- const Unit& u = unit();
-- tasLine040(u.physical_[0]);
-+ if (false) {
-+ const Unit& u = unit();
-+ tasLine040(u.physical_[0]);
+- if (MODEL == 6) tasLine040(unit().physical_[0]);
 @ m68060/cache_test
 
 [MC68060 caches: MOVE16 with L in the BUSCR reads the data cache]
@@ -5080,8 +5079,8 @@
 @ m68060/cache_test
 
 [MC68060 caches: PBE is not set for a push]
-- lose060(FSLW_PBE | FSLW_WRITE
-+ lose060(FSLW_WRITE
+- lose060(lock | FSLW_PBE | FSLW_WRITE
++ lose060(lock | FSLW_WRITE
 @ m68060/cache_test
 
 [MC68060 caches: a push that fails in an exception does not end it]
@@ -5231,11 +5230,9 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: translation stays off after a load]
-- u.atcCounter_[unit] = from[unit]->counter;
-- }
+- assignAtcs(static_cast<Unit040&>(u), s);
 - updateTranslate040();
-+ u.atcCounter_[unit] = from[unit]->counter;
-+ }
++ assignAtcs(static_cast<Unit040&>(u), s);
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the data of an old entry is saved]
@@ -5244,7 +5241,7 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: an entry in another set is accepted]
-- if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
+- if (((tag >> 12) & bits) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & bits) != set)) return false;
 +
 @ m68040/saved_state_test
 
@@ -5259,8 +5256,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: B with W is accepted]
-- (data & ~(uint32_t)W) != 0 && data != B
-+ (data & ~(uint32_t)(W | B)) != 0
+- (data & ~(uint32_t)W) == 0 || data == B
++ (data & ~(uint32_t)(W | B)) == 0
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the counters are lost]
@@ -5269,17 +5266,17 @@
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a dirty instruction line is accepted]
-- if (inst & M68040Unit::LINE_DIRTY) return false;
+- if (inst & Unit::LINE_DIRTY) return false;
 +
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a dirty line that is not valid is accepted]
-- if ((data & M68040Unit::LINE_DIRTY) && !(data & M68040Unit::LINE_VALID)) return false;
+- if ((data & Unit::LINE_DIRTY) && !(data & Unit::LINE_VALID)) return false;
 +
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a clean and a dirty line for one address are accepted]
-- !((s.data.tag[k] ^ data) & ~(uint32_t)M68040Unit::LINE_DIRTY)
+- !((s.data.tag[k] ^ data) & ~(uint32_t)Unit::LINE_DIRTY)
 + s.data.tag[k] == data
 @ m68040/saved_state_test
 
@@ -5295,8 +5292,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
-+ kVectorUnsupportedType
+- const bool type = busy && !(exception & kE3) && unsupported(
++ const bool type = !(exception & kE3) && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: an exception without one in the frame is accepted]
@@ -5629,14 +5626,23 @@
 + (tag & 0x1000)
 @ m68040/saved_state_test
 
-[MC68040 Fpu040State: vector 55 with E3 alone is accepted]
-- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
-+ busy ? kVectorUnsupportedType : kVectorSignalingNan
+[MC68040 Fpu040State: vector 55 with E3 is accepted]
+- const bool type = busy && !(exception & kE3) && unsupported(
++ const bool type = busy && unsupported(
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 without an unsupported operand is accepted]
+- const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
++ (void)type;
++ const int last = busy && !(exception & kE3) ? kVectorUnsupportedType : kVectorSignalingNan;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the registers are lost]
 - u.mmu_ = s.registers;
-+
+- assignAtcs(static_cast<Unit040&>(u), s);
+- updateTranslate040();
++ assignAtcs(static_cast<Unit040&>(u), s);
++ updateTranslate040();
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the entries are lost]
@@ -6835,6 +6841,33 @@
 - c->writeFaults_ = 0;
 @ m68060/access_error_test
 
+[MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+@ m68060/cache_random_test
+
+[MC68060 caches: MA of a double whose line cannot be read is that of a page fault]
+- const uint32_t done = !(a.why & Unit040::ATC_FAULT) ? u.cycleAddr_
++ const uint32_t done = !a.why ? u.cycleAddr_
+@ m68060/access_error_test
+
+[MC68060 caches: no LK for a push while BUSCR.L is set]
+- lose060(lock | FSLW_PBE
++ lose060(FSLW_PBE
+@ m68060/cache_test
+
+[MC68060 caches: no LK for an instruction fetch while BUSCR.L is set]
+- if (locked040()) u.fetchFault_ |= FSLW_LK; // when the word was fetched, not when it is used
++
+@ m68060/access_error_test
+
+[MC68060 caches: the vector of an FP exception makes a line in the data cache]
+- if (format == 4) write<4>(sp + 12, frameInstr_);
+- jumpVector(readVector(vector));
++ if (format == 4) write<4>(sp + 12, frameInstr_);
++ jumpVector(read<4>(vectorAddress(vector)));
+@ m68060/cache_test
+
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
 + writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);
@@ -6957,14 +6990,19 @@
 + M68060Fpu& f = *fpu060_;
 @ m68060/lc_ec_test
 
+[CpuState: a failed fetch from the 68060 is refused on the 68EC060]
+- if (s.failedFetch == 0 && s.failedFetchAtc) return false;
++ if ((s.failedFetch == 0 || s.model == Model::M68EC060) && s.failedFetchAtc) return false;
+@ m68060/lc_ec_test
+
 [MC68EC040 Mmu040State: entries of the ATCs are accepted]
-- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
-+
+- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return true;
++ {}
 @ m68040/saved_state_test
 
 [MC68EC040 Mmu040State: replacement counters are accepted]
-- if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
-+
+- return (s.inst.counter | s.data.counter) != 0;
++ return false;
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the work of the bus is lost]
@@ -6988,8 +7026,8 @@
 @ m68040/saved_state_test
 
 [MC68EC040 translate(): TC counts]
-- if (!(u.tc_ & TC040_E)) return;
-+ if (!(u.mmu_.tc & TC040_E)) return;
+- if (!(tcOf(u) & TC040_E)) {
++ if (!(u.mmu_.tc & TC040_E)) {
 @ m68040/translate_test
 
 [MC68LC040 translate(): no translation]
@@ -7013,11 +7051,9 @@
 @ m68030/saved_state_test
 
 [MC68040 Mmu040State: a load keeps the host pointers of the old entries]
-- u.atcCounter_[unit] = from[unit]->counter;
-- }
+- assignAtcs(static_cast<Unit040&>(u), s);
 - updateTranslate040();
-+ u.atcCounter_[unit] = from[unit]->counter;
-+ }
++ assignAtcs(static_cast<Unit040&>(u), s);
 + u.tc_ = model_ == Model::M68EC040 ? 0 : u.mmu_.tc;
 + translate040_ = (u.tc_ & TC040_E) || ((u.mmu_.itt0 | u.mmu_.itt1 | u.mmu_.dtt0 | u.mmu_.dtt1) & TT040_E);
 + updateSlow040();
@@ -7477,3 +7513,199 @@
 - a_[7] = sp + 12;
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
+
+# The saved state of the 68060 and translate() on it (#197)
+[MC68060 Mmu060State: the reason of a failed fetch is not saved]
+- s.fetchFault = failedFetch_ ? u.fetchFault_ : 0;
++ s.fetchFault = 0;
+@ m68060/saved_state_test
+
+[MC68060 Mmu060State: the reason of a failed fetch is lost]
+- u.fetchFault_ = s.fetchFault;
++
+@ m68060/saved_state_test
+
+[MC68060 Mmu060State: a reason without a failed fetch is accepted]
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor)) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: any reason of a failed fetch is accepted]
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (!failedFetch_ && s.fetchFault != 0) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: BUSCR is lost]
+- u.buscr_ = s.control.buscr;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: PCR is lost]
+- u.pcr_ = s.control.pcr & PCR060_BITS;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: a supervisor page in a user's entry is accepted]
+- && (!(data & S) || (tag & 2))
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: an entry of half the sets is refused]
+- halfSets && set < 8 ? 7 : 15
++ 15
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: translation stays off after a load]
+- u.fetchFault_ = s.fetchFault;
+- updateTranslate060();
++ u.fetchFault_ = s.fetchFault;
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: which instruction reports the exception is lost]
+- operand_ = operand;
+- waits_ = waits;
++ operand_ = operand;
++ waits_ = true;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: the operand is lost]
+- used_ = used;
+- operand_ = operand;
++ used_ = used;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: the FPU is used after each load]
+- pending_ = (uint8_t)pending;
+- used_ = used;
++ pending_ = (uint8_t)pending;
++ used_ = true;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: BSUN with a frame $3 is accepted]
+- if (!waits && (pending == kVectorBsun || pending == kVectorDivideByZero)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 translate(): no address of a protected page]
+- d = searchTables040(PageWalk060{this}, la, fc, false);
++ d = 0;
+@ m68060/translate_test
+
+[MC68060 translate(): the page of a user access to a supervisor page is not found]
+- if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
++ if (MODEL == 6 && denied) return mmu060::SP;
+@ m68060/translate_test
+
+[MC68060 translate(): the default attributes do not count]
+- t.cacheMode = (CacheMode)((tc >> (unit == 0 ? 8 : 3)) & 3);
++
+@ m68060/translate_test
+
+[MC68060 translate(): DWO does not count]
+- t.writeProtected = unit == 0 && (tc & 0x20) != 0;
++
+@ m68060/translate_test
+
+[MC68060 translate(): a descriptor that cannot be read is invalid]
+- const uint32_t unreadable = MODEL == 6 ? mmu060::TWE : (uint32_t)mmu040::B;
++ const uint32_t unreadable = mmu040::B;
+@ m68060/translate_test
+
+[MC68060 Mmu060State: half the sets count above set 7 too]
+- halfSets && set < 8 ? 7 : 15
++ halfSets ? 7 : 15
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: an exception of an FPU after reset is accepted]
+- if (!used && (pending || (fpcr | fpsr | fpiar))) return false;
++ if (!used && (fpcr | fpsr | fpiar)) return false;
+@ m68060/saved_state_fields_test
+
+[MC68EC060 Mmu060State: entries and counters are accepted]
+- if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68EC060 Mmu060State: a fetch that failed in the MMU is accepted]
+- if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68EC060 translate(): E of TC counts]
+- if (!(tcOf(u) & TC040_E)) {
++ if (!(u.mmu_.tc & TC040_E)) {
+@ m68060/translate_test
+
+[MC68EC060 and MC68LC060: setControl060Registers() refuses each value]
+- if (!is060(model_) || !validControl060Registers(r)) return false;
++ if (model_ != Model::M68060 || !validControl060Registers(r)) return false;
+@ m68060/lc_ec_test
+
+[MC68060 Cache060State: a line with some D bits is accepted]
+- if (dirty != 0 && dirty != M68060Unit::LINE_DIRTY) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: an instruction line in another set is accepted]
+- if (i >= 4 * 64 && (inst & Unit::LINE_VALID) && !(inst & 0x400)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a data line in another set is accepted]
+- if (i >= 4 * 64 && (data & Unit::LINE_VALID) && !(data & 0x400)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a state of another model is accepted]
+- if (!detail::CpuCore::is060(core()->model_) || s.model != core()->model_ || !detail::CpuCore::validCache060State(s))
++ if (!detail::CpuCore::is060(core()->model_) || !detail::CpuCore::validCache060State(s))
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: the lines are lost]
+- assignLines(static_cast<CacheUnit040<128>&>(*unit060_), s);
++ (void)s;
+@ m68060/saved_state_test
+
+[MC68060 translate(): a descriptor in the data cache counts]
+- if (MODEL != 6 && dataCache040()) i = findLine040(0, pa);
+- if (MODEL != 6 && i >= 0) {
++ if (dataCache040()) i = findLine040(0, pa);
++ if (MODEL == 6 && i >= 0) { d = unit().cacheData_[0][i][(pa >> 2) & 3]; return true; }
++ if (MODEL != 6 && i >= 0) {
+@ m68060/translate_test
+
+[MC68060 Mmu060State: a fetch that failed while BUSCR.L was set is refused]
+- v &= ~(uint32_t)LK;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: SP for a fetch in supervisor mode is accepted]
+- (v == SP && !supervisor)
++ v == SP
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: S of the first read of the page descriptor counts]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: W of the first read of the page descriptor counts]
+- if (MODEL == 6) wp = above | (d & mmu040::W);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: a write that the first read of the page descriptor denied is allowed by the second]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++ if (MODEL == 6) denied = (d & mmu040::S) && !(fc & 4);
+@ m68060/saved_state_fields_test
+
+[MC68060: the reason of a failed fetch stays after setModel()]
+- unit060_->fetchFault_ = 0;
+- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
++ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
+- if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
++ {}
+@ m68060/saved_state_fields_test

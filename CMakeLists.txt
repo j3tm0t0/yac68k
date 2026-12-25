@@ -281,8 +281,9 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
     # interrupts; the instructions of vector 61, LPSTOP; the FP instructions; programs with software for vector 61,
-    # against other models; the caches
-    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test)
+    # against other models; the caches; saving and loading the state after every step
+    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test
+            saved_state_test saved_state_fields_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)
@@ -500,6 +501,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_mmu_test tests/m68060/mmu_test.cpp)
     target_link_libraries(yac68k_m68060_mmu_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_mmu_test COMMAND yac68k_m68060_mmu_test)
+    # Cpu::translate() on the MC68060 against the same model
+    add_executable(yac68k_m68060_translate_test tests/m68060/translate_test.cpp)
+    target_link_libraries(yac68k_m68060_translate_test PRIVATE yac68k::yac68k yac68k::fpu_060)
+    add_test(NAME m68060_translate_test COMMAND yac68k_m68060_translate_test)
     # Access errors of the MC68060: frame $4, restart, and the writes of the store buffer (M14.8)
     add_executable(yac68k_m68060_access_error_test tests/m68060/access_error_test.cpp)
     target_link_libraries(yac68k_m68060_access_error_test PRIVATE yac68k::yac68k yac68k::fpu_060)
