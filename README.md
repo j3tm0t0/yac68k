@@ -544,10 +544,11 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     and +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
     of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
     instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that do not fit,
-    is a format error. A handler may change the words that the manuals give it (the SR and PC, DF, RB and RC in the
-    SSW, the data input and output buffers, the stage B and C images); the internal words it has to give back as
-    they are. RTE refuses what it can see is wrong with the format error; with other changed internal words what the
-    instruction does is not defined, but `step()` returns and the state of the CPU stays a valid one. An instruction
+    is a format error. A handler may change the SR, the PC of $A (RTE of $B has the address of the
+    instruction in the internal words), DF, RC and RB of the SSW, the data output and input buffers, the fault address
+    and the images of stages C and B; it has to give the internal words, of $A too, back as they are. RTE checks what it
+    can of them. Beyond that the result is not defined, but `step()` returns, nothing is undefined behavior in C++, and
+    the state of the CPU stays a valid one. An instruction
     whose log does not fit takes the format error at its RTE, except RTE, which runs again from its start. A fault in exception processing (writing a frame, reading a vector) stacks $B with the
     PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the one).
   - A bus error in the dialog of a coprocessor instruction (any access after its first one: to an interface
