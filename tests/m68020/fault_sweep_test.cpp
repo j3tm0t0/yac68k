@@ -1497,26 +1497,57 @@ int main() {
         }
     }
     // A post-instruction exception with T1 set, the fetch of its handler fails: the trace frame still goes on top of
-    // the exception's frame $2 and the trace handler runs first; the handler is fetched again after its RTE
-    {
-        Test t = {"cpGEN post-instruction exception, T1", {0xf200, 0x0000}, 0, 0};
-        setup(t, 0xa700, 32);
-        b.resp = {0x1e30}; // take post-instruction exception, vector 48
-        b.failProg = HANDLER + 48 * 16;
-        cpu.step();
-        Registers q; cpu.getRegisters(q);
-        const uint32_t sp = q.ssp;
-        cases++;
-        if (q.pc != HANDLER + 9 * 16 || sp != 0x8000 - 24 || b.r16(sp + 6) != 0x2024 || b.r16(sp + 12 + 6) != 0x20c0) {
-            printf("  cop post-instruction, T1, failed fetch: pc %x ssp %x formats %04x %04x\n", q.pc, sp, b.r16(sp + 6),
-                   b.r16(sp + 18));
-            fails++;
-        } else {
-            cpu.step(); // the trace handler's RTE
-            cpu.getRegisters(q);
-            if (q.pc != HANDLER + 48 * 16) { printf("  cop post-instruction, T1, after the trace: pc %x\n", q.pc); fails++; }
+    // the exception's frame $2 and the trace handler runs first, as without the fault (both frames compared, with their
+    // instruction addresses); the handler is fetched again after the trace's RTE. On the 68020 and the 68030, with M
+    // clear and set; the state saved and loaded in the trace handler
+    for (Model m : {Model::M68020, Model::M68030})
+        for (uint16_t sr : {0xa700, 0xb700}) {
+            if (!Cpu::modelAvailable(m)) continue;
+            gModel = m;
+            Test t = {"cpGEN post-instruction exception, T1", {0xf200, 0x0000}, 0, 0};
+            uint8_t want[24];
+            uint32_t wantSp = 0;
+            for (int fault = 0; fault < 2; fault++) {
+                setup(t, sr, 32);
+                b.resp = {0x1e30}; // take post-instruction exception, vector 48
+                if (fault) b.failProg = HANDLER + 48 * 16;
+                cpu.step();
+                Registers q; cpu.getRegisters(q);
+                const uint32_t sp = q.ssp; // (the MSP with M set: the active stack)
+                cases++;
+                if (q.pc != HANDLER + 9 * 16 || b.r16(sp + 6) != 0x2024 || b.r16(sp + 18) != 0x20c0) {
+                    printf("  cop post-instruction, T1 (%d, sr %04x, %d): pc %x formats %04x %04x\n", (int)m, sr, fault,
+                           q.pc, b.r16(sp + 6), b.r16(sp + 18));
+                    fails++;
+                    break;
+                }
+                if (!fault) {
+                    for (int i = 0; i < 24; i++) want[i] = b.m[sp + i];
+                    wantSp = sp;
+                    continue;
+                }
+                if (sp != wantSp || memcmp(want, &b.m[sp], 24) != 0) {
+                    printf("  cop post-instruction, T1 (%d, sr %04x): frames differ from the run without the fault\n",
+                           (int)m, sr);
+                    fails++;
+                }
+                CpuState st; cpu.saveState(st);
+                if (!cpu.setModel(Model::M68000) || !cpu.setModel(gModel) || !cpu.loadState(st)) {
+                    printf("  cop post-instruction, T1: state\n");
+                    fails++;
+                }
+                cpu.step(); // the trace handler's RTE
+                cpu.getRegisters(q);
+                const uint32_t pc1 = q.pc;
+                cpu.step(); // that of the exception's handler
+                cpu.getRegisters(q);
+                if (pc1 != HANDLER + 48 * 16 || q.pc != 0x1004) {
+                    printf("  cop post-instruction, T1 (%d, sr %04x), RTEs: pc %x, %x\n", (int)m, sr, pc1, q.pc);
+                    fails++;
+                }
+            }
         }
-    }
+    gModel = Model::M68020;
     // Kind 7 (the dialog of a coprocessor instruction goes on after RTE), what the frame holds and what RTE takes
     {
         // A failed write of a register to the operand CIR (transfer single main processor register, D3): made again
@@ -1576,8 +1607,8 @@ int main() {
                 }
             }
         }
-        // The position: the steps done (+$40) at most those of the primitive (transfer operation word: one), else a
-        // format error; any other internal word changed: the CPU does not hang
+        // The position: the steps done (+$40) fewer than those of the primitive (transfer operation word: one) when the
+        // fault was on a step's access, else a format error; any other internal word changed: the CPU does not hang
         auto frame = [&]() {
             Test t = {"cpGEN operation word", {0xf200, 0x1234}, 0, 0};
             setup(t, 0x2700, 32);
@@ -1595,8 +1626,8 @@ int main() {
             b.cpuReg = 0;
             cpu.step();
             Registers q; cpu.getRegisters(q);
-            const bool good = steps <= 1;
-            if (good ? q.pc != 0x1004 || b.cpuReg != (steps == 0 ? 0xf200u : 0u) : q.pc != HANDLER + 14 * 16) {
+            const bool good = steps == 0;
+            if (good ? q.pc != 0x1004 || b.cpuReg != 0xf200u : q.pc != HANDLER + 14 * 16) {
                 printf("  cop position, %x steps done: pc %x operation word %x\n", steps, q.pc, b.cpuReg);
                 fails++;
             }
@@ -1611,6 +1642,85 @@ int main() {
             cpu.step();
             Registers q; cpu.getRegisters(q);
             if (q.pc != HANDLER + 14 * 16) { printf("  cop position, phase %d: pc %x\n", phase, q.pc); fails++; }
+        }
+        // The state saved and loaded in the handler of a kind 7 frame: RTE goes on as without
+        {
+            const uint32_t sp = frame();
+            cases++;
+            CpuState st; cpu.saveState(st);
+            if (!sp || !cpu.setModel(Model::M68000) || !cpu.setModel(gModel) || !cpu.loadState(st)) {
+                printf("  cop kind 7, state in the handler\n");
+                fails++;
+            } else {
+                b.cpuReg = 0;
+                cpu.step();
+                Registers q; cpu.getRegisters(q);
+                if (q.pc != 0x1004 || b.cpuReg != 0xf200) { printf("  cop kind 7, state in the handler: pc %x\n", q.pc); fails++; }
+            }
+        }
+        // The end of a general instruction (its last prefetch fails): a selector of a conditional one, or the step
+        // done, is a format error, not a store or a PC inside the instruction
+        for (int change = 0; change < 3; change++) {
+            Test t = {"cpGEN (A0) end", {0x4e71, 0xf210, 0x0000}, 0, 0}; // (its last prefetch in a long word of its own)
+            setup(t, 0x2700, 32);
+            b.resp = {0x0802};
+            b.failProg = 0x1008;
+            cpu.step();
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 0x3c) != 2) { printf("  cop end: pc %x phase %x\n", q.pc, b.r16(sp + 0x3c)); fails++; break; }
+            if (change == 1) b.w32(sp + 0x4c, 3);
+            if (change == 2) b.w16(sp + 0x40, 1);
+            const uint8_t before = b.m[0x20000];
+            cpu.step();
+            cpu.getRegisters(q);
+            const uint32_t want = change ? HANDLER + 14 * 16 : 0x1006;
+            if (q.pc != want || b.m[0x20000] != before) {
+                printf("  cop end (%d): pc %x (%x) (A0) %x\n", change, q.pc, want, b.m[0x20000]);
+                fails++;
+            }
+        }
+        // A failed write to the PC CIR, the step skipped by a changed frame: what was pending for it (the write again
+        // with the DOB, or the write that the handler made) does not go to the next write, the operation word
+        for (int dfClear = 0; dfClear < 2; dfClear++) {
+            Test t = {"cpGEN PC", {0xf200, 0x1234}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0xc700, 0x0802}; // PC, then transfer operation word
+            b.failAt = 3; b.dataCalls = 0; // the command, the response, the PC
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32) { printf("  cop PC: pc %x\n", q.pc); fails++; continue; }
+            b.w16(sp + 0x40, 1);
+            if (dfClear) b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x0100);
+            b.cpuReg = 0;
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != 0x1004 || b.cpuReg != 0xf200) {
+                printf("  cop PC skipped (%d): pc %x last write %x\n", dfClear, q.pc, b.cpuReg);
+                fails++;
+            }
+        }
+        // cpBcc.W whose target's fetch fails: a displacement in the frame wider than a word is taken as a word
+        {
+            Test t = {"cpBcc.W", {0xf280, 0x0010}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.resp = {0x0801};
+            b.failProg = 0x1010;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r32(sp + 0x50) != 0x10) { printf("  cop cpBcc.W: pc %x held %x\n", q.pc, b.r32(sp + 0x50)); fails++; }
+            else {
+                b.w32(sp + 0x50, 0x00010010);
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc != 0x1012) { printf("  cop cpBcc.W, wide displacement: pc %x\n", q.pc); fails++; }
+            }
         }
         for (uint32_t o = 0x38; o < 0x5c; o += 2)
             for (uint16_t v : {0x0000, 0x0001, 0x0002, 0x00ff, 0x7fff, 0xffff}) {

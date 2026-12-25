@@ -113,12 +113,15 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
 }
 
 template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
-    if (copHandlerDid_) { // the failed read, done by the handler (RTE of $B kind 7 with DF clear)
-        copHandlerDid_ = false;
-        return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+    const uint32_t a = copAddr(cir);
+    // The failed read, done by the handler (RTE of $B kind 7 with DF clear): the first access to the coprocessor after
+    // RTE, if it is that one (a changed frame may put it elsewhere)
+    if (copHandlerDid_ || copResend_) {
+        const bool did = copHandlerDid_ && !copPendingWrite_ && a == copPendingAddr_;
+        copHandlerDid_ = copResend_ = false;
+        if (did) return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
     }
     plainCycle(false);
-    const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
     opSize_ = (uint8_t)size;
     opPart_ = 0;
@@ -129,16 +132,15 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 }
 
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
-    if (copHandlerDid_) {
-        copHandlerDid_ = false;
-        return;
-    }
-    if (copResend_) { // the failed write made again: the value of the frame's data output buffer
-        copResend_ = false;
-        v = copResendValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+    const uint32_t a = copAddr(cir);
+    if (copHandlerDid_ || copResend_) { // the failed write (as in copRead()): made by the handler, or again with the DOB
+        const bool same = copPendingWrite_ && a == copPendingAddr_;
+        const bool did = copHandlerDid_ && same, resend = copResend_ && same;
+        copHandlerDid_ = copResend_ = false;
+        if (did) return;
+        if (resend) v = copResendValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
     }
     plainCycle(true);
-    const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc): also the data, for its DOB
     opSize_ = (uint8_t)size;
     opValue_ = v; // the data output buffer
@@ -182,16 +184,16 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     // The frame is written: a failed fetch of the handler is one of exception processing, as after an interrupt
     // (src/m68020_fault.inc: marked, taken when the handler uses the word), not one in the dialog, nor one of the
     // instruction, which would run again from its start without the coprocessor's answers
-    copDialog_ = false;
-    setInInstr(0);
     // A post-instruction exception completes the instruction, which is traced: when the fetch of the handler fails,
     // the trace exception still comes first, its frame on top of this one (aborted()); the handler's word is marked,
     // and its fault comes when the word is used, after the trace handler (as for a trap, src/m68020_exc.inc)
     const bool general = ((copOp_ >> 6) & 7) == 0;
     copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
+    copDialog_ = false;
+    setInInstr(0);
     jumpVector(handler);
     copTraceTake_ = false;
-    if (general) flow_ = statusIn;
+    if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
 }
 
 // Frame $9 at a_[7] (already lowered by 20)
@@ -582,8 +584,8 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
         }
         const uint32_t base = pc_ - (type == 3 ? 2 : 0); // (pc_ is past the displacement)
         if (copStep()) {
-            if (tf)
-                jump(base + copHeld_);
+            if (tf) // (a word displacement from the frame is a word: copHeld_ is an internal word of $B kind 7)
+                jump(base + (type == 3 ? copHeld_ : sext16(copHeld_)));
             else
                 prefetch();
             copDone();
@@ -605,7 +607,7 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
                 taken = count != 0xffff;
             }
             if (taken)
-                jump(base + copHeld_);
+                jump(base + sext16(copHeld_));
             else
                 prefetch();
             copDone();

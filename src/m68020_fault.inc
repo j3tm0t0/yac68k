@@ -575,8 +575,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     (void)write;
     const bool data = opActive_, used = pfUsed_;
     opActive_ = pfUsed_ = false;
-    // In the dialog of a coprocessor instruction (after its first access) a fault is taken at once and its frame does
-    // not continue it (README, "Coprocessor interface"): the accesses to the coprocessor are not in the log
+    // In the dialog of a coprocessor instruction (after its first access) a fault is taken at once: $B of kind 7, which
+    // holds the position in the dialog, and whose RTE goes on there (src/m68020_cop.inc)
     const bool dialog = copDialog_;
     copDialog_ = false;
     const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
@@ -801,8 +801,15 @@ template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
     if (w[0x3c / 2] & 0xfe00) return false;
     if (MODEL == 3 && (op & 0x0e00) == 0) return false; // the 68030's MMU has no dialog
     // The steps done: at most those that the phase can have (all of them when the fault was on an exception's frame)
+    // (fewer when the fault was on a step's own access: the last step done is followed by something that can fail only
+    // where an exception follows, or the response read)
     const uint32_t sel = (uint32_t)w[0x4c / 2] << 16 | w[0x4e / 2];
-    if (phase > COPP_RESTORE || w[0x40 / 2] > copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2])) return false;
+    const int limit = phase > COPP_RESTORE ? -1 : copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2]);
+    const bool exc = (w[0x3c / 2] & 0x100) != 0;
+    if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
+        return false;
+    // The end of a conditional instruction has its condition in bits 1-0 of the selector, a general one nothing
+    if (phase == COPP_END && sel != (((op >> 6) & 7) ? (sel & 1) | 2 : 0)) return false;
     if (phase == COPP_SAVE) { // cpSAVE with a control alterable mode or -(An)
         const int mode = (op >> 3) & 7, reg = op & 7;
         const bool ea = mode == 2 || mode == 4 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1);
@@ -912,6 +919,8 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         const bool write = !(ssw & 0x40);
         copResend_ = !data && (ssw & 7) == 7 && df && write;
         copResendValue_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
+        copPendingWrite_ = write;
+        copPendingAddr_ = ((uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2]) & busMask();
         faultUseOut_ = gate && write;
     } else if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
         jump(instr);

@@ -2102,7 +2102,7 @@
 
 [68020 with the FPU: FBcc does not branch]
 - if (tf)
--     jump(base + copHeld_);
+-     jump(base + (type == 3 ? copHeld_ : sext16(copHeld_)));
 - else
 -     prefetch();
 + prefetch();
@@ -5640,19 +5640,43 @@
 + copTraceTake_ = false;
 @ m68020/fault_sweep_test
 
+[68020 coprocessor: RTE of $B kind 7 takes any ending for an instruction]
+- if (phase == COPP_END && sel != (((op >> 6) & 7) ? (sel & 1) | 2 : 0)) return false;
++ (void)0;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: RTE of $B kind 7 takes all steps done without an exception after them]
+- if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
++ if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && false))
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: the write pending after RTE of $B kind 7 goes to another register]
+- const bool same = copPendingWrite_ && a == copPendingAddr_;
++ const bool same = true;
+@ m68020/fault_sweep_test
+
+[68020 coprocessor: a word displacement of cpBcc from the frame is taken whole]
+- jump(base + (type == 3 ? copHeld_ : sext16(copHeld_)));
++ jump(base + copHeld_);
+@ m68020/fault_sweep_test
+
 [68020 coprocessor: RTE of $B kind 7 takes the phase of cpSAVE for any instruction]
 - return (op & 0xf1c0) == 0xf100 && ea && (internal & ~(COP_T1 | COP_T0)) == 0;
 + return true;
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: RTE of $B kind 7 takes a phase that does not exist]
-- if (phase > COPP_RESTORE || w[0x40 / 2] > copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2])) return false;
-+ if (w[0x40 / 2] > copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2])) return false;
+- const int limit = phase > COPP_RESTORE ? -1 : copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2]);
+- const bool exc = (w[0x3c / 2] & 0x100) != 0;
+- if (phase > COPP_RESTORE || w[0x40 / 2] > limit
++ const int limit = phase > COPP_RESTORE ? 0xffff : copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2]);
++ const bool exc = (w[0x3c / 2] & 0x100) != 0;
++ if (w[0x40 / 2] > limit
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: RTE of $B kind 7 takes any number of steps done]
-- if (phase > COPP_RESTORE || w[0x40 / 2] > copStepLimit(phase, op, w[0x3e / 2], sel, w[0x42 / 2])) return false;
-+ if (phase > COPP_RESTORE) return false;
+- if (phase > COPP_RESTORE || w[0x40 / 2] > limit || (w[0x40 / 2] == limit && !exc && phase != COPP_RESPONSE))
++ if (phase > COPP_RESTORE)
 @ m68020/fault_sweep_test
 
 [68020 coprocessor: loadState() takes a change of flow for a conditional instruction]
