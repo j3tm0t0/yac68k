@@ -10,10 +10,11 @@ the changes listed under "Unreleased".
 ## Unreleased
 
 - The 68030's bus errors: $B has a version of its own (2), so the 68020 and the 68030 refuse each other's frame with the
-  format error; a failed opcode at 4n + 2 takes $B, whose stage C address is that of the opcode; FB is set with FC when both
-  stages are in the long word that failed; RTE makes an access of MOVES again in the space that the frame has; the
-  prefetch after the first word of a bus error handler no longer halts; PMOVE, PFLUSH, PLOAD and PTEST are not run
-  twice when their last prefetch fails. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #140).
+  format error; a failed opcode at 4n + 2 takes $B, whose stage C address is that of the opcode; FB is set with FC when
+  both stages are in the long word that failed; RTE makes an access of MOVES again in the space that the frame has; the
+  prefetch of the long word after that of a bus error handler's first word no longer halts; PMOVE, PFLUSH, PLOAD and
+  PTEST are not run twice when their last prefetch fails. `sizeof(Cpu)` does not change
+  ([README](README.md#mc68030), #140).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of

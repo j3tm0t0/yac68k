@@ -947,12 +947,12 @@ Approximate or missing:
     fills images does not get to its end, and has to repair the page (as for a failed opcode at 4n, in $A).
   - The access that RTE makes again has the function code of the frame: a handler may change SFC and DFC.
   - A bus error in the exception processing of a bus error, an address error or a reset halts the processor, up to the
-    first word of the handler, and so does one in RTE after the checks of the frame (UM30 7-94, 8-8, 8-26). The
-    prefetch of the word after the handler's first one is taken as any prefetch: only when it is used (in reset it
-    halts). A bus error in the exception processing of anything else, TRAP or an interrupt for example, is an ordinary
-    one, whose RTE completes that processing. When the table search for the page of the
-    supervisor stack ends in a bus error, the processor halts: the ATC entry then has B set, so the stacking of that
-    bus error's own frame fails too.
+    long word of the handler's first instruction word (all its bus cycles on a narrow port), and so does one in RTE
+    after the checks of the frame (UM30 7-94, 8-8, 8-26). The prefetch of the next long word, for a handler at 4n + 2,
+    is taken as any prefetch: only when it is used (in reset it halts). A bus error in the exception processing of
+    anything else, TRAP or an interrupt for example, is an ordinary one, whose RTE completes that processing. When the
+    table search for the page of the supervisor stack ends in a bus error, the processor halts: the ATC entry then has
+    B set, so the stacking of that bus error's own frame fails too.
   - A bus error in the first cycle of a cache fill, or in one that has a part of the operand, is taken; in the cycles
     that only complete the entry, and in the second to fourth cycle of a burst, it is not (see the caches above). With
     the data cache on, the bytes of an operand done before a fault count per long word. RTE's run again reads the rest
@@ -1097,7 +1097,7 @@ details.
 | Bus errors | A fault of the MMU does not change MMUSR | UM30 9-59: the result of PTEST |
 | Bus errors | A failed opcode at 4n takes $A, one at 4n + 2 takes $B at the instruction boundary, with the opcode as stage C | UM30 8-27 gives only the stage addresses; stage C of $A would be in a long word that did not fail |
 | Bus errors | FB is set with FC when stage B is in the long word that failed, also if that word is not used yet | UM30 8-28: set when the processor "attempted to use" the stage |
-| Bus errors | The prefetch of the word after a bus error handler's first one does not halt | UM30 7-94, 8-8, against 8-7: a prefetch may wait until it is used |
+| Bus errors | The prefetch of the long word after that of a bus error handler's first word does not halt | UM30 7-94, 8-8, against 8-7: a prefetch may wait until it is used |
 | Bus errors | $B has version 2, and is refused by the 68020 | UM30 8-25: the check of the version; no values |
 | 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 |
 | Time | See [Time of the 68030](#time-of-the-68030): the full format rows, exceptions, PTEST, rows without a value | UM30 section 11 |
