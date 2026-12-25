@@ -6657,6 +6657,11 @@
 - if (is060(model_)) unit060_->forgetXlat();
 @ m68060/fast_path_test
 
+[68060 fast path: no access looks for host memory]
+- u.anyHost_ = true;
++ u.anyHost_ = false;
+@ m68060/fast_path_test
+
 [68060 fast path: writes pass the data cache]
 - if (fast && translate040_ && !dataCache040()) {
 - if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
