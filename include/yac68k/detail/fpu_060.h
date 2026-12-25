@@ -53,6 +53,10 @@ public:
     // FPCR, FPSR and FPIAR at once, for a debugger: false, and nothing changes, if FPCR or FPSR has a bit that does not
     // exist. FSAVE then writes no NULL frame, as after an instruction. A pending exception stays pending
     bool setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar);
+    static bool validControlRegisters(uint32_t fpcr, uint32_t fpsr);
+    // The rest of a saved state, beside the FP registers: false, and nothing changes, if it cannot be. operand and waits
+    // are those of the exception pending, a vector or 0; without one both are 0
+    bool resume(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar, bool used, int pending, Extended operand, bool waits);
     void setStatus(uint32_t) = delete; // it would not follow that rule
 
     // The vector of the exception to take before the next FP instruction other than FSAVE and FRESTORE, or 0. It stays
@@ -62,6 +66,7 @@ public:
     // that of an instruction with an FP register as destination, BSUN and divide by zero (Table 6-10). After
     // restoreFrame() any other than these two counts, as the frame does not have the difference. For RTE (8-20)
     int postInstructionException() const { return waits_ ? 0 : pending_; }
+    bool exceptionWaits() const { return pending_ && waits_; } // for the next FP instruction only
 
     // Executes a command, except FMOVEM of FP registers. Call it only if pendingException() is 0; otherwise it changes
     // nothing and returns that vector. address: of the instruction. data: as for Fpu::execute().

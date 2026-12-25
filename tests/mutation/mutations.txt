@@ -974,14 +974,12 @@
 +
 @ m68020/ea_test
 
-
 [68020: a word index is not extended]
 - if (!(ext & 0x0800)) x = sext16(x);
 - x <<= (ext >> 9) & 3;
 + if (!(ext & 0x0800)) x &= 0xffff;
 + x <<= (ext >> 9) & 3;
 @ m68020/ea_test
-
 
 [68020: the scale comes before the extension of a word index]
 - if (!(ext & 0x0800)) x = sext16(x);
@@ -990,84 +988,70 @@
 + if (!(ext & 0x0800)) x = sext16(x);
 @ m68020/ea_test
 
-
 [68020: BS does not suppress the base]
 - if (ext & 0x0080) base = 0;
 +
 @ m68020/ea_test
-
 
 [68020: IS does not suppress the index]
 - if (indexSuppressed) x = 0;
 +
 @ m68020/ea_test
 
-
 [68020: the word base displacement is not extended]
 - if ((ext & 0x0030) == 0x0020) bd = sext16(readExt());
 + if ((ext & 0x0030) == 0x0020) bd = readExt();
 @ m68020/ea_test
-
 
 [68020: the word outer displacement is not extended]
 - if ((iis & 3) == 2) od = sext16(readExt());
 + if ((iis & 3) == 2) od = readExt();
 @ m68020/ea_test
 
-
 [68020: postindexed as preindexed]
 - const uint32_t pointer = read<4>(iis & 4 ? base + bd : base + bd + x, pc);
 + const uint32_t pointer = read<4>(base + bd + x, pc);
 @ m68020/ea_test
-
 
 [68020: the outer displacement counts before the pointer]
 - : base + bd + x, pc);
 + : base + bd + x + od, pc) - od;
 @ m68020/ea_test
 
-
 [68020: the pointer of a PC mode comes from data space, postindexed]
 - base + bd : base + bd + x, pc);
 + base + bd : base + bd + x, pc && !(iis & 4));
 @ m68020/ea_test
-
 
 [68020: the pointer of a PC mode comes from data space, preindexed]
 - base + bd : base + bd + x, pc);
 + base + bd : base + bd + x, pc && (iis & 4));
 @ m68020/ea_test
 
-
 [68020: bit 3 of the extension word is not reserved]
 - if ((ext & 0x0008) || (ext & 0x0030) == 0 ||
 + if ((ext & 0x0030) == 0 ||
 @ m68020/ea_test
-
 
 [68020: base displacement size 0 is not reserved]
 - if ((ext & 0x0008) || (ext & 0x0030) == 0 ||
 + if ((ext & 0x0008) ||
 @ m68020/ea_test
 
-
 [68020: I/IS 4 is not reserved]
 - iis == 4 || (indexSuppressed && iis > 4)
 + (indexSuppressed && iis > 4)
 @ m68020/ea_test
-
 
 [68020: I/IS 5 to 7 without index are not reserved]
 - iis == 4 || (indexSuppressed && iis > 4)
 + iis == 4
 @ m68020/ea_test
 
-
 [68020: a reserved extension word stacks the current PC]
 - exception(4, instrPc_, 4);
 + exception(4, pc_, 4);
 @ m68020/ea_test
-
 
 [68020: JMP and JSR ignore the full extension word]
 - uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
@@ -1081,30 +1065,25 @@
 + const uint64_t r = (uint64_t)s * d;
 @ m68020/instruction_test
 
-
 [68020: long MUL never sets V]
 - flagV_ = sgn ? (int64_t)r != (int64_t)(int32_t)lo : (r >> 32) != 0;
 + flagV_ = 0;
 @ m68020/instruction_test
-
 
 [68020: long MULS sets V as MULU]
 - flagV_ = sgn ? (int64_t)r != (int64_t)(int32_t)lo : (r >> 32) != 0;
 + flagV_ = (r >> 32) != 0;
 @ m68020/instruction_test
 
-
 [68020: long MUL with a 64-bit product: N from the low half]
 - flagN_ = (uint32_t)(r >> 63);
 + flagN_ = (uint32_t)(r >> 31) & 1;
 @ m68020/instruction_test
 
-
 [68020: long MUL with a 64-bit product: Z from the low half]
 - flagZ_ = r == 0;
 + flagZ_ = (uint32_t)r == 0;
 @ m68020/instruction_test
-
 
 [68020: long DIV by zero keeps C]
 - flagC_ = 0;
@@ -1112,24 +1091,20 @@
 + exception(5, pc_ + 2, 0);
 @ m68020/instruction_test
 
-
 [68020: DIVU.L: the limit is one too low]
 - if (q64 > 0xffffffffu) {
 + if (q64 >= 0xffffffffu) {
 @ m68020/instruction_test
-
 
 [68020: DIVS.L: the lowest quotient overflows]
 - n / v < INT32_MIN
 + n / v <= INT32_MIN
 @ m68020/instruction_test
 
-
 [68020: DIVS.L: the highest quotient overflows]
 - n / v > INT32_MAX
 + n / v >= INT32_MAX
 @ m68020/instruction_test
-
 
 [68020: DIVS.L: -2^63 / -1 does not set V]
 - if ((v == -1 && n == INT64_MIN) || n / v < INT32_MIN || n / v > INT32_MAX) {
@@ -1147,18 +1122,15 @@
 + d_[dr] = rem;
 @ m68020/instruction_test
 
-
 [68020: CHK.L: no trap for a negative value]
 - if (v > bound || v < 0) {
 + if (v > bound) {
 @ m68020/instruction_test
 
-
 [68020: CHK.L: a trap at the bound]
 - if (v > bound || v < 0) {
 + if (v >= bound || v < 0) {
 @ m68020/instruction_test
-
 
 [68020: CHK2 and CMP2: byte bounds are not extended for An]
 - lo = sext8(lo);
@@ -1166,49 +1138,41 @@
 +
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2: word bounds are not extended for An]
 - lo = sext16(lo);
 - hi = sext16(hi);
 +
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2: Z only for the lower bound]
 - flagZ_ = v == lo || v == hi;
 + flagZ_ = v == lo;
 @ m68020/instruction_test
-
 
 [68020: CHK2 and CMP2: the upper bound is outside]
 - flagC_ = ((v - lo) & m) > ((hi - lo) & m);
 + flagC_ = ((v - lo) & m) >= ((hi - lo) & m);
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2 compare as unsigned]
 - flagC_ = ((v - lo) & m) > ((hi - lo) & m);
 + flagC_ = v < lo || v > hi;
 @ m68020/instruction_test
-
 
 [68020: CMP2 traps]
 - if ((ext & 0x0800) && flagC_) {
 + if (flagC_) {
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2: PC-relative bounds from data space]
 - uint32_t lo = read<S>(addr, prog), hi = read<S>(addr + S, prog);
 + uint32_t lo = read<S>(addr), hi = read<S>(addr + S);
 @ m68020/instruction_test
 
-
 [68020: BSR.L pushes the address of BSR.W]
 - push32(pc_ + 6);
 + push32(pc_ + 4);
 @ m68020/instruction_test
-
 
 [68020: Bcc.L is always taken]
 - if (cond(cc)) {
@@ -1223,7 +1187,6 @@
 + pc_ += 2;
 @ m68020/instruction_test
 
-
 [68020: LINK.L extends only a word]
 - const uint32_t disp = readExtLong();
 - push32(a_[an]);
@@ -1231,24 +1194,20 @@
 + push32(a_[an]);
 @ m68020/instruction_test
 
-
 [68020: EXTB.L as EXT.L]
 - d_[dn] = logic<4>(sext8(d_[dn]));
 + d_[dn] = logic<4>(sext16(d_[dn]));
 @ m68020/instruction_test
-
 
 [68020: TRAPcc.L skips one word]
 - (op & 7) == 3 ? 2 : 0;
 + (op & 7) == 3 ? 1 : 0;
 @ m68020/instruction_test
 
-
 [68020: TRAPcc: the stacked PC is that of the instruction]
 - if (cond((op >> 8) & 15)) exception(7, pc_, 0);
 + if (cond((op >> 8) & 15)) exception(7, instrPc_, 0);
 @ m68020/instruction_test
-
 
 [68020: PACK adds the adjustment after packing]
 - const uint32_t v = (d_[x] + adj) & 0xffff;
@@ -1257,30 +1216,25 @@
 + setD<1>(y, (((v >> 4) & 0xf0) | (v & 0x0f)) + adj);
 @ m68020/instruction_test
 
-
 [68020: PACK to -(A7) by one byte]
 - a_[y] -= y == 7 ? 2 : 1;
 + a_[y] -= 1;
 @ m68020/instruction_test
-
 
 [68020: UNPK from -(A7) by one byte]
 - a_[x] -= x == 7 ? 2 : 1;
 + a_[x] -= 1;
 @ m68020/instruction_test
 
-
 [68020: CMPI with a PC-relative operand reads data space]
 - d = read<S>(addr, MODEL >= 2 && OP == IMM_CMPI && mode == 7 && reg >= 2);
 + d = read<S>(addr);
 @ m68020/instruction_test
 
-
 [68020: MOVEM to -(An) stores An as the 68000]
 - if (MODEL >= 2 && r == reg + 8) v = a_[reg] - S;
 +
 @ m68020/instruction_test
-
 
 [68020: MOVES has 24 address bits]
 - const uint32_t a = addr;
@@ -1299,12 +1253,10 @@
 + readOp020<S, true>(a, fc)
 @ m68020/instruction_test
 
-
 [68020: MOVES writes through the fast pages]
 - writeOp020<S, false>(a, v, fc)
 + writeOp020<S, true>(a, v, fc)
 @ m68020/instruction_test
-
 
 [68020: MOVES to An does not extend a byte]
 - cpuRead020(a, S);
@@ -1313,24 +1265,20 @@
 + if (ext & 0x8000) a_[r] = S == 1 ? v :
 @ m68020/instruction_test
 
-
 [68020: MOVES ignores a refused read in CPU space]
 - if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
 + bus_->cpuSpaceRead(addr & busMask(), n, v);
 @ m68020/instruction_test
-
 
 [68020: MOVES ignores a refused write in CPU space]
 - if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
 + bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n));
 @ m68020/instruction_test
 
-
 [68020: BKPT: the cycle has no number]
 - bus_->cpuSpaceRead(MODEL >= 2 ? (uint32_t)(op & 7) << 2 : 0, 2, value)
 + bus_->cpuSpaceRead(0, 2, value)
 @ m68020/instruction_test
-
 
 [68020: BKPT ignores the word of the Bus]
 - if (MODEL >= 2 && answered) {
@@ -1346,30 +1294,25 @@
 + if (MODEL == 4)
 @ m68020/bitfield_test
 
-
 [68020: bit fields: an offset in a register counts modulo 32]
 - const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
 + const int32_t offset = ((ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : ext >> 6) & 31;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: a negative offset is rounded towards zero]
 - const int64_t bytes = o >= 0 ? o / 8 : -((-o + 7) / 8);
 + const int64_t bytes = o / 8;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: the offset has no sign]
 - const int64_t o = offset;
 + const int64_t o = (uint32_t)offset;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: one byte too many]
 - n = (bit + width + 7) / 8;
 + n = (bit + width + 8) / 8 > 5 ? 5 : (bit + width + 8) / 8;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: PC-relative fields come from data space]
 - data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
@@ -1381,48 +1324,40 @@
 + d_[dn] = field;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: BFFFO gives the position in the field]
 - d_[dn] = (uint32_t)offset + (uint32_t)pos;
 + d_[dn] = (uint32_t)pos;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFFFO without a one gives the last position]
 - while (pos < width && !
 + while (pos < width - 1 && !
 @ m68020/bitfield_test
 
-
 [68020: bit fields: BFINS sets the flags from the old field]
 - case 7: result = flagsFrom = d_[dn] & ones; break;
 + case 7: result = d_[dn] & ones; break;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFSET sets the flags from the new field]
 - case 6: result = ones; break;
 + case 6: result = flagsFrom = ones; break;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: BFCHG does nothing]
 - case 2: result = ~field & ones; break;
 + case 2: break;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFCLR does nothing]
 - case 4: result = 0; break;
 + case 4: break;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: N from bit 31]
 - flagN_ = (flagsFrom >> (width - 1)) & 1;
 + flagN_ = flagsFrom >> 31;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: C is kept]
 - flagV_ = flagC_ = 0;
@@ -1431,7 +1366,6 @@
 + if (kind == 2 ||
 @ m68020/bitfield_test
 
-
 [68020: bit fields: 5 bytes as 4 and 1]
 - const int first = 4 - (int)(addr & 3);
 - const uint64_t hi
@@ -1439,12 +1373,10 @@
 + const uint64_t hi
 @ m68020/bitfield_test
 
-
 [68020: bit fields: 5 bytes are written as 4 and 1]
 - const int first = 4 - (int)(addr & 3), rest = 5 - first;
 + const int first = 4, rest = 5 - first;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFSET takes PC-relative modes]
 - (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL)
@@ -1458,12 +1390,10 @@
 + return type <= 1;
 @ m68020/module_test
 
-
 [68020: modules: type $02 is valid]
 - return (opt == 0 || opt == 4) && type <= 1;
 + return (opt == 0 || opt == 4) && type <= 2;
 @ m68020/module_test
-
 
 [68020: modules: CALLM takes an access status above 7]
 - if (status == 0 || status > 7) return moduleFormatError(); // Table 9-6: invalid or undefined
@@ -1471,7 +1401,6 @@
 + if (status == 0) return moduleFormatError();
 + level = cal;
 @ m68020/module_test
-
 
 [68020: modules: RTM takes an access status above 7]
 - if (status == 0 || status > 7) return moduleFormatError();
@@ -1482,72 +1411,60 @@
 + if (rn & 8)
 @ m68020/module_test
 
-
 [68020: modules: access status 4 keeps the stack]
 - if (status >= 4) {
 + if (status > 4) {
 @ m68020/module_test
-
 
 [68020: modules: the arguments are copied with option 100]
 - if ((head >> 29) == 0) {
 + if (true) {
 @ m68020/module_test
 
-
 [68020: modules: the arguments are not copied]
 - for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
 +
 @ m68020/module_test
-
 
 [68020: modules: the stack is not read before the change]
 - (void)read<1>(oldSp);
 +
 @ m68020/module_test
 
-
 [68020: modules: the descriptor address always as data]
 - (prog ? fcProg() : fcData()), 4, true, da)
 + fcData(), 4, true, da)
 @ m68020/module_test
-
 
 [68020: modules: the saved access level is the new one]
 - level = cal;
 + level = ial;
 @ m68020/module_test
 
-
 [68020: modules: the saved stack pointer is the new one]
 - write<4>(sp + 20, oldSp);
 + write<4>(sp + 20, sp);
 @ m68020/module_test
-
 
 [68020: modules: the saved PC is that of CALLM]
 - write<4>(sp + 12, next);
 + write<4>(sp + 12, instrPc_);
 @ m68020/module_test
 
-
 [68020: modules: A7 gets the data area pointer]
 - if ((rn & 7) != 7) a_[rn & 7] = data;
 + a_[rn & 7] = data;
 @ m68020/module_test
-
 
 [68020: modules: the module starts at the entry word]
 - jump(entry + 2);
 + jump(entry);
 @ m68020/module_test
 
-
 [68020: modules: RTM keeps the arguments]
 - a_[7] = newSp + count;
 + a_[7] = newSp;
 @ m68020/module_test
-
 
 [68020: modules: RTM keeps the flags]
 - setCCR((uint8_t)head);
@@ -1555,18 +1472,15 @@
 + jump(pc);
 @ m68020/module_test
 
-
 [68020: modules: RTM of type $01 ignores the saved stack pointer]
 - newSp = read<4>(sp + 20);
 + read<4>(sp + 20);
 @ m68020/module_test
 
-
 [68020: modules: RTM does not ask for the access level]
 - if (!moduleAccess(0x0c, 1, true, dal)) return moduleFormatError();
 + (void)dal;
 @ m68020/module_test
-
 
 [68020: a format error of CALLM / RTM is not traced]
 - template <int MODEL> void Core<MODEL>::moduleFormatError() {
@@ -1579,36 +1493,30 @@
 + if (!w) *out = value & 0xffu;
 @ m68020/module_test
 
-
 [68020 clocks: every prefetch costs the whole of the worst case]
 - total += (int64_t)(wc - cc) * t.fetchLongs / p;
 + total += (int64_t)(wc - cc);
 @ m68020/timing_test
-
 
 [68020 clocks: extra data cycles take 4 clocks]
 - if (data > rw) total += 3 * (int64_t)(data - rw);
 + if (data > rw) total += 4 * (int64_t)(data - rw);
 @ m68020/timing_test
 
-
 [68020 clocks: extra data cycles are free]
 - if (data > rw) total += 3 * (int64_t)(data - rw);
 +
 @ m68020/bus_test
-
 
 [68020 clocks: no overlap after a write]
 - total -= t.carry;
 +
 @ m68020/timing_test
 
-
 [68030: a change of model keeps the 68020's overlap]
 -     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
 +
 @ m68030/model_test
-
 
 [68030: a table search takes no time]
 - cycles_ += (uint64_t)clocks;
@@ -1616,25 +1524,21 @@
 + t.walkClocks030 = 0;
 @ m68030/translation_test
 
-
 [68030: the second long word of a descriptor takes the time of the first]
 - const int bus = first ? first : 2, second = two ? rest : bus;
 + const int bus = first ? first : 2, second = bus;
 @ m68030/timing_test
-
 
 [68030: an indirect long descriptor takes twice its first long word]
 - case WALK_INDIRECT_LONG: clocks = 2 + bus + second; break;
 + case WALK_INDIRECT_LONG: clocks = 2 + 2 * bus; break;
 @ m68030/timing_test
 
-
 [68030: a write overlaps a table search after it]
 - case WALK_START_FCL:
 - t.writeWait030 = 0;
 + case WALK_START_FCL:
 @ m68030/translation_test
-
 
 [68030: a prefetch counts as a data cycle in its time]
 - t020_.fetching = true;
@@ -1643,31 +1547,26 @@
 + fetchLa_ = addr;
 @ m68030/pmmu_test
 
-
 [68030: the overlap is not in the state]
 - s.overlap = model_ >= Model::M68020 ? t020_.carry : 0;
 + s.overlap = model_ == Model::M68020 ? t020_.carry : 0;
 @ m68030/model_test
-
 
 [68020 clocks: the overlap goes below the best case]
 - if (total < bc) total = bc;
 +
 @ m68020/timing_test
 
-
 [68020 clocks: the overlap has no wait states]
 - t.carryNext = (uint8_t)(waits < 254 ? 1 + waits : 255);
 + t.carryNext = 1;
 @ m68020/timing_test
-
 
 [68020 clocks: an overlap after a read]
 - else
 - t.carryNext = 0;
 +
 @ m68020/timing_test
-
 
 [68020 clocks: the overlap is not left out of cycles(), which goes back]
 - cycles_ += (uint64_t)total;
@@ -1676,7 +1575,6 @@
 + t.carry = t.carryNext;
 @ m68020/timing_test
 
-
 [68020 clocks: wait states are counted twice]
 - cycles_ += (uint64_t)waits;
 - if (!t.counting) {
@@ -1684,84 +1582,70 @@
 + if (!t.counting) {
 @ m68020/timing_test
 
-
 [68020 clocks: (d16,An,Xn) as (d16,B)]
 - k = (ext & 0x00c0) == 0 ? EK_IX16 : EK_D16B;
 + k = EK_D16B;
 = equivalent: the test accepts both rows for a base and an index (the manual has two for the same thing)
-
 
 [68020 clocks: the second indexed mode takes the kind of the first]
 - const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), indexedMode020(op) ? 1 : 0, false);
 + const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), 0, false);
 @ m68020/timing_test
 
-
 [68020 clocks: a long immediate takes the time of a word]
 - if (k == EK_IMMW && immLong) return EK_IMML;
 +
 @ m68020/timing_test
-
 
 [68020 clocks: CAS without a match takes the time of a match]
 - case S_CAS: row = flagZ_ ? R_CAS_SUCCESSFUL_COMPARE : R_CAS_UNSUCCESSFUL_COMPARE; break;
 + case S_CAS: row = R_CAS_SUCCESSFUL_COMPARE; break;
 @ m68020/timing_test
 
-
 [68020 clocks: CHK2 as CMP2]
 - case S_CMP2: row = t.var ? R_CHK2_EA_RN : R_CMP2_EA_RN; break;
 + case S_CMP2: row = R_CMP2_EA_RN; break;
 @ m68020/timing_test
-
 
 [68020 clocks: MOVEM's registers take no time]
 - s.add(perN020[N_MOVEM_RL_EA], t.n);
 +
 @ m68020/timing_test
 
-
 [68020 clocks: an interrupt with M set takes the time of one stack]
 - t020_.row = mflag_ ? R_INTERRUPT_M_STACK : R_INTERRUPT_I_STACK; // the stack in use when the interrupt came
 + t020_.row = R_INTERRUPT_I_STACK;
 @ m68020/timing_test
-
 
 [68020 clocks: a trace takes no time]
 - t020_.row = R_TRACE;
 + t020_.row = R_NOP;
 @ m68020/timing_test
 
-
 [68020 clocks: the worst case of a trace is 33 clocks]
 - T020(25, 25, 32, 1, 2, 5), // R_TRACE
 + T020(25, 25, 33, 1, 2, 5), // R_TRACE
 @ m68020/timing_test
-
 
 [68020 clocks: CHK and a division by zero without the trap]
 - return v == UNKNOWN_T ? v : v + instr020[R_TRAPCC_TRAP];
 + return v;
 @ m68020/timing_test
 
-
 [68020 clocks: a bus error takes the time of the instruction]
 - if (t.exc == 2 || t.exc == 3) {
 + if (t.exc == 3) {
 @ m68020/timing_test
-
 
 [68020 clocks: an address error takes the time of the instruction]
 - if (t.exc == 2 || t.exc == 3) {
 + if (t.exc == 2) {
 @ m68020/timing_test
 
-
 [68020 clocks: BKPT adds nothing to the instruction that it runs]
 - if (t.bkpt && v != UNKNOWN_T) v += instr020[R_BKPT];
 +
 @ m68020/timing_test
-
 
 [68020 clocks: a new stack of CALLM costs nothing]
 - t020_.var = 2;
@@ -1769,7 +1653,6 @@
 + t020_.var = 1;
 + if ((head >> 29) == 0) {
 @ m68020/timing_test
-
 
 [68020 clocks: the overlap survives a change of model]
 - c->t020_.carry = 0;
@@ -1781,7 +1664,6 @@
 - t020_.carry = 0;
 + copState_ = COP_NONE;
 @ m68020/timing_test
-
 
 [68020 clocks: a unit without a row does not count the program cycles]
 - int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
@@ -1825,18 +1707,15 @@
 + v = w + T020(0, 1, 1, 0, 0, 0);
 @ m68020/timing_test
 
-
 [68020 clocks: throwaway frames cost nothing]
 - s.add(instr020[R_RTE_THROWAWAY], t.n);
 +
 @ m68020/timing_test
 
-
 [68020 clocks: a chain of throwaway frames costs one]
 - s.add(instr020[R_RTE_THROWAWAY], t.n);
 + s.add(instr020[R_RTE_THROWAWAY], t.n ? 1 : 0);
 @ m68020/timing_test
-
 
 [68020 clocks: a format error behind throwaway frames takes the row of an RTE]
 - t020_.var = RTE_FORMAT_ERROR; // the timing: no row
@@ -1850,7 +1729,6 @@
 +     }
 + }
 @ m68020/timing_test
-
 
 [68020 clocks: the acknowledge cycle is not a bus cycle]
 - setSupervisor(true);
@@ -1866,13 +1744,11 @@
 + idle(4);
 @ m68020/timing_test
 
-
 [68020 clocks: the first access to a coprocessor is not a bus cycle]
 - template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
 - plainCycle(write);
 + template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
 @ m68020/timing_test
-
 
 [68020: an exception does not end STOP]
 - rememberSystem040(vector == 9 ? pc_ : frameInstr_);
@@ -2278,7 +2154,6 @@
 - fetchLa_ = addr;
 + fetchLa_ = addr;
 @ m68030/icache_test
-
 
 [68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
@@ -4619,7 +4494,7 @@
 @ m68060/mmu_test
 
 [MC68060 MMU: a user's access to a supervisor page makes an entry]
-- if (MODEL == 6 && denied) return mmu060::SP;
+- if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
 @ m68060/mmu_test
 
 [MC68060 MMU: always 16 sets]
@@ -4811,7 +4686,8 @@
 @ m68060/registers_test
 
 [MC68060: setControl060Registers() takes another identification]
-- if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false;
+- return (r.pcr & PCR060_ID) == (pcr060() & PCR060_ID);
++ return true;
 @ m68060/registers_test
 
 [MC68060: setControlRegisters() ignores an MSP]
@@ -5115,11 +4991,9 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: translation stays off after a load]
-- u.atcCounter_[unit] = from[unit]->counter;
-- }
+- assignAtcs(static_cast<Unit040&>(u), s);
 - updateTranslate040();
-+ u.atcCounter_[unit] = from[unit]->counter;
-+ }
++ assignAtcs(static_cast<Unit040&>(u), s);
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the data of an old entry is saved]
@@ -5128,7 +5002,7 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: an entry in another set is accepted]
-- if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
+- if (((tag >> 12) & bits) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & bits) != set)) return false;
 +
 @ m68040/saved_state_test
 
@@ -5143,8 +5017,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: B with W is accepted]
-- (data & ~(uint32_t)W) != 0 && data != B
-+ (data & ~(uint32_t)(W | B)) != 0
+- (data & ~(uint32_t)W) == 0 || data == B
++ (data & ~(uint32_t)(W | B)) == 0
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the counters are lost]
@@ -5179,8 +5053,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- const bool type = busy && (exception & kE1) && unsupported(
-+ const bool type = (exception & kE1) && unsupported(
+- const bool type = busy && !(exception & kE3) && unsupported(
++ const bool type = !(exception & kE3) && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: an exception without one in the frame is accepted]
@@ -5495,20 +5369,23 @@
 + (tag & 0x1000)
 @ m68040/saved_state_test
 
-[MC68040 Fpu040State: vector 55 with E3 alone is accepted]
-- const bool type = busy && (exception & kE1) && unsupported(
+[MC68040 Fpu040State: vector 55 with E3 is accepted]
+- const bool type = busy && !(exception & kE3) && unsupported(
 + const bool type = busy && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 without an unsupported operand is accepted]
 - const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
 + (void)type;
-+ const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
++ const int last = busy && !(exception & kE3) ? kVectorUnsupportedType : kVectorSignalingNan;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the registers are lost]
 - u.mmu_ = s.registers;
-+
+- assignAtcs(static_cast<Unit040&>(u), s);
+- updateTranslate040();
++ assignAtcs(static_cast<Unit040&>(u), s);
++ updateTranslate040();
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the entries are lost]
@@ -6840,14 +6717,19 @@
 + M68060Fpu& f = *fpu060_;
 @ m68060/lc_ec_test
 
+[CpuState: a failed fetch from the 68060 is refused on the 68EC060]
+- if (s.failedFetch == 0 && s.failedFetchAtc) return false;
++ if ((s.failedFetch == 0 || s.model == Model::M68EC060) && s.failedFetchAtc) return false;
+@ m68060/lc_ec_test
+
 [MC68EC040 Mmu040State: entries of the ATCs are accepted]
-- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
-+
+- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return true;
++ {}
 @ m68040/saved_state_test
 
 [MC68EC040 Mmu040State: replacement counters are accepted]
-- if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
-+
+- return (s.inst.counter | s.data.counter) != 0;
++ return false;
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the work of the bus is lost]
@@ -6871,8 +6753,8 @@
 @ m68040/saved_state_test
 
 [MC68EC040 translate(): TC counts]
-- if (!(u.tc_ & TC040_E)) return;
-+ if (!(u.mmu_.tc & TC040_E)) return;
+- if (!(tcOf(u) & TC040_E)) {
++ if (!(u.mmu_.tc & TC040_E)) {
 @ m68040/translate_test
 
 [MC68LC040 translate(): no translation]
@@ -6896,11 +6778,9 @@
 @ m68030/saved_state_test
 
 [MC68040 Mmu040State: a load keeps the host pointers of the old entries]
-- u.atcCounter_[unit] = from[unit]->counter;
-- }
+- assignAtcs(static_cast<Unit040&>(u), s);
 - updateTranslate040();
-+ u.atcCounter_[unit] = from[unit]->counter;
-+ }
++ assignAtcs(static_cast<Unit040&>(u), s);
 + u.tc_ = model_ == Model::M68EC040 ? 0 : u.mmu_.tc;
 + translate040_ = (u.tc_ & TC040_E) || ((u.mmu_.itt0 | u.mmu_.itt1 | u.mmu_.dtt0 | u.mmu_.dtt1) & TT040_E);
 + updateSlow040();
@@ -7435,3 +7315,156 @@
 - if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
 + (void)0;
 @ m68020/fault_test
+
+# The saved state of the 68060 and translate() on it (#197)
+[MC68060 Mmu060State: the reason of a failed fetch is not saved]
+- s.fetchFault = failedFetch_ ? u.fetchFault_ : 0;
++ s.fetchFault = 0;
+@ m68060/saved_state_test
+
+[MC68060 Mmu060State: the reason of a failed fetch is lost]
+- u.fetchFault_ = s.fetchFault;
++
+@ m68060/saved_state_test
+
+[MC68060 Mmu060State: a reason without a failed fetch is accepted]
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor)) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: any reason of a failed fetch is accepted]
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (!failedFetch_ && s.fetchFault != 0) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: BUSCR is lost]
+- u.buscr_ = s.control.buscr;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: PCR is lost]
+- u.pcr_ = s.control.pcr & PCR060_BITS;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: a supervisor page in a user's entry is accepted]
+- && (!(data & S) || (tag & 2))
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: an entry of half the sets is refused]
+- halfSets && set < 8 ? 7 : 15
++ 15
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: translation stays off after a load]
+- u.fetchFault_ = s.fetchFault;
+- updateTranslate060();
++ u.fetchFault_ = s.fetchFault;
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: which instruction reports the exception is lost]
+- operand_ = operand;
+- waits_ = waits;
++ operand_ = operand;
++ waits_ = true;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: the operand is lost]
+- used_ = used;
+- operand_ = operand;
++ used_ = used;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: the FPU is used after each load]
+- pending_ = (uint8_t)pending;
+- used_ = used;
++ pending_ = (uint8_t)pending;
++ used_ = true;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: BSUN with a frame $3 is accepted]
+- if (!waits && (pending == kVectorBsun || pending == kVectorDivideByZero)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 translate(): no address of a protected page]
+- d = searchTables040(PageWalk060{this}, la, fc, false);
++ d = 0;
+@ m68060/translate_test
+
+[MC68060 translate(): the page of a user access to a supervisor page is not found]
+- if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
++ if (MODEL == 6 && denied) return mmu060::SP;
+@ m68060/translate_test
+
+[MC68060 translate(): the default attributes do not count]
+- t.cacheMode = (CacheMode)((tc >> (unit == 0 ? 8 : 3)) & 3);
++
+@ m68060/translate_test
+
+[MC68060 translate(): DWO does not count]
+- t.writeProtected = unit == 0 && (tc & 0x20) != 0;
++
+@ m68060/translate_test
+
+[MC68060 translate(): a descriptor that cannot be read is invalid]
+- const uint32_t unreadable = MODEL == 6 ? mmu060::TWE : (uint32_t)mmu040::B;
++ const uint32_t unreadable = mmu040::B;
+@ m68060/translate_test
+
+[MC68060 Mmu060State: half the sets count above set 7 too]
+- halfSets && set < 8 ? 7 : 15
++ halfSets ? 7 : 15
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: an exception of an FPU after reset is accepted]
+- if (!used && (pending || (fpcr | fpsr | fpiar))) return false;
++ if (!used && (fpcr | fpsr | fpiar)) return false;
+@ m68060/saved_state_fields_test
+
+[MC68EC060 Mmu060State: entries and counters are accepted]
+- if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68EC060 Mmu060State: a fetch that failed in the MMU is accepted]
+- if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68EC060 translate(): E of TC counts]
+- if (!(tcOf(u) & TC040_E)) {
++ if (!(u.mmu_.tc & TC040_E)) {
+@ m68060/translate_test
+
+[MC68EC060 and MC68LC060: setControl060Registers() refuses each value]
+- if (!is060(model_) || !validControl060Registers(r)) return false;
++ if (model_ != Model::M68060 || !validControl060Registers(r)) return false;
+@ m68060/lc_ec_test
+
+[MC68060 Mmu060State: SP for a fetch in supervisor mode is accepted]
+- (v == SP && !supervisor)
++ v == SP
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: S of the first read of the page descriptor counts]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: W of the first read of the page descriptor counts]
+- if (MODEL == 6) wp = above | (d & mmu040::W);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: a write that the first read of the page descriptor denied is allowed by the second]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++ if (MODEL == 6) denied = (d & mmu040::S) && !(fc & 4);
+@ m68060/saved_state_fields_test
+
+[MC68060: the reason of a failed fetch stays after setModel()]
+- unit060_->fetchFault_ = 0;
+- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
++ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+@ m68060/saved_state_fields_test
