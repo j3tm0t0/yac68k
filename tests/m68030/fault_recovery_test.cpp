@@ -388,8 +388,25 @@ static bool same(const Result& x, const Result& y, const Setup& s, const Program
             !(i < x.data.size() && d[i] == x.data[i]))
             d.erase(d.begin() + (long)i);
     }
-    if (!s.cacr && !s.emulate && !p.locked && !(x.data == d)) {
+    // The handler for a limit loads another CRP. PMOVE CRP to memory, the first write of its program, is made again
+    // with the data output buffer of the frame, so with the old limit (the first two bytes)
+    std::vector<Mem::Call> want = x.data;
+    if (cause == LIMIT && p.code[0] == 0xf011) {
+        int bytes = 0;
+        for (Mem::Call& c : want) {
+            for (int i = c.size - 1; c.w && i >= 0; i--, bytes++) {
+                if (bytes > 1) break;
+                c.v = (c.v & ~(0xffu << (8 * i))) | ((LCODE >> 22) >> (8 * (1 - bytes)) & 0xff) << (8 * i);
+            }
+        }
+    }
+    if (!s.cacr && !s.emulate && !p.locked && !(want == d)) {
         printf("%s: data cycles: %zu, want %zu\n", what, y.data.size(), x.data.size());
+        for (size_t i = 0; i < want.size() && i < d.size(); i++) {
+            if (want[i] == d[i]) continue;
+            printf("  cycle %zu: %x at %x, want %x at %x\n", i, d[i].v, d[i].a, want[i].v, want[i].a);
+            break;
+        }
         return false;
     }
     return true;

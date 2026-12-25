@@ -1471,6 +1471,234 @@ void testValuesCutToSize() {
     if (!cpu.setModel(m68k::Model::M68020)) expect("$B with bits above the size", "setModel back", false);
 }
 
+// The handler changes the data output buffer (+$18) and leaves DF set: the write made again sends the buffer, not the
+// value that the instruction has: RTE runs the faulted access again (UM30 8-29, 8-31). UM30 8-30 tells the handler not
+// to change this buffer, so what a changed one does is a choice (README). Only the bytes still to do are there,
+// right-justified; what is above them does not count. A register that the handler changes does not change that write.
+// The write may fail again, on its next bus cycle: the new frame has the rest of the changed buffer
+void testOutputBufferChanged() {
+    const struct {
+        const char* name;
+        uint16_t op, ext;
+        int width;
+        uint32_t addr; // the operand's address, A0 (A0 - 4 is its place for -(A0))
+        int size, done;
+        int again; // the bytes done at the second fault (0: none)
+        uint32_t cacr; // 68030
+    } cases[] = {
+        {"MOVE.B D1,(A0)", 0x1081, NOP, 32, DATA, 1, 0, 0, 0},
+        {"MOVE.W D1,(A0)", 0x3081, NOP, 32, DATA, 2, 0, 0, 0},
+        {"MOVE.L D1,(A0)", 0x2081, NOP, 32, DATA, 4, 0, 0, 0},
+        {"MOVE.L D1,(A0), data cache", 0x2081, NOP, 32, DATA, 4, 0, 0, 0x100},
+        {"MOVE.L D1,-(A0)", 0x2101, NOP, 32, DATA, 4, 0, 0, 0},
+        {"MOVE.W D1,(A0) at 4n+3", 0x3081, NOP, 32, DATA + 3, 2, 0, 1, 0},
+        {"MOVE.W D1,(A0) at 4n+3, second cycle", 0x3081, NOP, 32, DATA + 3, 2, 1, 0, 0},
+        {"MOVE.L D1,(A0) at 4n+1", 0x2081, NOP, 32, DATA + 1, 4, 0, 3, 0},
+        {"MOVE.L D1,(A0) at 4n+1, second cycle", 0x2081, NOP, 32, DATA + 1, 4, 3, 0, 0},
+        {"MOVE.L D1,(A0) at 4n+2, second cycle", 0x2081, NOP, 32, DATA + 2, 4, 2, 0, 0},
+        {"MOVE.L D1,(A0) at 4n+3, second cycle", 0x2081, NOP, 32, DATA + 3, 4, 1, 0, 0},
+        {"MOVE.L D1,(A0) at 4n+1, second cycle, data cache", 0x2081, NOP, 32, DATA + 1, 4, 3, 0, 0x100},
+        {"MOVE.L D1,(A0) at 4n+3, second cycle, data cache", 0x2081, NOP, 32, DATA + 3, 4, 1, 0, 0x100},
+        {"MOVE.L D1,(A0), 16-bit port, both cycles", 0x2081, NOP, 16, DATA, 4, 0, 2, 0},
+        {"MOVE.L D1,(A0) at 4n+1, 16-bit port, cycles 2 and 3", 0x2081, NOP, 16, DATA + 1, 4, 1, 3, 0},
+        {"MOVE.L D1,(A0), 8-bit port, bytes 2 and 3", 0x2081, NOP, 8, DATA, 4, 1, 2, 0},
+        {"MOVE.L D1,(A0), 8-bit port, bytes 2 and 4", 0x2081, NOP, 8, DATA, 4, 1, 3, 0},
+        {"MOVES.W D1,(A0)", 0x0e50, 0x1800, 32, DATA, 2, 0, 0, 0},
+        {"MOVES.L D1,(A0) at 4n+1, second cycle", 0x0e90, 0x1800, 32, DATA + 1, 4, 3, 0, 0},
+    };
+    const uint32_t kOld = 0x11223344, kNew = 0xa5b6c7d8; // D1, and what the handler puts into the buffer
+    for (int model = 0; model < 2; model++) {
+        if (model && !cpu.setModel(m68k::Model::M68030)) continue; // not in this build
+        for (const auto& c : cases) {
+            for (int change = 0; change < 2; change++) { // 0: the handler changes only D1
+                char name[128];
+                snprintf(name, sizeof name, "680%d0, +$18 %s, %s", 2 + model, change ? "changed" : "kept", c.name);
+                fill();
+                mem.width = c.width;
+                const uint32_t at = c.op == 0x2101 ? c.addr - 4 : c.addr;
+                mem.put(at - 4, 4, 0x5a5a5a5a);
+                mem.put(at, 4, 0x5a5a5a5a);
+                mem.put(at + 4, 4, 0x5a5a5a5a);
+                // The handler changes the buffer itself, as its frame can be in the data cache: MOVE.L D7,$18(A7)
+                if (change) {
+                    mem.put(handler(2), 4, 0x2f470018);
+                    mem.put(handler(2) + 4, 2, RTE);
+                }
+                const bool ext = c.ext != NOP;
+                const uint16_t code[] = {0x2410, c.op, c.ext, NOP}; // MOVE.L (A0),D2: into the data cache
+                start(code, 4, 0x2700);
+                m68k::Registers r = regs();
+                r.a[0] = c.addr;
+                r.d[7] = kNew;
+                m68k::ControlRegisters cr;
+                cpu.getControlRegisters(cr);
+                cr.dfc = 5;
+                cr.cacr = model ? c.cacr : 0;
+                if (!cpu.setControlRegisters(cr)) expect(name, "setControlRegisters() refused", false);
+                r.ssp = SSP;
+                cpu.setRegisters(r);
+                cpu.step();
+                mem.failKind = 'w';
+                mem.failAddr = at + (uint32_t)c.done;
+                cpu.step();
+                uint32_t f = inHandler(name, 2, 0xb);
+                if (!f) continue;
+                const int rest = c.size - c.done;
+                const uint32_t mask = rest == 4 ? 0xffffffff : (1u << (8 * rest)) - 1;
+                const uint32_t all = c.size == 4 ? 0xffffffff : (1u << (8 * c.size)) - 1;
+                check(name, "+$18 in the frame", mem.get(f + 0x18, 4), kOld & mask);
+                if (change) {
+                    cpu.step();
+                    check(name, "+$18 as changed", mem.get(f + 0x18, 4), kNew);
+                    mem.put(handler(2), 2, RTE); // for a second fault
+                }
+                r = regs();
+                r.d[1] = 0x99999999;
+                cpu.setRegisters(r);
+                const uint32_t want = change ? (kOld & all & ~mask) | (kNew & mask) : kOld & all;
+                mem.count = 0;
+                if (c.again) {
+                    mem.failKind = 'w';
+                    mem.failAddr = at + (uint32_t)c.again;
+                    cpu.step(); // RTE: the write fails on a later bus cycle
+                    f = inHandler(name, 2, 0xb);
+                    if (!f) continue;
+                    const int left = c.size - c.again;
+                    check(name, "second frame: fault address", mem.get(f + 0x10, 4), at + (uint32_t)c.again);
+                    check(name, "second frame: +$18", mem.get(f + 0x18, 4), want & ((1u << (8 * left)) - 1));
+                }
+                cpu.step(); // RTE
+                check(name, "PC after RTE", regs().pc, CODE + (ext ? 6 : 4));
+                check(name, "SSP after RTE", regs().ssp, SSP);
+                check(name, "D1 after RTE", regs().d[1], 0x99999999);
+                check(name, "memory after RTE", mem.get(at, c.size), want);
+                check(name, "the byte before", mem.get(at - 1, 1), 0x5a);
+                check(name, "the byte after", mem.get(at + (uint32_t)c.size, 1), 0x5a);
+                check(name, "bytes written by RTE", (unsigned long)completed('w', at, 4), (unsigned long)rest);
+                if (c.op == 0x2081) { // read again, from the data cache if it is on
+                    mem.put(CODE + 4, 2, 0x2610); // MOVE.L (A0),D3
+                    r = regs();
+                    r.prefetch[0] = 0x2610;
+                    cpu.setRegisters(r);
+                    cpu.step();
+                    check(name, "read again", regs().d[3], want);
+                }
+            }
+        }
+
+        // MOVEM.L D0-D3,(A0), a fault on D2: its buffer changed, the other registers as they are
+        {
+            const char* name = model ? "68030, +$18 changed, MOVEM.L" : "68020, +$18 changed, MOVEM.L";
+            fill();
+            const uint16_t code[] = {0x48d0, 0x000f};
+            start(code, 2, 0x2700);
+            mem.failKind = 'w';
+            mem.failAddr = DATA + 8;
+            cpu.step();
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (f) {
+                check(name, "+$18 in the frame", mem.get(f + 0x18, 4), 0x02020202);
+                mem.put(f + 0x18, 4, kNew);
+                mem.count = 0;
+                cpu.step();
+                check(name, "PC", regs().pc, CODE + 4);
+                check(name, "D0", mem.get(DATA, 4), 0);
+                check(name, "D1", mem.get(DATA + 4, 4), kOld);
+                check(name, "D2", mem.get(DATA + 8, 4), kNew);
+                check(name, "D3", mem.get(DATA + 12, 4), 0x03030303);
+                check(name, "bytes written by RTE", (unsigned long)completed('w', DATA, 16), 8);
+            }
+        }
+
+        // The run by RTE fails on the extension word, before it comes to the write: the new frame keeps the changed
+        // buffer, and the write made at last sends it
+        {
+            const char* name =
+                model ? "68030, +$18 changed, then a fetch fault" : "68020, +$18 changed, then a fetch fault";
+            fill();
+            const uint16_t code[] = {NOP, 0x2141, 0x0010}; // MOVE.L D1,16(A0), the extension word at 4n
+            start(code, 3, 0x2700);
+            cpu.step();
+            mem.failKind = 'w';
+            mem.failAddr = DATA + 16;
+            cpu.step();
+            uint32_t f = inHandler(name, 2, 0xb);
+            if (f) {
+                mem.put(f + 0x18, 4, kNew);
+                mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) | S_RC); // stage C from memory, not from its image
+                mem.badCode = CODE + 4;
+                cpu.step();
+                f = inHandler(name, 2, 0xb);
+                mem.badCode = 0;
+            }
+            if (f) {
+                check(name, "+$18 in the second frame", mem.get(f + 0x18, 4), kNew);
+                cpu.step();
+                check(name, "PC", regs().pc, CODE + 6);
+                check(name, "memory", mem.get(DATA + 16, 4), kNew);
+            }
+        }
+
+        // MOVES to CPU space: one call with the whole operand
+        {
+            const char* name =
+                model ? "68030, +$18 changed, MOVES, CPU space" : "68020, +$18 changed, MOVES, CPU space";
+            fill();
+            const uint16_t code[] = {0x0e90, 0x1800};
+            start(code, 2, 0x2700);
+            m68k::ControlRegisters cr;
+            cpu.getControlRegisters(cr);
+            cr.dfc = 7;
+            if (!cpu.setControlRegisters(cr)) expect(name, "setControlRegisters() refused", false);
+            mem.cpuFails = 1;
+            cpu.step();
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (f) {
+                mem.put(f + 0x18, 4, kNew);
+                cpu.step();
+                check(name, "PC", regs().pc, CODE + 4);
+                check(name, "the value", mem.cpuValue, kNew);
+            }
+        }
+
+        // TAS, CAS.L and CAS2.L with DF set: the whole sequence runs again (UM 6-26), so the fault address and the
+        // buffer of the frame have no effect (a choice, README)
+        const struct {
+            const char* name;
+            uint16_t code[3];
+            int words;
+            uint32_t want;
+        } locked[] = {
+            {"TAS (A0)", {0x4ad0, NOP, NOP}, 1, 0x80000000},
+            {"CAS.L D0,D1,(A0)", {0x0ed0, 0x0040, NOP}, 2, kOld},
+            {"CAS2.L D0:D0,D1:D1,(A0):(A0)", {0x0efc, 0x8040, 0x8040}, 3, kOld},
+        };
+        for (const auto& c : locked) {
+            for (int write = 0; write < 2; write++) {
+                char name[128];
+                snprintf(name, sizeof name, "680%d0, +$10 and +$18 changed, %s, %s", 2 + model, c.name,
+                         write ? "write" : "read");
+                fill();
+                mem.put(DATA, 4, 0);
+                mem.put(DATA + 0x100, 4, 0);
+                start(c.code, c.words, 0x2700);
+                mem.failKind = write ? 'w' : 'r';
+                mem.failAddr = DATA;
+                cpu.step();
+                const uint32_t f = inHandler(name, 2, 0xb);
+                if (!f) continue;
+                mem.put(f + 0x10, 4, DATA + 0x100);
+                mem.put(f + 0x18, 4, kNew);
+                cpu.step();
+                check(name, "PC", regs().pc, CODE + 2 * (uint32_t)c.words);
+                check(name, "the operand", mem.get(DATA, 4), c.want);
+                check(name, "memory at the changed address", mem.get(DATA + 0x100, 4), 0);
+            }
+        }
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect("+$18 changed", "setModel back", false);
+}
+
 // RTE of a $B frame whose instruction address (+$14) a handler has made odd, and of frames with random changes, also at
 // an odd SSP and with a frame in the log: step() returns, whatever the frame is, after a limited number of calls
 void testAnyFrameReturns() {
@@ -2653,6 +2881,7 @@ int main() {
     testRegistersWithMark();
     testStepReturns();
     testValuesCutToSize();
+    testOutputBufferChanged();
     testAnyFrameReturns();
     testOddInstructionAddress();
     testJumpToMarked();

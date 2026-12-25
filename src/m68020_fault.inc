@@ -50,7 +50,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
     if (!FAULT020) return writeCycles<S, FAST>(addr, v, fc);
-    if (replaying()) return gateWrite020<FAST>(S, addr, v, fc);
+    if (replaying()) return gateWrite020<FAST>(S, addr, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -83,7 +83,7 @@ template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
 
 template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint32_t v) {
     if (!FAULT020) return writeRest020(size, addr, v, 7);
-    if (replaying()) return gateWrite020(size, addr, v, 7);
+    if (replaying()) return gateWrite020(size, addr, 7);
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
     opDone_ = 0;
@@ -180,7 +180,10 @@ template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int 
     return v;
 }
 
-template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
+// The faulted write made again sends the frame's data output buffer (the bytes still to do, right-justified), not the
+// value that the instruction has in this run: RTE runs the faulted access again (UM30 8-29, 8-31), and the handler may
+// have changed a register, or the buffer (UM30 8-30 advises against the latter; README)
+template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int size, uint32_t addr, int fc) {
     if (replayLeft_) {
         replayLeft_--;
         istate_ += IS_CYCLE;
@@ -196,11 +199,11 @@ template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int siz
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
         opPart_ = 0;
-        opValue_ = v;
+        opValue_ = faultOut_;
         opFc_ = (uint8_t)fc;
         opWrite_ = true;
         opActive_ = true;
-        writeRest020<FAST>(rest, faultAddr_, v & bytesMask(rest), fc);
+        writeRest020<FAST>(rest, faultAddr_, faultOut_, fc); // (its bus cycles take rest bytes of it)
         opActive_ = false;
     }
     istate_ += IS_CYCLE;

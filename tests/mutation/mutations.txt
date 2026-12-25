@@ -7923,8 +7923,8 @@
 @ m68020/fault_test
 
 [68020 faults: MOVES writes its operand again through the fast pages]
-- return gateWrite020<FAST>(S, addr, v, fc);
-+ return gateWrite020(S, addr, v, fc);
+- return gateWrite020<FAST>(S, addr, fc);
++ return gateWrite020(S, addr, fc);
 @ m68020/fault_test
 
 [68020 faults: a failed write to the coprocessor has no data output buffer]
@@ -8387,6 +8387,16 @@
 +     finishTiming020();
 + }
 + dropImages020();
+@ m68020/fault_test
+
+[68020 faults: a write made again by RTE sends the instruction's value, not the data output buffer]
+- writeRest020<FAST>(rest, faultAddr_, faultOut_, fc);
++ writeRest020<FAST>(rest, faultAddr_, d_[1], fc);
+@ m68020/fault_test
+
+[68020 faults: a second fault in a write made again by RTE stacks the instruction's value in the data output buffer]
+- opValue_ = faultOut_;
++ opValue_ = d_[1];
 @ m68020/fault_test
 
 [68020 faults: a value from the log has bits above the operand's size]
