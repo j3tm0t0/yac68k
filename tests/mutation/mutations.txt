@@ -9389,3 +9389,133 @@
 - if (!sflag_) return privilegeViolation(); opIllegal(op);
 + if (!sflag_) return privilegeViolation(); prefetch();
 @ m68060/unimplemented_test
+
+# The shorter ways of the 68020 and 68030 (M10.15): fetches, an operand of one bus cycle, the time of a row alone
+
+[68020 speed: a fault before the first byte of a read stacks the bytes of an earlier one at +$30]
+- if (data && !opDone_) opPart_ = 0;
+@ m68020/fault_sweep_test
+
+[68030 speed: a part of an operand past the data cache is not counted as done]
+- opDone_ = (uint8_t)(done + n);
+- opPart_ = n == 4 ? v : (part << (8 * n)) | v;
++ opPart_ = n == 4 ? v : (part << (8 * n)) | v;
+@ m68030/fault_test
+
+[68030 speed: a part of an operand past the data cache is not in the frame's bytes read]
+- opDone_ = (uint8_t)(done + n);
+- opPart_ = n == 4 ? v : (part << (8 * n)) | v;
++ opDone_ = (uint8_t)(done + n);
+@ m68030/fault_test
+
+[68030 speed: a part of a write past the data cache is not counted as done]
+- default: writeCycles<4, false, true, false>(addr, v, fc); break;
+- }
+- }
+- opDone_ = (uint8_t)(done + n);
++ default: writeCycles<4, false, true, false>(addr, v, fc); break;
++ }
++ }
++ opDone_ = done;
+@ m68030/fault_test
+
+[68030 speed: a read with nothing done takes over the bytes of an earlier one]
+- const uint32_t part = done ? opPart_ : 0;
+- // The read of TAS
++ const uint32_t part = opPart_;
++ // The read of TAS
+@ m68030/fault_test
+
+[68020 speed: the cycles of a read before the failed one are not counted]
+- opPart_ = opDone_ ? (opPart_ << (8 * n)) | part : part;
+- opDone_ = (uint8_t)(opDone_ + n);
++ opPart_ = opDone_ ? (opPart_ << (8 * n)) | part : part;
+@ m68020/fault_test
+
+[68020 speed: the first cycle of a read keeps the bytes of an earlier operand]
+- opPart_ = opDone_ ? (opPart_ << (8 * n)) | part : part;
++ opPart_ = (opPart_ << (8 * n)) | part;
+@ m68020/fault_sweep_test
+
+[68020 speed: the cycles of a write before the failed one are not counted]
+- if (FAULT020 && XLATE && left > n) opDone_ = (uint8_t)(opDone_ + n);
+@ m68020/fault_test
+
+[68030 speed: a hit in the instruction cache ignores an ATC entry with B]
+- if (!atcBad_ && c.hit(addr, tag)) return hold020(addr, key, c.data[c.slot(addr)]);
++ if (c.hit(addr, tag)) return hold020(addr, key, c.data[c.slot(addr)]);
+@ m68030/icache_test
+
+[68020 speed: a hit in the instruction cache ignores CDIS]
+- if ((cacr_ & 1) && !cacheDisabled_) {
+- const uint32_t tag
++ if (cacr_ & 1) {
++ const uint32_t tag
+@ m68020/cache_test
+
+[68020 speed: a fetch does not look at the marks and images]
+- if (fetchHook_) return fetchHooked020(addr, key);
+@ m68020/fault_test
+
+[68020 speed: the Bus is asked twice for the port of a cycle]
+- int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
+- width = 0;
+- if (n > left) n = left;
+- chargeCycle(c, n, false);
++ int n = cycleBytes(a, fc, p != nullptr, c.width);
++ width = 0;
++ if (n > left) n = left;
++ chargeCycle(c, n, false);
+@ m68020/bus_test
+
+[68020 speed: the Bus is asked twice for the port of a write cycle]
+- int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
+- width = 0;
+- if (n > left) n = left;
+- chargeCycle(c, n, true);
++ int n = cycleBytes(a, fc, p != nullptr, c.width);
++ width = 0;
++ if (n > left) n = left;
++ chargeCycle(c, n, true);
+@ m68020/bus_test
+
+[68020 speed: the short way with an extension block]
+- return !extMem_ && !(MODEL == 3 && (tc_ & TC_E));
++ return !(MODEL == 3 && (tc_ & TC_E));
+@ m68020/ext_test
+
+[68030 speed: the short way with address translation]
+- return !extMem_ && !(MODEL == 3 && (tc_ & TC_E));
++ return !extMem_;
+@ m68030/pmmu_test
+
+[68020 speed: a misaligned read is one bus cycle]
+- if ((S == 1 || (int)(addr & 3) + S <= 4) && plainBus()) {
+- const uint32_t a = addr & busMask(), page = a >> 16;
+- const uint8_t* p
++ if (plainBus()) {
++ const uint32_t a = addr & busMask(), page = a >> 16;
++ const uint8_t* p
+@ m68020/bus_test
+
+[68030 speed: a unit with a data cycle takes the time of a row alone]
+- else if (!ea && !t020_.data && !t020_.hits030)
++ else if (!ea && !t020_.hits030)
+@ m68030/timing_test
+
+[68030 speed: a unit with a data cache hit takes the time of a row alone]
+- else if (!ea && !t020_.data && !t020_.hits030)
++ else if (!ea && !t020_.data)
+@ m68030/timing_test
+
+[68030 speed: all prefetches from the Bus add nothing]
+- if (fetches == t.fetchLongs) v = extra;
+- else if
++ if (fetches == t.fetchLongs) v = 0;
++ else if
+@ m68030/timing_test
+
+[68030 speed: a row alone does not overlap the tail before it]
+- int64_t total = cc - (hop < tprev ? hop : tprev);
++ int64_t total = cc;
+@ m68030/timing_test

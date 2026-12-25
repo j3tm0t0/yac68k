@@ -208,7 +208,7 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
         if (!p) width = bus_->portWidth(a, fc);
         if (p || cycleBytes(a, fc, false, width ? width : 32) >= S) {
             chargeCycle(CycleClass{0, nullptr, 0, 0}, S, true);
-            if (!p) return busWriteCycle(a, S, S < 4 ? v & ((1u << (8 * (S & 3))) - 1) : v, fc);
+            if (!p) return busWriteCycle(a, S, v, fc); // (it takes the low S bytes of v)
             p += a & 0xffff;
             for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
             return;
