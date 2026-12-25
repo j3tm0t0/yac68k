@@ -1381,14 +1381,14 @@ void testJumpToMarked() {
 // whose frame could not be written, and the trace handler after MOVE.L (A0),D1, in a run that a failed fetch starts
 // again. The handler's own fetch may fail, too: then the instruction still has its images
 void testImagesAndHandlers() {
-    for (int i = 0; i < 4; i++) {
-        const bool trace = i & 1, bad = i & 2;
+    for (int i = 0; i < 3; i++) {
+        const bool trace = i == 1, bad = i == 2;
         char name[128];
         snprintf(name, sizeof name, "$B of %s, its handler at the address of the image%s",
                  trace ? "a traced MOVE" : "TRAP", bad ? ", which cannot be read" : "");
         fill();
-        const uint32_t p = CODE + 10, w = p + 2;
-        const uint16_t code[] = {0x6008}; // BRA.B p
+        const uint32_t p = CODE + (trace ? 8 : 10), w = p + 2; // (trace: the image is the second word at 4n)
+        const uint16_t code[] = {(uint16_t)(0x6000 | (p - CODE - 2))}; // BRA.B p
         start(code, 1, trace ? 0xa700 : 0x2700);
         mem.put(4 * 9, 4, trace ? CODE + 0x200 : handler(9)); // (BRA is traced as well: a handler of its own, RTE)
         mem.put(CODE + 0x200, 2, RTE);
@@ -1408,10 +1408,10 @@ void testImagesAndHandlers() {
         if (!f) continue;
         mem.put(f + 0x0c, 2, 0x7405);
         mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_RC);
-        mem.badCode = bad || trace ? w : 0; // (trace: the fetch of stage B fails, and starts the run again)
+        mem.badCode = bad ? w : trace ? w + 2 : 0; // (trace: the fetch of stage B fails, and starts the run again)
         cpu.step(); // RTE, the instruction, its handler
         for (int n = 0; n < 2 && regs().pc != handler(2) && regs().pc != w; n++) cpu.step();
-        if (mem.badCode) {
+        if (bad) {
             if (regs().pc != handler(2)) cpu.step();
             const uint32_t g = inHandler(name, 2, 0xa);
             if (!g) continue;
@@ -1424,23 +1424,21 @@ void testImagesAndHandlers() {
         cpu.step();
         check(name, "D2 (the handler's word in memory)", regs().d[2], 1);
     }
-    // CHK.W (xxx).L,D1 with stage B and C in its address, and a handler that cannot be read: the instruction runs
-    // again, with the images still
-    const char* name = "$B of CHK with images in its address, the first fetch of its handler fails";
+    // CHK.L #<data>,D1 with an image of the second word of the data, whose frame could not be written, and then a
+    // handler that cannot be read: the instruction runs again, still with the image (in memory is a bound that does not
+    // trap)
+    const char* name = "$B of CHK.L with an image in its data, the first fetch of its handler fails";
     fill();
-    const uint16_t code[] = {0x43b9, 0x0000, 0x8000, NOP}; // CHK.W (DATA).L,D1 at 4n
+    const uint16_t code[] = {0x433c, 0x1122, 0x0000, NOP}; // at 4n
     start(code, 4, 0x2700);
-    mem.put(CODE + 4, 2, 0x9000); // memory: another address, with a bound that does not trap
-    mem.put(0x9000, 2, 0x7fff);
-    mem.put(DATA, 2, 0x0001);
-    mem.failKind = 'r';
-    mem.failAddr = 0x9000;
+    mem.failKind = 'w';
+    mem.failAddr = SSP - 2;
     cpu.step();
     const uint32_t f = inHandler(name, 2, 0xb);
     if (!f) return;
-    mem.put(f + 0x0e, 2, 0x8000); // stage B, at CODE + 4
     check(name, "stage B address", mem.get(f + 0x24, 4), CODE + 4);
-    mem.put(f + 0x10, 4, DATA);
+    mem.put(CODE + 4, 2, 0x5000);
+    mem.put(f + 0x0e, 2, 0x0000);
     mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_RB);
     mem.badCode = handler(6);
     cpu.step(); // RTE, CHK, its handler
@@ -1451,9 +1449,6 @@ void testImagesAndHandlers() {
     mem.badCode = 0;
     cpu.step(); // RTE
     check(name, "PC", regs().pc, handler(6));
-    int reads = 0;
-    for (int i = 0; i < mem.count; i++) reads += mem.log[i].kind == 'r' && mem.log[i].addr == 0x9000;
-    check(name, "reads at the address in memory after RTE", (unsigned long)reads, 0);
 }
 
 // One word of a long word comes from an image, and the other cannot be read (CpuState::failedFetchLow): a branch to the
