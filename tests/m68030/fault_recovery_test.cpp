@@ -40,6 +40,8 @@ struct Mem : Bus {
     std::vector<Call> data; // the data cycles of the program
     Cpu* cpu = nullptr;
     long calls = 0, failAt = -1;
+    long budget = 0; // the calls that a step may still make, failed ones too (0: any number)
+    const char* what = "";
     uint32_t failAddr = 0; // every cycle at this long word fails (0: none), or with failOnce the first one
     bool failOnce = false;
     uint32_t failed = 0; // the long word of the failAt-th call
@@ -54,6 +56,10 @@ struct Mem : Bus {
         for (int i = 0; i < n; i++) m[(a + (uint32_t)i) & 0x3ffff] = (uint8_t)(v >> (8 * (n - 1 - i)));
     }
     void check(uint32_t a, bool w, int fc) {
+        if (budget && --budget == 0) { // step() does not come to an end
+            printf("%s: endless loop at %x\n", what, (unsigned)a);
+            exit(1);
+        }
         if (failAddr && (a & ~3u) == failAddr) {
             if (failOnce) failAddr = 0;
             cpu->busError(a, w, fc);
@@ -720,6 +726,47 @@ static void testDialogFetch() {
     check(n, "stage C", m.frame(0xc, 2), 0);
 }
 
+// A long word of the code that cannot be read, for good, and a handler that repairs nothing: every step() returns, with
+// some bus cycles, and the stack does not grow. The handler of the first two faults clears RC and RB or not (images:
+// NOP). Among the instructions: those that read the word in the pipe again (SR), or change the translation
+static void testLastingFetchFaults() {
+    static const uint16_t OPS[][3] = {{0x46c0}, {0x46fc, 0x2700}, {0x027c, 0xf7ff}, {0x007c, 0x0010}, {0x0a7c, 0x0004},
+                                      {0x4e7b, 0x0002}, {0x4e40}, {0x4e73}, {0x4e75}, {0x51c8, 0x0004}, {0x2210},
+                                      {0x223c, 1, 2}, {0x4cd0, 0x00ff}, {0x4ad0}, {0xf010, 0x6000}, {0xf010, 0x0c00},
+                                      {0xf000, 0x2400}, {0xf010, 0x2211}, {0xf010, 0x9e11}};
+    const int count = (int)(sizeof OPS / sizeof *OPS);
+    for (int i = 0; i < count * 8 * 3 * 16; i++) {
+        const int op = i % count, rest = i / count;
+        const bool mmu = rest & 1, odd = rest & 2, trace = rest & 4;
+        const int bad = rest / 8 % 3, images = rest / 24;
+        char n[120];
+        snprintf(n, sizeof n, "$%04x at 4n+%d, %s, trace %d, long word %d unreadable, images %x", OPS[op][0], 2 * odd,
+                 mmu ? "68030" : "68EC030", trace, bad, images);
+        Machine m(mmu ? Model::M68030 : Model::M68EC030, trace ? 0xa700 : 0x2700);
+        const uint32_t at = 0x200 + 2 * odd;
+        for (int k = 0; k < 3; k++) m.mem.put(PCODE + at + 2 * k, 2, OPS[op][k] || k == 0 ? OPS[op][k] : 0x4e71);
+        m.r.a[0] = (mmu ? LDATA : PDATA) + 0x100;
+        m.mem.failAddr = PCODE + 0x200 + 4 * (uint32_t)bad;
+        m.mem.what = n;
+        m.go((mmu ? LCODE : PCODE) + at);
+        int seen = 0;
+        for (int k = 0; k < 24 && !m.cpu.halted(); k++) {
+            m.mem.budget = 1000;
+            m.step();
+            if (m.r.ssp < STACK - 400) {
+                check(n, "the stack grows, SSP", m.r.ssp, STACK);
+                break;
+            }
+            if (m.r.pc != HANDLER + 32) continue;
+            const int clear = seen < 2 ? images >> (2 * seen) & 3 : 0; // bit 0: RC, bit 1: RB
+            seen++;
+            const uint32_t ssw = m.frame(0xa, 2);
+            m.mem.put(m.r.ssp + 0xa, 2, ssw & ~((clear & 1) ? 0x2000u : 0u) & ~((clear & 2) ? 0x1000u : 0u));
+            if (clear) m.mem.put(m.r.ssp + 0xc, 4, 0x4e714e71);
+        }
+    }
+}
+
 // RTE of the frame of the other model is a format error (vector 14); its own is taken
 static void testVersions() {
     for (int from = 0; from < 2; from++) {
@@ -858,6 +905,7 @@ int main(int argc, char** argv) {
     testOpcodeImages();
     testOpcodeImageOnce();
     testDialogFetch();
+    testLastingFetchFaults();
     testDataBehindPrefetch();
     testVersions();
     testHalts();
