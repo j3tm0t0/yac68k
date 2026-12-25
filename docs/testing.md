@@ -556,7 +556,7 @@ tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part
 ```
 
 The workflow "Mutations" (`.github/workflows/mutation.yml`) runs all entries on 16 machines, each with `--shard I/16`,
-in some minutes. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
+in about two hours. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
 `gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
 it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
 `NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
