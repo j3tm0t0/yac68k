@@ -892,7 +892,8 @@ public:
     // output buffer (the handler may have changed it, or the register that the value came from)
     bool copResend_ = false;
     uint32_t copResendValue_ = 0;
-    bool copExc_ = false; // exception processing in the dialog (copTake(), a trap): its frame is written again
+    bool copExc_ = false;
+    bool copTraceTake_ = false; // copTake() of a post-instruction exception that is traced, while it fetches the handler // exception processing in the dialog (copTake(), a trap): its frame is written again
     uint16_t copStepIrd_ = 0;
     uint32_t copHandlerValue_ = 0;
     uint16_t copResp_ = 0, copStep_ = 0, copSkip_ = 0;

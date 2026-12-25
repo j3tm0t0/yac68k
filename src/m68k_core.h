@@ -275,6 +275,12 @@ public:
             rerunDepth_ = 0;
             if (t020_.counting) finishTiming020();
         }
+        if (HAS_COP && copTraceTake_) { // the fetch of a coprocessor's post-instruction exception handler failed
+            copTraceTake_ = false;
+            beginTrace020();
+            exception(9, pc_, 4);
+            if (t020_.counting) finishTiming020();
+        }
         endStep020();
     }
     // 68020: the end of every step, the one place for it (execOne(), both ways out, and aborted() after a longjmp to

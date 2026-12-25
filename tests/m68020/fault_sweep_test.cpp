@@ -1496,6 +1496,27 @@ int main() {
             printf("  cop branch to an odd target: pc %x format %04x pc %x\n", q.pc, b.r16(q.ssp + 6), b.r32(q.ssp + 2)); fails++;
         }
     }
+    // A post-instruction exception with T1 set, the fetch of its handler fails: the trace frame still goes on top of
+    // the exception's frame $2 and the trace handler runs first; the handler is fetched again after its RTE
+    {
+        Test t = {"cpGEN post-instruction exception, T1", {0xf200, 0x0000}, 0, 0};
+        setup(t, 0xa700, 32);
+        b.resp = {0x1e30}; // take post-instruction exception, vector 48
+        b.failProg = HANDLER + 48 * 16;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 9 * 16 || sp != 0x8000 - 24 || b.r16(sp + 6) != 0x2024 || b.r16(sp + 12 + 6) != 0x20c0) {
+            printf("  cop post-instruction, T1, failed fetch: pc %x ssp %x formats %04x %04x\n", q.pc, sp, b.r16(sp + 6),
+                   b.r16(sp + 18));
+            fails++;
+        } else {
+            cpu.step(); // the trace handler's RTE
+            cpu.getRegisters(q);
+            if (q.pc != HANDLER + 48 * 16) { printf("  cop post-instruction, T1, after the trace: pc %x\n", q.pc); fails++; }
+        }
+    }
     // Kind 7 (the dialog of a coprocessor instruction goes on after RTE), what the frame holds and what RTE takes
     {
         // A failed write of a register to the operand CIR (transfer single main processor register, D3): made again

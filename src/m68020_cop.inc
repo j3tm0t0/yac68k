@@ -184,8 +184,14 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     // instruction, which would run again from its start without the coprocessor's answers
     copDialog_ = false;
     setInInstr(0);
+    // A post-instruction exception completes the instruction, which is traced: when the fetch of the handler fails,
+    // the trace exception still comes first, its frame on top of this one (aborted()); the handler's word is marked,
+    // and its fault comes when the word is used, after the trace handler (as for a trap, src/m68020_exc.inc)
+    const bool general = ((copOp_ >> 6) & 7) == 0;
+    copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
     jumpVector(handler);
-    if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
+    copTraceTake_ = false;
+    if (general) flow_ = statusIn;
 }
 
 // Frame $9 at a_[7] (already lowered by 20)

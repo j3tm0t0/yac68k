@@ -5635,6 +5635,11 @@
 + faultUseOut_ = false;
 @ m68020/fault_sweep_test
 
+[68020 coprocessor: a failed fetch of a post-instruction exception's handler loses the trace]
+- copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
++ copTraceTake_ = false;
+@ m68020/fault_sweep_test
+
 [68020 coprocessor: RTE of $B kind 7 takes the phase of cpSAVE for any instruction]
 - return (op & 0xf1c0) == 0xf100 && ea && (internal & ~(COP_T1 | COP_T0)) == 0;
 + return true;
