@@ -2357,6 +2357,204 @@ void testFillOpwords() {
     restoreData(0x00040004);
 }
 
+// --- Which address registers an operation word uses for an address: a decoder written from the PRM, for the stalls
+
+struct Uses {
+    int stall[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // of each An after an instruction that has changed it: 10.2, 3.
+    int index = 0;                           // the position of an extension word with an index, or 0
+    void base(int r) { stall[r] = std::max(stall[r], 2); }
+};
+
+// An effective address with its extension words from w[at] on. Returns the position after them
+size_t useEa(Uses& u, const Words& w, size_t at, int mode, int reg, bool isLong) {
+    if (mode >= 2 && mode <= 5) u.base(reg);
+    if (mode == 5 || (mode == 7 && (reg == 0 || reg == 2))) return at + 1;
+    if (mode == 7 && reg == 1) return at + 2;
+    if (mode == 7 && reg == 4) return at + (isLong ? 2 : 1);
+    if (mode != 6 && !(mode == 7 && reg == 3)) return at;
+    const uint16_t x = at < w.size() ? w[at] : 0;
+    const bool full = x & 0x100;
+    u.index = (int)at;
+    if (mode == 6 && !(full && (x & 0x80))) u.base(reg);
+    if ((x & 0x8000) && !(full && (x & 0x40))) {
+        const int scale = x >> 9 & 3, xi = x >> 12 & 7;
+        u.stall[xi] = std::max(u.stall[xi], !(x & 0x800) || scale == 1 || scale == 3 ? 3 : 2);
+    }
+    if (!full) return at + 1;
+    static const int kWords[] = {0, 0, 1, 2};
+    return at + 1 + (size_t)(kWords[x >> 4 & 3] + kWords[x & 3]);
+}
+
+// The words of instructions that take an exception do not matter here
+Uses usesOf(const Words& w) {
+    Uses u;
+    const uint16_t op = w[0];
+    const int mode = op >> 3 & 7, reg = op & 7, size = op >> 6 & 3, other = op >> 9 & 7;
+    const auto operand = [&](size_t at) { useEa(u, w, at, mode, reg, false); };
+    switch (op >> 12) {
+    case 0:
+        if (op & 0x100) operand(1);                                              // bit operations with Dn
+        else if (other == 4 || other == 7 || size == 3) operand(2);              // with an immediate; MOVES; CAS
+        else operand(size == 2 ? 3 : 2);                                         // ORI to CMPI
+        break;
+    case 1: case 2: case 3: // MOVE
+        useEa(u, w, useEa(u, w, 1, mode, reg, op >> 12 == 2), size | (op >> 6 & 4), other, false);
+        break;
+    case 4:
+        if ((op & 0xfff8) == 0x4e50 || (op & 0xfff8) == 0x4808) u.base(7);       // LINK
+        else if ((op & 0xfff8) == 0x4e58) u.base(reg);                           // UNLK: the new SP is An
+        else if (op == 0x4e73 || op == 0x4e74 || op == 0x4e75 || op == 0x4e77) u.base(7); // RTE, RTD, RTS, RTR
+        else if ((op & 0xffc0) == 0x4e40) break;                                 // TRAP, MOVE USP, NOP, RESET, ...
+        else if ((op & 0xfb80) == 0x4880 && mode >= 2) operand(2);               // MOVEM
+        else if ((op & 0xff80) == 0x4c00) operand(2);                            // MULx.L, DIVx.L
+        else {
+            operand(1);
+            if (((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80) u.base(7); // PEA, JSR
+        }
+        break;
+    case 5:
+        if (size != 3 || (mode != 1 && !(mode == 7 && reg >= 2))) operand(1);    // not DBcc, TRAPcc
+        break;
+    case 6:
+        if ((op & 0xf00) == 0x100) u.base(7); // BSR
+        break;
+    case 7: break;
+    case 14:
+        if (size == 3) operand(op & 0x800 ? 2 : 1); // bit fields; shifts in memory
+        break;
+    case 15:
+        if ((op & 0xffc0) == 0xf200) { // FP: only with an operand in memory, or a register list
+            if ((w[1] >> 13) == 2 || (w[1] >> 13) >= 3) operand(2);
+            if ((w[1] & 0xfc00) == 0x5c00) u = Uses(); // FMOVECR
+        } else if ((op & 0xff80) == 0xf300) {
+            operand(1); // FSAVE, FRESTORE
+        } else if ((op & 0xff00) == 0xf400) {
+            if (mode % 4 == 1 || mode % 4 == 2) u.base(reg); // CINV and CPUSH of a line or a page
+        } else if ((op & 0xfff0) == 0xf500 || (op & 0xffb8) == 0xf588) {
+            u.base(reg); // PFLUSHN, PFLUSH; PLPAW, PLPAR
+        } else if ((op & 0xffe0) == 0xf600) {
+            u.base(reg); // MOVE16 with an absolute address
+        } else if ((op & 0xfff8) == 0xf620) {
+            u.base(reg), u.base(w[1] >> 12 & 7);
+        }
+        break;
+    default: { // 8, 9, B, C, D
+        const int opmode = op >> 6 & 7;
+        const bool pair = opmode >= 4 && opmode < 7 && mode == 1; // CMPM, ADDX, SUBX, SBCD, ABCD, PACK, UNPK; not EXG
+        if (pair && op >> 12 != 12) u.base(reg), u.base(other);
+        else if (pair) (op & 0x1f8) == 0x108 ? (u.base(reg), u.base(other)) : (void)0;
+        else operand(1);
+        break;
+    }
+    }
+    return u;
+}
+
+// ADDQ.L #4,An before the instruction costs the stall of 10.2, 3. if and only if it uses that An for an address.
+// Returns false if the instruction takes an exception
+bool stallsAfterAddq(const std::string& name, const Words& w, bool isFpu) {
+    const Uses u = usesOf(w);
+    const m68k::Registers start = m->start;
+    int own = 0;
+    bool runs = true;
+    m->load(w);
+    for (int r = -1; r < 8 && runs; r++) {
+        m->bus.put(Machine::kAt - 2, 2, r < 0 ? kNop : 0x5888u | (uint32_t)r); // ADDQ.L #4,Ar
+        invalidate(0xf488, Machine::kAt - 2);
+        m->start = start;
+        if (r == 7) m->start.ssp -= 4;
+        else if (r >= 0) m->start.a[r] -= 4;
+        int t = 0;
+        for (int pass = 0; pass < 2 && runs; pass++) {
+            if (isFpu) {
+                if (m->fpu.pendingException()) m->execute({0xf327});
+                resetFpu();
+            }
+            m->go(Machine::kAt - 6);
+            for (int i = 0; i < 3; i++) m->cpu.step();
+            t = m->cpu.step();
+            runs = !m->vector();
+            if (!pass && runs) m->cpu.step();
+        }
+        if (r < 0) own = t;
+        else if (runs) check(name + " after ADDQ.L #4,A" + std::to_string(r), "stall", t - own, u.stall[r]);
+    }
+    m->start = start;
+    return runs;
+}
+
+void testAddressRegisters() {
+    long count = 0, fpuCount = 0;
+    m->cacheMode(1);
+    m->control(kCaches);
+    m->superscalar(false);
+    resetRegisters();
+    restoreData(0x00040004);
+    for (uint32_t i = 0; i < 0x10000; i++) {
+        const uint16_t op = (uint16_t)i;
+        if (op == 0xf800) continue; // LPSTOP
+        const Known& k = known[kindOf(op)];
+        // 0: the words that single() has used. 1 and 2: the index is A3.L or A3.W
+        for (int index = 0; index < 3; index++) {
+            resetRegisters();
+            Words w = {op, 0, 0, 0, 0, 0};
+            const int reg = op & 7, was = k.op & 7;
+            if (k.set) {
+                m->start = k.start;
+                w = k.words;
+                w[0] = op;
+                if (((op & 0xff80) == 0x4e80 && (op >> 3 & 7) < 7) || (op & 0xfff8) == 0x4e58) { // JMP, JSR, UNLK
+                    if (reg == 7) m->start.ssp = k.start.a[was];
+                    else m->start.a[reg] = k.start.a[was];
+                }
+            }
+            m->start.a[6] = kData + 0x300;
+            if (index) {
+                const int at = usesOf(w).index;
+                if (!at || w[(size_t)at] & 0x100) break;
+                w[(size_t)at] = index == 1 ? 0xb800 : 0xb000;
+                // The sum of the base and A3 is in the data
+                m->start.a[3] = reg == 3 || (op >> 9 & 7) == 3 ? (kData + 0x200) / 2 : 0x20;
+            }
+            char name[24];
+            snprintf(name, sizeof name, "%04x%s", op, index == 1 ? " with A3.L" : index ? " with A3.W" : "");
+            count += stallsAfterAddq(name, w, false);
+            if (m->bus.written) {
+                resetRegisters();
+                restoreData(0x00040004);
+            }
+        }
+    }
+    resetRegisters();
+    restoreData(0xc0c0c0c0);
+    static const uint16_t kFpu[] = {
+        0x0000, 0x0422, 0x5c00,                         // FMOVE.X FP0,FP0, FADD.X FP1,FP0, FMOVECR: no operand
+        0x4000, 0x4400, 0x4800, 0x5000, 0x5400, 0x5800, // FMOVE.<fmt> <ea>,FP0
+        0x4422, 0x5420, 0x4438, 0x5404,                 // FADD.S, FDIV.D, FCMP.S, FSQRT.D
+        0x6000, 0x6400, 0x6800, 0x7000, 0x7400, 0x7800, // FMOVE.<fmt> FP0,<ea>
+        0xd0c0, 0xf0c0, 0xe003, 0x9000, 0xb000, 0x9c00, // FMOVEM, FMOVE of control registers
+    };
+    for (uint16_t op = 0xf200; op < 0xf23c; op++) {
+        for (uint16_t command : kFpu) {
+            resetRegisters();
+            for (int r = 0; r < 7; r++) m->start.a[r] = kData + 0x200 + 0x20 * (uint32_t)r;
+            char name[16];
+            snprintf(name, sizeof name, "%04x %04x", op, command);
+            fpuCount += stallsAfterAddq(name, {op, command, 0, 0, 0, 0}, true);
+            if (m->bus.written) {
+                resetRegisters();
+                restoreData(0xc0c0c0c0);
+            }
+        }
+    }
+    printf("  %ld operation words and %ld FP instructions after ADDQ.L #4,An\n", count, fpuCount);
+    check("operation words", "after ADDQ.L #4,An", count > 40000, 1);
+    if (m->fpu.pendingException()) m->execute({0xf327});
+    resetFpu();
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
 // A read that misses, then writes to the store buffer while the line comes, with the program in the instruction cache:
 // the first write waits for the rest of the line, once, and its bus cycle comes after that. So until the NOP, or the
 // cycle of a read that is not in the cache, can go on, the time is the rest of the line and the cycles of the writes,
@@ -2914,6 +3112,7 @@ int main(int argc, char** argv) {
     testMisses();
     testLineFill();
     testFillOpwords();
+    testAddressRegisters();
     testWriteInFill();
     testDoubleFault();
     testBacklog();
