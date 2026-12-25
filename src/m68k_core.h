@@ -128,6 +128,7 @@ public:
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
+    YAC68K_NOINLINE uint16_t fetchMiss020(uint32_t addr, uint32_t key);
     YAC68K_HOT uint32_t fetchLong020(uint32_t addr, int fc);
     YAC68K_HOT uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
@@ -154,6 +155,7 @@ public:
     };
     bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
     uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const;
+    template <int S> YAC68K_HOT int64_t plainOffset(uint32_t addr) const;
     int cycleBytes(uint32_t addr, int fc, bool fast, int width);
     void chargeCycle(const CycleClass& c, int n, bool write);
     void tasWaits(uint32_t addr, bool write);

@@ -18,20 +18,27 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
     const int fc = fcProg();
     const uint32_t key = (addr & ~3u) | HOLD_VALID | (uint32_t)(fc >> 2);
     if (holdKey_ != key) {
-        if (MODEL >= 4) {
-            if (!fetchLong040(addr & ~3u, fc)) return 0; // src/m68040_fault.inc
-        } else {
-            // The second word of a long word whose first one is not wanted (a jump there): an image is enough for it,
-            // and one whose fetch failed gives 0 without a bus cycle, although the first word may be good
-            if (fetchHook_ && (addr & 2)) {
-                uint16_t image = 0;
-                if (image020(addr, image) || pfMarked020(addr, fc)) return image;
-            }
-            holdData_ = fetchLong020(addr & ~3u, fc);
-        }
+        if (MODEL < 4) return fetchMiss020(addr, key);
+        if (!fetchLong040(addr & ~3u, fc)) return 0; // src/m68040_fault.inc
         holdKey_ = key;
     }
     return (uint16_t)((addr & 2) ? holdData_ : holdData_ >> 16);
+}
+
+// The word at addr is not in the holding register; key is the register's for it. Apart, so that a word that is there
+// does not save and restore the host registers that only this needs
+template <int MODEL> uint16_t Core<MODEL>::fetchMiss020(uint32_t addr, uint32_t key) {
+    const int fc = fcProg();
+    // The second word of a long word whose first one is not wanted (a jump there): an image is enough for it,
+    // and one whose fetch failed gives 0 without a bus cycle, although the first word may be good
+    if (fetchHook_ && (addr & 2)) {
+        uint16_t image = 0;
+        if (image020(addr, image) || pfMarked020(addr, fc)) return image;
+    }
+    const uint32_t v = fetchLong020(addr & ~3u, fc);
+    holdData_ = v;
+    holdKey_ = key;
+    return (uint16_t)((addr & 2) ? v : v >> 16);
 }
 
 // The long word at addr (a multiple of 4): from the cache, or from the Bus. A bus error in the read of a miss that the

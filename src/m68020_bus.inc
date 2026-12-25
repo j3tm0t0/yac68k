@@ -118,6 +118,16 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
     }
 }
 
+// The physical address of an operand of S bytes that is one bus cycle if it is in a fast page: inside one long word
+// and the first 16 MB, no extension block (so no classes) and no translation; -1 otherwise. readCycles() and
+// writeCycles() then make that cycle without their loop, which gives the same
+template <int MODEL> template <int S> YAC68K_HOT int64_t Core<MODEL>::plainOffset(uint32_t addr) const {
+    if (extMem_ || (MODEL == 3 && ((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) != 0)) return -1;
+    const uint32_t a = addr & busMask();
+    if ((a >> 16) >= (uint32_t)FAST_PAGES || (int)(a & 3) + S > 4) return -1;
+    return a;
+}
+
 // An operand of S bytes at any address. On the 68030 each bus cycle is translated (src/m68030_mmu.inc): a cycle stays
 // inside its long word, so inside one page, while the operand may not
 template <int MODEL>
@@ -126,6 +136,17 @@ uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL >= 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
     uint32_t v = 0;
+    if (FAST && MODEL <= 3) { // most operands, at once
+        const int64_t at = plainOffset<S>(addr);
+        if (at >= 0) {
+            if (const uint8_t* p = fastRead_[(fc >> 2) & 1][at >> 16]) {
+                p += at & 0xffff;
+                chargeCycle(CycleClass{0, nullptr, 0, 0}, S, false);
+                for (int i = 0; i < S; i++) v = (v << 8) | p[i];
+                return v;
+            }
+        }
+    }
     if (MODEL == 3 && XLATE && FAST && hostRead_) {
         if (const uint8_t* p = hostOperand<S>(addr, fc, false)) { // src/m68030_mmu.inc
             for (int i = 0; i < S; i++) v = (v << 8) | p[i];
@@ -169,6 +190,17 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) {
         dcWrite(addr, S, v, fc, FAST);
         return;
+    }
+    if (FAST && MODEL <= 3) { // most operands, at once
+        const int64_t at = plainOffset<S>(addr);
+        if (at >= 0) {
+            if (uint8_t* p = fastWrite_[(fc >> 2) & 1][at >> 16]) {
+                p += at & 0xffff;
+                chargeCycle(CycleClass{0, nullptr, 0, 0}, S, true);
+                for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+                return;
+            }
+        }
     }
     if (MODEL == 3 && XLATE && FAST && hostWrite_) {
         if (uint8_t* p = hostOperand<S>(addr, fc, true)) {
