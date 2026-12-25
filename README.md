@@ -542,13 +542,18 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     push), as for the 68010: neither what it pushed nor what the handler pushed for it is overwritten, also by a second
     frame of the run after RTE. Other data that an instruction wrote below the supervisor SP is overwritten by the frame
     (this is not kept).
-  - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0
-    and +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
-    of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
-    instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that do not fit,
-    is a format error. An instruction whose log does not fit takes the format error at its RTE, except RTE, which
-    runs again from its start. A fault in exception processing (writing a frame, reading a vector) stacks $B with the
-    PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the one).
+  - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0 and
+    +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the
+    change of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
+    instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that
+    do not fit, is a format error. A handler may change the SR, the PC of $A (RTE of $B has the address of the
+    instruction in the internal words), DF, RC and RB of the SSW, the data output and input buffers, the fault address
+    and the images of stages C and B; it has to give the internal words, of $A too, back as they are. RTE checks what it
+    can of them. Beyond that the result is not defined, but `step()` returns, nothing is undefined behavior in C++, and
+    the state of the CPU stays a valid one. An instruction whose log does not fit takes the format error at its RTE,
+    except RTE, which runs again from its start. A fault in exception processing (writing a frame, reading a vector)
+    stacks $B with the PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the
+    one).
   - Instruction fetches are not logged: the run after RTE fetches its words again. The stage C and B images (+$0C, +$0E)
     are used in place of fetching those two words when the handler clears RC or RB, in that run only, or for the words
     where RTE goes on, if it does not run the instruction again (a locked instruction with DF clear, a fault in
