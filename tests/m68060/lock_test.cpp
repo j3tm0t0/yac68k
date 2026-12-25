@@ -594,6 +594,27 @@ void testOperandEnd() {
     steps(3);
     same("both long words, then the end", text(), "L+ w4 3100=3ff80000* w4 3104=0* L- r4 3000");
     check("busLock() doubled", (unsigned)mem.doubled, 0);
+
+    // FMOVEM.X FP0-FP1,(A1): each register one operand; FSAVE (A1): its frame one operand; MOVEM.L D0-D1,(A1): each
+    // register one operand (choice)
+    start("LE, FMOVEM.X FP0-FP1,(A1)", {MOVEC_TO, BY_D6, 0xf211, 0xf0c0, READ}, L | LE);
+    expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
+    steps(3);
+    std::string t = text();
+    same("the first register, then the end", t.substr(0, t.find("L-") + 2),
+         "L+ w4 3100=3fff0000* w4 3104=c0000000* w4 3108=0* L-");
+    expect("the second register not locked", t.find('*', t.find("L-")) == std::string::npos);
+    start("LE, FSAVE (A1)", {MOVEC_TO, BY_D6, 0xf311, READ}, L | LE);
+    steps(3);
+    t = text();
+    const size_t end = t.find("L-");
+    expect("three writes, then the end", end != std::string::npos && t.find("L+ w4 3100=") == 0 &&
+                                             t.find("w4 3104=") < end && t.find("w4 3108=") < end &&
+                                             t.find('*', end) == std::string::npos);
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+    start("LE, MOVEM.L D0-D1,(A1)", {MOVEC_TO, BY_D6, 0x48d1, 0x0003, READ}, L | LE);
+    steps(3);
+    same("one register (choice)", text(), "L+ w4 3100=0* L- w4 3104=5 r4 3000");
 }
 
 // A round trip of the state in the middle of the sequence: saveState() and saveMmu060State() after each step, loaded
@@ -821,6 +842,32 @@ void testAccessError() {
             check("BUSCR", buscr(), (w.buscr & (L | LE)) >> 1);
         }
 
+    // A bus error in the second part of a misaligned locked write, over a line ($3010) or a page ($4000), data cache
+    // on and off: the first part locked, then the failed one, then LOCK negated once before the frame, LK
+    const uint32_t seconds[] = {0x3010, 0x4000};
+    for (uint32_t second : seconds)
+        for (int cache = 0; cache < 2; cache++) {
+            char name[96];
+            snprintf(name, sizeof name, "a bus error at $%x, the second part of a locked write, cache %s",
+                     (unsigned)second, cache ? "on" : "off");
+            start(name, {MOVEC_TO, BY_D6, WRITE}, L | LE);
+            regs.a[1] = second - 2;
+            cpu.setRegisters(regs);
+            if (cache) setCacr(EDC);
+            mem.failWrite = second;
+            steps(2);
+            const std::string t = text();
+            char want[64];
+            snprintf(want, sizeof want, "L+ w2 %x=0* w2 %x=5* L-", (unsigned)(second - 2), (unsigned)second);
+            same("both parts, then LOCK negated", t.substr(0, strlen(want)), want);
+            expect("the frame after, not locked", t.find(" w", strlen(want)) != std::string::npos &&
+                                                      t.find('*', strlen(want)) == std::string::npos);
+            check("PC: the handler", regs.pc, handler(2));
+            check("BUSCR", buscr(), SL | SLE);
+            check("FSLW: LK", mem.get(SSP - 4, 4) & LK, LK);
+            check("busLock() doubled", (unsigned)mem.doubled, 0);
+        }
+
     // Without BUSCR: no LK
     start("access error without a lock", {READ}, 0);
     mem.failRead = A;
@@ -915,6 +962,38 @@ void testOutside() {
             check("busLock() doubled", (unsigned)mem.doubled, 0);
         }
     }
+
+    // A table search left by longjmp, then a change to the 68030 (or reset() and then the 68030): an ordinary bus error
+    // there is an access error, not a jump into the search that is gone (inWalk_)
+    if (chip != m68k::Model::M68EC060 && m68k::Cpu::modelAvailable(m68k::Model::M68030))
+        for (int how = 0; how < 2; how++) {
+            start(how ? "a search left, reset(), then a bus error on the 68030"
+                      : "a search left, then a bus error on the 68030",
+                  {0x2211}, 0);
+            regs.a[1] = 0x4100;
+            cpu.setRegisters(regs);
+            tables();
+            mem.leaveWrite = 0x9410;
+            expect("the callback left step()", leftStep());
+            if (how) {
+                mem.put(0, 4, SSP);
+                mem.put(4, 4, CODE);
+                cpu.reset();
+            }
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68030));
+            cpu.getRegisters(regs);
+            regs.pc = CODE;
+            regs.sr = 0x2700;
+            regs.ssp = SSP;
+            regs.a[0] = A;
+            mem.put(CODE, 2, READ);
+            regs.prefetch[0] = READ;
+            regs.prefetch[1] = (uint16_t)mem.get(CODE + 2, 2);
+            cpu.setRegisters(regs);
+            mem.failRead = A;
+            steps(1);
+            check("PC: the handler of the bus error", regs.pc, handler(2));
+        }
 
     // With L set, a callback that leaves step() under LOCK: reset() negates it once
     start("BUSCR lock left by a callback, then loadState()", {MOVEC_TO, BY_D6, READ, WRITE, READ}, L);

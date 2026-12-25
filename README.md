@@ -1482,7 +1482,9 @@ bool start060(m68k::Cpu& cpu) {
   - After that write the accesses are not locked while L stays set; a MOVEC that writes L = 1 again starts a new
     sequence. LE without L does nothing. The lock ends after the whole operand, also when it is misaligned (the manual
     forbids it for the last write) and its bus cycles are in two lines or pages, with the data cache on or off; an FP
-    operand of 8 or 12 bytes and a bit field in 5 bytes are one operand each.
+    operand of 8 or 12 bytes, each register of FMOVEM.X, the frame of FSAVE and a bit field in 5 bytes are one operand
+    each; MOVEM and FMOVEM of FPCR, FPSR and FPIAR have one operand for each register (a choice), MOVE16 one for its
+    line. (MOVEP, CAS2 and CHK2 are not on the 68060: vector 61.)
   - The operands of the sequence call the Bus, also in a fast page and in a page that the fast path knows, as those of
     CAS. TAS, CAS and the update of U in a table search make no calls of their own inside the sequence.
   - Every exception copies L to SL and LE to SLE, clears L and LE, and calls `busLock(false)` if the lock was asserted:
@@ -1499,8 +1501,8 @@ bool start060(m68k::Cpu& cpu) {
     left behind when it left `step()` with `longjmp` inside TAS, CAS, CAS2 or a table search (on every model).
   - The reads of RTE's frame are operands: as the first access after L is set, they are locked. A table search whose
     update of U comes before the first locked access locks the bus for that update on its own.
-  - LK in the FSLW: for an operand's access error while L is set (UM60 8-22), also after the write with LE; not for an
-    instruction fetch.
+  - LK in the FSLW: for an access error while L is set (UM60 8-22), also after the write with LE, and also for a push
+    and an instruction word fetched while L was set (see the access errors below).
 - Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
   choice for PC-relative operands, as the instruction MMU serves the prefetches). The Bus sees operands in aligned
   pieces, as on the 68040.
