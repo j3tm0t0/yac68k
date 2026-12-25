@@ -666,6 +666,7 @@ public:
     void opUnimplemented060(uint16_t op);
     void unimplemented060();
     void opLpstop060(uint16_t op);
+    void opHalt060(uint16_t op);
     // 68060, the FP instructions (src/m68060_fp.inc)
     void fpException060(int format, int vector, uint32_t pc, uint32_t address);
     void fpOwnException060(int format, int vector, uint32_t address);

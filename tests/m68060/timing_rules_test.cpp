@@ -2724,7 +2724,7 @@ bool stallsUser(const std::string& name, const Words& w) {
             const bool isData = g < 8;
             if (!u.how[g] && r != (op & 7) && r != (op >> 9 & 7) && g != 15) continue;
             int with = base; // the base register beside the index
-            if (g == 8 + base) with = base == 6 || u.how[9 + base] ? 7 : base + 1;
+            if (g == 8 + base) with = base >= 6 || u.how[9 + base] ? 7 : base + 1; // (base 7: no how[16])
             for (int use = 0; use < 4; use++) { // Dr or (Ar); Xr.L*1; Xr.L*2; Xr.W
                 if (use && (with == 7 || !(u.how[g] || (isData && use == 1)))) continue;
                 static const uint16_t kIndexes[] = {0, 0x0800, 0x0a00, 0x0000};

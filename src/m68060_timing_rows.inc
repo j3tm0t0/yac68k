@@ -60,6 +60,9 @@ R60(CMPI_L, &immediate060[T60_IMMEDIATE_CMPI_LONG][0], immediateColumnEa, 0, 0, 
 R60(EORI_BW, &immediate060[T60_IMMEDIATE_EORI_BYTE_WORD][0], immediateColumnEa, 0, 0, T60H_EA, 0)
 R60(EORI_L, &immediate060[T60_IMMEDIATE_EORI_LONG][0], immediateColumnEa, 0, 0, T60H_EA, 0)
 R60(MOVEQ, &immediate060[T60_IMMEDIATE_MOVEQ_LONG][0], nullptr, T60_IMMEDIATE_C_DN, 0, T60H_ONE, 0)
+// PULSE has no row in section 10: 1 clock (it drives PST for one clock, UM60 9-30, and does not synchronize), the cell
+// of MOVEQ; pOEP-only, as resources060() gives no class to it
+R60(PULSE, &immediate060[T60_IMMEDIATE_MOVEQ_LONG][0], nullptr, T60_IMMEDIATE_C_DN, 0, T60H_ONE, 0)
 R60(ORI_BW, &immediate060[T60_IMMEDIATE_ORI_BYTE_WORD][0], immediateColumnEa, 0, 0, T60H_EA, 0)
 R60(ORI_L, &immediate060[T60_IMMEDIATE_ORI_LONG][0], immediateColumnEa, 0, 0, T60H_EA, 0)
 R60(SUBI_BW, &immediate060[T60_IMMEDIATE_SUBI_BYTE_WORD][0], immediateColumnEa, 0, 0, T60H_EA, 0)

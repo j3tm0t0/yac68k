@@ -8550,8 +8550,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: HALT does not synchronize before its exception]
-- case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE;
-+ case 0x4ac8: return C60_NONE;
+- case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE;
++ case 0x4ac8: return op == 0x4acc ? C60_PULSE : C60_NONE;
 @ m68060/timing_rules_test
 
 [MC68060 timing: the write of a bit field of 5 bytes with the caches on is no operand]
@@ -8634,3 +8634,28 @@
 - r.ea = opclass == 0;
 + r.ea = opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00));
 @ m68060/timing_rules_test
+
+# ---- The MC68060: PULSE and HALT (#299) ----
+
+[MC68060: PULSE is an illegal instruction]
+- if (MODEL == 6 && op == 0x4acc) return &C::template thunk<&C::opNop>;
+@ m68060/unimplemented_test
+
+[MC68060 timing: PULSE has no row of its own]
+- case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE;
++ case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE;
+@ m68060/unimplemented_test
+
+[MC68060: HALT is an illegal instruction]
+- if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>;
+@ m68060/unimplemented_test
+
+[MC68060: HALT in user mode is an illegal instruction]
+- if (!sflag_) return privilegeViolation(); opIllegal(op);
++ opIllegal(op);
+@ m68060/unimplemented_test
+
+[MC68060: HALT in supervisor mode does nothing]
+- if (!sflag_) return privilegeViolation(); opIllegal(op);
++ if (!sflag_) return privilegeViolation(); prefetch();
+@ m68060/unimplemented_test

@@ -161,7 +161,7 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
         }
         switch (op & 0xfff8) {
         case 0x4848: return C60_SYNC_NONE; // BKPT: the illegal instruction exception
-        case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE; // HALT; no TAS An
+        case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE; // HALT, PULSE
         case 0x4808: return C60_LINK_L;
         case 0x4840: return C60_SWAP;
         case 0x4880: return C60_EXT_W;
