@@ -239,7 +239,7 @@ enum class Model : uint8_t {
     M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
     M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 8, // the same without paged translation too, with access control registers
-    M68060 = 9,   // in builds with YAC68K_WITH_68060; still in progress. Needs Cpu::set68060()
+    M68060 = 9,   // in builds with YAC68K_WITH_68060; in no release yet. Needs Cpu::set68060()
     M68LC060 = 10, // in builds with YAC68K_WITH_68060: the 68060 without its FPU. Needs Cpu::set68060(), no M68060Fpu
     M68EC060 = 11, // the same without paged translation too
 };

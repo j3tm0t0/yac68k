@@ -27,8 +27,8 @@ the changes listed under "Unreleased".
   6 of 10.1), the change/use stalls of 10.2, the branch columns by EBC in the CACR (an estimate without the branch
   cache's state), and the FPU beside the integer unit (10-8). `sizeof(M68060Unit)` grows by 88 bytes, `sizeof(Cpu)`
   does not change ([README](README.md#mc68060), #200). What an instruction leaves for the next (the pair, the
-  changed registers, the busy bus and FPU) is not saved:
-  `loadState()`, `setRegisters()`, `reset()`, a halt, a change of model and every exception clear it.
+  changed registers, the busy bus and FPU) is cleared by `loadState()`, `setRegisters()`, `reset()`, a halt, a change
+  of model and every exception, and saved in `Cache060State`, whose load puts it back (#295).
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
   copies L and LE to SL and SLE and ends the lock before its frame, and a change of model and `loadState()` end it

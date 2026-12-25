@@ -48,7 +48,7 @@ option(YAC68K_WITH_68040 "Include the MC68040, MC68LC040 and MC68EC040 (Model::M
 if(YAC68K_WITH_68040)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68040)
 endif()
-option(YAC68K_WITH_68060 "Include the MC68060, MC68LC060 and MC68EC060 (Model::M68060 ..., with Cpu::set68060()); not finished" OFF)
+option(YAC68K_WITH_68060 "Include the MC68060, MC68LC060 and MC68EC060 (Model::M68060 ..., with Cpu::set68060()); in no release yet" OFF)
 if(YAC68K_WITH_68060)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68060)
 endif()

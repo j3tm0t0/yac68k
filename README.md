@@ -1544,8 +1544,9 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 
 ### MC68060
 
-The 68060 is in the build with `YAC68K_WITH_68060` ([CPU model](#cpu-model)). It is not finished (#18), so its interface
-can still change. To a program it is a 68040 with larger caches, one supervisor stack, other exception frames, and more
+The 68060 is in the build with `YAC68K_WITH_68060` ([CPU model](#cpu-model)). No release has it yet: until one declares
+it complete, the rules of [docs/compatibility.md](docs/compatibility.md) do not hold for it, and its interface can still
+change. To a program it is a 68040 with larger caches, one supervisor stack, other exception frames, and more
 instructions that are left to software, so [MC68040](#mc68040) and [MC68020](#mc68020) hold for it too, except where
 this section says otherwise. As for the 68040, the MMUs, the caches and the FPU are not in the `Cpu`: the program
 supplies two objects, which have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
