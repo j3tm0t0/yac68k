@@ -71,6 +71,7 @@ public:
     bool failed = false;     // one of them failed: whether it has its wait states is left open too
 
     uint32_t failAt = 1;    // a data call at this address ends with a bus error (1: none)
+    uint32_t failFetch = 1; // the same for a read of the program
     int answer = -1;        // the word that answers a breakpoint cycle (-1: a bus error)
     int moduleStatus = 0;   // the answer to the access level cycles of CALLM and RTM
     int spaceCalls = 0;     // calls of CPU space
@@ -140,7 +141,7 @@ public:
         clock();
         done++;
         (isData(a, size, fc) ? data : program)++;
-        if (a == failAt && isData(a, size, fc)) {
+        if (a == (isData(a, size, fc) ? failAt : failFetch)) {
             failed = true;
             cpu->busError(a, false, fc);
         }
@@ -1071,6 +1072,37 @@ void testUnits() {
             const int want = find("NOP")->cache.clocks + t.clocks + 3 * larger(0, bus.data - t.reads - t.writes);
             expect(clocks == want, name, "clocks of NOP and the trace", clocks, want);
         }
+        runs++;
+    }
+
+    // An opcode whose fetch failed: the short bus fault at the boundary before it (the $A frame), without the cache,
+    // after a NOP and after an instruction with a time of its own. The handler's two words are in two long words, as
+    // the row has them
+    for (uint16_t before : {(uint16_t)NOP, (uint16_t)0x80c1}) { // DIVU.W D1,D0
+        const char* const name = "bus error on an opcode";
+        const Line* const row = find("Bus Cycle Fault (Short)");
+        measure(name, Code().add(NOP).add(before), s, false, 0, NOTHING, 0); // sets the memory and turns the cache off
+        bus.put32(VECTORS + 4 * 2, HANDLER + 2);
+        m68k::Registers r = s.r;
+        r.d[0] = 100, r.d[1] = 7;
+        r.pc = CODE;
+        r.prefetch[0] = NOP;
+        r.prefetch[1] = before;
+        int clocks[2] = {0, 0};
+        for (int fails = 0; fails < 2; fails++) { // less the time of the instruction before, which is in the same step
+            bus.failFetch = fails ? CODE + 4 : 1;
+            cpu.setRegisters(r);
+            cpu.step();
+            bus.data = 0;
+            clocks[fails] = cpu.step();
+        }
+        m68k::Registers now;
+        cpu.getRegisters(now);
+        expect(now.pc == HANDLER + 2 && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER + 2);
+        const int want = row->worst.clocks + 3 * larger(0, bus.data - row->worst.reads - row->worst.writes);
+        expect(clocks[1] - clocks[0] == want, name, "clocks", clocks[1] - clocks[0], want);
+        bus.failFetch = 1;
+        bus.put32(VECTORS + 4 * 2, HANDLER);
         runs++;
     }
 

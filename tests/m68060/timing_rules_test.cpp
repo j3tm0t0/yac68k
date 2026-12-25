@@ -2549,6 +2549,7 @@ void testAddressRegisters() {
         0x4422, 0x5420, 0x4438, 0x5404,                 // FADD.S, FDIV.D, FCMP.S, FSQRT.D
         0x6000, 0x6400, 0x6800, 0x7000, 0x7400, 0x7800, // FMOVE.<fmt> FP0,<ea>
         0xd0c0, 0xf0c0, 0xe003, 0x9000, 0xb000, 0x9c00, // FMOVEM, FMOVE of control registers
+        0x8000, 0xa000,                                 // the empty list, which is FPIAR
     };
     for (uint16_t op = 0xf200; op < 0xf23c; op++) {
         for (uint16_t command : kFpu) {
@@ -4204,6 +4205,8 @@ void testPulse() {
     for (int base = 1; base < 5; base++) m->start.a[base] = StallWriter::pointer(base, 0);
     m->waits(10);
     check("PULSE", "clocks after a NOP", lastOf({kNop, kPulse}, 2), 1);
+    for (uint16_t next : {0x9481, 0xb481, 0xd481, 0xc481, 0x2401}) // SUB.L, CMP.L, ADD.L, AND.L, MOVE.L D1,D2
+        check("PULSE", "clocks before an instruction", lastOf({kNop, kPulse, next}, 2), 1);
     check("PULSE", "clocks after a buffered write", lastOf({kNop, kWrite, kPulse}, 3), 1);
     check("PULSE", "clocks after a line miss", lastOf({kNop, 0x2c13, kPulse}, 3), 1);
     check("PULSE", "clocks after FSQRT", lastOf(join(kFsqrt, {kPulse}), 2), 1);

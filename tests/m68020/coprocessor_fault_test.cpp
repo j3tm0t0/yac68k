@@ -823,26 +823,30 @@ void testDamaged() {
     const Case* const kinds[] = {&cases()[4], &cases()[19], &cases()[22]}; // 12 bytes in, registers in, registers out
     for (const Case* c : kinds) {
         for (long n = 4; n < 12; n += 3) {
-            // Another version: a format error, without an access to the coprocessor. Repaired, the frame is good
-            NAME("%s, access %ld, another version", c->name, n);
+            // Another version, or the opcode of the step (+$54) not that of the instruction: a format error, without an
+            // access to the coprocessor. Repaired, the frame is good
+            NAME("%s", c->name);
             start(*c);
             if (go(c->end) != kEnd) return;
             const Outcome clean = outcome();
             if ((size_t)n >= clean.log.size()) break; // no such access in this case
-            if (!inHandler(*c, n)) return;
-            const uint32_t sp = registers().ssp, version = bus.peek(sp + kVersion, 2);
-            bus.poke(sp + kVersion, 2, version ^ 0x8000);
-            const size_t before = bus.log.size();
-            cpu->step();
-            check("PC", registers().pc, handler(kFormatError));
-            check("SSP", registers().ssp, sp - 8);
-            for (size_t i = before; i < bus.log.size(); i++)
-                expect("an access to the coprocessor", bus.log[i].fc != 7);
-            bus.poke(sp + kVersion, 2, version);
-            cpu->step(); // back to the RTE
-            cpu->step();
-            const Stop stop = go(c->end);
-            if (check(kStops[stop], stop, kEnd)) compare(clean, clean.dialog, true);
+            for (uint32_t field : {kVersion, 0x54u}) {
+                NAME("%s, access %ld, another %s", c->name, n, field == kVersion ? "version" : "opcode");
+                if (!inHandler(*c, n)) return;
+                const uint32_t sp = registers().ssp, good = bus.peek(sp + field, 2);
+                bus.poke(sp + field, 2, good ^ 0x8000);
+                const size_t before = bus.log.size();
+                cpu->step();
+                check("PC", registers().pc, handler(kFormatError));
+                check("SSP", registers().ssp, sp - 8);
+                for (size_t i = before; i < bus.log.size(); i++)
+                    expect("an access to the coprocessor", bus.log[i].fc != 7);
+                bus.poke(sp + field, 2, good);
+                cpu->step(); // back to the RTE
+                cpu->step();
+                const Stop stop = go(c->end);
+                if (check(kStops[stop], stop, kEnd)) compare(clean, clean.dialog, true);
+            }
 
             // Any other damage: what happens is not defined, but the CPU does not hang in one step
             for (uint32_t o = 8; o < kLong; o += 2)

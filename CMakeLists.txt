@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14...3.31)
-project(yac68k VERSION 1.1.0 LANGUAGES CXX)
+project(yac68k VERSION 1.2.0 LANGUAGES CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(YAC68K_TOP_LEVEL ON)
@@ -27,28 +27,27 @@ set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_se
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
-# CPU models besides the MC68000 (README, "CPU model"). Off by default. The 68010 is complete; the 68020, 68EC020,
-# 68030, 68040 and 68060 are in progress (docs/compatibility.md, "In progress"). Each model adds its code and a 128 KB
-# opcode table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the same macro. A build
-# from the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010,
-# YAC68K_WITH_68020, YAC68K_WITH_68030, YAC68K_WITH_68040 or YAC68K_WITH_68060 is defined.
+# CPU models besides the MC68000 (README, "CPU model"). Off by default, and complete since 1.2 (the 68010 since 1.1).
+# Each model adds its code and a 128 KB opcode table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that
+# links yac68k sees the same macro. A build from the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only,
+# unless YAC68K_WITH_68010, YAC68K_WITH_68020, YAC68K_WITH_68030, YAC68K_WITH_68040 or YAC68K_WITH_68060 is defined.
 option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010))" OFF)
 if(YAC68K_WITH_68010)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
 endif()
-option(YAC68K_WITH_68020 "Include the MC68020 and MC68EC020 (Model::M68020, Model::M68EC020); not finished" OFF)
+option(YAC68K_WITH_68020 "Include the MC68020 and MC68EC020 (Model::M68020, Model::M68EC020)" OFF)
 if(YAC68K_WITH_68020)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68020)
 endif()
-option(YAC68K_WITH_68030 "Include the MC68030 and MC68EC030 (Model::M68030, Model::M68EC030); in no release yet" OFF)
+option(YAC68K_WITH_68030 "Include the MC68030 and MC68EC030 (Model::M68030, Model::M68EC030)" OFF)
 if(YAC68K_WITH_68030)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68030)
 endif()
-option(YAC68K_WITH_68040 "Include the MC68040, MC68LC040 and MC68EC040 (Model::M68040 ..., with Cpu::set68040()); in no release yet" OFF)
+option(YAC68K_WITH_68040 "Include the MC68040, MC68LC040 and MC68EC040 (Model::M68040 ..., with Cpu::set68040())" OFF)
 if(YAC68K_WITH_68040)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68040)
 endif()
-option(YAC68K_WITH_68060 "Include the MC68060, MC68LC060 and MC68EC060 (Model::M68060 ..., with Cpu::set68060()); in no release yet" OFF)
+option(YAC68K_WITH_68060 "Include the MC68060, MC68LC060 and MC68EC060 (Model::M68060 ..., with Cpu::set68060())" OFF)
 if(YAC68K_WITH_68060)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68060)
 endif()
@@ -124,7 +123,7 @@ endif()
 
 if(YAC68K_INSTALL)
   # cmake --install (CMake 3.15 or later) installs the library, the headers and a package config:
-  #   find_package(yac68k 1.1 REQUIRED)
+  #   find_package(yac68k 1.2 REQUIRED)
   #   target_link_libraries(your_target PRIVATE yac68k::yac68k)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)

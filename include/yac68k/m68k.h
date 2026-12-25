@@ -232,14 +232,14 @@ struct ControlRegisters {
 enum class Model : uint8_t {
     M68000 = 0,
     M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
-    M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
+    M68020 = 2,   // in builds with YAC68K_WITH_68020. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
-    M68030 = 4,   // in builds with YAC68K_WITH_68030; in no release yet
+    M68030 = 4,   // in builds with YAC68K_WITH_68030
     M68EC030 = 5, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
-    M68040 = 6,   // in builds with YAC68K_WITH_68040; in no release yet. Needs Cpu::set68040()
+    M68040 = 6,   // in builds with YAC68K_WITH_68040. Needs Cpu::set68040()
     M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 8, // the same without paged translation too, with access control registers
-    M68060 = 9,   // in builds with YAC68K_WITH_68060; in no release yet. Needs Cpu::set68060()
+    M68060 = 9,   // in builds with YAC68K_WITH_68060. Needs Cpu::set68060()
     M68LC060 = 10, // in builds with YAC68K_WITH_68060: the 68060 without its FPU. Needs Cpu::set68060(), no M68060Fpu
     M68EC060 = 11, // the same without paged translation too
 };

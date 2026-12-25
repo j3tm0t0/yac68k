@@ -36,17 +36,21 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 
 - The types, functions and constants in `include/yac68k/`, except `m68k::detail` and what the headers mark as internal.
 - What the README and the header comments say about them.
-- The build interface: the CMake targets `yac68k::yac68k`, `yac68k::mc68881` and `yac68k::fpu_040`, the `YAC68K_*` CMake
-  options, the variables of `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`,
-  `YAC68K_LONGJMP`, `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers that CI tests.
+- The build interface: the CMake targets `yac68k::yac68k`, `yac68k::mc68881`, `yac68k::fpu_040` and `yac68k::fpu_060`,
+  the `YAC68K_*` CMake options, the variables of `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`,
+  `YAC68K_SETJMP`, `YAC68K_LONGJMP`, `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers
+  that CI tests.
 
 Not part of it: `m68k::detail`, `m68k::fpu`, `include/yac68k/m68k_internal.h`, `include/yac68k/detail/`, the files in
 `src/` and their names, the test and bench programs, and the SingleStepTests baselines.
 
-The size and layout of `Cpu`, `Bus`, `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `M68040Unit`, `Mc68881`,
-`Mc68881State`, `FpuState` and `FpuExtended` may change in a minor version, not in a patch version. Build the library
-with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your program. With `find_package`,
-this means the installed library too.
+The size and layout of `Cpu`, `Bus`, `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `M68040Unit`, `M68040Fpu`,
+`M68060Unit`, `M68060Fpu`, `Mc68881`, `Mc68881State`, `FpuState`, `FpuExtended` and the other state and register structs
+of the models (`CacheState`, `MmuState`, `Cache030State`, `Mmu040State`, `Cache040State`, `Fpu040State`, `Mmu060State`,
+`Cache060State`, `Fpu060State`, `MmuRegisters`, `Mmu040Registers`, `Mmu060Registers`, `Control060Registers`,
+`M68060FpuRegisters`) may change in a minor version, not in a patch version. Build the library with the same compiler,
+the same C++ version and the same `YAC68K_*` definitions as your program. With `find_package`, this means the installed
+library too.
 
 The linker finds the usual mistake: a program that constructs a `Cpu` does not link with a library for which
 `detail::CpuCore` (the state of the CPU inside `Cpu`) has another size or alignment, or `CpuState` another size, for
@@ -56,8 +60,9 @@ differences are not detected, and neither are files of one program that were com
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
-- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Translation`, `Mc68881State`, `FpuState` or
-  `FpuExtended` by position, or takes them apart with structured bindings (fields may be added);
+- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Translation`, `Mc68881State`, `FpuState`,
+  `FpuExtended` or another of the structs above by position, or takes them apart with structured bindings (fields may be
+  added);
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 
@@ -69,27 +74,28 @@ change or remove them, and change their emulated behaviour, also where that woul
 are off by default (a CMake option) or used only by a model that is, so a program that does not use them is not
 affected.
 
-In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 68060):
+Nothing is in progress in 1.2. 1.1 had the 68020 and 68EC020 in progress; 1.2 declares them complete, and with them
+the 68030, 68040 and 68060 and the API that only these models use:
 
 - The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
-- After 1.1, the 68030 and 68EC030: `Model::M68030`, `Model::M68EC030`, the CMake option `YAC68K_WITH_68030` (off by
+- The 68030 and 68EC030: `Model::M68030`, `Model::M68EC030`, the CMake option `YAC68K_WITH_68030` (off by
   default), `MmuRegisters` with `Cpu::getMmuRegisters()` and `setMmuRegisters()`, `MmuState` and `Cache030State` with
   the functions that save and load them, and the 68030's bits of `ControlRegisters::cacr`.
-- After 1.1, `Cpu::translate()` with `Translation`, `TranslationFault`, `TranslationSource` and `CacheMode`, and
+- `Cpu::translate()` with `Translation`, `TranslationFault`, `TranslationSource` and `CacheMode`, and
   `Bus::peek32()`.
-- After 1.1, the 68040, 68LC040 and 68EC040: `Model::M68040`, `Model::M68LC040`, `Model::M68EC040`, the CMake option
+- The 68040, 68LC040 and 68EC040: `Model::M68040`, `Model::M68LC040`, `Model::M68EC040`, the CMake option
   `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu`
   (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`,
   `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with `Cpu::getMmu040Registers()` and `setMmu040Registers()`,
   `Cpu::hasDirtyCacheLines()`, `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`, and
   `Mmu040State`, `Cache040State` and `Fpu040State` with the functions that save and load them.
-- After 1.1, the 68060, 68LC060 and 68EC060: `Model::M68060`, `Model::M68LC060`, `Model::M68EC060`, the CMake option
+- The 68060, 68LC060 and 68EC060: `Model::M68060`, `Model::M68LC060`, `Model::M68EC060`, the CMake option
   `YAC68K_WITH_68060` (off by default), `Cpu::set68060()` with `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu`
   (`yac68k/m68060_fpu.h`) with `M68060FpuRegisters`, the library of the FPU (the CMake target `yac68k::fpu_060`,
   `YAC68K_FPU_060_SOURCES`, `YAC68K_FPU_060_SRCS`), `Mmu060Registers` with `Cpu::getMmu060Registers()` and
   `setMmu060Registers()`, `Control060Registers` with `Cpu::getControl060Registers()` and `setControl060Registers()`, and
   `CpuState::interruptHeld`.
-- After 1.1, for the 68030 and the 68040: `Bus::cacheInhibit()`, `BusClass::cacheInhibit` and `BusClass::termination`.
+- For the 68030, 68040 and 68060: `Bus::cacheInhibit()`, `BusClass::cacheInhibit` and `BusClass::termination`.
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
     `cpuSpaceWrite()` that the 68020 and later make (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor
@@ -100,12 +106,11 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 6
   - the instruction cache: `CacheState`, `Cpu::saveCacheState()`, `loadCacheState()` and `setCacheDisabled()`;
   - the fields `cacr`, `caar`, `msp` and `isp` of `ControlRegisters`;
   - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()` (the MC68881 on the 68020's bus).
-- The fields of `CpuState` that only the 68020 and later use. `CpuState` version 5 itself is fixed with 1.1, but a state
-  saved from a model in progress is not covered by the [saved states](#saved-states) rules: a later release may refuse
-  it.
+- The fields of `CpuState` that only the 68020 and later use. A state that 1.1 saved from a 68020 or 68EC020 (version 5)
+  is not covered by the [saved states](#saved-states) rules; 1.2 still accepts it.
 
-The 68000, the 68010 (with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a peripheral are
-complete, and the rules hold for them.
+The 68000, the 68010 (with `YAC68K_WITH_68010`, off by default), the later models and the MC68881 / MC68882 as a
+peripheral are complete, and the rules hold for them.
 
 ## Changes that need a major version
 
@@ -149,6 +154,9 @@ changed. The same rules hold for `Mc68881State` with the `FpuState` in it, and t
 | `CpuState` | 4, from 1.0 |
 | `Mc68881State` | 1, from 1.1 |
 | `FpuState` | 1, from 1.1 |
+| `CacheState`, `MmuState`, `Cache030State` | 1, from 1.2 |
+| `Mmu040State`, `Cache040State`, `Fpu040State` | 1, from 1.2 |
+| `Mmu060State`, `Cache060State`, `Fpu060State` | 1, from 1.2 |
 
 `VERSION` increases at most once per release. All changes of `CpuState` between two releases share one new value,
 so each new `VERSION` comes with one release. A state saved by a build of `main` between two releases may already carry
@@ -178,8 +186,8 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-1.0.0 ships `VERSION` 4. 1.1.0 ships 5 and also accepts 4. `main` has 6 since then, where the later models add their
-fields, and accepts 4 and 5.
+1.0.0 ships `VERSION` 4. 1.1.0 ships 5 and also accepts 4. 1.2.0 ships 6, where the later models add their fields, and
+accepts 4 and 5.
 
 ### CPU models
 

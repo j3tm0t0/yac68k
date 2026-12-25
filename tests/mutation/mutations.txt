@@ -333,7 +333,7 @@
 - uint8_t* p = nullptr;
 + uint32_t page = addr >> 16 & 0xff;
 + uint8_t* p = nullptr;
-@ m68020/registers_test
+@ m68020/ext_test
 
 [68020: TAS reads with 24 address bits]
 - v = bus_->tasRead(a & busMask(), fcData());
@@ -356,7 +356,7 @@
 - if (MODEL >= 2) t0flag_ = false;
 - idle(8);
 + idle(8);
-@ m68020/registers_test
+= equivalent: only the 68000 comes here: the frames of the others are in frame8(), fault020() and restart040(), which do not return
 
 [68020: an interrupt keeps T0]
 - tflag_ = t0flag_ = false;
@@ -2160,13 +2160,13 @@
 + const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
 + return v;
-@ m68030/icache_test
+@ m68030/timing_test
 
 [68030: a fill counts as a data cycle in its time]
 - t020_.fetching = true;
 - fetchLa_ = addr;
 + fetchLa_ = addr;
-@ m68030/icache_test
+@ m68030/timing_test
 
 [68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
@@ -2982,7 +2982,9 @@
 + if (len == 1) data[0] = read<1>(addr) << 24;
 + if (len == 2) data[0] = read<2>(addr) << 16;
 + if (MODEL == 6 && isDouble) beginDouble060(addr);
++ if (MODEL == 6 && !control) fpOperand060(addr, len);
 + for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
++ if (MODEL == 6) fpOperand060(0, 0);
 + if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
 = equivalent: a bus error of a read puts An back (undoInstr040()) before the frame is written, no trace or FP exception comes between, and the address is computed before; only getRegisters() in the Bus callback of the read shows it, and when An changes inside an instruction is not specified
 
@@ -4541,7 +4543,7 @@
 [MC68060 MMU: MOVEC of the default attributes alone does not turn the translation on]
 - translate040_ = (m.tc & (enable | 0x0338)) ||
 + translate040_ = (m.tc & enable) ||
-@ m68060/mmu_test
+@ m68060/access_error_test
 
 [MC68060 MMU: no new fetch after MOVEC to a register of the MMU]
 - if ((c >= 0x003 && c <= 0x007) || c == 0x806 || c == 0x807) return refetch();
@@ -4921,12 +4923,12 @@
 
 [MC68060: BKPT takes the time of ILLEGAL]
 - if (MODEL != 4) t020_.bkpt = t020_.special = true;
-@ m68060/exceptions_test
+= equivalent: since the 68060 has clocks of its own (src/m68060_timing.inc) it does not look at bkpt, and the exception sets special itself
 
 [MC68060: RTE of a frame $3 has no time]
 - rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, R_RTE_SIX_WORD,
 + rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, 0,
-@ m68060/exceptions_test
+= equivalent: since the 68060 has clocks of its own (src/m68060_timing.inc) no model that has frame $3 uses this table
 
 [MC68060: BKPT runs the word of the answer]
 - if (MODEL >= 4) return bkpt040(op);
@@ -4988,7 +4990,7 @@
 [MC68060 caches: a line of instructions starts at the half-line]
 - allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
 + allocate040(1, old, pa & ~7u, fc, true);
-@ m68060/cache_test
+@ m68060/saved_state_test
 
 [MC68060 caches: table searches read the data cache]
 - if (MODEL != 6 && dataCache040()) {
@@ -4999,7 +5001,7 @@
 + Unit& u = unit();
 + const int i = findLine040(0, pa);
 + if (locked) {
-@ m68060/cache_test
+@ m68060/mmu_test
 
 [MC68060 caches: table searches write the data cache]
 - if (MODEL != 6 && dataCache040()) {
@@ -5010,7 +5012,7 @@
 + Unit& u = unit();
 + const int i = findLine040(0, pa);
 + if (i >= 0)
-@ m68060/cache_test
+@ m68060/mmu_test
 
 [MC68060 caches: DPI is ignored]
 - const bool keep = MODEL == 6 && (cacr_ & CACR060_DPI);
@@ -5020,7 +5022,7 @@
 [MC68060 caches: CINV and CPUSH of a line look into one set]
 - const int next = scope == 1 ? 256 :
 + const int next = scope == 1 ? 512 :
-@ m68060/cache_test
+@ m68060/timing_rules_test
 
 [MC68060 caches: CINV and CPUSH are line F words]
 - if ((op & 0xffb8) == 0xf588) return opPlpa060(op);
@@ -5138,7 +5140,7 @@
 [MC68060 caches: a line that fails later is the first access]
 - u.cycleAddr_ = u.fillCount_ ? (pa & ~3u) + 4u * u.fillCount_ : pa;
 + u.cycleAddr_ = u.physical_[0];
-@ m68060/cache_test
+@ m68060/access_error_test
 
 [MC68060 caches: setModel() leaves the caches]
 - unit060_->clearCaches();
@@ -6136,7 +6138,7 @@
 [Bus lock: the lock of a table search's update of U is not known to endBusLock()]
 - if (lock) walkLocked_ = false, bus_->busLock(false);
 + if (lock) bus_->busLock(false);
-@ m68060/lock_test
+@ m68060/mmu_test
 
 [MC68060 saved state: LOCK ended without LE is accepted]
 - if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
@@ -6252,11 +6254,9 @@
 + inGroup0_ = true;
 @ m68060/lock_test
 
-[MC68060 BUSCR: reset leaves the bus locked]
+[MC68060 BUSCR: reset leaves its bits]
 - writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
-+ unit060_->buscr_ = 0;
-+ unit060_->lock_ = LOCK_NONE;
-+ lock060_ = false;
++ (void)0;
 @ m68060/lock_test
 
 # The clocks of the MC68040 (M13.15)
@@ -6682,7 +6682,7 @@
 - return;
 + case Timing060::BUFFERED:
 + break;
-@ m68060/timing_test
+= equivalent: the rule after the switch takes the same clocks: a write is buffered only with ESB and outside a lock
 
 [MC68060 timing: the next instruction does not wait for the write buffer before NOP]
 - if ((flags & T60F_SYNC) && bus <= M68060Unit::BUS_AHEAD && bus > end - now) end = m.busFree;
@@ -6975,6 +6975,7 @@
 
 [MC68060 access error: the address of the extension word]
 - if (fslw & FSLW_IO) addr = frameInstr_;
++ if (fslw & FSLW_IO) addr = u.access_.addr;
 @ m68060/mmu_test
 
 [MC68060 access error: RW = 11 only for locked accesses]
@@ -8105,7 +8106,7 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a later bus error undoes an exception with an odd vector]
-- fpu060_->undo_ = false;
+- if (hasFp060()) fpu060_->undo_ = false;
 - const uint16_t old = getSR();
 - inGroup0_ = true;
 + const uint16_t old = getSR();
@@ -8250,7 +8251,7 @@
 - cycles_ += (uint64_t)time;
 - t.data = 0;
 + cycles_ += (uint64_t)time;
-@ m68060/timing_test
+@ m68060/saved_state_test
 
 [MC68060 timing: BTST changes its register]
 - if (sz != 0) r.exec = rn;
@@ -8261,7 +8262,7 @@
 - if (!(op & 0x0100)) r.cls = Res060::UL;
 - eaRes060(f, 0, r);
 + if (!(op & 0x0100)) r.cls = Res060::UL;
-@ m68060/timing_test
+= equivalent: the end of resources060() adds the effective address of an instruction whose case has not added it
 
 [MC68060 timing: FMOVEM.X written as long words]
 - fpOperand060(a, 12);
@@ -8869,7 +8870,7 @@
 [68020 coprocessor: RTE of $B kind 7 takes a step opcode (+$54) that is not the instruction's]
 - if (!prefetched && w[0x54 / 2] != op) return false;
 + (void)prefetched;
-@ m68020/fault_sweep_test
+@ m68020/coprocessor_fault_test
 
 [68020 coprocessor: a wait that RTE of $B kind 7 starts with IRD not the operation word]
 - ird_ = copOp_;
@@ -9088,7 +9089,7 @@
 - if (MODEL == 6) {
 - t.row = -1;
 + if (MODEL == 6) {
-@ m68060/timing_test
+= equivalent: t.row is set again below, for every vector (the $B frame is of the 68020 and 68030 only)
 
 [MC68060 timing: an access error of CAS loses its failed cycle]
 - if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase);
@@ -9233,7 +9234,7 @@
 
 [MC68060 timing: MOVE16 (Ay)+ is no address result]
 - if (!(op & 0x10)) r.addr = r.base;
-@ m68060/timing_test
+@ m68060/timing_rules_test
 
 [MC68060 timing: MOVE16 (Ax)+,(Ay)+ does not use Ay]
 - r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
@@ -9242,7 +9243,7 @@
 
 [MC68060 timing: a push of the stack is no address result]
 - if (push) r.addr |= 0x8000;
-@ m68060/timing_test
+@ m68060/timing_rules_test
 
 [MC68060 timing: the stack is no address]
 - if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
@@ -9384,7 +9385,7 @@
 [MC68060 timing: PULSE has no row of its own]
 - case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : op == 0x4acc ? C60_PULSE : C60_NONE;
 + case 0x4ac8: return op == 0x4ac8 ? C60_SYNC_NONE : C60_NONE;
-@ m68060/unimplemented_test
+@ m68060/timing_rules_test
 
 [MC68060: HALT is an illegal instruction]
 - if (MODEL == 6 && op == 0x4ac8) return &C::template thunk<&C::opHalt060>;

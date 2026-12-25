@@ -18,10 +18,10 @@ permissions:
 jobs:
   mutations:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 300 # about 2 hours a part
     strategy:
       fail-fast: false
-      max-parallel: 8 # half of the machines, so that the CI of pull requests does not wait for the whole run
+      max-parallel: 16 # nearly all machines that the repository has: start it when no pull request waits for CI
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:

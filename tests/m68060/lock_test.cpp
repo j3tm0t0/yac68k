@@ -295,6 +295,16 @@ void testSequence() {
         check("BUSCR", buscr(), L | LE);
     }
 
+    // The same without another MOVEC to BUSCR: L alone asserts it again
+    start("loadState() inside, then a write", {MOVEC_TO, BY_D6, READ, WRITE}, L);
+    steps(2);
+    static m68k::CpuState inside;
+    cpu.saveState(inside);
+    expect("loadState() refused", cpu.loadState(inside));
+    steps(1);
+    same("L asserts LOCK again", text(), "L+ r4 3000* L- L+ w4 3100=5*");
+    setBuscr(0);
+
     // RTE as the first operand access: its reads of the frame are locked (choice: they are operands, UM60 4-2)
     start("RTE first", {MOVEC_TO, BY_D6, RTE}, L);
     mem.put(SSP, 2, 0x2700);
