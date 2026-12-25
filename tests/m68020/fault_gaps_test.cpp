@@ -485,6 +485,24 @@ void testCallmFetch(uint8_t count) {
     check(name, "stacked PC", b.r32(r.ssp + 2), 0x1104);
 }
 
+// A change from the 68EC020 to the 68020 with two marks, their addresses in 24 bits: the one after the PC and one
+// behind it get the PC's bits 31-24, so the distance to the PC is signed
+void testWiderBus() {
+    const char* name = "68EC020 to 68020 with marks before and after the PC";
+    setup({0x4e71, 0x4e71});
+    if (!expect(name, "setModel(M68EC020)", cpu.setModel(Model::M68EC020))) return;
+    CpuState st;
+    cpu.saveState(st);
+    st.pc = 0x01001002;
+    st.failedFetch = 0x1007;     // $1004, supervisor program
+    st.failedFetchNext = 0x0ff3; // $0FF0
+    if (!expect(name, "loadState()", cpu.loadState(st))) return;
+    if (!expect(name, "setModel(M68020)", cpu.setModel(Model::M68020))) return;
+    cpu.saveState(st);
+    check(name, "the mark after the PC", st.failedFetch, 0x01001007);
+    check(name, "the mark behind it", st.failedFetchNext, 0x01000ff3);
+}
+
 } // namespace
 
 
@@ -725,6 +743,7 @@ int main() {
     testCopWaitWithMark(true);
     testMovemA7ThirdMark();
     testNestedRteTrace();
+    testWiderBus();
     testHaltedMarkBehind();
     printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;

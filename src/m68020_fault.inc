@@ -34,7 +34,7 @@ template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
     if (!FAULT020) return readCycles<S, FAST>(addr, fc); // the 68040: no log (its frames are its own)
     uint32_t v;
-    if (replaying()) return gateRead020(S, addr, fc);
+    if (replaying()) return gateRead020<FAST>(S, addr, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -50,7 +50,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
     if (!FAULT020) return writeCycles<S, FAST>(addr, v, fc);
-    if (replaying()) return gateWrite020(S, addr, v, fc);
+    if (replaying()) return gateWrite020<FAST>(S, addr, v, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -98,7 +98,7 @@ template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint
 }
 
 // The rest of an operand, n bytes (1 to 4) at addr
-template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
+template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
     if (fc == 7) { // CPU space: one call, the whole operand (n is its size: CPU space has no partial operand)
         uint32_t v = 0;
         plainCycle(false);
@@ -107,17 +107,17 @@ template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int
     }
     switch (n) {
     case 1:
-        return readCycles<1>(addr, fc);
+        return readCycles<1, FAST>(addr, fc);
     case 2:
-        return readCycles<2>(addr, fc);
+        return readCycles<2, FAST>(addr, fc);
     case 3:
-        return readCycles<3>(addr, fc);
+        return readCycles<3, FAST>(addr, fc);
     default:
-        return readCycles<4>(addr, fc);
+        return readCycles<4, FAST>(addr, fc);
     }
 }
 
-template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
+template <int MODEL> template <bool FAST> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
     if (fc == 7) {
         plainCycle(true);
         if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
@@ -125,16 +125,16 @@ template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32
     }
     switch (n) {
     case 1:
-        writeCycles<1>(addr, v, fc);
+        writeCycles<1, FAST>(addr, v, fc);
         return;
     case 2:
-        writeCycles<2>(addr, v, fc);
+        writeCycles<2, FAST>(addr, v, fc);
         return;
     case 3:
-        writeCycles<3>(addr, v, fc);
+        writeCycles<3, FAST>(addr, v, fc);
         return;
     default:
-        writeCycles<4>(addr, v, fc);
+        writeCycles<4, FAST>(addr, v, fc);
     }
 }
 
@@ -147,7 +147,7 @@ template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int ski
 
 // The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
 // one made again at the frame's fault address; a read returns its value
-template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
+template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
     uint32_t v;
     if (replayLeft_) {
         replayLeft_--;
@@ -170,7 +170,7 @@ template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, 
         opFc_ = (uint8_t)fc;
         opWrite_ = false;
         opActive_ = true;
-        low = readRest020(rest, faultAddr_, fc);
+        low = readRest020<FAST>(rest, faultAddr_, fc);
         opActive_ = false;
     }
     v = skip ? faultPart_ << (8 * rest) | low : low;
@@ -178,7 +178,7 @@ template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, 
     return v;
 }
 
-template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
+template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
     if (replayLeft_) {
         replayLeft_--;
         istate_ += IS_CYCLE;
@@ -198,7 +198,7 @@ template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
         opFc_ = (uint8_t)fc;
         opWrite_ = true;
         opActive_ = true;
-        writeRest020(rest, faultAddr_, v & bytesMask(rest), fc);
+        writeRest020<FAST>(rest, faultAddr_, v & bytesMask(rest), fc);
         opActive_ = false;
     }
     faultUseOut_ = false;
@@ -586,6 +586,12 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
     keepMovem020();
+    // Stage C, the word after the first, of a long word whose fetch failed, and not used yet: RC without FC
+    // (UM30 8-28: "a fault occurred during a prefetch for the corresponding stage"), so that RTE fetches it again
+    // Kind 7: the stages after the PC of the step, whose IRC is the stage C image (snapIrc_, copMark()), as RTE fetches
+    // them first
+    const uint32_t stagePc = dialog ? (copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_) : instrPc_;
+    const bool noStageC = !used && pfMarked020(stagePc + 2, (startSR() & 0x2000) ? 6 : 2);
     clearFaults020();
     updateAttention();
     // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
@@ -668,8 +674,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }
-    // The data output buffer: the data of a failed write, to memory or to a coprocessor interface register
-    uint32_t out = (data && opWrite_) || (cir && write) ? opValue_ & bytesMask(rest) : 0;
+    if (noStageC) ssw |= 0x2000;
+    uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
     // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
     // (pending: a fault that is no data access, in a run by RTE that has read only what the log gave: kind 0 or 4)
@@ -687,7 +693,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // Bit 9: kind 1, the trace exception, taken again by RTE (+$30: the address of the traced instruction)
     w[0x08 / 2] = (uint16_t)(kind | (data || carry ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0) | (inTrace ? 0x200 : 0));
     w[0x0a / 2] = ssw;
-    w[0x0c / 2] = used ? 0 : snapIrc_; // stage C: the word after the first, as at the start; a failed word: 0
+    w[0x0c / 2] = used || noStageC ? 0 : snapIrc_; // stage C: the word after the first, as at the start; failed: 0
     w[0x10 / 2] = (uint16_t)((carry ? faultAddr_ : faultAddr) >> 16);
     w[0x12 / 2] = (uint16_t)(carry ? faultAddr_ : faultAddr);
     w[0x14 / 2] = (uint16_t)(instr >> 16);
@@ -698,10 +704,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x1e / 2] = dialog ? copOp_ : instrOp_;
     w[0x20 / 2] = (uint16_t)(delta >> 16);
     w[0x22 / 2] = (uint16_t)delta;
-    // Stage B address (UM 6-22); stage C is the word before. Kind 7: those after the PC of the step, whose IRC is the
-    // stage C image (snapIrc_, copMark()), as RTE fetches them first
-    const uint32_t stageB =
-        used ? pfWord_ + 2 : (dialog ? (copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_) : instr) + 4;
+    const uint32_t stageB = used ? pfWord_ + 2 : (dialog ? stagePc : instr) + 4; // stage B (UM 6-22); C is before it
     w[0x24 / 2] = (uint16_t)(stageB >> 16);
     w[0x26 / 2] = (uint16_t)stageB;
     w[0x28 / 2] = (uint16_t)((fits ? logN : 0) << 8 | (n & 0xff));
@@ -749,9 +752,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     YAC68K_LONGJMP(abort_, 1);
 }
 
-// RTE of a $A frame (32 bytes at sp; the first two long words read). RC set: the word at PC + 2 is fetched again,
-// clear: stage C is taken from the frame. The opcode at PC is always fetched (the frame has no stage D). The $A of a
-// failed opcode (FC set) names that opcode with FC and RC: its image is not used, the opcode is fetched again
+// RTE of a $A frame (32 bytes at sp; the first two long words read). RC and RB (not FC
+// and FB: UM30 8-28, 8-29) say what happens to stage C, the word at PC + 2, and stage B, that at PC + 4: set, it is
+// fetched again; clear, it is taken from the frame. The opcode at PC is always fetched (the frame has no stage D)
 template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_t lo) {
     uint16_t w[FRAME_A_SIZE / 2];
     w[0] = (uint16_t)(hi >> 16);
@@ -768,8 +771,16 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     a_[7] = sp + FRAME_A_SIZE;
     setSR(w[0]);
     if (pc & 1) return oddTarget020(pc);
+    imgKey_[0] = (ssw & 0x2000) ? 0 : ((pc + 2) & busMask()) | 1;
+    imgKey_[1] = (ssw & 0x1000) ? 0 : ((pc + 4) & busMask()) | 1;
+    imgVal_[0] = w[6];
+    imgVal_[1] = w[7];
+    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
     jump(pc);
-    if (!(ssw & 0xa000)) irc_ = w[6];
+    // Stage B goes to the holding register, in its long word: at PC + 2 = 4n it is there already, with stage C
+    if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
+    imgKey_[0] = imgKey_[1] = 0;
+    fetchHook_ = pfMark_[0] != 0;
 }
 
 // RTE of $B: stage C and B from their images where RC / RB are clear (the handler may have filled them), for the

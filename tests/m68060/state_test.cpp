@@ -89,8 +89,9 @@ M68060Fpu fpu60;
 
 // A 68040 that has run NOPs up to the faulting words: a fetch failed and waits (CpuState::failedFetch), the PC is that
 // of the last NOP before kFault
-bool pendingFetch040() {
+bool pendingFetch040(bool ext = false) {
     bus.setup();
+    if (ext) bus.put16(kFault - 2, 0x303c); // MOVE.W #<data>,D0, its extension word at kFault
     if (!cpu.set68040(&unit40, &fpu40) || !cpu.setModel(Model::M68040)) return false;
     cpu.reset();
     for (int i = 0; i < 8 && cpu.pc() < kFault - 2; i++) cpu.step();
@@ -138,6 +139,47 @@ void testRetry() {
     s.model = Model::M68060;
     CHECK_EQ(cpu.loadState(s), 1);
     checkFrame("loadState() of a 68040's state with a failed fetch, as a 68060");
+}
+
+// The same with memory that answers again after the change of model: the fetch is still the one that failed (an access
+// error when its word is used), and RTE of its frame fetches the word: as an opcode, and as an extension word
+void testRecovered() {
+    for (int i = 0; i < 4; i++) {
+        const bool load = i & 1, ext = i >= 2;
+        printf("%s, memory answers again, the word is %s\n", load ? "loadState()" : "setModel(68060)",
+               ext ? "an extension word" : "an opcode");
+        bus.faulting = true;
+        if (!pendingFetch040(ext)) {
+            printf("  no pending fetch on the 68040\n");
+            failures++;
+            continue;
+        }
+        static CpuState s;
+        cpu.saveState(s);
+        CHECK_EQ(cpu.setModel(Model::M68060), 1);
+        if (load) {
+            cpu.reset();
+            s.model = Model::M68060;
+            CHECK_EQ(cpu.loadState(s), 1);
+        }
+        bus.faulting = false;
+        bus.put16(kFault, ext ? 0x1234 : 0x7005); // MOVEQ #5,D0
+        bus.put16(kHandler, 0x4e73);              // RTE
+        if (!ext) cpu.step();                     // the NOP before it
+        cpu.step();
+        CHECK_EQ(cpu.pc(), kHandler);
+        Registers r;
+        cpu.getRegisters(r);
+        CHECK_EQ(bus.get32(r.ssp + 2), ext ? kFault - 2 : kFault);
+        CHECK_EQ(bus.get32(r.ssp + 8), ext ? kFault - 2 : kFault); // the first word of the instruction (UM60 8-22)
+        cpu.step(); // RTE
+        cpu.step();
+        cpu.getRegisters(r);
+        CHECK_EQ(cpu.pc(), kFault + 2);
+        CHECK_EQ(r.d[0], ext ? 0x1234 : 5);
+        CHECK_EQ(r.ssp, kSsp);
+    }
+    bus.faulting = true;
 }
 
 // CpuState::cacheDisabled: refused for the 68060, as setCacheDisabled() refuses it; nothing changes
@@ -265,6 +307,7 @@ void testUserFetch() {
 
 int main() {
     testRetry();
+    testRecovered();
     testCacheDisabled();
     testOtherFields();
     testFrames();

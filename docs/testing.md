@@ -263,7 +263,20 @@ cd build && ctest
   manuals: MC68060 code saves the registers and makes each operand access with MOVES, for CAS2 and misaligned CAS
   between writes to BUSCR; the calculation is C++. Random programs with interrupts and trace have to give the same
   registers, flags, memory and exceptions as on the MC68020 and MC68040 of the build, and literal cases the results of
-  the PRM.
+  the PRM. The test fails if it has not compared every program; in a build without the other two models, only the
+  literal cases have expected results.
+- `m68060_saved_state_test` (with `YAC68K_WITH_68060`): random programs on two MC68060. One runs on, the other one is
+  saved after each step and loaded into another `Cpu`; clocks, calls of the `Bus` and registers stay the same, also
+  with STOP, LPSTOP, trace, interrupts, bus errors, BUSCR and FP instructions. An instruction fetch that fails, for each
+  cause in the fault status long word. States that are damaged, impossible, of an older version or of another model. The
+  states of the MMU, the caches and the FPU are tested as soon as the headers declare them.
+- `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State` and `Fpu060State` field by field: which
+  values are accepted and refused, that a refused state changes nothing, and that a load alone brings back BUSCR, PCR,
+  the MMU registers and the ATCs. `Mmu060State` also on the MC68LC060, and on the MC68EC060, which refuses each entry.
+- `m68060_translate_test` (with `YAC68K_WITH_68060`): `Cpu::translate()` for reads and writes with each function code on
+  random trees with random bits in TC, against the reference model of the MMU, and against the accesses of MOVES and
+  PLPA in the core. Then every field after the faults that end a search early, and descriptors that cannot be read, also
+  on the MC68LC060; and the MC68EC060, which has no table search.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the

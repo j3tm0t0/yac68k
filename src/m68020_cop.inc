@@ -121,6 +121,8 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
     opSize_ = (uint8_t)size;
+    opPart_ = 0;
+    opWrite_ = false;
     uint32_t v = 0;
     if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
     return size == 4 ? v : v & ((1u << (8 * size)) - 1);
@@ -139,7 +141,8 @@ template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc): also the data, for its DOB
     opSize_ = (uint8_t)size;
-    opValue_ = v;
+    opValue_ = v; // the data output buffer
+    opWrite_ = true;
     if (!bus_->cpuSpaceWrite(a, size, size == 4 ? v : v & ((1u << (8 * size)) - 1))) busError(a, true, 7);
 }
 
@@ -159,7 +162,7 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     const uint32_t scan = pc_ + 2;
     setFaultPc(pc_);
     const uint16_t old = getSR();
-    saveSys(); // (a bus error on the frame puts S, M and the trace bits back)
+    saveSys(); // a bus error on the frame or the vector puts S, M and the trace bits back (src/m68020_fault.inc)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(4);
