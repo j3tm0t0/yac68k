@@ -9431,9 +9431,9 @@
 
 [68030 speed: a read with nothing done takes over the bytes of an earlier one]
 - const uint32_t part = done ? opPart_ : 0;
-- // The read of TAS
+- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
 + const uint32_t part = opPart_;
-+ // The read of TAS
++ if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
 @ m68030/fault_test
 
 [68020 speed: the cycles of a read before the failed one are not counted]
