@@ -118,9 +118,10 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
     }
 }
 
-// No extension block (so no classes) and no translation
+// No extension block (so no classes) and no translation tables: an address that TTx translate stays the same, and who
+// needs their CI bits (xlatCi_) calls translate()
 template <int MODEL> YAC68K_HOT bool Core<MODEL>::plainBus() const {
-    return !extMem_ && !(MODEL == 3 && ((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) != 0);
+    return !extMem_ && !(MODEL == 3 && (tc_ & TC_E));
 }
 
 // An operand of S bytes at any address. Most are one bus cycle, made here; the others, and all with an extension block
