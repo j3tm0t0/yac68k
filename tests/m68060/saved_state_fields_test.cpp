@@ -89,7 +89,7 @@ void add(Fields& f, const m68k::Mmu060State::Atc& a) {
 Fields fields(const m68k::Mmu060State& s) {
     const m68k::Mmu060Registers& r = s.registers;
     Fields f = {s.version, (uint64_t)s.model, r.tc,   r.urp,           r.srp,         r.itt0,
-                r.itt1,    r.dtt0,            r.dtt1, s.control.buscr, s.control.pcr, s.fetchFault};
+                r.itt1,    r.dtt0,            r.dtt1, s.control.buscr, s.control.pcr, s.fetchFault, s.lock};
     add(f, s.inst), add(f, s.data);
     return f;
 }
@@ -145,7 +145,7 @@ void testMmu(Model model) {
     EXPECT(s0, false, s.registers.srp = 0x100);
     EXPECT(s0, true, s.registers.dtt1 = 0xffffe364);
     EXPECT(s0, false, s.registers.itt0 = 0x10);
-    EXPECT(s0, true, s.control.buscr = 0xf0000000);
+    EXPECT(s0, true, s.control.buscr = 0xf0000000; s.lock = 1);
     EXPECT(s0, false, s.control.buscr = 0x08000000);
     EXPECT(s0, true, s.control.pcr |= 0x83);
     EXPECT(s0, false, s.control.pcr |= 4);
@@ -178,6 +178,14 @@ void testMmu(Model model) {
     m68k::Mmu060State again;
     clear(again);
     CHECK(load(m, s) && save(m, again) && fields(again) == fields(s0), "an entry that is not valid");
+
+    // LOCK of BUSCR: not 0 exactly with L, at most 3
+    EXPECT(s0, false, s.lock = 1);
+    for (uint8_t lock = 1; lock <= 3; lock++) EXPECT(s0, true, s.control.buscr = 0xa0000000; s.lock = lock);
+    for (uint8_t lock = 1; lock <= 2; lock++) EXPECT(s0, true, s.control.buscr = 0x80000000; s.lock = lock);
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 3); // only the write with LE ends it
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 0);
+    EXPECT(s0, false, s.control.buscr = 0x80000000; s.lock = 4);
 
     // Why a fetch failed: only with CpuState::failedFetch, and of its kind
     EXPECT(s0, false, s.fetchFault = 0x200);

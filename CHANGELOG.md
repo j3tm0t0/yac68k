@@ -19,9 +19,12 @@ the changes listed under "Unreleased".
   `loadState()`, `setRegisters()`, `reset()`, a halt, a change of model and every exception clear it.
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
-  copies L and LE to SL and SLE and ends the lock before its frame, and a change of model ends it too; an operand's
-  access error under L has LK in the fault status long word. `sizeof(M68060Unit)` grows by 4 bytes, `sizeof(Cpu)`
-  does not change ([README](README.md#cpu-model), #195).
+  copies L and LE to SL and SLE and ends the lock before its frame, and a change of model and `loadState()` end it
+  too; an operand's access error under L has LK in the fault status long word. On every model, `reset()`,
+  `loadState()` and a change of model end a bus lock that a callback left by leaving `step()` with `longjmp` inside
+  TAS, CAS, CAS2 or a table search. `Mmu060State` gets `lock`, the state of LOCK, which `loadMmu060State()` restores
+  with a call of `busLock()` if it changes. `sizeof(M68060Unit)` grows by 4 bytes, `sizeof(Cpu)` does not change
+  ([README](README.md#cpu-model), #195).
 - 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
   DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
   access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()`, `cacheSnoopRead()`,

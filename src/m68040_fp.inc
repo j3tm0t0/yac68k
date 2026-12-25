@@ -127,8 +127,10 @@ void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t
         writeRestart<2>(addr, v);
     } else {
         if (MODEL == 6 && !control) fpOperand060(addr, len); // src/m68060_timing.inc
+        const bool held = MODEL == 6 && holdLock060(); // one operand for LE (src/m68k_core.h)
         for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
         if (MODEL == 6) fpOperand060(0, 0);
+        if (MODEL == 6) endOperand060(held);
     }
 }
 

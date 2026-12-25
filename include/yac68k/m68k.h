@@ -550,6 +550,7 @@ public:
     bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
     // 68060: L in the BUSCR is set and LOCK waits for an operand or is asserted; operands go the slow way
     bool lock060_ = false;
+    bool lockHeld060_ = false; // the first part of a bit field in 5 bytes: LE ends the lock only after the last one
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
     bool faultPcSet_ = false;  // reset per instruction
@@ -947,6 +948,7 @@ public:
     void setLock060(uint8_t state);
     void writeBuscr060(uint32_t v);
     void exceptionBuscr060();
+    void endBusLock(); // every model: also the lock of TAS, CAS, CAS2 and a table search
     bool setControl060Registers(const Control060Registers& r);
     static bool validMmu060Registers(const Mmu060Registers& r);
     bool validControl060Registers(const Control060Registers& r) const;

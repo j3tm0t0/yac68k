@@ -1480,17 +1480,23 @@ bool start060(m68k::Cpu& cpu) {
   UM60 C-7). `busLock(false)` comes after the bus cycles of the first operand write while LE is set, or when a MOVEC
   clears L. Choices:
   - After that write the accesses are not locked while L stays set; a MOVEC that writes L = 1 again starts a new
-    sequence. LE without L does nothing. If the last write is misaligned (the manual forbids it), the lock ends after
-    its part on the first page.
-  - The operands of the sequence call the Bus, also in a fast page, as those of CAS. TAS, CAS and the update of U in a
-    table search make no calls of their own inside the sequence.
+    sequence. LE without L does nothing. The lock ends after the whole operand, also when it is misaligned (the manual
+    forbids it for the last write) and its bus cycles are in two lines or pages, with the data cache on or off; an FP
+    operand of 8 or 12 bytes and a bit field in 5 bytes are one operand each.
+  - The operands of the sequence call the Bus, also in a fast page and in a page that the fast path knows, as those of
+    CAS. TAS, CAS and the update of U in a table search make no calls of their own inside the sequence.
   - Every exception copies L to SL and LE to SLE, clears L and LE, and calls `busLock(false)` if the lock was asserted:
     before its frame, and for an interrupt before the acknowledge cycle. SLE is a copy, although Figure 7-5 gives it the
     opposite sense. A second exception, a bus error on the frame for example, copies again. Reset and a change of
     model end the lock too.
-  - `setControl060Registers()` writes BUSCR as MOVEC does. Whether the lock is asserted is not saved: with L set, it
-    comes with the next operand access unless it is asserted already. `loadState()` and `setRegisters()` leave BUSCR
-    and the lock alone.
+  - `setControl060Registers()` writes BUSCR as MOVEC does: with L set, LOCK comes with the next operand access unless
+    it is asserted already. `Mmu060State` has BUSCR and the state of LOCK; `loadMmu060State()` calls `busLock()` if
+    that changes whether LOCK is asserted, as its last step. `setRegisters()` leaves BUSCR and the lock alone.
+    `loadState()`, also of the same model, keeps BUSCR (it is not part of `CpuState`) but negates LOCK with
+    `busLock(false)` if it is asserted: with L set, the next operand access asserts it again; a lock that the write
+    with LE has ended stays ended. Load `Mmu060State` after it to have the saved state of LOCK again.
+  - `reset()`, `loadState()` and a change of model also end, with one `busLock(false)`, a lock that a Bus callback
+    left behind when it left `step()` with `longjmp` inside TAS, CAS, CAS2 or a table search (on every model).
   - The reads of RTE's frame are operands: as the first access after L is set, they are locked. A table search whose
     update of U comes before the first locked access locks the bus for that update on its own.
   - LK in the FSLW: for an operand's access error while L is set (UM60 8-22), also after the write with LE; not for an
@@ -1955,12 +1961,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Mmu040State` (`yac68k/m68040.h`) | `saveMmu040State()`, `loadMmu040State()` | the MMU registers and both ATCs (68EC040: the access control registers, and no entry) |
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
-  | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
+  | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, the state of LOCK, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
   | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines; about 20 Kbytes |
   | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 
   With them, a 68030, 68040 or 68060 continues exactly as without the interruption: the same bus cycles, table searches
-  and clocks. Call `loadState()` first, because it selects the model and empties the caches, then the others in any
+  and clocks (on the 68060 not yet the clocks: what one instruction leaves for the next in its timing is not saved). Call `loadState()` first, because it selects the model and empties the caches, then the others in any
   order, and nothing after them that flushes (`setMmuRegisters()`, `setMmu040Registers()`, `setMmu060Registers()`). If
   you leave them out, a `Cpu` that had another model before has its MMU off and its FPU as after a reset; one that had
   the same model keeps its MMU registers, ATC and FPU, which may not fit the memory that you restore. Each function of
