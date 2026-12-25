@@ -9,7 +9,7 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-## 1.2.0 (DATE)
+## 1.2.0 (2026-12-26)
 
 The MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and MC68EC040, and the MC68060, MC68LC060
 and MC68EC060 are complete: the rules of [docs/compatibility.md](docs/compatibility.md) hold for them and for the API

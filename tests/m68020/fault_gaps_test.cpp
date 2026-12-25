@@ -336,7 +336,7 @@ void testThirdMark() {
     sameRegs(name, ref, regs());
 }
 
-// MOVE.L (d8,A0,D1.W),D0 or MOVE.L (d16,A1),(d8,A0,D1.W) at $1002: a fault on the data access, then the handler
+// MOVE.L (d8,A0,D1.W),D0 or MOVE.L (d16,A1),(d8,A0,D1.W) at $1002 or $1004: a fault on the data access, then the handler
 // clears RC or RB and puts a reserved extension word (full format, bit 3 set) into the stage image. The run after
 // RTE: the next long word fails on its fetch (deferred), then the reserved word is the illegal instruction exception
 // (vector 4, stacked PC the instruction). The images were for that run only (README): when the handler of vector 4
@@ -345,7 +345,7 @@ void testImages() {
     struct Case {
         const char* name;
         std::vector<uint16_t> code;
-        bool stageB;   // the reserved word is the image of stage B ($1006), else of stage C ($1004)
+        bool stageB;   // the reserved word is the image of stage B (instruction + 4), else of stage C (+ 2)
         bool rc;       // RC set: stage C is fetched again, only stage B's image is used
         uint32_t fail; // the long word whose fetch fails in the run after RTE
         bool cache;    // with the instruction cache

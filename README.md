@@ -538,7 +538,9 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     DF set its remaining bytes are made again at the frame's fault address; with DF clear the handler did them (a read
     takes them from the data input buffer, +$2C). A write made again sends the data output buffer (+$18), so a register
     that the handler has changed does not change it. The offset and width that a bit field in memory takes from Dn are
-    those of the first run too. A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set, the bus
+    those of the first run too. The accesses after the failed one use the registers as the handler leaves them: with
+    another data register, the last byte of a BFINS of 5 bytes is the new one's, and with another An, an operand that
+    was read at the old address is written at the new one. A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set, the bus
     locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on after it with the
     SR of the frame (UM 6-25). With DF set the fault address and the data output buffer of a locked sequence have no
     effect: every access of it is made again as the instruction has it (a choice). The same is true, with DF set or
@@ -552,8 +554,8 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     frame of the run after RTE. Other data that an instruction wrote below the supervisor SP is overwritten by the frame
     (this is not kept).
   - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0 and
-    +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the
-    change of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
+    +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words (the reads, and
+    the Dn with the offset and width of a bit field), and the change of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
     instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that
     do not fit, is a format error. A handler may change the SR, the PC of $A (RTE of $B has the address of the
     instruction in the internal words), DF, RC and RB of the SSW, the data output and input buffers, the fault address
@@ -727,7 +729,7 @@ The sections above give the details.
 | Cache | MOVE to CCR empties the holding register; ANDI, EORI and ORI to CCR do not | UM 4-1: "an instruction ... that can modify the SR" |
 | Cache | On the 68EC020 the tag keeps A31-A24 | UM 4-1 |
 | Bus error | A bus error on a prefetch is taken when a word of its long word is used, with $A at the instruction boundary for the next opcode | UM 6.1.2 (6-4) allows either |
-| Bus error | The internal words of $B (the log of completed reads, the state to continue) are the library's own, with a version; RTE refuses another version with the format error | UM 6-24 leaves them to the chip |
+| Bus error | The internal words of $B (the log, the state to continue) are the library's own, with a version; RTE refuses another version with the format error | UM 6-24 leaves them to the chip |
 | Bus error | RTE of $B with DF set makes the faulted write again with the data output buffer of the frame, at its fault address, also if the handler has changed them; for TAS, CAS and CAS2 it runs the whole instruction again, and for the frame of an illegal instruction, privilege violation, line A or line F exception the whole exception, and neither has an effect | UM30 8-29, 8-30: the handler should change only the SR, the data input buffer, DF, RC, RB and the images; 8-31: RTE "reruns the entire instruction" |
 | Address error | An odd branch target is taken at the end of the instruction: $A, stacked PC the odd target, no bus cycle at it; DBcc whose count runs out reads the word at the even address below an odd target | UM 6.1.3, 6-22 |
 | Reset | SFC, DFC, CAAR, MSP and USP keep their values | not given |
