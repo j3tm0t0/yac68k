@@ -363,7 +363,7 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
     case Timing060::BUFFERED: busBeside060(2 + waits); return;
     default: break;
     }
-    if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !busLocked_ && !inGroup0_) {
+    if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040() && !inGroup0_) {
         busBeside060(2 + waits); // a write of a fast page, without caches: through the store buffer
         return;
     }

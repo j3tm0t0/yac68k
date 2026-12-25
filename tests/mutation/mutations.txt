@@ -7842,3 +7842,8 @@
 - for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>
 + for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>
 @ m68060/timing_test
+
+[MC68060 time: a write of a fast page while L of the BUSCR is set goes through the store buffer]
+- if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !locked040() && !inGroup0_) {
++ if (write && m.kind != Timing060::PRECISE && (cacr_ & CACR060_ESB) && !busLocked_ && !inGroup0_) {
+@ m68060/fast_clocks_test
