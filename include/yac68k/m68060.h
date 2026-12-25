@@ -15,7 +15,7 @@
 // The MC68LC060 (Model::M68LC060) and MC68EC060 (Model::M68EC060) have no FPU: cpu.set68060(&unit, nullptr), without
 // yac68k/m68060_fpu.h and its library.
 // Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
-// Nothing here allocates memory. Still in progress (README, "CPU model").
+// Nothing here allocates memory. In no release yet (README, "MC68060").
 #pragma once
 #include "detail/unit_040.h"
 #include "m68k.h"
@@ -119,9 +119,9 @@ struct Mmu060State {
     // Why the instruction fetch of CpuState::failedFetch failed: its bits of the fault status long word (UM 8-22 to
     // 8-24). 0 if none waits, or if the reason is not known: the access error then has only PF or RE
     uint32_t fetchFault;
-    // LOCK of BUSCR (README, "BUSCR"): 0 none (L is clear), 1 waits for the next operand access, 2 asserted, 3 ended
-    // by the write with LE while L stays set. Not 0 exactly when L in control.buscr is set; 3 only with LE.
-    // loadMmu060State() calls Bus::busLock() if that changes whether LOCK is asserted, as its last step
+    // LOCK of BUSCR (README, "Bus lock of the 68060"): 0 none (L is clear), 1 waits for the next operand access, 2
+    // asserted, 3 ended by the write with LE while L stays set. Not 0 exactly when L in control.buscr is set; 3 only
+    // with LE. loadMmu060State() calls Bus::busLock() if that changes whether LOCK is asserted, as its last step
     uint8_t lock;
 };
 
@@ -161,7 +161,7 @@ struct Cache060State {
     } timing;
 };
 
-// The memory management units and the caches of the MC68060, and what the access error needs. About 21,800 bytes,
+// The memory management units and the caches of the MC68060, and what the access error needs. About 23,000 bytes,
 // 16,384 of them the data of the caches: on a small system better a static object than one on the stack
 class M68060Unit : private detail::CacheUnit040<128> {
 public:

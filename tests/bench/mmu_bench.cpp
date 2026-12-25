@@ -63,7 +63,8 @@ double now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Million instructions per second. The clocks are not those of these models yet, so they are not printed
+// Million instructions per second: the cycles per instruction differ with the caches and the MMU, so clocks per
+// second would not compare the forms
 double measure(m68k::Model model, bool mmu, bool fastPages, bool caches, bool fastPath, double seconds) {
     memset(board.ram, 0, sizeof board.ram);
     put16(2, 0xf000); // SSP
