@@ -604,21 +604,23 @@ template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     return true;
 }
 
-// 68010: the start of an instruction, or of the exception processing between two
+// 68010 to 68030: the start of an instruction, or of the exception processing between two. The 68060: only what it
+// needs (beginSnap020())
 template <int MODEL> void Core<MODEL>::beginInstruction() {
     instrPc_ = pc_;
-    instrOp_ = ird_;
     // A plain copy measures as well as keeping only the registers an instruction can change, or those it writes
     for (int i = 0; i < 8; i++) {
         snapD_[i] = d_[i];
         snapA_[i] = a_[i];
     }
-    snapInactiveSp_ = inactiveSp_;
     snapFlags_[0] = flagX_;
     snapFlags_[1] = flagN_;
     snapFlags_[2] = flagZ_;
     snapFlags_[3] = flagV_;
     snapFlags_[4] = flagC_;
+    if (MODEL == 6) return;
+    snapInactiveSp_ = inactiveSp_;
+    instrOp_ = ird_;
     snapIrc_ = irc_;
     istate_ = 0;
 }
