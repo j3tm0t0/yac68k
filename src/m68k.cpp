@@ -80,9 +80,11 @@ void clearMissing(detail::CpuCore* c) {
     // stay as they are (0). One of the 68040 becomes their mark: taken when its word is used
     const bool marks = detail::CpuCore::hasMarks(c->model_);
     if (!marks) c->clearFaults020();
+    c->clearRerun();
     if (marks && c->failedFetch_) {
         c->pfMark_[0] = c->failedFetch_;
         c->pfMark_[1] = 0;
+        c->pfLow_ = 0;
         c->fetchHook_ = c->pipeFault_ = true;
         c->failedFetch_ = 0;
         c->failedFetchAtc_ = false; // (a bus error on these models, whatever the 68040's cause was)
@@ -123,6 +125,10 @@ void clearMissing(detail::CpuCore* c) {
 }
 
 void switchTo(unsigned char* storage, Model model) {
+    // A bus lock, and one of BUSCR, end with the old model (src/m68k_state.cpp)
+    detail::CpuCore* old = YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage));
+    old->endBusLock();
+    if (detail::CpuCore::is060(old->model_) && old->lock060_) old->setLock060(detail::CpuCore::LOCK_NONE);
     // An if chain, not a switch: coverage would count the #ifdef lines between the cases as code that never runs
     void (*make)(unsigned char*, Model) = &switchCore<0>;
 #ifdef YAC68K_WITH_68010
@@ -286,6 +292,7 @@ bool Cpu::loadState(const CpuState& s) {
     // Everything is checked before anything changes; the model is checked here, where setModel() checks it (after the
     // version: another version may not have it)
     if (!modelAvailable(s.model) || !objectsSet(core(), s.model) || !detail::CpuCore::validState(s)) return false;
+    core()->endBusLock(); // BUSCR is not part of the state: with L set, LOCK waits for the next operand
     if (s.model != core()->model_) switchTo(storage_, s.model);
     core()->assignState(s);
     return true;
@@ -296,7 +303,7 @@ bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setCon
 bool Cpu::setCacheDisabled(bool disabled) {
     if (!core()->hasCacheDisable()) return false;
     core()->cacheDisabled_ = disabled;
-    if (detail::CpuCore::is040(core()->model_)) core()->updateSlow040();
+    if (detail::CpuCore::is040(core()->model_) || detail::CpuCore::is060(core()->model_)) core()->updateSlow040();
     return true;
 }
 
@@ -386,6 +393,39 @@ bool Cpu::saveCache040State(Cache040State&) const { return false; }
 bool Cpu::loadCache040State(const Cache040State&) { return false; }
 #endif
 
+// The MMUs and caches of the 68060
+#ifdef YAC68K_WITH_68060
+bool Cpu::saveMmu060State(Mmu060State& s) const {
+    if (!detail::CpuCore::is060(core()->model_)) return false;
+    core()->saveMmu060State(s);
+    return true;
+}
+
+bool Cpu::loadMmu060State(const Mmu060State& s) {
+    if (!detail::CpuCore::is060(core()->model_) || !core()->validMmu060State(s)) return false;
+    core()->assignMmu060State(s);
+    return true;
+}
+
+bool Cpu::saveCache060State(Cache060State& s) const {
+    if (!detail::CpuCore::is060(core()->model_)) return false;
+    core()->saveCache060State(s);
+    return true;
+}
+
+bool Cpu::loadCache060State(const Cache060State& s) {
+    if (!detail::CpuCore::is060(core()->model_) || s.model != core()->model_ || !detail::CpuCore::validCache060State(s))
+        return false;
+    core()->assignCache060State(s);
+    return true;
+}
+#else
+bool Cpu::saveMmu060State(Mmu060State&) const { return false; }
+bool Cpu::loadMmu060State(const Mmu060State&) { return false; }
+bool Cpu::saveCache060State(Cache060State&) const { return false; }
+bool Cpu::loadCache060State(const Cache060State&) { return false; }
+#endif
+
 bool Cpu::translate(uint32_t logical, int fc, bool write, Translation& t) const {
     t.physical = logical & core()->addrMask_;
     t.fault = TranslationFault::None;
@@ -400,21 +440,33 @@ bool Cpu::translate(uint32_t logical, int fc, bool write, Translation& t) const 
 #ifdef YAC68K_WITH_68040
     else if (detail::CpuCore::is040(core()->model_)) coreAs<4>(storage_)->translateOnly040(logical, fc, write, t);
 #endif
+#ifdef YAC68K_WITH_68060
+    else if (detail::CpuCore::is060(core()->model_)) coreAs<6>(storage_)->translateOnly040(logical, fc, write, t);
+#endif
     (void)write;
     return t.fault == TranslationFault::None;
 }
 
-#ifdef YAC68K_WITH_68040
 bool Cpu::cacheSnoopRead(uint32_t physical, uint32_t length) {
-    return !detail::CpuCore::is040(core()->model_) || coreAs<4>(storage_)->snoop040(physical, length, false);
+    (void)physical, (void)length; // without the 68040 and the 68060
+#ifdef YAC68K_WITH_68040
+    if (detail::CpuCore::is040(core()->model_)) return coreAs<4>(storage_)->snoop040(physical, length, false);
+#endif
+#ifdef YAC68K_WITH_68060
+    if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, false);
+#endif
+    return true;
 }
 bool Cpu::cacheSnoopWrite(uint32_t physical, uint32_t length) {
-    return !detail::CpuCore::is040(core()->model_) || coreAs<4>(storage_)->snoop040(physical, length, true);
-}
-#else
-bool Cpu::cacheSnoopRead(uint32_t, uint32_t) { return true; }
-bool Cpu::cacheSnoopWrite(uint32_t, uint32_t) { return true; }
+    (void)physical, (void)length;
+#ifdef YAC68K_WITH_68040
+    if (detail::CpuCore::is040(core()->model_)) return coreAs<4>(storage_)->snoop040(physical, length, true);
 #endif
+#ifdef YAC68K_WITH_68060
+    if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, true);
+#endif
+    return true;
+}
 
 void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 

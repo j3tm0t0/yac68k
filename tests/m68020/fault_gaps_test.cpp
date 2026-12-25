@@ -413,22 +413,27 @@ void callmSetup(uint8_t count) {
 
 // A fault on a read late in the copy: the log does not fit, kind 2. RTE of it is the format error (vector 14, frame
 // $0, stacked PC CALLM; README), below the $B frame
-void testCallmData() {
-    const char* name = "CALLM, 20 bytes of arguments, a fault in the copy";
-    callmSetup(20);
+// With 255 bytes it has more bus accesses than the core counts in 8 bits: the first write of the module's frame fails
+void testCallmData(bool frame) {
+    const char* name = frame ? "CALLM, 255 bytes of arguments, a fault in the module's frame"
+                             : "CALLM, 20 bytes of arguments, a fault in the copy";
+    const uint8_t count = frame ? 255 : 20;
+    callmSetup(count);
     cpu.step();
     const Registers ref = regs();
     if (!check(name, "the reference: the module's entry", ref.pc, 0x1102)) return;
     check(name, "the reference: D7", ref.d[7], 0x12345678);
-    callmSetup(20);
-    b.failAt = 34; // head, entry, data, the byte at SP, the new SP, then a read and a write for each byte: the 15th
+    callmSetup(count);
+    // head, entry, data, the byte at SP, the new SP, then a read and a write for each byte: the 15th. Or after all of
+    // them the entry word, and the write
+    b.failAt = frame ? 5 + 2 * 255 + 2 : 34;
     cpu.step();
     Registers r = regs();
     if (!check(name, "the bus error handler", r.pc, handler(2))) return;
     const uint32_t sp = r.ssp;
     check(name, "format $B, vector 2", b.r16(sp + 6), 0xb008);
     check(name, "stacked PC: CALLM", b.r32(sp + 2), CODE);
-    check(name, "fault address: the 15th byte", b.r32(sp + 0x10), SSP + 14);
+    check(name, "fault address", b.r32(sp + 0x10), frame ? 0x9800 - 255 - 4 : SSP + 14);
     check(name, "kind 2: the log does not fit", b.r16(sp + 8) & 7, 2);
     check(name, "SP at the start", r.ssp + 92, SSP);
     cpu.step(); // RTE: the format error
@@ -483,6 +488,24 @@ void testCallmFetch(uint8_t count) {
     if (!check(name, "the bus error handler, $A", r.pc, handler(2))) return;
     check(name, "format $A, vector 2", b.r16(r.ssp + 6), 0xa008);
     check(name, "stacked PC", b.r32(r.ssp + 2), 0x1104);
+}
+
+// A change from the 68EC020 to the 68020 with two marks, their addresses in 24 bits: the one after the PC and one
+// behind it get the PC's bits 31-24, so the distance to the PC is signed
+void testWiderBus() {
+    const char* name = "68EC020 to 68020 with marks before and after the PC";
+    setup({0x4e71, 0x4e71});
+    if (!expect(name, "setModel(M68EC020)", cpu.setModel(Model::M68EC020))) return;
+    CpuState st;
+    cpu.saveState(st);
+    st.pc = 0x01001002;
+    st.failedFetch = 0x1007;     // $1004, supervisor program
+    st.failedFetchNext = 0x0ff3; // $0FF0
+    if (!expect(name, "loadState()", cpu.loadState(st))) return;
+    if (!expect(name, "setModel(M68020)", cpu.setModel(Model::M68020))) return;
+    cpu.saveState(st);
+    check(name, "the mark after the PC", st.failedFetch, 0x01001007);
+    check(name, "the mark behind it", st.failedFetchNext, 0x01000ff3);
 }
 
 } // namespace
@@ -715,9 +738,11 @@ int main() {
     testMovemDeferred();
     testThirdMark();
     testImages();
-    testCallmData();
+    testCallmData(false);
+    testCallmData(true);
     testCallmFetch(20);
     testCallmFetch(40);
+    testCallmFetch(255);
     testReservedTraced();
     testRteUserFrame();
     testHaltWithMark();
@@ -725,6 +750,7 @@ int main() {
     testCopWaitWithMark(true);
     testMovemA7ThirdMark();
     testNestedRteTrace();
+    testWiderBus();
     testHaltedMarkBehind();
     printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;

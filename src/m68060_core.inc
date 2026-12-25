@@ -24,6 +24,7 @@ namespace detail {
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
+    if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
     if (hasFp060()) fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
@@ -36,7 +37,7 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     write<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
     write<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
     write<4>(sp + 8, addr & ~1u);
-    jumpVector(read<4>(vectorAddress(3)));
+    jumpVector(readVector(3));
     faultPcSet_ = false;
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
@@ -75,8 +76,12 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->flushAtcs();
     unit060_->fetchFault_ = 0; // a fetch that failed on the 68040 waits still (CpuCore::failedFetch_)
     unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+    unit060_->clearCaches();
     updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
+    unit060_->lock_ = LOCK_NONE;
+    lock060_ = false;
+    updateSlow040();
     if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 }
 
@@ -91,7 +96,8 @@ template <int MODEL> void Core<MODEL>::reset060() {
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
     updateTranslate060();
-    unit060_->buscr_ = unit060_->pcr_ = 0;
+    writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
+    unit060_->pcr_ = 0;
     if (hasFp060()) fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
     interruptHeld_ = true; // reset() updates attention_
 }

@@ -4,7 +4,8 @@
 #
 #   tests/itest/fetch.sh [DIRECTORY]    (default: build-itest under the repository root)
 #
-# Does nothing for a file that already has the pinned checksum. Needs curl and sha256sum or shasum.
+# Does nothing for a file that already has the pinned checksum. Needs curl (7.71 or later) and sha256sum or
+# shasum.
 # The package's notice (in the files) allows use, change and distribution if the notice is kept unaltered and changed
 # versions are marked as such. Only the images, their documentation (test.doc) and the source of ftest are used here.
 set -eu
@@ -34,7 +35,7 @@ fetch() { # NAME SHA256
         return
     fi
     tmp=$(mktemp "$file.XXXXXX")
-    curl -sSfL "$URL/$1" -o "$tmp"
+    curl -sSfL --retry 5 --retry-delay 5 --retry-all-errors "$URL/$1" -o "$tmp"
     if [ "$(sum "$tmp")" != "$2" ]; then
         echo "$file: the fetched file does not have the checksum $2" >&2
         exit 1

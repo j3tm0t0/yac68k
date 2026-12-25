@@ -235,6 +235,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
     if (MODEL >= 4) forgetFetch040();
+    if (FAULT020) istate_ |= IS_REFETCH;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -605,21 +606,23 @@ template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     return true;
 }
 
-// 68010: the start of an instruction, or of the exception processing between two
+// 68010 to 68030: the start of an instruction, or of the exception processing between two. The 68060: only what it
+// needs (beginSnap020())
 template <int MODEL> void Core<MODEL>::beginInstruction() {
     instrPc_ = pc_;
-    instrOp_ = ird_;
     // A plain copy measures as well as keeping only the registers an instruction can change, or those it writes
     for (int i = 0; i < 8; i++) {
         snapD_[i] = d_[i];
         snapA_[i] = a_[i];
     }
-    snapInactiveSp_ = inactiveSp_;
     snapFlags_[0] = flagX_;
     snapFlags_[1] = flagN_;
     snapFlags_[2] = flagZ_;
     snapFlags_[3] = flagV_;
     snapFlags_[4] = flagC_;
+    if (MODEL == 6) return;
+    snapInactiveSp_ = inactiveSp_;
+    instrOp_ = ird_;
     snapIrc_ = irc_;
     istate_ = 0;
 }
@@ -758,7 +761,7 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
+    if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
     // (a table search and the end of a data cache fill share the jmp_buf)
     if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);
@@ -767,6 +770,7 @@ template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int f
 // ---------------------------------------------------------------- execution
 
 template <int MODEL> void Core<MODEL>::reset() {
+    endBusLock(); // of a callback that has left step() inside TAS, CAS or a table search (src/m68k_state.cpp)
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;

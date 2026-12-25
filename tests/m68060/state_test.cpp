@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
 #include "yac68k/m68060.h"
@@ -89,8 +91,9 @@ M68060Fpu fpu60;
 
 // A 68040 that has run NOPs up to the faulting words: a fetch failed and waits (CpuState::failedFetch), the PC is that
 // of the last NOP before kFault
-bool pendingFetch040() {
+bool pendingFetch040(bool ext = false) {
     bus.setup();
+    if (ext) bus.put16(kFault - 2, 0x303c); // MOVE.W #<data>,D0, its extension word at kFault
     if (!cpu.set68040(&unit40, &fpu40) || !cpu.setModel(Model::M68040)) return false;
     cpu.reset();
     for (int i = 0; i < 8 && cpu.pc() < kFault - 2; i++) cpu.step();
@@ -140,27 +143,76 @@ void testRetry() {
     checkFrame("loadState() of a 68040's state with a failed fetch, as a 68060");
 }
 
-// CpuState::cacheDisabled: refused for the 68060, as setCacheDisabled() refuses it; nothing changes
+// The same with memory that answers again after the change of model: the fetch is still the one that failed (an access
+// error when its word is used), and RTE of its frame fetches the word: as an opcode, and as an extension word
+void testRecovered() {
+    for (int i = 0; i < 4; i++) {
+        const bool load = i & 1, ext = i >= 2;
+        printf("%s, memory answers again, the word is %s\n", load ? "loadState()" : "setModel(68060)",
+               ext ? "an extension word" : "an opcode");
+        bus.faulting = true;
+        if (!pendingFetch040(ext)) {
+            printf("  no pending fetch on the 68040\n");
+            failures++;
+            continue;
+        }
+        static CpuState s;
+        cpu.saveState(s);
+        CHECK_EQ(cpu.setModel(Model::M68060), 1);
+        if (load) {
+            cpu.reset();
+            s.model = Model::M68060;
+            CHECK_EQ(cpu.loadState(s), 1);
+        }
+        bus.faulting = false;
+        bus.put16(kFault, ext ? 0x1234 : 0x7005); // MOVEQ #5,D0
+        bus.put16(kHandler, 0x4e73);              // RTE
+        if (!ext) cpu.step();                     // the NOP before it
+        cpu.step();
+        CHECK_EQ(cpu.pc(), kHandler);
+        Registers r;
+        cpu.getRegisters(r);
+        CHECK_EQ(bus.get32(r.ssp + 2), ext ? kFault - 2 : kFault);
+        CHECK_EQ(bus.get32(r.ssp + 8), ext ? kFault - 2 : kFault); // the first word of the instruction (UM60 8-22)
+        cpu.step(); // RTE
+        cpu.step();
+        cpu.getRegisters(r);
+        CHECK_EQ(cpu.pc(), kFault + 2);
+        CHECK_EQ(r.d[0], ext ? 0x1234 : 5);
+        CHECK_EQ(r.ssp, kSsp);
+    }
+    bus.faulting = true;
+}
+
+// CpuState::cacheDisabled: a state that was saved while CDIS is on can be loaded, on the 68040 and on the 68060. The
+// 68000 has no CDIS: refused, and nothing changes
 void testCacheDisabled() {
     printf("cacheDisabled\n");
     bus.cpu = nullptr;
-    bus.setup();
-    CHECK_EQ(cpu.setModel(Model::M68060), 1);
+    static CpuState s, before, after;
+    for (Model model : {Model::M68040, Model::M68060}) {
+        bus.setup();
+        CHECK_EQ(cpu.setModel(model), 1);
+        cpu.reset();
+        CHECK_EQ(cpu.setCacheDisabled(true), 1);
+        cpu.saveState(s);
+        CHECK_EQ(s.cacheDisabled, 1);
+        CHECK_EQ(cpu.setCacheDisabled(false), 1);
+        CHECK_EQ(cpu.loadState(s), 1);
+        cpu.saveState(after);
+        CHECK_EQ(after.cacheDisabled, 1);
+        CHECK_EQ(cpu.setCacheDisabled(false), 1);
+    }
+    CHECK_EQ(cpu.setModel(Model::M68000), 1);
     cpu.reset();
     CHECK_EQ(cpu.setCacheDisabled(true), 0);
-    static CpuState s, before, after;
-    cpu.saveState(s);
-    CHECK_EQ(s.cacheDisabled, 0);
     cpu.saveState(before);
+    s = before;
     s.cacheDisabled = true;
     s.d[0] = 0x12345678;
     CHECK_EQ(cpu.loadState(s), 0);
     cpu.saveState(after);
     CHECK_EQ(memcmp(&before, &after, sizeof before), 0);
-    s.model = Model::M68040; // a 68040 has CDIS
-    s.cacheDisabled = true;
-    s.interruptHeld = false;
-    CHECK_EQ(cpu.loadState(s), 1);
 }
 
 // A state of the 68060 with a coprocessor instruction that waits, T0 or a second stack: refused
@@ -213,7 +265,7 @@ void testFrames() {
         uint32_t fslw;
     } kCases[] = {
         {"MOVE.W D0,(A0) at a faulting address", 0x3080, 1u << 23 | 1u << 21 | 5u << 16 | 0x10}, // RW 01, size word
-        {"TAS (A0) at a faulting address", 0x4ad0, 1u << 25 | 3u << 23 | 5u << 16 | 0x20}, // LK, RW 11,
+        {"TAS (A0) at a faulting address", 0x4ad0, 1u << 25 | 3u << 23 | 5u << 16 | 0x20}, // LK, RW 11
     };
     bus.cpu = &cpu;
     for (const auto& k : kCases) {
@@ -265,6 +317,7 @@ void testUserFetch() {
 
 int main() {
     testRetry();
+    testRecovered();
     testCacheDisabled();
     testOtherFields();
     testFrames();

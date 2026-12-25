@@ -20,6 +20,9 @@
 // straight to the host memory (hostOperand040()). The replacement counter steps and the bus cycles count as ever.
 // The accesses of TAS, CAS and CAS2 count as writes in translate040(), and never go to the host memory.
 // CpuCore::forgetXlat() drops what is known; updateTranslate040() calls it for every change of TC and the TTRs.
+// The 68060 does the same (translate060(), writeSlow060()). There only an entry that is in the ATC is known: a search
+// that fails, or one with NAD or NAI, makes none. A write to host memory cannot fail, so the store buffer makes no
+// difference. The default attributes of TC (E = 0) need no entry.
 //
 // The MC68EC040 (UM40 B-5 to B-12) has no paged translation: its access control registers are the transparent
 // translation registers, and unit040_->tc_ is 0, whatever its TC holds. So there is no table search, and its ATCs
@@ -88,8 +91,8 @@ template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc
 // The entry for la in the ATC for fc (1, 2, 5 or 6) if the bits need of known_ are set for it, or -1. A set never has
 // two entries for one address: a new one is made only if there is none
 template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int fc, uint8_t need) {
-    M68040Unit& u = *unit040_;
-    const int unit = (fc & 3) - 1, shift = u.tc_ & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
+    Unit& u = unit();
+    const int unit = (fc & 3) - 1, shift = tcOf(u) & 0x4000 ? 13 : 12, set = (int)((la >> shift) & atcSets040(unit));
     const uint32_t key = atcTag040(la, fc);
     int i = set * 4 + u.way_[unit][set];
     if (u.atcTag_[unit][i] != key) {
@@ -104,11 +107,11 @@ template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int 
 // Entry i has just translated an access to la: note what holds for the next ones. From the registers as they are now: a
 // Bus callback in the search may have changed them
 template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const int unit = (fc & 3) - 1;
     const uint32_t d = u.atcData_[unit][i];
     uint8_t known = 0;
-    if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+    if ((tcOf(u) & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
         known = M68040Unit::KNOWN_READ;
         if ((d & (mmu040::M | mmu040::W)) == mmu040::M) known |= M68040Unit::KNOWN_WRITE;
         const uint32_t pa = d & (0u - pageSize040());
@@ -116,6 +119,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
         uint8_t* const p = cyclePage(pa, fc, false, c); // the 68040 ignores the port width of a class
         if (p) {
             u.host_[unit][i] = p + (pa & 0xffff);
+            u.anyHost_ = true;
             known = (uint8_t)(known | M68040Unit::HOST_READ | classOf(c) << 4);
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
@@ -128,7 +132,8 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
 // HOST_READ or HOST_WRITE. Only while the cache of the access is off
 template <int MODEL>
 YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc, uint8_t need) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
+    if (!u.anyHost_) return nullptr;
     const int unit = (fc & 3) - 1, i = knownEntry040(addr, fc, need);
     const uint32_t offset = addr & (pageSize040() - 1);
     if (i < 0 || offset + (uint32_t)size > pageSize040()) return nullptr;
@@ -185,12 +190,12 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
 // descriptors come from peek040(). U and M are not written: if tables overlap so that a search reads a descriptor that
 // it has changed itself, the result can differ
 template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, bool write, Translation& t) const {
+    const Unit& u = unit();
     const int unit = (fc & 3) - 1;
     if (unit != 0 && unit != 1) {
         t.cacheMode = CacheMode::Noncachable; // MOVES: past the caches
         return;
     }
-    const M68040Unit& u = *unit040_;
     if (const uint32_t tt = matchTtr040(la, fc)) {
         t.source = TranslationSource::Transparent;
         t.cacheMode = (CacheMode)((tt >> 5) & 3);
@@ -198,7 +203,14 @@ template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, boo
         if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
         return;
     }
-    if (!(u.tc_ & TC040_E)) return;
+    if (!(tcOf(u) & TC040_E)) {
+        if (MODEL != 6) return;
+        const uint32_t tc = tcOf(u); // the default attributes: DCO 9-8, DWO 5, DCI 4-3 (UM60 4-4)
+        t.cacheMode = (CacheMode)((tc >> (unit == 0 ? 8 : 3)) & 3);
+        t.writeProtected = unit == 0 && (tc & 0x20) != 0;
+        if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
+        return;
+    }
     bool hit;
     const int i = slot040(la, fc, hit);
     uint32_t d = hit ? u.atcData_[unit][i] : 0;
@@ -206,12 +218,26 @@ template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, boo
     if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !hidden)) {
         t.source = TranslationSource::Tables;
         d = searchTables040(PeekWalk040{this}, la, fc, write);
-        if (!(d & mmu040::R)) t.fault = d & mmu040::B ? TranslationFault::Unreadable : TranslationFault::Invalid;
+        const uint32_t unreadable = MODEL == 6 ? mmu060::TWE : (uint32_t)mmu040::B;
+        if (MODEL == 6 && !(d & mmu040::R) && (d & (mmu060::WP | mmu060::SP))) {
+            // The search of the 68060 ends there; a second one finds the page, if there is one
+            const TranslationFault why = d & mmu060::SP ? TranslationFault::Supervisor : TranslationFault::WriteProtected;
+            d = searchTables040(PageWalk060{this}, la, fc, false);
+            t.fault = why;
+            if (!(d & mmu040::R)) {
+                t.physical = 0;
+                t.writeProtected = why == TranslationFault::WriteProtected;
+                t.supervisorOnly = why == TranslationFault::Supervisor;
+                return;
+            }
+        } else if (!(d & mmu040::R)) {
+            t.fault = d & unreadable ? TranslationFault::Unreadable : TranslationFault::Invalid;
+        }
     } else {
         t.source = TranslationSource::Atc;
         if (!(d & mmu040::R)) t.fault = TranslationFault::FailedBefore;
     }
-    if (t.fault != TranslationFault::None) {
+    if (!(d & mmu040::R)) {
         t.physical = 0;
         return;
     }
@@ -220,6 +246,7 @@ template <int MODEL> void Core<MODEL>::translateOnly040(uint32_t la, int fc, boo
     t.cacheMode = (CacheMode)((d >> 5) & 3);
     t.writeProtected = (d & mmu040::W) != 0;
     t.supervisorOnly = (d & mmu040::S) != 0;
+    if (t.fault != TranslationFault::None) return;
     if (t.supervisorOnly && !(fc & 4)) t.fault = TranslationFault::Supervisor;
     else if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
 }
@@ -259,26 +286,35 @@ uint32_t Core<MODEL>::searchTables040(WALK walk, uint32_t la, int fc, bool write
     }
     if (MODEL == 6 && !(d & mmu040::PAGE)) return d & mmu040::TYPE ? mmu060::IL : mmu060::PF;
     if (!(d & mmu040::PAGE)) return wp; // also a second indirect one (UM40 3-17)
+    const uint32_t above = wp;
     wp |= d & mmu040::W;
-    const bool denied = (d & mmu040::S) && !(fc & 4);
+    bool denied = (d & mmu040::S) && !(fc & 4);
     if (MODEL == 6 && write && wp) return denied ? mmu060::SP : mmu060::WP; // no update (UM60 Table 4-1)
     if (write && !wp && !denied && (!(d & mmu040::M) || (MODEL == 6 && !(d & mmu040::U)))) {
         d |= mmu040::U | mmu040::M;
         if (!walk.write(at, d)) return busError;
     } else if (!(d & mmu040::U)) {
         if (!walk.setUsed(at, d)) return MODEL == 6 ? busError | FSLW_LK : busError;
+        // 68060: if this locked read gave another descriptor, that one is used, and decides about the protection too
+        // (a choice). So an entry of a user access never has S. A write comes here only if the first one denied it: it
+        // stays denied, as M is not set
+        if (MODEL == 6) wp = above | (d & mmu040::W);
+        if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
     }
-    if (MODEL == 6 && denied) return mmu060::SP;
+    if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
     return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;
 }
 
 // Sets U in the page descriptor at the address at with a locked read-modify-write (UM40 3-21); d: what it read. In CAS2
 // the lock can be there already, if one of its operands took the place of the other in the ATC. False: bus error
 template <int MODEL> bool Core<MODEL>::walkSetUsed040(uint32_t at, uint32_t& d) {
-    const bool lock = !busLocked_;
-    if (lock) bus_->busLock(true);
+    // A locked read-modify-write (UM40 3-21). 68060: or inside that of BUSCR, which this write does not end (LE ends it
+    // with an operand's write only)
+    // walkLocked_: so that endBusLock() ends it if a callback leaves step() in between
+    const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
+    if (lock) walkLocked_ = true, bus_->busLock(true);
     const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
-    if (lock) bus_->busLock(false);
+    if (lock) walkLocked_ = false, bus_->busLock(false);
     return ok;
 }
 
@@ -298,6 +334,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryRead040(uint32_t pa, u
 // The bus cycles of a part of an operand (1 to 4 bytes inside a page) at a physical address
 template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, int fc, bool fast) {
     uint32_t v = 0;
+    lockOperand060();
     while (left > 0) {
         if (MODEL == 6) unit().cycleAddr_ = pa;
         CycleClass c;
@@ -349,7 +386,8 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         const uint32_t v = readTranslated040(addr, n, fc, fast);
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
-    if (MODEL == 4 && fast && translate040_ && !dataCache040()) {
+    if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
+    if (fast && translate040_ && !dataCache040()) {
         if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
             uint32_t v = 0;
             for (int i = 0; i < size; i++) v = v << 8 | p[i];
@@ -392,12 +430,13 @@ template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, i
 // For fetchLong040(), with slow040_
 template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     if (failedFetch_) return false;
-    if (MODEL == 4 && translate040_ && !instCache040()) {
+    if (translate040_ && !instCache040()) {
         t020_.fetching = true; // as in fetchPhysical040()
         const uint8_t* p = hostOperand040(addr, 4, fc, M68040Unit::HOST_READ);
         t020_.fetching = false;
         if (p) {
             holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+            if (MODEL == 6) t020_.fetchLongs++; // as in fetchPhysical040()
             return true;
         }
     }
@@ -434,6 +473,9 @@ template <int MODEL> void Core<MODEL>::checkLocked040(uint32_t addr, int size) {
     if (MODEL != 6 && !translate040_) return;
     noteAccess040(addr, size, 0, fcData(), false);
     if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why | M68040Unit::LOCKED);
+    // Its line leaves the data cache before the lock (UM60 5-5, C-7). There is one: opCas() leaves a misaligned operand
+    // to software
+    if (MODEL == 6) tasLine040(unit().physical_[0]);
 }
 
 // Before FSAVE writes its first long word: the pages of all n have to be there (UM40 7-38). No write-back

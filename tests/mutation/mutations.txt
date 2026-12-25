@@ -974,14 +974,12 @@
 +
 @ m68020/ea_test
 
-
 [68020: a word index is not extended]
 - if (!(ext & 0x0800)) x = sext16(x);
 - x <<= (ext >> 9) & 3;
 + if (!(ext & 0x0800)) x &= 0xffff;
 + x <<= (ext >> 9) & 3;
 @ m68020/ea_test
-
 
 [68020: the scale comes before the extension of a word index]
 - if (!(ext & 0x0800)) x = sext16(x);
@@ -990,84 +988,70 @@
 + if (!(ext & 0x0800)) x = sext16(x);
 @ m68020/ea_test
 
-
 [68020: BS does not suppress the base]
 - if (ext & 0x0080) base = 0;
 +
 @ m68020/ea_test
-
 
 [68020: IS does not suppress the index]
 - if (indexSuppressed) x = 0;
 +
 @ m68020/ea_test
 
-
 [68020: the word base displacement is not extended]
 - if ((ext & 0x0030) == 0x0020) bd = sext16(readExt());
 + if ((ext & 0x0030) == 0x0020) bd = readExt();
 @ m68020/ea_test
-
 
 [68020: the word outer displacement is not extended]
 - if ((iis & 3) == 2) od = sext16(readExt());
 + if ((iis & 3) == 2) od = readExt();
 @ m68020/ea_test
 
-
 [68020: postindexed as preindexed]
 - const uint32_t pointer = read<4>(iis & 4 ? base + bd : base + bd + x, pc);
 + const uint32_t pointer = read<4>(base + bd + x, pc);
 @ m68020/ea_test
-
 
 [68020: the outer displacement counts before the pointer]
 - : base + bd + x, pc);
 + : base + bd + x + od, pc) - od;
 @ m68020/ea_test
 
-
 [68020: the pointer of a PC mode comes from data space, postindexed]
 - base + bd : base + bd + x, pc);
 + base + bd : base + bd + x, pc && !(iis & 4));
 @ m68020/ea_test
-
 
 [68020: the pointer of a PC mode comes from data space, preindexed]
 - base + bd : base + bd + x, pc);
 + base + bd : base + bd + x, pc && (iis & 4));
 @ m68020/ea_test
 
-
 [68020: bit 3 of the extension word is not reserved]
 - if ((ext & 0x0008) || (ext & 0x0030) == 0 ||
 + if ((ext & 0x0030) == 0 ||
 @ m68020/ea_test
-
 
 [68020: base displacement size 0 is not reserved]
 - if ((ext & 0x0008) || (ext & 0x0030) == 0 ||
 + if ((ext & 0x0008) ||
 @ m68020/ea_test
 
-
 [68020: I/IS 4 is not reserved]
 - iis == 4 || (indexSuppressed && iis > 4)
 + (indexSuppressed && iis > 4)
 @ m68020/ea_test
-
 
 [68020: I/IS 5 to 7 without index are not reserved]
 - iis == 4 || (indexSuppressed && iis > 4)
 + iis == 4
 @ m68020/ea_test
 
-
 [68020: a reserved extension word stacks the current PC]
 - exception(4, instrPc_, 4);
 + exception(4, pc_, 4);
 @ m68020/ea_test
-
 
 [68020: JMP and JSR ignore the full extension word]
 - uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
@@ -1081,30 +1065,25 @@
 + const uint64_t r = (uint64_t)s * d;
 @ m68020/instruction_test
 
-
 [68020: long MUL never sets V]
 - flagV_ = sgn ? (int64_t)r != (int64_t)(int32_t)lo : (r >> 32) != 0;
 + flagV_ = 0;
 @ m68020/instruction_test
-
 
 [68020: long MULS sets V as MULU]
 - flagV_ = sgn ? (int64_t)r != (int64_t)(int32_t)lo : (r >> 32) != 0;
 + flagV_ = (r >> 32) != 0;
 @ m68020/instruction_test
 
-
 [68020: long MUL with a 64-bit product: N from the low half]
 - flagN_ = (uint32_t)(r >> 63);
 + flagN_ = (uint32_t)(r >> 31) & 1;
 @ m68020/instruction_test
 
-
 [68020: long MUL with a 64-bit product: Z from the low half]
 - flagZ_ = r == 0;
 + flagZ_ = (uint32_t)r == 0;
 @ m68020/instruction_test
-
 
 [68020: long DIV by zero keeps C]
 - flagC_ = 0;
@@ -1112,24 +1091,20 @@
 + exception(5, pc_ + 2, 0);
 @ m68020/instruction_test
 
-
 [68020: DIVU.L: the limit is one too low]
 - if (q64 > 0xffffffffu) {
 + if (q64 >= 0xffffffffu) {
 @ m68020/instruction_test
-
 
 [68020: DIVS.L: the lowest quotient overflows]
 - n / v < INT32_MIN
 + n / v <= INT32_MIN
 @ m68020/instruction_test
 
-
 [68020: DIVS.L: the highest quotient overflows]
 - n / v > INT32_MAX
 + n / v >= INT32_MAX
 @ m68020/instruction_test
-
 
 [68020: DIVS.L: -2^63 / -1 does not set V]
 - if ((v == -1 && n == INT64_MIN) || n / v < INT32_MIN || n / v > INT32_MAX) {
@@ -1147,18 +1122,15 @@
 + d_[dr] = rem;
 @ m68020/instruction_test
 
-
 [68020: CHK.L: no trap for a negative value]
 - if (v > bound || v < 0) {
 + if (v > bound) {
 @ m68020/instruction_test
 
-
 [68020: CHK.L: a trap at the bound]
 - if (v > bound || v < 0) {
 + if (v >= bound || v < 0) {
 @ m68020/instruction_test
-
 
 [68020: CHK2 and CMP2: byte bounds are not extended for An]
 - lo = sext8(lo);
@@ -1166,49 +1138,41 @@
 +
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2: word bounds are not extended for An]
 - lo = sext16(lo);
 - hi = sext16(hi);
 +
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2: Z only for the lower bound]
 - flagZ_ = v == lo || v == hi;
 + flagZ_ = v == lo;
 @ m68020/instruction_test
-
 
 [68020: CHK2 and CMP2: the upper bound is outside]
 - flagC_ = ((v - lo) & m) > ((hi - lo) & m);
 + flagC_ = ((v - lo) & m) >= ((hi - lo) & m);
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2 compare as unsigned]
 - flagC_ = ((v - lo) & m) > ((hi - lo) & m);
 + flagC_ = v < lo || v > hi;
 @ m68020/instruction_test
-
 
 [68020: CMP2 traps]
 - if ((ext & 0x0800) && flagC_) {
 + if (flagC_) {
 @ m68020/instruction_test
 
-
 [68020: CHK2 and CMP2: PC-relative bounds from data space]
 - uint32_t lo = read<S>(addr, prog), hi = read<S>(addr + S, prog);
 + uint32_t lo = read<S>(addr), hi = read<S>(addr + S);
 @ m68020/instruction_test
 
-
 [68020: BSR.L pushes the address of BSR.W]
 - push32(pc_ + 6);
 + push32(pc_ + 4);
 @ m68020/instruction_test
-
 
 [68020: Bcc.L is always taken]
 - if (cond(cc)) {
@@ -1223,7 +1187,6 @@
 + pc_ += 2;
 @ m68020/instruction_test
 
-
 [68020: LINK.L extends only a word]
 - const uint32_t disp = readExtLong();
 - push32(a_[an]);
@@ -1231,24 +1194,20 @@
 + push32(a_[an]);
 @ m68020/instruction_test
 
-
 [68020: EXTB.L as EXT.L]
 - d_[dn] = logic<4>(sext8(d_[dn]));
 + d_[dn] = logic<4>(sext16(d_[dn]));
 @ m68020/instruction_test
-
 
 [68020: TRAPcc.L skips one word]
 - (op & 7) == 3 ? 2 : 0;
 + (op & 7) == 3 ? 1 : 0;
 @ m68020/instruction_test
 
-
 [68020: TRAPcc: the stacked PC is that of the instruction]
 - if (cond((op >> 8) & 15)) exception(7, pc_, 0);
 + if (cond((op >> 8) & 15)) exception(7, instrPc_, 0);
 @ m68020/instruction_test
-
 
 [68020: PACK adds the adjustment after packing]
 - const uint32_t v = (d_[x] + adj) & 0xffff;
@@ -1257,30 +1216,25 @@
 + setD<1>(y, (((v >> 4) & 0xf0) | (v & 0x0f)) + adj);
 @ m68020/instruction_test
 
-
 [68020: PACK to -(A7) by one byte]
 - a_[y] -= y == 7 ? 2 : 1;
 + a_[y] -= 1;
 @ m68020/instruction_test
-
 
 [68020: UNPK from -(A7) by one byte]
 - a_[x] -= x == 7 ? 2 : 1;
 + a_[x] -= 1;
 @ m68020/instruction_test
 
-
 [68020: CMPI with a PC-relative operand reads data space]
 - d = read<S>(addr, MODEL >= 2 && OP == IMM_CMPI && mode == 7 && reg >= 2);
 + d = read<S>(addr);
 @ m68020/instruction_test
 
-
 [68020: MOVEM to -(An) stores An as the 68000]
 - if (MODEL >= 2 && r == reg + 8) v = a_[reg] - S;
 +
 @ m68020/instruction_test
-
 
 [68020: MOVES has 24 address bits]
 - const uint32_t a = addr;
@@ -1299,12 +1253,10 @@
 + readOp020<S, true>(a, fc)
 @ m68020/instruction_test
 
-
 [68020: MOVES writes through the fast pages]
 - writeOp020<S, false>(a, v, fc)
 + writeOp020<S, true>(a, v, fc)
 @ m68020/instruction_test
-
 
 [68020: MOVES to An does not extend a byte]
 - cpuRead020(a, S);
@@ -1313,24 +1265,20 @@
 + if (ext & 0x8000) a_[r] = S == 1 ? v :
 @ m68020/instruction_test
 
-
 [68020: MOVES ignores a refused read in CPU space]
 - if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
 + bus_->cpuSpaceRead(addr & busMask(), n, v);
 @ m68020/instruction_test
-
 
 [68020: MOVES ignores a refused write in CPU space]
 - if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
 + bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n));
 @ m68020/instruction_test
 
-
 [68020: BKPT: the cycle has no number]
 - bus_->cpuSpaceRead(MODEL >= 2 ? (uint32_t)(op & 7) << 2 : 0, 2, value)
 + bus_->cpuSpaceRead(0, 2, value)
 @ m68020/instruction_test
-
 
 [68020: BKPT ignores the word of the Bus]
 - if (MODEL >= 2 && answered) {
@@ -1346,30 +1294,25 @@
 + if (MODEL == 4)
 @ m68020/bitfield_test
 
-
 [68020: bit fields: an offset in a register counts modulo 32]
 - const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
 + const int32_t offset = ((ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : ext >> 6) & 31;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: a negative offset is rounded towards zero]
 - const int64_t bytes = o >= 0 ? o / 8 : -((-o + 7) / 8);
 + const int64_t bytes = o / 8;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: the offset has no sign]
 - const int64_t o = offset;
 + const int64_t o = (uint32_t)offset;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: one byte too many]
 - n = (bit + width + 7) / 8;
 + n = (bit + width + 8) / 8 > 5 ? 5 : (bit + width + 8) / 8;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: PC-relative fields come from data space]
 - data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
@@ -1381,48 +1324,40 @@
 + d_[dn] = field;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: BFFFO gives the position in the field]
 - d_[dn] = (uint32_t)offset + (uint32_t)pos;
 + d_[dn] = (uint32_t)pos;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFFFO without a one gives the last position]
 - while (pos < width && !
 + while (pos < width - 1 && !
 @ m68020/bitfield_test
 
-
 [68020: bit fields: BFINS sets the flags from the old field]
 - case 7: result = flagsFrom = d_[dn] & ones; break;
 + case 7: result = d_[dn] & ones; break;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFSET sets the flags from the new field]
 - case 6: result = ones; break;
 + case 6: result = flagsFrom = ones; break;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: BFCHG does nothing]
 - case 2: result = ~field & ones; break;
 + case 2: break;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFCLR does nothing]
 - case 4: result = 0; break;
 + case 4: break;
 @ m68020/bitfield_test
 
-
 [68020: bit fields: N from bit 31]
 - flagN_ = (flagsFrom >> (width - 1)) & 1;
 + flagN_ = flagsFrom >> 31;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: C is kept]
 - flagV_ = flagC_ = 0;
@@ -1431,7 +1366,6 @@
 + if (kind == 2 ||
 @ m68020/bitfield_test
 
-
 [68020: bit fields: 5 bytes as 4 and 1]
 - const int first = 4 - (int)(addr & 3);
 - const uint64_t hi
@@ -1439,12 +1373,10 @@
 + const uint64_t hi
 @ m68020/bitfield_test
 
-
 [68020: bit fields: 5 bytes are written as 4 and 1]
 - const int first = 4 - (int)(addr & 3), rest = 5 - first;
 + const int first = 4, rest = 5 - first;
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFSET takes PC-relative modes]
 - (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL)
@@ -1458,12 +1390,10 @@
 + return type <= 1;
 @ m68020/module_test
 
-
 [68020: modules: type $02 is valid]
 - return (opt == 0 || opt == 4) && type <= 1;
 + return (opt == 0 || opt == 4) && type <= 2;
 @ m68020/module_test
-
 
 [68020: modules: CALLM takes an access status above 7]
 - if (status == 0 || status > 7) return moduleFormatError(); // Table 9-6: invalid or undefined
@@ -1471,7 +1401,6 @@
 + if (status == 0) return moduleFormatError();
 + level = cal;
 @ m68020/module_test
-
 
 [68020: modules: RTM takes an access status above 7]
 - if (status == 0 || status > 7) return moduleFormatError();
@@ -1482,72 +1411,60 @@
 + if (rn & 8)
 @ m68020/module_test
 
-
 [68020: modules: access status 4 keeps the stack]
 - if (status >= 4) {
 + if (status > 4) {
 @ m68020/module_test
-
 
 [68020: modules: the arguments are copied with option 100]
 - if ((head >> 29) == 0) {
 + if (true) {
 @ m68020/module_test
 
-
 [68020: modules: the arguments are not copied]
-- for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
+- write<1>(sp + i, read<1>(oldSp + i));
 +
 @ m68020/module_test
-
 
 [68020: modules: the stack is not read before the change]
 - (void)read<1>(oldSp);
 +
 @ m68020/module_test
 
-
 [68020: modules: the descriptor address always as data]
 - (prog ? fcProg() : fcData()), 4, true, da)
 + fcData(), 4, true, da)
 @ m68020/module_test
-
 
 [68020: modules: the saved access level is the new one]
 - level = cal;
 + level = ial;
 @ m68020/module_test
 
-
 [68020: modules: the saved stack pointer is the new one]
 - write<4>(sp + 20, oldSp);
 + write<4>(sp + 20, sp);
 @ m68020/module_test
-
 
 [68020: modules: the saved PC is that of CALLM]
 - write<4>(sp + 12, next);
 + write<4>(sp + 12, instrPc_);
 @ m68020/module_test
 
-
 [68020: modules: A7 gets the data area pointer]
 - if ((rn & 7) != 7) a_[rn & 7] = data;
 + a_[rn & 7] = data;
 @ m68020/module_test
-
 
 [68020: modules: the module starts at the entry word]
 - jump(entry + 2);
 + jump(entry);
 @ m68020/module_test
 
-
 [68020: modules: RTM keeps the arguments]
 - a_[7] = newSp + count;
 + a_[7] = newSp;
 @ m68020/module_test
-
 
 [68020: modules: RTM keeps the flags]
 - setCCR((uint8_t)head);
@@ -1555,18 +1472,15 @@
 + jump(pc);
 @ m68020/module_test
 
-
 [68020: modules: RTM of type $01 ignores the saved stack pointer]
 - newSp = read<4>(sp + 20);
 + read<4>(sp + 20);
 @ m68020/module_test
 
-
 [68020: modules: RTM does not ask for the access level]
 - if (!moduleAccess(0x0c, 1, true, dal)) return moduleFormatError();
 + (void)dal;
 @ m68020/module_test
-
 
 [68020: a format error of CALLM / RTM is not traced]
 - template <int MODEL> void Core<MODEL>::moduleFormatError() {
@@ -1579,36 +1493,30 @@
 + if (!w) *out = value & 0xffu;
 @ m68020/module_test
 
-
 [68020 clocks: every prefetch costs the whole of the worst case]
 - total += (int64_t)(wc - cc) * t.fetchLongs / p;
 + total += (int64_t)(wc - cc);
 @ m68020/timing_test
-
 
 [68020 clocks: extra data cycles take 4 clocks]
 - if (data > rw) total += 3 * (int64_t)(data - rw);
 + if (data > rw) total += 4 * (int64_t)(data - rw);
 @ m68020/timing_test
 
-
 [68020 clocks: extra data cycles are free]
 - if (data > rw) total += 3 * (int64_t)(data - rw);
 +
 @ m68020/bus_test
-
 
 [68020 clocks: no overlap after a write]
 - total -= t.carry;
 +
 @ m68020/timing_test
 
-
 [68030: a change of model keeps the 68020's overlap]
 -     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
 +
 @ m68030/model_test
-
 
 [68030: a table search takes no time]
 - cycles_ += (uint64_t)clocks;
@@ -1616,25 +1524,21 @@
 + t.walkClocks030 = 0;
 @ m68030/translation_test
 
-
 [68030: the second long word of a descriptor takes the time of the first]
 - const int bus = first ? first : 2, second = two ? rest : bus;
 + const int bus = first ? first : 2, second = bus;
 @ m68030/timing_test
-
 
 [68030: an indirect long descriptor takes twice its first long word]
 - case WALK_INDIRECT_LONG: clocks = 2 + bus + second; break;
 + case WALK_INDIRECT_LONG: clocks = 2 + 2 * bus; break;
 @ m68030/timing_test
 
-
 [68030: a write overlaps a table search after it]
 - case WALK_START_FCL:
 - t.writeWait030 = 0;
 + case WALK_START_FCL:
 @ m68030/translation_test
-
 
 [68030: a prefetch counts as a data cycle in its time]
 - t020_.fetching = true;
@@ -1643,31 +1547,26 @@
 + fetchLa_ = addr;
 @ m68030/pmmu_test
 
-
 [68030: the overlap is not in the state]
 - s.overlap = model_ >= Model::M68020 ? t020_.carry : 0;
 + s.overlap = model_ == Model::M68020 ? t020_.carry : 0;
 @ m68030/model_test
-
 
 [68020 clocks: the overlap goes below the best case]
 - if (total < bc) total = bc;
 +
 @ m68020/timing_test
 
-
 [68020 clocks: the overlap has no wait states]
 - t.carryNext = (uint8_t)(waits < 254 ? 1 + waits : 255);
 + t.carryNext = 1;
 @ m68020/timing_test
-
 
 [68020 clocks: an overlap after a read]
 - else
 - t.carryNext = 0;
 +
 @ m68020/timing_test
-
 
 [68020 clocks: the overlap is not left out of cycles(), which goes back]
 - cycles_ += (uint64_t)total;
@@ -1676,7 +1575,6 @@
 + t.carry = t.carryNext;
 @ m68020/timing_test
 
-
 [68020 clocks: wait states are counted twice]
 - cycles_ += (uint64_t)waits;
 - if (!t.counting) {
@@ -1684,84 +1582,70 @@
 + if (!t.counting) {
 @ m68020/timing_test
 
-
 [68020 clocks: (d16,An,Xn) as (d16,B)]
 - k = (ext & 0x00c0) == 0 ? EK_IX16 : EK_D16B;
 + k = EK_D16B;
 = equivalent: the test accepts both rows for a base and an index (the manual has two for the same thing)
-
 
 [68020 clocks: the second indexed mode takes the kind of the first]
 - const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), indexedMode020(op) ? 1 : 0, false);
 + const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), 0, false);
 @ m68020/timing_test
 
-
 [68020 clocks: a long immediate takes the time of a word]
 - if (k == EK_IMMW && immLong) return EK_IMML;
 +
 @ m68020/timing_test
-
 
 [68020 clocks: CAS without a match takes the time of a match]
 - case S_CAS: row = flagZ_ ? R_CAS_SUCCESSFUL_COMPARE : R_CAS_UNSUCCESSFUL_COMPARE; break;
 + case S_CAS: row = R_CAS_SUCCESSFUL_COMPARE; break;
 @ m68020/timing_test
 
-
 [68020 clocks: CHK2 as CMP2]
 - case S_CMP2: row = t.var ? R_CHK2_EA_RN : R_CMP2_EA_RN; break;
 + case S_CMP2: row = R_CMP2_EA_RN; break;
 @ m68020/timing_test
-
 
 [68020 clocks: MOVEM's registers take no time]
 - s.add(perN020[N_MOVEM_RL_EA], t.n);
 +
 @ m68020/timing_test
 
-
 [68020 clocks: an interrupt with M set takes the time of one stack]
 - t020_.row = mflag_ ? R_INTERRUPT_M_STACK : R_INTERRUPT_I_STACK; // the stack in use when the interrupt came
 + t020_.row = R_INTERRUPT_I_STACK;
 @ m68020/timing_test
-
 
 [68020 clocks: a trace takes no time]
 - t020_.row = R_TRACE;
 + t020_.row = R_NOP;
 @ m68020/timing_test
 
-
 [68020 clocks: the worst case of a trace is 33 clocks]
 - T020(25, 25, 32, 1, 2, 5), // R_TRACE
 + T020(25, 25, 33, 1, 2, 5), // R_TRACE
 @ m68020/timing_test
-
 
 [68020 clocks: CHK and a division by zero without the trap]
 - return v == UNKNOWN_T ? v : v + instr020[R_TRAPCC_TRAP];
 + return v;
 @ m68020/timing_test
 
-
 [68020 clocks: a bus error takes the time of the instruction]
 - if (t.exc == 2 || t.exc == 3) {
 + if (t.exc == 3) {
 @ m68020/timing_test
-
 
 [68020 clocks: an address error takes the time of the instruction]
 - if (t.exc == 2 || t.exc == 3) {
 + if (t.exc == 2) {
 @ m68020/timing_test
 
-
 [68020 clocks: BKPT adds nothing to the instruction that it runs]
 - if (t.bkpt && v != UNKNOWN_T) v += instr020[R_BKPT];
 +
 @ m68020/timing_test
-
 
 [68020 clocks: a new stack of CALLM costs nothing]
 - t020_.var = 2;
@@ -1769,7 +1653,6 @@
 + t020_.var = 1;
 + if ((head >> 29) == 0) {
 @ m68020/timing_test
-
 
 [68020 clocks: the overlap survives a change of model]
 - c->t020_.carry = 0;
@@ -1781,7 +1664,6 @@
 - t020_.carry = 0;
 + copState_ = COP_NONE;
 @ m68020/timing_test
-
 
 [68020 timing: a double fault takes no time]
 - if ((MODEL == 2 || MODEL == 3) && t020_.counting) endHalted020();
@@ -1833,18 +1715,15 @@
 + v = w + T020(0, 1, 1, 0, 0, 0);
 @ m68020/timing_test
 
-
 [68020 clocks: throwaway frames cost nothing]
 - s.add(instr020[R_RTE_THROWAWAY], t.n);
 +
 @ m68020/timing_test
 
-
 [68020 clocks: a chain of throwaway frames costs one]
 - s.add(instr020[R_RTE_THROWAWAY], t.n);
 + s.add(instr020[R_RTE_THROWAWAY], t.n ? 1 : 0);
 @ m68020/timing_test
-
 
 [68020 clocks: a format error behind throwaway frames takes the row of an RTE]
 - t020_.var = RTE_FORMAT_ERROR; // the timing: no row
@@ -1858,7 +1737,6 @@
 +     }
 + }
 @ m68020/timing_test
-
 
 [68020 clocks: the acknowledge cycle is not a bus cycle]
 - setSupervisor(true);
@@ -1874,13 +1752,11 @@
 + idle(4);
 @ m68020/timing_test
 
-
 [68020 clocks: the first access to a coprocessor is not a bus cycle]
 - template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
 - plainCycle(write);
 + template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
 @ m68020/timing_test
-
 
 [68020: an exception does not end STOP]
 - rememberSystem040(vector == 9 ? pc_ : frameInstr_);
@@ -2286,7 +2162,6 @@
 - fetchLa_ = addr;
 + fetchLa_ = addr;
 @ m68030/icache_test
-
 
 [68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
@@ -3772,6 +3647,16 @@
 + if (MODEL >= 4 && failedFetch_) needOpcode040();
 @ m68040/access_error_test
 
+[MC68060: an opcode whose fetch failed on the 68040 is run]
+- if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040();
++ if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040();
+@ m68060/state_test
+
+[MC68060: an extension word whose fetch failed on the 68040 is used]
+- if (MODEL >= 4 && failedFetch_) needWord040(addr);
++ if (MODEL == 4 && failedFetch_) needWord040(addr);
+@ m68060/state_test
+
 [MC68040 access error: another model fetches behind STOP]
 - if (!stopped_) {
 - setFaultPc(pc_);
@@ -3923,7 +3808,7 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: U of a page is set without a lock]
-- if (lock) bus_->busLock(true);
+- if (lock) walkLocked_ = true, bus_->busLock(true);
 @ m68040/mmu_test
 
 [MC68040 MMU: the second page is the one after the first]
@@ -4146,8 +4031,8 @@
 
 [MC68040 caches: an instruction line fill takes the time of data cycles]
 - t020_.fetching = true;
-- allocate040(1, old, pa & ~7u, fc, true);
-+ allocate040(1, old, pa & ~7u, fc, true);
+- allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
++ allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
 @ m68040/timing_test
 
 [MC68040 caches: a failed push has no address in write-back 1]
@@ -4183,7 +4068,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: a noncachable hit leaves the line]
-- unit040_->cacheTag_[0][i] = 0;
+- unit().cacheTag_[0][i] = 0;
 - return tryPush040();
 + return tryPush040();
 @ m68040/cache_test
@@ -4199,7 +4084,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: an instruction line starts at the long word]
-- allocate040(1, old, pa & ~7u, fc, true);
+- allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
 + allocate040(1, old, pa, fc, true);
 @ m68040/cache_test
 
@@ -4233,13 +4118,21 @@
 @ m68040/cache_test
 
 [MC68040 caches: any bus error of a fill is one of the operand]
-- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
-+ if (!kept && u.fillCount_ < 4) group0(2, u.access_.addr, false, fc);
+- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
+- if (MODEL == 6) fillFault060(pa);
+- group0(
++ if (!kept && u.fillCount_ < 4) {
++ if (MODEL == 6) fillFault060(pa);
++ group0(
 @ m68040/cache_test
 
 [MC68040 caches: the second long word of an operand is not checked]
-- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
-+ if (u.fillCount_ < 1) group0(2, u.access_.addr, false, fc);
+- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
+- if (MODEL == 6) fillFault060(pa);
+- group0(
++ if (u.fillCount_ < 1) {
++ if (MODEL == 6) fillFault060(pa);
++ group0(
 @ m68040/cache_test
 
 [MC68040 caches: a copyback write ignores the bus error of its long word]
@@ -4248,7 +4141,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: a locked read hits]
-- if (mode >= M68040Unit::NONCACHABLE || busLocked_) {
+- if (mode >= M68040Unit::NONCACHABLE || locked040()) {
 - if (i >= 0 && !dropLine040(i)) pushFault040();
 + if (mode >= M68040Unit::NONCACHABLE) {
 + if (i >= 0 && !dropLine040(i)) pushFault040();
@@ -4262,26 +4155,30 @@
 @ m68040/cache_test
 
 [MC68040 caches: an exception frame makes a line]
-- const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM);
-+ const bool exception = false;
+- const bool allocate = !exception040() &&
++ const bool allocate =
 @ m68040/cache_test
 
 [MC68040 caches: the frame of an access error makes a line]
-- const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM);
-+ const bool exception = (undo040_ & UNDO_SYSTEM) != 0;
+- const bool allocate = !exception040() &&
++ const bool allocate = !(undo040_ & UNDO_SYSTEM) &&
 @ m68040/cache_test
 
 [MC68040 caches: a write-through hit does not change the line]
-- if (i >= 0) setLineBytes040(u.cacheData_[0][i], at, n, part);
+- } else if (i >= 0) {
+- setLineBytes040(u.cacheData_[0][i], at, n, part);
++ } else if (i >= 0) {
 @ m68040/cache_test
 
 [MC68040 caches: a copyback write does not make the line dirty]
-- u.cacheTag_[0][i] |= setLineBytes040(u.cacheData_[0][i], at, n, part);
-+ setLineBytes040(u.cacheData_[0][i], at, n, part);
+- u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
++ if (MODEL == 6) u.cacheTag_[0][i] |= dirty;
 @ m68040/cache_test
 
 [MC68040 caches: a copyback write goes to memory too]
 - memory = false;
+- if (made
++ if (made
 @ m68040/cache_test
 
 [MC68040 caches: the push error of a write is lost]
@@ -4295,7 +4192,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: an instruction whose long word failed runs]
-- if (u.fillCount_ <= (w & 1)) return false;
+- if (u.fillCount_ <= (MODEL == 6 ? 0 : w & 1)) return false;
 @ m68040/cache_test
 
 [MC68040 caches: a table search does not see the data cache]
@@ -4449,18 +4346,20 @@
 
 [MC68040 cache instructions: CINV and CPUSH in user mode]
 - if (!sflag_) return privilegeViolation();
-- M68040Unit& u = *unit040_;
+- Unit& u = unit();
 - const uint32_t addr = a_[op & 7];
 - const int scope
-+ M68040Unit& u = *unit040_;
++ Unit& u = unit();
 + const uint32_t addr = a_[op & 7];
 + const int scope
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: CPUSH does not fetch the next words again]
 - t020_.fetchCycles = 0;
+- }
 - refetch();
 + t020_.fetchCycles = 0;
++ }
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: scope 00 of CINV and CPUSH is an instruction]
@@ -4475,9 +4374,9 @@
 
 [MC68040 cache instructions: MOVE16 does not see the data cache]
 - const int i = dataCache040() ? findLine040(0, pa) : -1;
-- if (dataCache040() && mode
+- if (dataCache040() && cachable
 + const int i = -1;
-+ if (dataCache040() && mode
++ if (dataCache040() && cachable
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 from a noncachable page does not push]
@@ -4487,17 +4386,17 @@
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 to a noncachable page does not push]
-- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
+- if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 to every page pushes]
-- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
-+ if (old >= 0 && !dropLine040(old)) pushFault040();
+- if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (MODEL != 6 && old >= 0 && !dropLine040(old)) pushFault040();
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: a failed push at the destination of MOVE16 is lost]
-- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
-+ if (old >= 0 && mode >= M68040Unit::NONCACHABLE) dropLine040(old);
+- if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE) dropLine040(old);
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 leaves the line of its destination]
@@ -4617,7 +4516,7 @@
 @ m68060/mmu_test
 
 [MC68060 MMU: a user's access to a supervisor page makes an entry]
-- if (MODEL == 6 && denied) return mmu060::SP;
+- if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
 @ m68060/mmu_test
 
 [MC68060 MMU: always 16 sets]
@@ -4726,12 +4625,12 @@
 @ m68060/mmu_test
 
 [MC68060 access error: no LK for the operand of TAS and CAS]
-- if (busLocked_) v |= FSLW_LK;
+- if (locked040()) v |= FSLW_LK;
 @ m68060/state_test
 
 [MC68060 access error: LK for a fault of the translation of TAS and CAS]
-- if (busLocked_) v |= FSLW_LK;
-+ if (busLocked_ || (a.why & Unit040::LOCKED)) v |= FSLW_LK;
+- if (locked040()) v |= FSLW_LK;
++ if (locked040() || (a.why & Unit040::LOCKED)) v |= FSLW_LK;
 @ m68060/mmu_test
 
 [MC68060 access error: a failed fetch behind the first word of the handler halts, logical]
@@ -4809,7 +4708,8 @@
 @ m68060/registers_test
 
 [MC68060: setControl060Registers() takes another identification]
-- if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false;
+- return (r.pcr & PCR060_ID) == (pcr060() & PCR060_ID);
++ return true;
 @ m68060/registers_test
 
 [MC68060: setControlRegisters() ignores an MSP]
@@ -4880,12 +4780,11 @@
 @ m68060/registers_test
 
 [MC68060: reset keeps BUSCR]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- writeBuscr060(0);
+- unit060_->pcr_ = 0;
 - if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
-- interruptHeld_ = true;
 + unit060_->pcr_ = 0;
 + if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
-+ interruptHeld_ = true;
 @ m68060/registers_test
 
 [MC68060: an interrupt before the first instruction after reset]
@@ -4960,7 +4859,7 @@
 
 [MC68060: an address error stacks the odd address]
 - write<4>(sp + 8, addr & ~1u);
-- jumpVector(read<4>(vectorAddress(3)));
+- jumpVector(readVector(3));
 - faultPcSet_ = false;
 - inGroup0_ = false;
 - YAC68K_LONGJMP(abort_, 1);
@@ -4968,7 +4867,7 @@
 - 
 - // A bus error
 + write<4>(sp + 8, addr);
-+ jumpVector(read<4>(vectorAddress(3)));
++ jumpVector(readVector(3));
 + faultPcSet_ = false;
 + inGroup0_ = false;
 + YAC68K_LONGJMP(abort_, 1);
@@ -5024,6 +4923,242 @@
 - if (MODEL >= 4) return bkpt040(op);
 + if (MODEL == 4) return bkpt040(op);
 @ m68060/exceptions_test
+
+[MC68060 caches: the caches have 64 sets]
+- return (int)((pa >> 4) & (half ? 63 : 127));
++ return (int)((pa >> 4) & 63);
+@ m68060/cache_test
+
+[MC68060 caches: FOC and FIC are swapped]
+- (cacr_ & (cache ? CACR060_FIC : CACR060_FOC))
++ (cacr_ & (cache ? CACR060_FOC : CACR060_FIC))
+@ m68060/cache_test
+
+[MC68060 caches: L in the BUSCR does not lock the operands]
+- return busLocked_ || (MODEL == 6 && (unit060_->buscr_ & BUSCR_L));
++ return busLocked_;
+@ m68060/cache_test
+
+[MC68060 caches: a write-through read leaves a dirty line]
+- if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
+- part
++ part
+@ m68060/cache_test
+
+[MC68060 caches: a write-through write leaves a dirty line]
+- cleanLine060(i);
+- while (n > 0) {
++ while (n > 0) {
+@ m68060/cache_test
+
+[MC68060 caches: a write-through access makes a dirty line invalid]
+- takeLine040(i);
+- unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
++ takeLine040(i);
++ unit().cacheTag_[0][i] = 0;
+@ m68060/cache_test
+
+[MC68060 caches: one dirty bit for each long word]
+- u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
++ u.cacheTag_[0][i] |= dirty;
+@ m68060/cache_test
+
+[MC68060 caches: NAD does not hold for reads]
+- if (MODEL == 6 && (cacr_ & CACR060_NAD)) allocate = false;
+@ m68060/cache_test
+
+[MC68060 caches: NAD does not hold for writes]
+- const bool allocate = !exception040() && !(MODEL == 6 && (cacr_ & CACR060_NAD));
++ const bool allocate = !exception040();
+@ m68060/cache_test
+
+[MC68060 caches: NAI is ignored]
+- if (MODEL == 6 && (cacr_ & CACR060_NAI)) return fetchPhysical040(pa, fc);
+@ m68060/cache_test
+
+[MC68060 caches: a line of instructions starts at the half-line]
+- allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
++ allocate040(1, old, pa & ~7u, fc, true);
+@ m68060/cache_test
+
+[MC68060 caches: table searches read the data cache]
+- if (MODEL != 6 && dataCache040()) {
+- Unit& u = unit();
+- const int i = findLine040(0, pa);
+- if (locked) {
++ if (dataCache040()) {
++ Unit& u = unit();
++ const int i = findLine040(0, pa);
++ if (locked) {
+@ m68060/cache_test
+
+[MC68060 caches: table searches write the data cache]
+- if (MODEL != 6 && dataCache040()) {
+- Unit& u = unit();
+- const int i = findLine040(0, pa);
+- if (i >= 0)
++ if (dataCache040()) {
++ Unit& u = unit();
++ const int i = findLine040(0, pa);
++ if (i >= 0)
+@ m68060/cache_test
+
+[MC68060 caches: DPI is ignored]
+- const bool keep = MODEL == 6 && (cacr_ & CACR060_DPI);
++ const bool keep = false;
+@ m68060/cache_test
+
+[MC68060 caches: CINV and CPUSH of a line look into one set]
+- const int next = scope == 1 ? 256 :
++ const int next = scope == 1 ? 512 :
+@ m68060/cache_test
+
+[MC68060 caches: CINV and CPUSH are line F words]
+- if ((op & 0xffb8) == 0xf588) return opPlpa060(op);
+- opCache040(op);
++ if ((op & 0xffb8) == 0xf588) return opPlpa060(op);
++ opLineF(op);
+@ m68060/cache_test
+
+[MC68060 caches: the fetch of a vector makes a line]
+- if (MODEL >= 4 && slow040_) return readTranslated040(
++ if (MODEL == 4 && slow040_) return readTranslated040(
+@ m68060/cache_test
+
+[MC68060 caches: the line of TAS stays in the data cache]
+- if (MODEL == 6) tasLine040(unit().physical_[0]);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 with L in the BUSCR reads the data cache]
+- const bool cachable = mode < M68040Unit::NONCACHABLE && !(MODEL == 6 && locked040());
++ const bool cachable = mode < M68040Unit::NONCACHABLE;
+@ m68060/cache_test
+
+[MC68060 caches: the frame of an exception makes a line]
+- const bool allocate = !exception040() && !(MODEL == 6 && (cacr_ & CACR060_NAD));
++ const bool allocate = !(MODEL == 6 && (cacr_ & CACR060_NAD));
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 from a write-through page does not push a dirty line]
+- if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
+- } else {
++ } else {
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a noncachable page does not push a dirty line]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && (mode == M68040Unit::WRITE_THROUGH || locked040())) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a write-through page does not push a dirty line]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && (mode >= M68040Unit::NONCACHABLE || locked040())) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: a failed push at the destination of MOVE16 ends the instruction]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && writeFaults_) return;
+@ m68060/cache_test
+
+[MC68060 caches: the frame of an exception is not written to a line in the cache]
+- const uint32_t dirty = setLineBytes040(u.cacheData_[0][i], at, n, part);
++ const uint32_t dirty = MODEL == 6 && exception040() ? 0 : setLineBytes040(u.cacheData_[0][i], at, n, part);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a copyback page pushes a dirty line]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 with L in the BUSCR drops a dirty line at its destination]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && mode != M68040Unit::COPYBACK) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: writes are buffered without ESB]
+- return (cacr_ & CACR060_ESB) && (mode <= 1 ||
++ return (mode <= 1 ||
+@ m68060/cache_test
+
+[MC68060 caches: L in the BUSCR does not keep writes out of the store buffer]
+- (fc & 3) == 1 && !locked040() &&
++ (fc & 3) == 1 && !busLocked_ &&
+@ m68060/cache_test
+
+[MC68060 caches: a buffered write ends at its bus error]
+- lose060(faultStatus060() | FSLW_SBE, undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? u.fieldAddr_ : u.access_.addr);
++ lose060(faultStatus060() | FSLW_SBE, undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? u.fieldAddr_ : u.access_.addr);
++ return;
+@ m68060/cache_test
+
+[MC68060 caches: the second kind of late bus error is lost]
+- u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
+@ m68060/cache_test
+
+[MC68060 caches: PBE is not set for a push]
+- lose060(lock | FSLW_PBE | FSLW_WRITE
++ lose060(lock | FSLW_WRITE
+@ m68060/cache_test
+
+[MC68060 caches: a push that fails in an exception does not end it]
+- if (exception040()) pushFault040();
++ if (inGroup0_) pushFault040();
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a precise page is buffered]
+- if (mode == Unit040::NONCACHABLE || locked040()) {
++ if (locked040()) {
+@ m68060/cache_test
+
+[MC68060 caches: a bus error of the write of MOVE16 is SBE]
+- lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
++ lose060(faultStatus060() | FSLW_SBE, u.access_.addr);
+@ m68060/cache_test
+
+[MC68060 caches: the line for a copyback write fails as a write]
+- v |= a.write && !(a.why & Unit040::FILL) ? FSLW_WE : FSLW_RE;
++ v |= a.write ? FSLW_WE : FSLW_RE;
+@ m68060/cache_test
+
+[MC68060 caches: SIZE of MOVE16 is long]
+- v |= line ? FSLW_LONG | FSLW_WORD | FSLW_LINE :
++ v |= line ? FSLW_LONG | FSLW_LINE :
+@ m68060/cache_test
+
+[MC68060 caches: a line that fails later is the first access]
+- u.cycleAddr_ = u.fillCount_ ? (pa & ~3u) + 4u * u.fillCount_ : pa;
++ u.cycleAddr_ = u.physical_[0];
+@ m68060/cache_test
+
+[MC68060 caches: setModel() leaves the caches]
+- unit060_->clearCaches();
+- updateTranslate060();
++ updateTranslate060();
+@ m68060/cache_test
+
+[MC68060 caches: loadState() leaves the caches]
+- if (is060(model_)) unit060_->clearCaches();
+@ m68060/cache_test
+
+[MC68LC060, MC68EC060 caches: loadState() leaves the caches]
+- if (is060(model_)) unit060_->clearCaches();
++ if (model_ == Model::M68060) unit060_->clearCaches();
+@ m68060/cache_test
+
+[MC68LC060, MC68EC060 caches: hasDirtyCacheLines() is false]
+- : is060(model_) ? unit060_->cacheTag_[0]
++ : model_ == Model::M68060 ? unit060_->cacheTag_[0]
+@ m68060/cache_test
+
+[MC68060 caches: hasDirtyCacheLines() is false]
+- : is060(model_) ? unit060_->cacheTag_[0]
++ : is060(model_) ? nullptr
+@ m68060/cache_test
+
+[MC68060 caches: a trap comes before the bus error of a push]
+- if (MODEL == 6 && writeFaults_) restart060();
+@ m68060/cache_test
 
 [MC68030 MmuState: an entry with B is not noted]
 - if (s.atcData[i] & ATC_B) atcBad_ |= bit;
@@ -5113,11 +5248,9 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: translation stays off after a load]
-- u.atcCounter_[unit] = from[unit]->counter;
-- }
+- assignAtcs(static_cast<Unit040&>(u), s);
 - updateTranslate040();
-+ u.atcCounter_[unit] = from[unit]->counter;
-+ }
++ assignAtcs(static_cast<Unit040&>(u), s);
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the data of an old entry is saved]
@@ -5126,7 +5259,7 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: an entry in another set is accepted]
-- if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
+- if (((tag >> 12) & bits) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & bits) != set)) return false;
 +
 @ m68040/saved_state_test
 
@@ -5141,8 +5274,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: B with W is accepted]
-- (data & ~(uint32_t)W) != 0 && data != B
-+ (data & ~(uint32_t)(W | B)) != 0
+- (data & ~(uint32_t)W) == 0 || data == B
++ (data & ~(uint32_t)(W | B)) == 0
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the counters are lost]
@@ -5151,17 +5284,17 @@
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a dirty instruction line is accepted]
-- if (inst & M68040Unit::LINE_DIRTY) return false;
+- if (inst & Unit::LINE_DIRTY) return false;
 +
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a dirty line that is not valid is accepted]
-- if ((data & M68040Unit::LINE_DIRTY) && !(data & M68040Unit::LINE_VALID)) return false;
+- if ((data & Unit::LINE_DIRTY) && !(data & Unit::LINE_VALID)) return false;
 +
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a clean and a dirty line for one address are accepted]
-- !((s.data.tag[k] ^ data) & ~(uint32_t)M68040Unit::LINE_DIRTY)
+- !((s.data.tag[k] ^ data) & ~(uint32_t)Unit::LINE_DIRTY)
 + s.data.tag[k] == data
 @ m68040/saved_state_test
 
@@ -5177,8 +5310,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- const bool type = busy && (exception & kE1) && unsupported(
-+ const bool type = (exception & kE1) && unsupported(
+- const bool type = busy && !(exception & kE3) && unsupported(
++ const bool type = !(exception & kE3) && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: an exception without one in the frame is accepted]
@@ -5387,20 +5520,22 @@
 @ m68040/snoop_test
 
 [MC68040 snooping: cacheSnoopRead() leaves the line dirty]
-- unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+- unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+- return true;
++ return true;
 @ m68040/snoop_test
 
 [MC68040 snooping: cacheSnoopRead() does not see a bus error]
 - return false;
 - }
-- unit040_->snoopAbort_ = &here;
+- unit().snoopAbort_ = &here;
 + return true;
 + }
-+ unit040_->snoopAbort_ = &here;
++ unit().snoopAbort_ = &here;
 @ m68040/snoop_test
 
 [MC68040 snooping: a bus error leaves the jmp_buf of the snoop behind]
-- unit040_->snoopAbort_ = outer;
+- unit().snoopAbort_ = outer;
 - return false;
 + return false;
 @ m68040/snoop_test
@@ -5471,15 +5606,33 @@
 @ m68040/snoop_test
 
 [MC68040 snooping: the end of CDIS does not reach the fast path]
-- if (detail::CpuCore::is040(core()->model_)) core()->updateSlow040();
+- if (detail::CpuCore::is040(core()->model_) || detail::CpuCore::is060(core()->model_)) core()->updateSlow040();
 @ m68040/snoop_test
 
 [MC68040 snooping: a bus error in a snoop ends the table search]
-- if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
-+ if (MODEL == 4 && unit040_->snoopAbort_ && !inWalk_)
-+ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
-+ if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
+- if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
++ if (MODEL >= 4 && unit().snoopAbort_ && !inWalk_)
++ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
++ if (MODEL >= 4) unit().snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[MC68060 snooping: a snoop looks at half of the sets]
+- i < Unit::LINES; i += (i & 3) == 3 ? 253 : 1)
++ i < set + 4; i++)
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopWrite() leaves the instruction cache]
+- pass <= (write ? 2 : 0) && ok
++ pass <= (write ? (MODEL == 6 ? 1 : 2) : 0) && ok
+@ m68060/cache_test
+
+[MC68060 snooping: the 68060 has none]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, false);
+@ m68060/cache_random_test
+
+[MC68060 snooping: cacheSnoopWrite() does nothing]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, true);
+@ m68060/cache_random_test
 
 [MC68060: a failed fetch after a change of model stacks the PC of an earlier instruction]
 - undo040_ = 0;
@@ -5493,20 +5646,23 @@
 + (tag & 0x1000)
 @ m68040/saved_state_test
 
-[MC68040 Fpu040State: vector 55 with E3 alone is accepted]
-- const bool type = busy && (exception & kE1) && unsupported(
+[MC68040 Fpu040State: vector 55 with E3 is accepted]
+- const bool type = busy && !(exception & kE3) && unsupported(
 + const bool type = busy && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 without an unsupported operand is accepted]
 - const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
 + (void)type;
-+ const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
++ const int last = busy && !(exception & kE3) ? kVectorUnsupportedType : kVectorSignalingNan;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the registers are lost]
 - u.mmu_ = s.registers;
-+
+- assignAtcs(static_cast<Unit040&>(u), s);
+- updateTranslate040();
++ assignAtcs(static_cast<Unit040&>(u), s);
++ updateTranslate040();
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the entries are lost]
@@ -5526,7 +5682,7 @@
 
 [MC68040 Cache040State: the lines are clean after a load]
 - u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
-+ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)M68040Unit::LINE_DIRTY : 0;
++ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)CacheUnit040<SETS>::LINE_DIRTY : 0;
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the data of the lines is lost]
@@ -5578,6 +5734,20 @@
 - noTrace_ = true;
 + noTrace_ = true;
 @ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: an exception that the coprocessor starts does not save S, M and the trace bits]
+- const uint16_t old = getSR();
+- saveSys();
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- if (format == 9) {
++ const uint16_t old = getSR();
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ idle(4);
++ if (format == 9) {
+@ m68020/fault_sweep_test
 
 [68020 coprocessor: supervisor check lets the user state through]
 - if (!sflag_) {
@@ -5684,10 +5854,292 @@
 +
 @ m68020/coprocessor_dialog_test
 
-[MC68060: CDIS is a feature of every model from the 68020 on]
-- return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m);
-+ return m >= Model::M68020;
+[MC68060: the 68060 has no CDIS]
+- is040(m) || is060(m);
++ is040(m);
 @ m68060/state_test
+
+# LOCK of BUSCR on the 68060 (M14.10): tests/m68060/lock_test
+
+[MC68060 BUSCR: MOVEC with L locks the bus at once]
+- else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
++ else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ON);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a MOVEC that clears L leaves the bus locked]
+- if (!(v & BUSCR_L)) setLock060(LOCK_NONE);
++ if (!(v & BUSCR_L)) unit060_->lock_ = LOCK_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a MOVEC with L = 1 during the sequence locks the bus again]
+- else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
++ else setLock060(LOCK_ARMED);
+@ m68060/lock_test
+
+[MC68060 BUSCR: busLock() at every change of the state]
+- if (before != after && !busLocked_) bus_->busLock(after);
++ if (!busLocked_) bus_->busLock(after);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the lock leaves the operands on the fast way]
+- lock060_ = state == LOCK_ARMED || state == LOCK_ON;
++ lock060_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write with LE does not end the lock]
+- setLock060(LOCK_ENDED);
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: any write ends the lock]
+- (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON
++ unit060_->lock_ == LOCK_ON
+@ m68060/lock_test
+
+[MC68060 BUSCR: the accesses of a table search take the lock]
+- if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
++ if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED) setLock060(LOCK_ON);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a read does not take the lock]
+- lockOperand060();
+- while (left > 0) {
+- if (MODEL == 6) unit().cycleAddr_ = pa;
++ while (left > 0) {
++ if (MODEL == 6) unit().cycleAddr_ = pa;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a write does not take the lock]
+- lockOperand060();
+- while (left > 0) {
+- CycleClass c;
+- uint8_t* p = cyclePage(addr, fc, true, c);
++ while (left > 0) {
++ CycleClass c;
++ uint8_t* p = cyclePage(addr, fc, true, c);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write of TAS does not end the lock]
+- bus_->tasWrite(pa, v, fcData());
+- return lockWritten060();
++ bus_->tasWrite(pa, v, fcData());
++ return;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the read of MOVE16 does not take the lock]
+- u.fillCount_ = 0;
+- lockOperand060();
+- readLongs040(pa, fc, p, c);
++ u.fillCount_ = 0;
++ readLongs040(pa, fc, p, c);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write of MOVE16 does not end the lock]
+- writePush040(fc, !lock060_);
+- lockWritten060();
++ writePush040(fc, !lock060_);
+@ m68060/lock_test
+
+[MC68060 BUSCR: TAS and CAS end the lock of BUSCR]
+- if (u.lock_ == LOCK_ON) return;
++ if (false) return;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the read of TAS or CAS does not count as the first operand]
+- u.lock_ = LOCK_ON;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the update of U in a table search ends the lock]
+- const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
++ const bool lock = !busLocked_;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a locked read in a fast page does not call the Bus]
+- if (MODEL == 6 && lock060_) fast = false;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a locked write in a fast page does not call the Bus]
+- if (lock060_) fast = false;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the locked read of MOVE16 in a fast page does not call the Bus]
+- if (MODEL == 6 && lock060_) p = nullptr;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the locked write of MOVE16 in a fast page does not call the Bus]
+- writePush040(fc, !lock060_);
++ writePush040(fc);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an FP exception with a frame of its own leaves the lock]
+- if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
+- setFaultPc(pc_);
++ if (writeFaults_) restart060();
++ setFaultPc(pc_);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a bit field under the lock goes past the Bus]
+- const bool fast = !lock060_;
++ const bool fast = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first part of an operand]
+- lockHeld060_ = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock in the middle of an operand]
+- !lockHeld060_)
++ true)
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the part of a write in the first line]
+- const bool held = holdLock060();
+- writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
++ const bool held = lockHeld060_;
++ writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of an FP double]
+- const bool held = MODEL == 6 && one && holdLock060();
++ const bool held = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the end of the whole operand does not end the lock]
+- lockHeld060_ = held;
+- lockWritten060();
++ lockHeld060_ = held;
+@ m68060/lock_test
+
+[Bus lock: the lock of a table search's update of U is not known to endBusLock()]
+- if (lock) walkLocked_ = false, bus_->busLock(false);
++ if (lock) bus_->busLock(false);
+@ m68060/lock_test
+
+[MC68060 saved state: LOCK ended without LE is accepted]
+- if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
+@ m68060/saved_state_fields_test
+
+[Bus lock: reset() leaves the lock of a callback that left step()]
+- endBusLock();
+- vbr_ = 0;
++ vbr_ = 0;
+@ m68060/lock_test
+
+[Bus lock: loadState() leaves the external lock]
+- core()->endBusLock();
+@ m68060/lock_test
+
+[Bus lock: a change of model leaves the lock of a callback that left step()]
+- old->endBusLock();
+@ m68060/lock_test
+
+[Bus lock: the lock of TAS and CAS is not ended from outside]
+- bool on = busLocked_ | walkLocked_;
++ bool on = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: loadState() disarms L]
+- lockHeld060_ = false;
+- setLock060(LOCK_ARMED);
++ lockHeld060_ = false;
++ setLock060(LOCK_NONE);
+@ m68060/lock_test
+
+[MC68060 saved state: LOCK of BUSCR is not saved]
+- s.lock = u.lock_;
+@ m68060/saved_state_fields_test
+
+[MC68060 saved state: LOCK without L is accepted]
+- if (s.lock > LOCK_ENDED || (s.lock != LOCK_NONE) != ((s.control.buscr & BUSCR_L) != 0)) return false;
++ if (s.lock > LOCK_ENDED) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 saved state: LOCK of BUSCR is not loaded]
+- setLock060(s.lock);
+@ m68060/saved_state_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of a register of FMOVEM.X]
+- const bool held = holdLock060();
+- for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
++ const bool held = lockHeld060_;
++ for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first long word of the frame of FSAVE]
+- const bool held = holdLock060();
+- for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
++ const bool held = lockHeld060_;
++ for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+@ m68060/lock_test
+
+[Bus lock: a table search left by a callback stays in progress]
+- inWalk_ = inFill_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: FMOVEM of control registers holds the lock over all of them]
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
++ fpWrite040(op, c.length, addr, data, true);
+@ m68060/lock_test
+
+[MC68060 BUSCR: LE ends the lock after the first byte of UNPK]
+- const bool held = MODEL == 6 && holdLock060();
+- a_[y] -= 1;
+- write<1>(a_[y], v & 0xff);
++ const bool held = false;
++ a_[y] -= 1;
++ write<1>(a_[y], v & 0xff);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an exception does not copy L and LE]
+- u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
++ u.buscr_ &= ~(BUSCR_L | BUSCR_LE);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an exception leaves the bus locked]
+- lockHeld060_ = false;
+- setLock060(LOCK_NONE);
+- }
++ lockHeld060_ = false;
++ u.lock_ = LOCK_NONE;
++ }
+@ m68060/lock_test
+
+[MC68060 BUSCR: SL and SLE stay when L and LE are 0]
+- if (MODEL == 6 && writeFaults_) restart060();
+- if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060();
++ if (MODEL == 6 && writeFaults_) restart060();
++ if (MODEL == 6 && (unit060_->buscr_ & (BUSCR_L | BUSCR_LE))) exceptionBuscr060();
+@ m68060/lock_test
+
+[MC68060 BUSCR: an interrupt keeps L]
+- copState_ = COP_NONE;
+- if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060();
++ copState_ = COP_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: an address error keeps L]
+- if (unit060_->buscr_) exceptionBuscr060();
+- if (hasFp060()) fpu060_->undo_ = false;
++ if (hasFp060()) fpu060_->undo_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: an access error keeps L]
+- if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
+- inGroup0_ = true;
++ inGroup0_ = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: reset leaves the bus locked]
+- writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
++ unit060_->buscr_ = 0;
++ unit060_->lock_ = LOCK_NONE;
++ lock060_ = false;
+@ m68060/lock_test
 
 # The clocks of the MC68040 (M13.15)
 
@@ -6090,6 +6542,105 @@
 + hostWrite_ |= xlatWrite_ & bit;
 @ m68030/fast_path_test
 
+# The access errors of the 68060 (M14.8)
+[MC68060 access error: a buffered write restarts its instruction]
+- if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
+@ m68060/access_error_test
+
+[MC68060 access error: copyback pages do not use the store buffer]
+- (mode <= 1 || mode == 3) && (fc & 3) == 1
++ (mode == 0 || mode == 3) && (fc & 3) == 1
+@ m68060/access_error_test
+
+[MC68060 access error: MOVES to an alternate space uses the store buffer]
+- (mode <= 1 || mode == 3) && (fc & 3) == 1
++ (mode <= 1 || mode == 3)
+@ m68060/access_error_test
+
+[MC68060 access error: CAS uses the store buffer]
+- && !locked040() && !inGroup0_ &&
++ && !inGroup0_ &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an access error uses the store buffer]
+- && !locked040() && !inGroup0_ &&
++ && !locked040() &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an exception uses the store buffer]
+- !inGroup0_ &&
+- !(undo040_ & UNDO_SYSTEM);
++ !inGroup0_;
+@ m68060/access_error_test
+
+[MC68060 access error: the last lost write counts]
+- if (writeFaults_) {
+- u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
+- return;
+- }
+@ m68060/access_error_test
+
+[MC68060 access error: no SBE]
+- lose060(faultStatus060() | FSLW_SBE,
++ lose060(faultStatus060(),
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write before an odd target is forgotten]
+- if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
+- if (hasFp060()) fpu060_->undo_ = false;
++ if (unit060_->buscr_) exceptionBuscr060();
++ if (hasFp060()) fpu060_->undo_ = false;
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after reset()]
+- writeFaults_ = 0;
+- inIack_ = false;
++ inIack_ = false;
+@ m68060/access_error_test
+
+[MC68060 access error: after reset() a bus error goes back to a write that has ended]
+- writeFaults_ = 0;
+- inIack_ = false;
++ writeFaults_ = 0;
+@ m68060/access_error_test
+
+[MC68060 access error: after setRegisters() a bus error goes back to a write that has ended]
+- inIack_ = false;
+- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
++ if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
+@ m68060/access_error_test
+
+[MC68060 access error: the second part of a write has the cache mode of the first]
+- if (rest) writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[1]);
++ if (rest) writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[0]);
+@ m68060/access_error_test
+
+[MC68060 access error: the address of a lost bit field write is that of its part]
+- lose060(faultStatus060() | FSLW_SBE, undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? u.fieldAddr_ : u.access_.addr);
++ lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_DOUBLE ? u.fieldAddr_ : u.access_.addr);
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after setRegisters()]
+- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after loadState()]
+- writeFaults_ = 0;
+- if (unit060_) unit060_->fetchFault_ = 0;
++ if (unit060_) unit060_->fetchFault_ = 0;
+@ m68060/access_error_test
+
+[MC68060 access error: a later access error hides the lost write]
+- fslw = u.lostStatus_;
+@ m68060/access_error_test
+
+[MC68060 access error: the trace comes after a lost write]
+- finishWrites060();
+- return true;
++ finishWrites060();
+@ m68060/access_error_test
+
 [MC68060 MMU: TAS and CAS translate their operand again for the read]
 - if (!(MODEL == 6 && busLocked_)) if (const uint8_t why
 + if (const uint8_t why
@@ -6182,22 +6733,22 @@
 @ m68040/fast_path_test
 
 [68040 fast path: reads pass the data cache]
-- if (MODEL == 4 && fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040()) {
 - if (const uint8_t* p
-+ if (MODEL == 4 && fast && translate040_) {
++ if (fast && translate040_) {
 + if (const uint8_t* p
 @ m68040/fast_path_test
 
 [68040 fast path: writes pass the data cache]
 - if (fast && translate040_ && !dataCache040()) {
-- if (uint8_t* p
+- if (uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_WRITE)) {
 + if (fast && translate040_) {
-+ if (uint8_t* p
++ if (uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_WRITE)) {
 @ m68040/fast_path_test
 
 [68040 fast path: fetches pass the instruction cache]
-- if (MODEL == 4 && translate040_ && !instCache040()) {
-+ if (MODEL == 4 && translate040_) {
+- if (translate040_ && !instCache040()) {
++ if (translate040_) {
 @ m68040/fast_path_test
 
 [68040 fast path: a fetch from host memory counts as a data cycle]
@@ -6207,13 +6758,17 @@
 @ m68040/fast_path_test
 
 [68040 fast path: the cache mode of a known entry is lost]
+- u.atcCounter_[space - 1] = (u.atcCounter_[space - 1] + 1) & 3;
+- pa = (e & ~in) | (la & in);
 - mode = (e >> 5) & 3;
++ u.atcCounter_[space - 1] = (u.atcCounter_[space - 1] + 1) & 3;
++ pa = (e & ~in) | (la & in);
 @ m68040/fast_path_test
 
 [68040 fast path: MOVES uses the fast pages]
-- if (MODEL == 4 && fast && translate040_ && !dataCache040()) {
+- if (fast && translate040_ && !dataCache040()) {
 - if (const uint8_t* p
-+ if (MODEL == 4 && translate040_ && !dataCache040()) {
++ if (translate040_ && !dataCache040()) {
 + if (const uint8_t* p
 @ m68040/fast_path_test
 
@@ -6223,13 +6778,13 @@
 = equivalent: the tag of the way is compared, and the set is searched if it differs
 
 [68040 fast path: a Bus callback turns the MMU off during a search]
-- if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+- if ((tcOf(u) & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
 + if (!matchTtr040(la, fc) && !xlatOff_) {
 @ m68040/fast_path_test
 
 [68040 fast path: a TTR that matches is forgotten]
-- if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
-+ if ((u.tc_ & TC040_E) && !xlatOff_) {
+- if ((tcOf(u) & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
++ if ((tcOf(u) & TC040_E) && !xlatOff_) {
 @ m68040/fast_path_test
 
 # ---- The MC68060: vector 61 and LPSTOP (#187) ----
@@ -6369,6 +6924,75 @@
 - const int s = packed ? (int)kTagNan : state_.stag,
 + const int s = state_.stag,
 @ m68040/timing_test
+
+# The same for the 68060 (M14.11): tests/m68060/fast_path_test. The code that it shares with the 68040 is above
+
+[68060 fast path: the replacement counter does not step for a known entry]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+- pa = (e & ~in) | (la & in);
++ pa = (e & ~in) | (la & in);
+@ m68060/fast_path_test
+
+[68060 fast path: the cache mode of a known entry is lost]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+- pa = (e & ~in) | (la & in);
+- mode = (e >> 5) & 3;
++ u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ pa = (e & ~in) | (la & in);
+@ m68060/fast_path_test
+
+[68060 fast path: a known entry is a TTR for the fault status long word]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+- pa = (e & ~in) | (la & in);
++ u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ u.fault_ = mmu060::TTR;
++ pa = (e & ~in) | (la & in);
+@ m68060/fast_path_test
+
+[68060 fast path: a write takes an entry that is known for reads]
+- write ? Unit040::KNOWN_WRITE : Unit040::KNOWN_READ
++ Unit040::KNOWN_READ
+@ m68060/fast_path_test
+
+[68060 fast path: a miss with NAD or NAI notes the entry that was not replaced]
+- if (hit) learnEntry040(i, la, fc);
++ learnEntry040(i, la, fc);
+@ m68060/fast_path_test
+
+[68060 fast path: a new entry keeps what was known of the old one]
+- u.atcData_[unit][i] = d;
+- hit = true;
++ u.atcData_[unit][i] = d;
+@ m68060/fast_path_test
+
+[68060 fast path: a known entry before TC and the TTRs change]
+- forgetXlat();
+- const Mmu060Registers& m = unit060_->mmu_;
++ const Mmu060Registers& m = unit060_->mmu_;
+@ m68060/fast_path_test
+
+[68060 fast path: a change of the fast pages keeps what is known]
+- if (is060(model_)) unit060_->forgetXlat();
+@ m68060/fast_path_test
+
+[68060 fast path: no access looks for host memory]
+- u.anyHost_ = true;
++ u.anyHost_ = false;
+@ m68060/fast_path_test
+
+[68060 fast path: writes pass the data cache]
+- if (fast && translate040_ && !dataCache040()) {
+- if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
++ if (fast && translate040_) {
++ if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
+@ m68060/fast_path_test
+
+[68060 fast path: MOVES writes to the fast pages]
+- if (fast && translate040_ && !dataCache040()) {
+- if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
++ if (translate040_ && !dataCache040()) {
++ if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
+@ m68060/fast_path_test
 
 # The MC68LC040 and MC68EC040
 
@@ -6594,70 +7218,6 @@
 + flow_ = false;
 @ m68020/module_test
 
-[MC68060 access error: a buffered write restarts its instruction]
-- if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
-@ m68060/access_error_test
-
-[MC68060 access error: copyback pages use the store buffer]
-- (mode == 0 || mode == 3) && (fc & 3) == 1
-+ (mode == 0 || mode == 3 || mode == 1) && (fc & 3) == 1
-@ m68060/access_error_test
-
-[MC68060 access error: MOVES to an alternate space uses the store buffer]
-- (mode == 0 || mode == 3) && (fc & 3) == 1
-+ (mode == 0 || mode == 3)
-@ m68060/access_error_test
-
-[MC68060 access error: CAS uses the store buffer]
-- && !busLocked_ && !inGroup0_ &&
-+ && !inGroup0_ &&
-@ m68060/access_error_test
-
-[MC68060 access error: the frame of an access error uses the store buffer]
-- && !busLocked_ && !inGroup0_ &&
-+ && !busLocked_ &&
-@ m68060/access_error_test
-
-[MC68060 access error: the frame of an exception uses the store buffer]
-- !inGroup0_ &&
-- !(undo040_ & UNDO_SYSTEM);
-+ !inGroup0_;
-@ m68060/access_error_test
-
-[MC68060 access error: the last lost write counts]
-- fc, fast) && !writeFaults_) {
-+ fc, fast)) {
-@ m68060/access_error_test
-
-[MC68060 access error: no SBE]
-- unit060_->lostStatus_ = faultStatus060() | FSLW_SBE;
-+ unit060_->lostStatus_ = faultStatus060();
-@ m68060/access_error_test
-
-[MC68060 access error: a lost write before an odd target is forgotten]
-- if (writeFaults_) restart060();
-- if (hasFp060()) fpu060_->undo_ = false;
-+ if (hasFp060()) fpu060_->undo_ = false;
-@ m68060/access_error_test
-
-[MC68060 access error: a lost write stays pending after reset()]
-- writeFaults_ = 0;
-- inIack_ = false;
-+ inIack_ = false;
-@ m68060/access_error_test
-
-[MC68060 access error: after reset() a bus error goes back to a write that has ended]
-- writeFaults_ = 0;
-- inIack_ = false;
-+ writeFaults_ = 0;
-@ m68060/access_error_test
-
-[MC68060 access error: after setRegisters() a bus error goes back to a write that has ended]
-- inIack_ = false;
-- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
-+ if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
-@ m68060/access_error_test
-
 [MC68060 access error: after loadState() a bus error goes back to a write that has ended]
 - inIack_ = false;
 - inWalk_ = walkLocked_ = inFill_ = false;
@@ -6672,24 +7232,66 @@
 - c->writeFaults_ = 0;
 @ m68060/access_error_test
 
-[MC68060 access error: the second part of a write has the cache mode of the first]
-- if (buffered060(fc, unit060_->mode_[page]))
-+ if (buffered060(fc, unit060_->mode_[0]))
+[MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, fast);
+@ m68060/cache_random_test
+
+[MC68060 caches: MA of a double whose line cannot be read is that of a page fault]
+- const uint32_t done = !(a.why & Unit040::ATC_FAULT) ? u.cycleAddr_
++ const uint32_t done = !a.why ? u.cycleAddr_
 @ m68060/access_error_test
 
+[MC68060 caches: no LK for a push while BUSCR.L is set]
+- lose060(lock | FSLW_PBE
++ lose060(FSLW_PBE
+@ m68060/cache_test
+
+[MC68060 caches: no LK for an instruction fetch while BUSCR.L is set]
+- if (locked040()) u.fetchFault_ |= FSLW_LK; // when the word was fetched, not when it is used
++
+@ m68060/access_error_test
+
+[MC68060 caches: LK of a failed fetch is that of the time when its word is used]
+- uint32_t why = u.fetchFault_;
++ uint32_t why = (u.fetchFault_ & ~FSLW_LK) | (locked040() ? FSLW_LK : 0);
+@ m68060/saved_state_fields_test
+
+[MC68060 caches: the vector of an FP exception makes a line in the data cache]
+- if (format == 4) write<4>(sp + 12, frameInstr_);
+- jumpVector(readVector(vector));
++ if (format == 4) write<4>(sp + 12, frameInstr_);
++ jumpVector(read<4>(vectorAddress(vector)));
+@ m68060/cache_test
+
+[MC68060 caches: a change of CDIS does not count on the MC68LC060 and MC68EC060]
+- detail::CpuCore::is060(core()->model_)) core()->updateSlow040();
++ core()->model_ == Model::M68060) core()->updateSlow040();
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopRead() does nothing on the MC68LC060 and MC68EC060]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, false);
++ if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, false);
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopWrite() does nothing on the MC68LC060 and MC68EC060]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, true);
++ if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, true);
+@ m68060/cache_test
+
+[MC68060 fast path: a change of the fast pages keeps what is known on the MC68LC060 and MC68EC060]
+- if (is060(model_)) unit060_->forgetXlat();
++ if (model_ == Model::M68060) unit060_->forgetXlat();
+@ m68060/fast_path_test
+
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
-- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
-+ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
++ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, fast);
 @ m68060/access_error_test
 
 [MC68060 access error: the address of a lost double precision operand is that of its long word]
-- unit060_->lostAddr_ = undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? unit060_->fieldAddr_ : unit060_->access_.addr;
-+ unit060_->lostAddr_ = undo040_ & UNDO_FIELD ? unit060_->fieldAddr_ : unit060_->access_.addr;
-@ m68060/access_error_test
-
-[MC68060 access error: the address of a lost bit field write is that of its part]
-- unit060_->lostAddr_ = undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? unit060_->fieldAddr_ : unit060_->access_.addr;
-+ unit060_->lostAddr_ = undo040_ & UNDO_DOUBLE ? unit060_->fieldAddr_ : unit060_->access_.addr;
+- lose060(faultStatus060() | FSLW_SBE, undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? u.fieldAddr_ : u.access_.addr);
++ lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_FIELD ? u.fieldAddr_ : u.access_.addr);
 @ m68060/access_error_test
 
 [MC68060 access error: a double precision operand has SIZE = long]
@@ -6726,26 +7328,6 @@
 - undo040_ &= ~UNDO_DOUBLE;
 - f.undo_ = false;
 + f.undo_ = false;
-@ m68060/access_error_test
-
-[MC68060 access error: a lost write stays pending after setRegisters()]
-- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
-@ m68060/access_error_test
-
-[MC68060 access error: a lost write stays pending after loadState()]
-- writeFaults_ = 0;
-- if (unit060_) unit060_->fetchFault_ = 0;
-+ if (unit060_) unit060_->fetchFault_ = 0;
-@ m68060/access_error_test
-
-[MC68060 access error: a later access error hides the lost write]
-- fslw = u.lostStatus_;
-@ m68060/access_error_test
-
-[MC68060 access error: the trace comes after a lost write]
-- finishWrites060();
-- return true;
-+ finishWrites060();
 @ m68060/access_error_test
 
 # The MC68LC060 and MC68EC060 (M14.13): tests/m68060/lc_ec_test, and the comparison with a 68060 with PCR.DFP set
@@ -6824,14 +7406,19 @@
 + M68060Fpu& f = *fpu060_;
 @ m68060/lc_ec_test
 
+[CpuState: a failed fetch from the 68060 is refused on the 68EC060]
+- if (s.failedFetch == 0 && s.failedFetchAtc) return false;
++ if ((s.failedFetch == 0 || s.model == Model::M68EC060) && s.failedFetchAtc) return false;
+@ m68060/lc_ec_test
+
 [MC68EC040 Mmu040State: entries of the ATCs are accepted]
-- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
-+
+- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return true;
++ {}
 @ m68040/saved_state_test
 
 [MC68EC040 Mmu040State: replacement counters are accepted]
-- if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
-+
+- return (s.inst.counter | s.data.counter) != 0;
++ return false;
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the work of the bus is lost]
@@ -6855,8 +7442,8 @@
 @ m68040/saved_state_test
 
 [MC68EC040 translate(): TC counts]
-- if (!(u.tc_ & TC040_E)) return;
-+ if (!(u.mmu_.tc & TC040_E)) return;
+- if (!(tcOf(u) & TC040_E)) {
++ if (!(u.mmu_.tc & TC040_E)) {
 @ m68040/translate_test
 
 [MC68LC040 translate(): no translation]
@@ -6880,11 +7467,9 @@
 @ m68030/saved_state_test
 
 [MC68040 Mmu040State: a load keeps the host pointers of the old entries]
-- u.atcCounter_[unit] = from[unit]->counter;
-- }
+- assignAtcs(static_cast<Unit040&>(u), s);
 - updateTranslate040();
-+ u.atcCounter_[unit] = from[unit]->counter;
-+ }
++ assignAtcs(static_cast<Unit040&>(u), s);
 + u.tc_ = model_ == Model::M68EC040 ? 0 : u.mmu_.tc;
 + translate040_ = (u.tc_ & TC040_E) || ((u.mmu_.itt0 | u.mmu_.itt1 | u.mmu_.dtt0 | u.mmu_.dtt1) & TT040_E);
 + updateSlow040();
@@ -6910,6 +7495,7 @@
 [MC68060 core FP: a trace exception follows an exception]
 - noTrace_ = true;
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
 - rememberSystem040(frameInstr_);
 - const uint16_t old = getSR();
@@ -6918,6 +7504,7 @@
 - idle(4);
 - const uint32_t sp = a_[7] -= format == 4 ? 16 : 12;
 + if (writeFaults_) restart060();
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
 + rememberSystem040(frameInstr_);
 + const uint16_t old = getSR();
@@ -7049,13 +7636,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + {
 + f.undo_ = true;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of control registers ends NULL]
@@ -7064,13 +7651,13 @@
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - if (isDouble) beginDouble060(addr);
-- fpWrite040(op, c.length, addr, data);
+- fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
 + if (isDouble) beginDouble060(addr);
-+ fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data, c.transfer != fpu::kControlOut);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed FMOVEM of FP registers ends NULL]
@@ -7170,27 +7757,17 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: reset leaves the FPU as it is]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- unit060_->pcr_ = 0;
 - if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 - interruptHeld_ = true;
-+ unit060_->buscr_ = unit060_->pcr_ = 0;
++ unit060_->pcr_ = 0;
 + interruptHeld_ = true;
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a change of the model leaves the FPU as it is]
-- unit060_->mmu_ = Mmu060Registers();
-- unit060_->flushAtcs();
-- unit060_->fetchFault_ = 0;
-- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
-- updateTranslate060();
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- updateSlow040();
 - if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
-+ unit060_->mmu_ = Mmu060Registers();
-+ unit060_->flushAtcs();
-+ unit060_->fetchFault_ = 0;
-+ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
-+ updateTranslate060();
-+ unit060_->buscr_ = unit060_->pcr_ = 0;
++ updateSlow040();
 @ m68060/fpu_core_test
 
 [MC68060 FPU: setRegisters() with the values that are there ends NULL]
@@ -7331,10 +7908,10 @@
 
 [MC68060 core FP: an FP exception comes before the bus error of a buffered store]
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
-- rememberSystem040(frameInstr_);
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
-+ rememberSystem040(frameInstr_);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: RTE that takes an FP exception does not start again]
@@ -7346,6 +7923,37 @@
 [68020 faults: the $B frame of a write has the bytes of an earlier read at +$30]
 - const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : (data || cir) && !opWrite_ ? opPart_ : 0;
 + const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
+@ m68020/fault_sweep_test
+
+[68020 faults: MOVES reads its operand again through the fast pages]
+- return gateRead020<FAST>(S, addr, fc);
++ return gateRead020(S, addr, fc);
+@ m68020/fault_test
+
+[68020 faults: MOVES writes its operand again through the fast pages]
+- return gateWrite020<FAST>(S, addr, v, fc);
++ return gateWrite020(S, addr, v, fc);
+@ m68020/fault_test
+
+[68020 faults: a failed write to the coprocessor has no data output buffer]
+- uint32_t out = (data || cir) && opWrite_ ?
++ uint32_t out = data && opWrite_ ?
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the value written before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opPart_ = 0;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the bytes of an operand read before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opWrite_ = false;
++ uint32_t v = 0;
 @ m68020/fault_sweep_test
 
 [68020 faults: a fetch of the handler after copTake() is one in the dialog]
@@ -7363,3 +7971,384 @@
 + copDialog_ = false;
 + jumpVector(handler);
 @ m68020/fault_sweep_test
+
+[68020 faults: a data fault stacks a failed stage C as valid]
+- if (noStageC) ssw |= 0x2000;
++ (void)noStageC;
+@ m68020/fault_test
+
+[68020 faults: a failed stage C behind a data fault is looked for in supervisor space only]
+- (startSR() & 0x2000) ? 6 : 2);
++ 6);
+@ m68020/fault_test
+
+[68020 faults: RTE of $A fetches stage C again when FC is set]
+- imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
++ imgKey_[0] = (ssw & 0xa000) ? 0 : ((stageB - 2) & busMask()) | 1;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A ignores stage B]
+- imgKey_[1] = (ssw & 0x1000) ? 0 : (stageB & busMask()) | 1;
++ imgKey_[1] = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A loses stage B in the next long word]
+- if (!(pc & 3) && imgKey_[1] == (((pc + 4) & busMask()) | 1)) (void)fetch(pc + 4);
++ (void)0;
+@ m68020/fault_test
+
+# The saved state of the 68060 and translate() on it (#197)
+[MC68060 Mmu060State: the reason of a failed fetch is not saved]
+- s.fetchFault = failedFetch_ ? u.fetchFault_ : 0;
++ s.fetchFault = 0;
+@ m68060/saved_state_test
+
+[MC68060 Mmu060State: the reason of a failed fetch is lost]
+- u.fetchFault_ = s.fetchFault;
++
+@ m68060/saved_state_test
+
+[MC68060 Mmu060State: a reason without a failed fetch is accepted]
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (failedFetch_ && !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor)) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: any reason of a failed fetch is accepted]
+- if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_, supervisor) : s.fetchFault != 0) return false;
++ if (!failedFetch_ && s.fetchFault != 0) return false;
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: BUSCR is lost]
+- u.buscr_ = s.control.buscr;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: PCR is lost]
+- u.pcr_ = s.control.pcr & PCR060_BITS;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: a supervisor page in a user's entry is accepted]
+- && (!(data & S) || (tag & 2))
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: an entry of half the sets is refused]
+- halfSets && set < 8 ? 7 : 15
++ 15
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: translation stays off after a load]
+- u.fetchFault_ = s.fetchFault;
+- updateTranslate060();
++ u.fetchFault_ = s.fetchFault;
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: which instruction reports the exception is lost]
+- operand_ = operand;
+- waits_ = waits;
++ operand_ = operand;
++ waits_ = true;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: the operand is lost]
+- used_ = used;
+- operand_ = operand;
++ used_ = used;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: the FPU is used after each load]
+- pending_ = (uint8_t)pending;
+- used_ = used;
++ pending_ = (uint8_t)pending;
++ used_ = true;
+@ m68060/saved_state_test
+
+[MC68060 Fpu060State: BSUN with a frame $3 is accepted]
+- if (!waits && (pending == kVectorBsun || pending == kVectorDivideByZero)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 translate(): no address of a protected page]
+- d = searchTables040(PageWalk060{this}, la, fc, false);
++ d = 0;
+@ m68060/translate_test
+
+[MC68060 translate(): the page of a user access to a supervisor page is not found]
+- if (MODEL == 6 && denied && !WALK::ANY_PAGE) return mmu060::SP;
++ if (MODEL == 6 && denied) return mmu060::SP;
+@ m68060/translate_test
+
+[MC68060 translate(): the default attributes do not count]
+- t.cacheMode = (CacheMode)((tc >> (unit == 0 ? 8 : 3)) & 3);
++
+@ m68060/translate_test
+
+[MC68060 translate(): DWO does not count]
+- t.writeProtected = unit == 0 && (tc & 0x20) != 0;
++
+@ m68060/translate_test
+
+[MC68060 translate(): a descriptor that cannot be read is invalid]
+- const uint32_t unreadable = MODEL == 6 ? mmu060::TWE : (uint32_t)mmu040::B;
++ const uint32_t unreadable = mmu040::B;
+@ m68060/translate_test
+
+[MC68060 Mmu060State: half the sets count above set 7 too]
+- halfSets && set < 8 ? 7 : 15
++ halfSets ? 7 : 15
+@ m68060/saved_state_fields_test
+
+[MC68060 Fpu060State: an exception of an FPU after reset is accepted]
+- if (!used && (pending || (fpcr | fpsr | fpiar))) return false;
++ if (!used && (fpcr | fpsr | fpiar)) return false;
+@ m68060/saved_state_fields_test
+
+[MC68EC060 Mmu060State: entries and counters are accepted]
+- if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68EC060 Mmu060State: a fetch that failed in the MMU is accepted]
+- if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68EC060 translate(): E of TC counts]
+- if (!(tcOf(u) & TC040_E)) {
++ if (!(u.mmu_.tc & TC040_E)) {
+@ m68060/translate_test
+
+[MC68EC060 and MC68LC060: setControl060Registers() refuses each value]
+- if (!is060(model_) || !validControl060Registers(r)) return false;
++ if (model_ != Model::M68060 || !validControl060Registers(r)) return false;
+@ m68060/lc_ec_test
+
+[MC68060 Cache060State: a line with some D bits is accepted]
+- if (dirty != 0 && dirty != M68060Unit::LINE_DIRTY) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: an instruction line in another set is accepted]
+- if (i >= 4 * 64 && (inst & Unit::LINE_VALID) && !(inst & 0x400)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a data line in another set is accepted]
+- if (i >= 4 * 64 && (data & Unit::LINE_VALID) && !(data & 0x400)) return false;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: a state of another model is accepted]
+- if (!detail::CpuCore::is060(core()->model_) || s.model != core()->model_ || !detail::CpuCore::validCache060State(s))
++ if (!detail::CpuCore::is060(core()->model_) || !detail::CpuCore::validCache060State(s))
+@ m68060/saved_state_fields_test
+
+[MC68060 Cache060State: the lines are lost]
+- assignLines(static_cast<CacheUnit040<128>&>(*unit060_), s);
++ (void)s;
+@ m68060/saved_state_test
+
+[MC68060 translate(): a descriptor in the data cache counts]
+- if (MODEL != 6 && dataCache040()) i = findLine040(0, pa);
+- if (MODEL != 6 && i >= 0) {
++ if (dataCache040()) i = findLine040(0, pa);
++ if (MODEL == 6 && i >= 0) { d = unit().cacheData_[0][i][(pa >> 2) & 3]; return true; }
++ if (MODEL != 6 && i >= 0) {
+@ m68060/translate_test
+
+[MC68060 Mmu060State: a fetch that failed while BUSCR.L was set is refused]
+- v &= ~(uint32_t)LK;
++
+@ m68060/saved_state_fields_test
+
+[MC68060 Mmu060State: SP for a fetch in supervisor mode is accepted]
+- (v == SP && !supervisor)
++ v == SP
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: S of the first read of the page descriptor counts]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: W of the first read of the page descriptor counts]
+- if (MODEL == 6) wp = above | (d & mmu040::W);
++
+@ m68060/saved_state_fields_test
+
+[MC68060 MMU: a write that the first read of the page descriptor denied is allowed by the second]
+- if (MODEL == 6) denied = ((d & mmu040::S) || write) && !(fc & 4);
++ if (MODEL == 6) denied = (d & mmu040::S) && !(fc & 4);
+@ m68060/saved_state_fields_test
+
+[MC68060: the reason of a failed fetch stays after setModel()]
+- unit060_->fetchFault_ = 0;
+- unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
++ unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+@ m68060/saved_state_fields_test
+
+[68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
+- clearRerun();
+- forgetXlat();
++ forgetXlat();
+@ m68020/fault_test
+
+[68020 faults: a run by RTE that a callback has left goes on after loadState()]
+- clearRerun();
+- for (int i = 0; i < 8; i++) {
++ for (int i = 0; i < 8; i++) {
+@ m68020/fault_test
+
+[68020 faults: MOVEM goes on where a run that a callback has left stood]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
+- movemResume_ = false;
++ rerunDepth_ = replayLeft_ = 0;
++ faultMode_ = FAULT_NONE;
+@ m68020/fault_test
+
+[68020 faults: a read gets the value from the log of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
++ rerunDepth_ = 0;
+@ m68020/fault_test
+
+[68020 faults: a read goes to the fault address of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
++ rerunDepth_ = replayLeft_ = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $B of a locked instruction that the handler did ignores the images]
+- setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
+- jumpImages020(instr + w[0x34 / 2]);
++ jump(instr + w[0x34 / 2]);
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that has an image, too]
+- (low ? 1 << slot : 0)
++ 0
+@ m68020/fault_test
+
+[68020 faults: a word with an image is read again in the run with the mark]
+- v = hi && (lo || noLow) ? 0 :
++ v = hi && lo ? 0 :
+@ m68020/fault_test
+
+[68020 faults: the image in the holding register is dropped at the instruction boundary]
+- if (!pfMarked020(pc_ + 2, fc) && !heldImage020(pc_ + 4)) {
++ if (!pfMarked020(pc_ + 2, fc)) {
+@ m68020/fault_test
+
+[68020 faults: RTE to the second word of a long word reads it although that word has an image]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (pfMarked020(addr, fc)) return image;
+@ m68020/fault_test
+
+[68020 faults: a mark for the second word stays one when the first word fails]
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (n && pfMark_[n] == key && (pfLow_ & (1 << n)));
+@ m68020/fault_test
+
+[68020 faults: a second mark for the second word stays one when the first word fails]
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (!n && pfMark_[n] == key && (pfLow_ & (1 << n)));
+@ m68020/fault_test
+
+[68020 faults: a jump to a failed second word reads its long word again]
+- if (image020(addr, image) || pfMarked020(addr, fc)) return image;
++ if (image020(addr, image)) return image;
+@ m68020/fault_test
+
+[68020 faults: the images of $B are there for the trace handler after a run with a failed fetch]
+- dropImages020();
+- if (trace && !noTrace_ && traced020()) {
+-     beginTrace020();
+-     exception(9, pc_, 4);
+-     finishTiming020();
+- }
++ if (trace && !noTrace_ && traced020()) {
++     beginTrace020();
++     exception(9, pc_, 4);
++     finishTiming020();
++ }
++ dropImages020();
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the operand's size]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(size);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: the bytes read before the fault have bits above the operand's size]
+- v = (skip ? faultPart_ << (8 * rest) | low : low) & bytesMask(size);
++ v = skip ? faultPart_ << (8 * rest) | low : low;
+@ m68020/fault_test
+
+[68020 faults: a value from the log has bits above the size of CAS]
+- v = (p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0) & bytesMask(S);
++ v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+@ m68020/fault_test
+
+[68020 faults: a failed fetch of a long word that is marked whole is deferred again and again]
+- (pfMark_[n] == key && (pfLow_ & (1 << n)))
++ pfMark_[n] == key
+@ m68020/fault_test
+
+[68020 faults: a word that refetch() reads again counts as in the pipe]
+- !(istate_ & IS_REFETCH) &&
++
+@ m68020/fault_test
+
+[68020 faults: a failed fetch may mark nothing new, and the instruction runs again for ever]
+- !(istate_ & IS_REFETCH) &&
+- la == ((instrPc_ + 2) & busMask());
+- const bool low = !again && (pipe ||
++ la == ((instrPc_ + 2) & busMask());
++ const bool low = (pipe ||
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that is in the pipe already]
+- const bool low = !again && (pipe || imgKey_
++ const bool low = !again && (imgKey_
+@ m68020/fault_test
+
+[68020 faults: a mark that is not in the pipe keeps the marks when the next long word is held]
+- && pfMarked020(addr | 2, fc);
++ ;
+@ m68020/fault_test
+
+[68020 faults: setRegisters() drops the failed fetches]
+- const uint32_t mark0 = same ? pfMark_[0] : 0,
++ const uint32_t mark0 = 0,
+@ m68020/fault_test
+
+[68020 faults: setRegisters() keeps the failed fetches of another S]
+- && ((r.sr & 0x2000) != 0) == sflag_;
++ ;
+@ m68020/fault_test
+
+[CALLM: many arguments overflow the counters of the operands]
+- if (readNo() >= 96) istate_ -= 32 * IS_READ + 64 * IS_CYCLE;
++ (void)0;
+@ m68020/fault_gaps_test
+
+[CpuState: failedFetchLow is not loaded]
+- pfLow_ = v6 && marks ? s.failedFetchLow : 0;
++ pfLow_ = 0;
+@ m68020/fault_test
+
+[CpuState: loadState() takes a failedFetchLow without its failed fetch]
+- if ((s.failedFetchLow & ~lowBits) != 0) return false;
++ (void)lowBits;
+@ m68020/fault_test
+
+[MC68060 Fpu060State: other registers than those of a reset with used = 0 are accepted]
+- if (s.fp[i].signExp != 0x7fff || s.fp[i].mant != ~(uint64_t)0) return false;
++ {}
+@ m68060/saved_state_fields_test
+
+[MC68060 caches: hasDirtyCacheLines() looks at half of the lines]
+- const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
++ const int n = (int)M68040Unit::LINES;
+@ m68060/saved_state_fields_test
