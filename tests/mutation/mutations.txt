@@ -6684,6 +6684,11 @@
 - if (is060(model_)) unit060_->forgetXlat();
 @ m68060/fast_path_test
 
+[68060 fast path: no access looks for host memory]
+- u.anyHost_ = true;
++ u.anyHost_ = false;
+@ m68060/fast_path_test
+
 [68060 fast path: writes pass the data cache]
 - if (fast && translate040_ && !dataCache040()) {
 - if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
@@ -6955,6 +6960,11 @@
 - if (locked040()) u.fetchFault_ |= FSLW_LK; // when the word was fetched, not when it is used
 +
 @ m68060/access_error_test
+
+[MC68060 caches: LK of a failed fetch is that of the time when its word is used]
+- uint32_t why = u.fetchFault_;
++ uint32_t why = (u.fetchFault_ & ~FSLW_LK) | (locked040() ? FSLW_LK : 0);
+@ m68060/saved_state_fields_test
 
 [MC68060 caches: the vector of an FP exception makes a line in the data cache]
 - if (format == 4) write<4>(sp + 12, frameInstr_);
