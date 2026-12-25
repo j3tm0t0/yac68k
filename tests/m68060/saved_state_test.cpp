@@ -306,14 +306,19 @@ struct Machine {
 };
 
 // The state of the 68060's timing is not saved yet (#295): after a load the clocks can differ. Until then step() only,
-// the clocks and the overlap that they leave (CpuState::overlap) are not compared, and the counters are set equal
+// the clocks and the overlap that they leave (CpuState::overlap, of the 68060s alone) are not compared, and the
+// counters are set equal
 const bool kTimingSaved = false;
+bool is060(Model m) {
+    return m != Model::M68000 && (m == Model::M68060 || m == lc060<Model>(0) || m == ec060<Model>(0));
+}
 
 Fields fields(const CpuState& c) {
+    const uint64_t overlap = kTimingSaved || !is060(c.model) ? c.overlap : 0u;
     Fields f = {(uint64_t)c.model, c.inactiveSp, c.pc, c.ird, c.irc, c.flagX, c.flagN, c.flagZ, c.flagV, c.flagC,
                 c.sflag, c.tflag, (uint64_t)c.imask, c.cycles, (uint64_t)c.ipl, (uint64_t)c.lastIpl, c.nmiPending,
                 c.halted, c.stopped, c.faultPc, c.faultNotInstr, c.noTrace, c.curOp, c.vbr, c.sfc, c.dfc, c.t0flag,
-                c.mflag, c.otherSsp, c.cacr, c.caar, c.holdAddr, c.holdData, c.holdValid, c.cacheDisabled, kTimingSaved ? c.overlap : 0u,
+                c.mflag, c.otherSsp, c.cacr, c.caar, c.holdAddr, c.holdData, c.holdValid, c.cacheDisabled, overlap,
                 c.copState, c.loopActive, c.failedFetch, c.failedFetchAtc, c.interruptHeld};
     for (int i = 0; i < 8; i++) {
         f.push_back(c.d[i]);

@@ -970,18 +970,22 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) aborted();
-    // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
-    // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
-    if (start <= ~(uint64_t)0 - RUN_SLACK - n)
-        runUntil(start + n);
-    else
-        runElapsed(start, n);
+    runLoop(start, n);
     running_ = false;
     if (endRequest_) { // the only input of attention_ that changes here
         endRequest_ = false;
         updateAttention();
     }
     return (int64_t)(cycles_ - start);
+}
+
+// If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter, the
+// fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::runLoop(uint64_t start, uint64_t n) {
+    if (start <= ~(uint64_t)0 - RUN_SLACK - n)
+        runUntil(start + n);
+    else
+        runElapsed(start, n);
 }
 
 // The instruction loop of run(). Kept apart from the setjmp: in the same function, `this` and other values cannot stay

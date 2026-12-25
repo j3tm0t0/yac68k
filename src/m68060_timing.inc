@@ -314,7 +314,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busWait060() {
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::bufferWait060(int clocks) {
     Timing020& t = t020_;
     const uint64_t now = cycles_ + t.data, left = unit060_->time_.busFree - now, room = 3 * (uint64_t)clocks;
-    if (left <= M68060Unit::BUS_AHEAD && left > room) t.data = (uint16_t)(t.data + (left - room));
+    if (left <= M68060Unit::BUS_AHEAD && left > room) {
+        t.data = (uint16_t)(t.data + (left - room));
+        unit060_->time_.bufferWaited = (uint16_t)(unit060_->time_.bufferWaited + (left - room));
+    }
 }
 
 // A cycle beside the instruction, of so many clocks
@@ -368,7 +371,7 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
             t.data = (uint16_t)(t.data + 1);
         } else {
             busBeside060(1 + waits);
-            m.lineFree = m.busFree; // an operand reference of a later instruction waits for it (10.3.4)
+            if (!write) m.lineFree = m.busFree; // an operand reference of a later instruction waits for it (10.3.4)
         }
         return;
     case Timing060::PUSH: busBeside060(2 + waits); return; // its other long words: LINE_REST
@@ -452,7 +455,8 @@ template <int MODEL> void Core<MODEL>::beginUnit060() {
     m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
     m.ownBase = 0;
-    m.busWaited = false;
+    m.busWaited = m.operand = false;
+    m.bufferWaited = 0;
     m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
 }
@@ -957,9 +961,12 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     if ((op >> 12) == 6 && ((op >> 8) & 15) > 1 && !flow_ && !t020_.var) r.cls = Res060::AS;
     const uint16_t uses = (uint16_t)(r.base | r.index);
     bool paired = false;
-    // One with a memory operand while a data line fills is not beside the one before: it waits alone (10.3.4)
-    const uint64_t fill = m.lineWait - cycles_;
-    const bool filling = r.mem && !m.busWaited && fill != 0 && fill <= M68060Unit::BUS_AHEAD;
+    if (m.operand) r.mem = true; // also those whose operands resources060() does not name (MULU.L, JSR, ...)
+    // One with a memory operand while a data line fills is not beside the one before: it waits alone (10.3.4), for
+    // what is left of the fill after it waited for the store buffer
+    uint64_t fill = m.lineWait - cycles_;
+    fill = fill <= M68060Unit::BUS_AHEAD && fill > m.bufferWaited ? fill - m.bufferWaited : 0;
+    const bool filling = r.mem && !m.busWaited && fill != 0;
     if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
         !(uses & (m.lastExec | m.lastAddr))) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
@@ -1083,13 +1090,11 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
     charge060(dispatch060(t.op, clocks), flags);
 }
 
-// A double fault ends the unit (group0()): the exception processing that was under way takes its row of Table 10-26
-// (an access error: 19), on top of the bus cycles before it, as when it does not halt (a choice: no row for it)
+// A double fault ends the unit (group0()): the exception processing that was under way (faultTiming020() has set its
+// vector) takes its row of Table 10-26 (an access error: 19) on top of the bus cycles before it, and waits for the FPU
+// and the bus, as when it does not halt (a choice: no row for it)
 template <int MODEL> void Core<MODEL>::endHalted060() {
-    const Timing020& t = t020_;
-    const int row = t.exc >= 0 ? exceptionTime060(t.exc, t.op) : exception060[T60_EXCEPTION_BUS_ERROR][0];
-    cycles_ += (uint64_t)row + t.data;
-    t020_.data = 0;
+    charge060(exceptionTime060(t020_.exc, t020_.op), T60F_SYNC);
 }
 
 // Before the handler of op: whether its bus cycles are in its row (busCycle060())

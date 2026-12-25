@@ -112,11 +112,6 @@ template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
         cycles_ += 4;
         return;
     }
-    if (MODEL >= 3 && inWalk_) { // a table search of the MMU, for a prefetch or a data cycle: its own time
-        cycles_ += 3;
-        t.carryNext = 0; // the write before it has ended
-        return;
-    }
     if (t.fetching) {
         t.fetchCycles++;
         return;

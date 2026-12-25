@@ -1094,6 +1094,100 @@ void testReview() {
     }
 }
 
+// The third review of #200
+void testReview3() {
+    // An instruction whose operand resources060() does not name, as MULU.L (A1),D1, DIVU.L (A1),D1 and PEA (A1)
+    // (pOEP-only), waits for the fill of a data line as ADD.L (A1),D1 does when it hits another line (10.3.4); ADD.L
+    // (A0),D0 misses
+    {
+        static const char* const names[4] = {"ADD.L (A1),D1", "MULU.L (A1),D1", "DIVU.L (A1),D1", "PEA (A1)"};
+        static const uint16_t ops[4][2] = {{0xd291, NOP}, {0x4c11, 0x1001}, {0x4c51, 0x1001}, {0x4851, NOP}};
+        uint64_t d[4] = {0, 0, 0, 0};
+        for (int k = 0; k < 4; k++) {
+            uint64_t t[2] = {0, 0};
+            for (int miss = 0; miss < 2; miss++) {
+                program(names[k], {0xd090, ops[k][0], ops[k][1]});
+                mem.put(B, 4, 3);
+                setCacr(EDC | EIC);
+                copyback(true);
+                t[0] = measure(true, 2);
+                first.a[0] = A + 0xa00; // a line not in the cache
+                t[1] = measure(false, 2);
+            }
+            d[k] = t[1] - t[0];
+        }
+        title = "after ADD.L (A0),D0 that misses";
+        expect("ADD.L (A1),D1 waits for the fill", d[0] > 0);
+        check("MULU.L (A1),D1 as ADD.L (A1),D1", d[1], d[0]);
+        check("DIVU.L (A1),D1 as ADD.L (A1),D1", d[2], d[0]);
+        check("PEA (A1), a write, as ADD.L (A1),D1", d[3], d[0]);
+    }
+    // A buffered write while a data line fills: what it waited for the store buffer is no more wait for the fill.
+    // ADD.L (A0),D0 misses with 255 wait states on each read; then MOVE.L D1,(A1) to a write-through page with the
+    // store buffer waits as TST.L (A1), a hit, does, and takes its bus time beside
+    {
+        static const char* const names[2] = {"TST.L (A1)", "MOVE.L D1,(A1)"};
+        static const uint16_t ops[2] = {0x4a91, 0x2281};
+        uint64_t t[2] = {0, 0};
+        alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+        for (int k = 0; k < 2; k++) {
+            program(names[k], {0xd090, ops[k]});
+            setCacr(EDC | EIC | ESB);
+            expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+            m68k::BusClass slow;
+            slow.portWidth = 32;
+            slow.waits.read32 = 255;
+            expect("setBusClass() refused", cpu.setBusClass(1, slow));
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 1));
+            measure(true, 2);
+            first.a[0] = A + 0xc00; // a line not in the cache
+            t[k] = measure(false, 2);
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 0));
+        }
+        title = "after ADD.L (A0),D0 that misses, 255 wait states";
+        expect("TST.L (A1) waits for the fill", t[0] > 3 * 255);
+        check("MOVE.L D1,(A1) as TST.L (A1)", t[1], t[0]);
+    }
+    // A double fault after FDIV.X FP1,FP0: the halted exception processing waits for the FPU as the one that goes on
+    // does (charge060()). MOVE.L $5000.W,D0 fails, the vector odd or not
+    {
+        uint64_t t[2] = {0, 0};
+        for (int odd = 0; odd < 2; odd++) {
+            program(odd ? "FDIV, MOVE.L $5000.W,D0, vector odd: double fault" : "FDIV, MOVE.L $5000.W,D0",
+                    {0xf200, 0x0420, 0x2038, 0x5000});
+            setCacr(EIC);
+            if (odd) mem.put(8, 4, handler(2) + 1);
+            mem.readFailAt = 0x5000;
+            fpRegisters(0);
+            t[odd] = measure(true, 2);
+            expect("halted", cpu.halted() == (odd != 0));
+            mem.readFailAt = 0xffffffffu;
+        }
+        title = "FDIV.X FP1,FP0, MOVE.L $5000.W,D0";
+        check("double fault: as without", t[1], t[0]);
+        expect("it waits for the FPU", t[0] > 19 + 4);
+    }
+    // The push of a dirty line is no fill: a hit after it does not wait for it (README). Four lines of one set made
+    // dirty or clean by MOVE.L D1,(An) or TST.L (An), then TST.L (A6) misses in the same set and pushes or not; TST.L
+    // (A1) hits. CINVA DC first, then TST.L (A1) puts B's line in the cache
+    {
+        uint64_t t[2] = {0, 0};
+        for (int dirty = 0; dirty < 2; dirty++) {
+            const uint16_t w = dirty ? 0x2481 : 0x4a92; // MOVE.L D1,(A2) or TST.L (A2); +0x200 or +1 for the next An
+            const uint16_t step = dirty ? 0x200 : 1;
+            program(dirty ? "TST.L (A1) after a push" : "TST.L (A1) after a miss without a push",
+                    {0xf458, 0x4a91, w, (uint16_t)(w + step), (uint16_t)(w + 2 * step), (uint16_t)(w + 3 * step),
+                     0x4a96, 0x4a91});
+            setCacr(EDC | EIC);
+            copyback(true);
+            for (int i = 2; i <= 6; i++) first.a[i] = 0x6400 + 0x800 * (uint32_t)(i - 2); // one set
+            t[dirty] = measure(true, 8);
+        }
+        title = "TST.L (A1) after TST.L (A6) that misses";
+        check("after a push as without", t[1], t[0]);
+    }
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -1105,6 +1199,7 @@ int main() {
     testExceptions();
     testFpu();
     testReview();
+    testReview3();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

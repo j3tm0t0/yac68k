@@ -36,6 +36,8 @@ struct Timing060 {
     uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
     uint16_t ownBase = 0; // their clocks without the wait states, for an access error that stops the unit
     bool busWaited = false; // the unit has waited for the bus, so for the fill of a data line too
+    bool operand = false;   // the unit has read or written an operand
+    uint16_t bufferWaited = 0; // the clocks that it waited for the store buffer (bufferWait060())
     bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
     bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())
     // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or

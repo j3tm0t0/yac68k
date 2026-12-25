@@ -518,6 +518,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_cache_random_test tests/m68060/cache_random_test.cpp)
     target_link_libraries(yac68k_m68060_cache_random_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_cache_random_test COMMAND yac68k_m68060_cache_random_test)
+    # The fast path of translated accesses: random programs with and without it
+    add_executable(yac68k_m68060_fast_path_test tests/m68060/fast_path_test.cpp)
+    target_link_libraries(yac68k_m68060_fast_path_test PRIVATE yac68k::yac68k yac68k::fpu_060)
+    add_test(NAME m68060_fast_path_test COMMAND yac68k_m68060_fast_path_test)
     # Random programs on two MC68060s, one with fast pages: the same clocks
     add_executable(yac68k_m68060_fast_clocks_test tests/m68060/fast_clocks_test.cpp)
     target_link_libraries(yac68k_m68060_fast_clocks_test PRIVATE yac68k::yac68k yac68k::fpu_060)
