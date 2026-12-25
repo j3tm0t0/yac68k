@@ -1340,50 +1340,58 @@ void testImages() {
 }
 
 // One word of a long word comes from an image, and the other cannot be read (CpuState::failedFetchLow): a branch to the
-// first one fetches the long word again, without an image, so the fault is that of the first word. loadState() refuses
-// a failedFetchLow without its failed fetch
+// first one fetches the long word again, without an image, so the fault is that of the first word: $A at the boundary,
+// with that mark alone, or as the first or the second of two. loadState() refuses a failedFetchLow without its failed
+// fetch
 void testImageRefetched() {
-    const char* name = "$A, stage C filled with BRA to itself, its long word unreadable";
-    fill();
-    const uint32_t p = CODE + 10, w = CODE + 12;
-    const uint16_t code[] = {0x6008}; // BRA.B p, a NOP
-    start(code, 1, 0x2700);
-    mem.badCode = CODE + 8;
-    if (!expect(name, "no fault", stepToHandler(3))) return;
-    const uint32_t f = inHandler(name, 2, 0xa);
-    if (!f) return;
-    mem.badCode = w;
-    mem.put(f + 0x0c, 2, 0x60fe);
-    mem.put(f + 0x0a, 2, S_FC | S_RB);
-    cpu.step(); // RTE
-    cpu.step(); // NOP
-    check(name, "PC", regs().pc, w);
-    static m68k::CpuState s, t;
-    cpu.saveState(s);
-    check(name, "failedFetch", s.failedFetch, w | 3);
-    check(name, "failedFetchLow", s.failedFetchLow, 1);
-    t = s;
-    t.failedFetchLow = 2;
-    expect(name, "loadState() took bit 1 without failedFetchNext", !cpu.loadState(t));
-    t.failedFetchLow = 1;
-    t.failedFetch = 0;
-    expect(name, "loadState() took bit 0 without failedFetch", !cpu.loadState(t));
-    t = s;
-    t.failedFetchNext = (w + 4) | 3;
-    t.failedFetchLow = 3;
-    expect(name, "loadState() refused both bits", cpu.loadState(t));
-    expect(name, "loadState()", cpu.loadState(s));
-    cpu.step(); // BRA
-    if (const uint32_t g = inHandler(name, 2, 0xa)) check(name, "stacked PC", mem.get(g + 2, 4), w);
-    mem.badCode = 0;
-    cpu.step(); // RTE
-    check(name, "PC after the second RTE", regs().pc, w);
-    cpu.step(); // the NOP in memory
-    check(name, "PC at the end", regs().pc, w + 2);
-    m68k::Cpu other(&mem);
-    other.saveState(s);
-    s.failedFetchLow = 1;
-    expect(name, "loadState() took failedFetchLow for the 68000", !other.loadState(s));
+    for (int marks = 0; marks < 3; marks++) {
+        const char* names[] = {"$A, stage C filled with BRA to itself, its long word unreadable",
+                               "the same, first of two marks", "the same, second of two marks"};
+        const char* name = names[marks];
+        fill();
+        const uint32_t p = CODE + 10, w = CODE + 12;
+        const uint16_t code[] = {0x6008}; // BRA.B p, a NOP
+        start(code, 1, 0x2700);
+        mem.badCode = CODE + 8;
+        if (!expect(name, "no fault", stepToHandler(3))) continue;
+        const uint32_t f = inHandler(name, 2, 0xa);
+        if (!f) continue;
+        mem.badCode = w;
+        mem.put(f + 0x0c, 2, 0x60fe);
+        mem.put(f + 0x0a, 2, S_FC | S_RB);
+        cpu.step(); // RTE
+        cpu.step(); // NOP
+        check(name, "PC", regs().pc, w);
+        static m68k::CpuState s, t;
+        cpu.saveState(s);
+        check(name, "failedFetch", s.failedFetch, w | 3);
+        check(name, "failedFetchLow", s.failedFetchLow, 1);
+        t = s;
+        t.failedFetchLow = 2;
+        expect(name, "loadState() took bit 1 without failedFetchNext", !cpu.loadState(t));
+        t.failedFetchLow = 1;
+        t.failedFetch = 0;
+        expect(name, "loadState() took bit 0 without failedFetch", !cpu.loadState(t));
+        t = s;
+        if (marks) t.failedFetchNext = (w + 4) | 3;
+        if (marks == 2) {
+            t.failedFetch = t.failedFetchNext;
+            t.failedFetchNext = s.failedFetch;
+            t.failedFetchLow = 2;
+        }
+        expect(name, "loadState()", cpu.loadState(t));
+        cpu.step(); // BRA
+        if (const uint32_t g = inHandler(name, 2, 0xa)) check(name, "stacked PC", mem.get(g + 2, 4), w);
+        mem.badCode = 0;
+        cpu.step(); // RTE
+        check(name, "PC after the second RTE", regs().pc, w);
+        cpu.step(); // the NOP in memory
+        check(name, "PC at the end", regs().pc, w + 2);
+        static m68k::Cpu other(&mem);
+        other.saveState(s);
+        s.failedFetchLow = 1;
+        expect(name, "loadState() took failedFetchLow for the 68000", !other.loadState(s));
+    }
 }
 
 // The prefetch of the word after an instruction of one word failed, and then the instruction's data access fails too:

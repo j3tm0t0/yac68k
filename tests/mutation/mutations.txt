@@ -7530,6 +7530,11 @@
 + !pfMark_[0] ? 0 :
 @ m68020/fault_test
 
+[68020 faults: a second mark for the second word stays one when the first word fails]
+- !pfMark_[1] || pfMark_[1] == key ? 1 :
++ !pfMark_[1] ? 1 :
+@ m68020/fault_test
+
 [CpuState: failedFetchLow is not loaded]
 - pfLow_ = v6 && marks ? s.failedFetchLow : 0;
 + pfLow_ = 0;
