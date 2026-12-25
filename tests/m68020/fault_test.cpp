@@ -1244,9 +1244,9 @@ void testAImageCleared() {
 }
 
 // $A of a next opcode whose fetch failed: the handler removes the cause, and gives images for stage C (the word at
-// PC + 2) and stage B (that at PC + 4) or not, clearing RC and RB for them. RTE goes by RC and RB, not by FC (UM30 8-28,
-// 8-29). The CPU's state is saved and loaded after the RTE. With both images in one long word, that is not read: it may
-// still have a bus error
+// PC + 2) and stage B (that at PC + 4) or not, clearing RC and RB for them. RTE goes by RC and RB, not by FC
+// (UM30 8-28, 8-29). The CPU's state is saved and loaded after the RTE. With both images in one long word, that is not
+// read: it may still have a bus error
 void testAImages() {
     for (int i = 0; i < 128; i++) {
         const bool c = i & 1, b = i & 2, odd = i & 4, fc = i & 8, super = i & 16, m030 = i & 32, still = i & 64;
