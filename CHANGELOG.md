@@ -9,12 +9,17 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
+  DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
+  access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()`, `cacheSnoopRead()`,
+  `cacheSnoopWrite()` and `setCacheDisabled()` cover the 68060, and `loadState()` empties its caches.
+  `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #194).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
   the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
-  result that is not stored. The register stays unchanged, as before; the codes did too
-  ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
+  result that is not stored. The register stays unchanged, as before; until now the condition codes did too. FCMP and
+  FTST change in the same way ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
@@ -45,6 +50,8 @@ the changes listed under "Unreleased".
   two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
   `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
   `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#mc68060), #186).
+- The same fast path for the 68060 as for the 68040 (below), also with the store buffer on. `M68060Unit` grows by 1,184
+  bytes with 64-bit pointers and 672 with 32-bit ones, to about 22,900 bytes; the other sizes stay (#196).
 - A fast path for translated accesses of the 68040, as on the 68030: straight to the host memory of a fast page while the
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays
@@ -64,10 +71,11 @@ the changes listed under "Unreleased".
 - The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
   `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`
   (`M68040Fpu::saveState()`, `loadState()`). They don't change `sizeof(Cpu)` or `M68040Unit` (#170).
-- The same for the 68060, 68LC060 and 68EC060: `m68k::Mmu060State` (`Cpu::saveMmu060State()`, `loadMmu060State()`) with the MMU registers,
-  BUSCR, PCR, the ATCs and the reason of a failed instruction fetch, and `m68k::Fpu060State` (`M68060Fpu::saveState()`,
-  `loadState()`). `Cpu::translate()` works on them. `sizeof(Cpu)` and `M68060Unit` do not change
-  ([README](README.md#saving-and-restoring-state), #197).
+- The same for the 68060, 68LC060 and 68EC060: `m68k::Mmu060State` (`Cpu::saveMmu060State()`, `loadMmu060State()`) with
+  the MMU registers, BUSCR, PCR, the ATCs and the reason of a failed instruction fetch, `m68k::Cache060State`
+  (`Cpu::saveCache060State()`, `loadCache060State()`) with the dirty lines, and `m68k::Fpu060State`
+  (`M68060Fpu::saveState()`, `loadState()`). `Cpu::translate()` works on them. `sizeof(Cpu)` and `M68060Unit` do not
+  change ([README](README.md#saving-and-restoring-state), #197).
 - Burst fills of the 68030's caches (CACR's IBE and DBE, CBREQ / CBACK): a line in wrap order, as `read32()` calls,
   from pages whose bus class has the new `BusClass::termination` 2 (synchronous with burst; 1 is synchronous). CIIN and
   bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the

@@ -202,11 +202,13 @@ void setup(uint32_t op, int kind, bool supervisor) {
         for (uint32_t i = 0; i < 7; i++) t.bus.put(t.r.a[i], 4, kData + 0x600 * (i + 1) + 0x101);
 }
 
+// caches: both caches on, but NAD and NAI, so that every operand has its own bus cycles: no line fills and no pushes.
 // In supervisor mode only instructions that take no exception, so that every data access is one of the instruction
-void testEveryAccess(bool buffered, bool supervisor) {
+void testEveryAccess(bool buffered, bool supervisor, bool caches) {
     Counts n;
     static uint8_t after[kSize];
-    t.control(buffered ? 0x20000000 : 0);
+    const uint32_t cacr = (buffered ? 0x20000000 : 0) | (caches ? 0xc000c000 : 0);
+    t.control(cacr);
     for (uint32_t opcode = 0; opcode < 0xf000 && failures < 40; opcode++) {
         // Of the registers in bits 2-0, 0, 1, 6 and 7 are enough, but for MOVEM, which may load its own base register.
         // $4E40-$4E7F has other instructions there
@@ -230,8 +232,8 @@ void testEveryAccess(bool buffered, bool supervisor) {
             }
             if (vectorWritten) continue;
             for (int k = 0; k < (int)log.size() && failures < 40; k++) {
-                NAME("%s, %s, opcode %04lx, words %d, access %d", buffered ? "buffered" : "precise",
-                     supervisor ? "supervisor" : "user", (unsigned long)opcode, kind, k);
+                NAME("%s, %s%s, opcode %04lx, words %d, access %d", buffered ? "buffered" : "precise",
+                     supervisor ? "supervisor" : "user", caches ? ", caches" : "", (unsigned long)opcode, kind, k);
                 const Access& a = log[(size_t)k];
                 setup(opcode, kind, supervisor);
                 t.start();
@@ -244,7 +246,7 @@ void testEveryAccess(bool buffered, bool supervisor) {
                 if (halt) {
                     n.halts++;
                     t.cpu.reset();
-                    t.control(buffered ? 0x20000000 : 0);
+                    t.control(cacr);
                     continue;
                 }
                 check("the bus is locked", t.bus.locked, 0);
@@ -339,7 +341,7 @@ void testEveryAccess(bool buffered, bool supervisor) {
             }
         }
     }
-    NAME("%s, %s", buffered ? "buffered" : "precise", supervisor ? "supervisor" : "user");
+    NAME("%s, %s%s", buffered ? "buffered" : "precise", supervisor ? "supervisor" : "user", caches ? ", caches" : "");
     printf("  %s: %lu restarts (%lu in exception processing), %lu lost writes (%lu with an odd target), "
            "%lu non-recoverable, %lu fetches, %lu double faults\n",
            test, n.precise, n.frames, n.lost, n.discarded, n.partly, n.fetches, n.halts);
@@ -394,7 +396,7 @@ void testStatus() {
     // The store buffer. The cache modes: by the default attributes and by a TTR (UM 4-4, 4-5; 5-14)
     const uint32_t w = kWrite | kLong | tm(5) | kWe;
     for (uint32_t mode = 0; mode < 4; mode++) {
-        const bool lost = mode == 0 || mode == 3; // write-through and imprecise; copyback without a cache is precise
+        const bool lost = mode != 2; // all but the precise one (UM 8-27; copyback without a cache: a choice)
         t.control(esb, mode << 8);
         once("MOVE.L D1,(A0), ESB, default attributes", {0x2081}, d, d, lost, d, lost ? w | kSbe : w);
         t.control(esb, 0, 0x0000c000 | mode << 5);
@@ -471,26 +473,73 @@ void testFpOperands() {
     once("FMOVEM.L (A0),FPCR/FPSR", {0xf210, 0x9800}, d + 4, d, false, d + 4, rl);
     once("FMOVEM.L FPCR/FPSR,(A0)", {0xf210, 0xb800}, d + 4, d, false, d + 4, wl);
 
-    NAME("FMOVE.D (A0),FP1: the second page is missing");
-    for (int first = 2; first < 8; first += 2) { // bytes on the first page
+    // The same with the data cache on: the bus cycles are those of line reads, of a whole long word each. An error counts
+    // in a long word that the operand needs. offset: of the operand; device: the long word that is not there
+    static const struct {
+        uint32_t offset, device;
+        bool ma;
+    } lines[] = {{0, 0, false},   {0, 4, false},   {4, 4, false},   {4, 8, true},    {2, 0, false},  {2, 4, false},
+                 {2, 8, true},    {5, 12, true},   {7, 4, false},   {7, 8, true},    {7, 12, true},  {8, 8, false},
+                 {8, 12, false},  {12, 12, false}, {12, 16, true},  {15, 12, false}, {15, 16, true}, {15, 20, true}};
+    const auto invalidate = [] { // CINVA DC
         t.clear();
-        t.bus.put(0x4000, 4, 0x4203);
-        t.bus.put(0x4004, 4, 0x4203);
-        t.bus.put(0x4200, 4, 0x4403);
-        t.bus.put(0x4400, 4, 0x9019);
-        m68k::Mmu060Registers m;
-        memset(&m, 0, sizeof m);
-        m.tc = 0x8000;
-        m.srp = 0x4000;
-        m.itt0 = 0x00ffc000;
-        m.dtt0 = 0x0000c000;
-        check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
-        t.code({0xf210, 0x5480});
-        t.r.a[0] = 0x02001000 - (uint32_t)first;
+        t.code({0xf458});
         t.start();
-        const m68k::Registers now = t.step();
-        t.frame(now, 0x2700, kCode, t.r.a[0], kMa | kRead | two | 1u << 9);
+        check("CINVA", t.step().pc, kCode + 2);
+    };
+    for (uint32_t mode = 0; mode < 2; mode++) { // writethrough, copyback
+        t.control(0x80000000, mode << 8);
+        for (const auto& c : lines) {
+            const uint32_t ma = c.ma ? kMa : 0, at = d + c.offset;
+            NAME("the data cache is empty");
+            invalidate();
+            once(mode ? "FMOVE.D (A0),FP1, copyback" : "FMOVE.D (A0),FP1, writethrough", {0xf210, 0x5480}, d + c.device,
+                 at, false, at, r | ma);
+            if (!mode) continue;
+            NAME("the data cache is empty");
+            invalidate();
+            once("FMOVE.D FP0,(A0), copyback, the line read", {0xf210, 0x7400}, d + c.device, at, false, at,
+                 kWrite | two | kRe | ma); // RW = write is a choice (README)
+        }
     }
+
+    // On two pages, which are not next to each other in memory: the second one missing, then a bus error on each
+    for (int cache = 0; cache < 2; cache++) {
+        for (int what = 0; what < 3; what++) {
+            static const char* const names[] = {"the second page is missing", "a bus error on the first page",
+                                                "a bus error on the second page"};
+            for (int first = 2; first < 8; first += 2) { // bytes on the first page
+                NAME("FMOVE.D (A0),FP1, cache %d, %d bytes on the first page: %s", cache, first, names[what]);
+                t.control(cache ? 0x80000000 : 0);
+                invalidate();
+                t.clear();
+                t.bus.put(0x4000, 4, 0x4203);
+                t.bus.put(0x4004, 4, 0x4203);
+                t.bus.put(0x4200, 4, 0x4403);
+                t.bus.put(0x4400, 4, 0xb019);
+                if (what) t.bus.put(0x4404, 4, 0x9019);
+                m68k::Mmu060Registers m;
+                memset(&m, 0, sizeof m);
+                m.tc = 0x8000;
+                m.srp = 0x4000;
+                m.itt0 = 0x00ffc000;
+                m.dtt0 = 0x0000c000;
+                check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+                t.code({0xf210, 0x5480});
+                t.r.a[0] = 0x02001000 - (uint32_t)first;
+                const uint32_t start = 0xc000 - (uint32_t)first;
+                if (what == 1) t.bus.device[0] = cache ? start & ~3u : start;
+                if (what == 2) t.bus.device[0] = 0x9000;
+                t.start();
+                const m68k::Registers now = t.step();
+                t.frame(now, 0x2700, kCode, t.r.a[0],
+                        what == 0 ? kMa | kRead | two | 1u << 9 : what == 1 ? r : r | kMa);
+            }
+        }
+    }
+    t.control(0);
+    NAME("the data cache is empty");
+    invalidate();
 
     // The exception of a store comes in the same instruction: a bus error on its vector is not one of the operand
     NAME("the vector after FMOVE.D FP0,(A0) with an overflow");
@@ -507,6 +556,37 @@ void testFpOperands() {
     t.frame(now, 0x2700, kCode, 4 * 53, rl);
     memset(&f, 0, sizeof f);
     check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
+}
+
+// An instruction fetch that fails in a sequence locked by BUSCR.L: "a bit in the fault status long word (FSLW) [...] is
+// used to signify that a locked sequence was being executed" (UM 7-5; LK, 8-22). An operand is read before it, as LOCK
+// starts with that access
+void testLockedFetch() {
+    for (int lock = 0; lock < 2; lock++) {
+        for (int extension = 0; extension < 2; extension++) {
+            NAME("a fetch of an %s fails, BUSCR.L = %d", extension ? "extension word" : "opword", lock);
+            t.control(0);
+            t.clear();
+            if (extension) t.code({0x2010, 0x2039, 0x0000, 0x8000}); // MOVE.L (A0),D0; MOVE.L $8000,D0
+            else t.code({0x2010, 0x4e71, 0x4e71});
+            t.r.a[0] = kData;
+            t.bus.device[0] = kCode + 4;
+            t.start();
+            m68k::Control060Registers c;
+            t.cpu.getControl060Registers(c);
+            c.buscr = lock ? 0x80000000 : 0;
+            check("setControl060Registers()", t.cpu.setControl060Registers(c), 1);
+            check("the operand", t.step().pc, kCode + 2);
+            if (!extension) t.step();
+            const m68k::Registers now = t.step();
+            const uint32_t pc = extension ? kCode + 2 : kCode + 4;
+            t.frame(now, 0x2704, pc, pc,
+                    (extension ? kMa : 0) | (lock ? kLk : 0) | kRead | kLong | tm(6) | kIo | kRe);
+            t.cpu.getControl060Registers(c);
+            c.buscr = 0;
+            check("setControl060Registers()", t.cpu.setControl060Registers(c), 1);
+        }
+    }
 }
 
 // NOP, a write to a device that is not there, NOP: the test for a device that the manual proposes (UM 8-21)
@@ -771,9 +851,10 @@ void testStoreBuffer() {
 int main() {
     testStatus();
     testFpOperands();
+    testLockedFetch();
     testDevice();
     testStoreBuffer();
-    for (int i = 0; i < 4; i++) testEveryAccess(i & 1, i & 2);
+    for (int i = 0; i < 6; i++) testEveryAccess(i & 1, i & 2, i & 4); // with caches only in user mode
     if (failures) printf("m68060 access_error_test: %d failures\n", failures);
     else printf("m68060 access_error_test: OK\n");
     return failures != 0;

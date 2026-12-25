@@ -1,6 +1,15 @@
-// MC68040: the instruction and the data cache, Core<MODEL> with MODEL == 4 (included from m68k_core.inc). Source:
-// M68040 User's Manual (UM40) section 4, 3-21, 7-37 and 8-29. The lines and counters are in M68040Unit; 64 sets by
-// address bits 9-4, 4 lines each, physical addresses.
+// MC68040 and MC68060: the instruction and the data cache, Core<MODEL> with MODEL == 4 or 6 (included from
+// m68k_core.inc). Sources: M68040 User's Manual (UM40) section 4, 3-21, 7-37 and 8-29; M68060 User's Manual (UM60)
+// section 5. The lines and counters are in the unit (detail::CacheUnit040); 64 sets by address bits 9-4, on the 68060
+// 128 by bits 10-4, 4 lines each, physical addresses.
+//
+// The 68060 differs in this:
+// - One dirty bit for a line (all four D bits here), so a push always writes 16 bytes
+// - A write-through access that hits a dirty line, also a read, pushes it first (cleanLine060())
+// - TAS and CAS push their line before the lock (checkLocked040()), and BUSCR.L works as the lock of these instructions
+// - NAD and NAI: a miss makes no line. FOC and FIC: half a cache (cacheSet040())
+// - Table searches go past the data cache
+// - A push that fails does not stop the instruction, and the store buffer (src/m68060_fault.inc)
 //
 // slow040_ is set while a cache is on, so that the fast paths need no test of their own; the accesses then come from
 // src/m68040_mmu.inc with a physical address and a cache mode, once for each page of the operand. Here they are split
@@ -14,7 +23,7 @@
 // - A line that is not kept gives only the operand, or one long word of instructions; the next one reads it again
 // - A copyback write whose line cannot be read whole, but the long words of the operand can, goes to memory
 // - A push that fails in the locked part of a table search ends the search as a bus error, and the line stays dirty
-// - The replacement counters: README, "MC68040"
+// - The replacement counters: README, "MC68040". The 68060's step in the same way ("pseudo round-robin", UM60 5-4)
 
 namespace m68k {
 namespace detail {
@@ -48,8 +57,8 @@ template <int MODEL> uint32_t Core<MODEL>::setLineBytes040(uint32_t* line, uint3
 
 // The line with pa in a cache (0: data, 1: instructions), or -1
 template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::findLine040(int cache, uint32_t pa) const {
-    const uint32_t* tags = unit040_->cacheTag_[cache];
-    const int set = (int)((pa >> 4) & 63) * 4;
+    const uint32_t* tags = unit().cacheTag_[cache];
+    const int set = cacheSet040(cache, pa) * 4;
     const uint32_t key = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
     for (int i = set; i < set + 4; i++)
         if ((tags[i] & (M68040Unit::LINE_TAG | M68040Unit::LINE_VALID)) == key) return i;
@@ -58,8 +67,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::findLine040(int cache
 
 // The line that a new one for pa replaces: the first invalid one of the set, otherwise by the counter (UM40 4-4)
 template <int MODEL> int Core<MODEL>::victim040(int cache, uint32_t pa) const {
-    const M68040Unit& u = *unit040_;
-    const int set = (int)((pa >> 4) & 63) * 4;
+    const Unit& u = unit();
+    const int set = cacheSet040(cache, pa) * 4;
     for (int i = set; i < set + 4; i++)
         if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_VALID)) return i;
     return set + (u.cacheCounter_[cache] & 3);
@@ -69,7 +78,7 @@ template <int MODEL> int Core<MODEL>::victim040(int cache, uint32_t pa) const {
 
 // Line i of the data cache into the push buffer
 template <int MODEL> void Core<MODEL>::takeLine040(int i) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const uint32_t tag = u.cacheTag_[0][i], dirty = tag & M68040Unit::LINE_DIRTY;
     u.pushDirty_ = dirty != 0;
     if (!dirty) return;
@@ -84,7 +93,7 @@ template <int MODEL> void Core<MODEL>::takeLine040(int i) {
 
 // The bus cycles of the push buffer, from pushAddr_ on; a line wraps at its end (MOVE16)
 template <int MODEL> void Core<MODEL>::writePush040(int fc) {
-    const M68040Unit& u = *unit040_;
+    const Unit& u = unit();
     CycleClass c;
     uint8_t* p = cyclePage(u.pushAddr_, fc, true, c);
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
@@ -103,8 +112,8 @@ template <int MODEL> void Core<MODEL>::writePush040(int fc) {
 }
 
 // Writes the push buffer to memory if it is dirty. False: bus error
-template <int MODEL> bool Core<MODEL>::tryPush040(int fc) {
-    if (!unit040_->pushDirty_) return true;
+template <int MODEL> bool Core<MODEL>::pushCycles040(int fc) {
+    if (!unit().pushDirty_) return true;
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
         return false;
@@ -116,22 +125,39 @@ template <int MODEL> bool Core<MODEL>::tryPush040(int fc) {
     }
 }
 
+// The same, but on the 68060 the instruction goes on after a bus error (src/m68060_fault.inc): always true
+template <int MODEL> bool Core<MODEL>::tryPush040(int fc) {
+    if (pushCycles040(fc)) return true;
+    if (MODEL != 6) return false;
+    latePush060();
+    return true;
+}
+
 // Pushes line i of the data cache if it is dirty, and invalidates it. False: bus error; the line is invalid then too
 template <int MODEL> bool Core<MODEL>::dropLine040(int i) {
     takeLine040(i);
-    unit040_->cacheTag_[0][i] = 0;
+    unit().cacheTag_[0][i] = 0;
     return tryPush040();
 }
 
 // A push failed, and the instruction or the exception starts again after the access error
 template <int MODEL> void Core<MODEL>::pushFault040() {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     if (!inGroup0_) { // otherwise the CPU halts
         noteAccess040(u.pushAddr_, u.pushSize_, 0, 0, true);
         u.access_.why = M68040Unit::PUSH;
         for (int n = 0; n < 4; n++) u.failedPush_[n] = u.push_[n];
     }
     group0(2, u.pushAddr_, true, FC_SUPER_DATA);
+}
+
+// Before a write-through access of the 68060 to line i of the data cache: a dirty one is pushed, and stays valid (UM60
+// 5-10, Table 5-3). The 68040 leaves it dirty
+template <int MODEL> void Core<MODEL>::cleanLine060(int i) {
+    if (MODEL != 6 || !(unit().cacheTag_[0][i] & M68040Unit::LINE_DIRTY)) return;
+    takeLine040(i);
+    unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+    tryPush040();
 }
 
 // A push failed in a write of an instruction that goes on: its first write fault
@@ -141,7 +167,7 @@ template <int MODEL> void Core<MODEL>::addPush040() {
     addWrite040(u.pushAddr_, u.pushSize_, 0, 0, M68040Unit::PUSH);
 }
 
-// Before the first cycle of TAS, inside the lock: its line leaves the data cache
+// Before the first cycle of TAS, inside the lock (68060: before it, also for CAS): its line leaves the data cache
 template <int MODEL> void Core<MODEL>::tasLine040(uint32_t pa) {
     if (!dataCache040()) return;
     const int i = findLine040(0, pa);
@@ -171,7 +197,7 @@ template <int MODEL> bool Core<MODEL>::inhibited040(uint32_t pa, int fc, bool fa
 // fast page, or nullptr
 template <int MODEL>
 YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const uint8_t* p, const CycleClass& c) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     for (uint32_t n = 0; n < 16; n += 4) {
         const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
         lineCycle040(c, false, n == 0);
@@ -189,7 +215,7 @@ YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const u
 
 // Reads the line of pa for a cache. False: a bus error, or the line is not to be cached
 template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, int fc, bool fast) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     u.fillCount_ = 0;
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
@@ -209,7 +235,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, 
 // A new line for pa in place of line i. The old one is in the push buffer then, for tryPush040(). False: the line of pa
 // is only in fill_, as far as it could be read; a dirty line i stays, a clean one is invalid (UM40 4-12, 7-37)
 template <int MODEL> bool Core<MODEL>::allocate040(int cache, int i, uint32_t pa, int fc, bool fast) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_DIRTY)) u.cacheTag_[cache][i] = 0;
     if (!readLine040(pa, fc, fast)) return false;
     if (cache == 0) takeLine040(i);
@@ -225,26 +251,31 @@ template <int MODEL> bool Core<MODEL>::allocate040(int cache, int i, uint32_t pa
 template <int MODEL>
 uint32_t Core<MODEL>::readData040(uint32_t pa, int left, int fc, bool fast, uint8_t mode, bool allocate) {
     if (!dataCache040() || mode == M68040Unit::BYPASS) return readPart040(pa, left, fc, fast);
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
+    if (MODEL == 6 && (cacr_ & CACR060_NAD)) allocate = false;
     uint32_t v = 0;
     while (left > 0) {
         const uint32_t at = pa & 15;
         const int n = left < (int)(16 - at) ? left : (int)(16 - at);
         const int i = findLine040(0, pa);
         uint32_t part;
-        if (mode >= M68040Unit::NONCACHABLE || busLocked_) {
+        if (mode >= M68040Unit::NONCACHABLE || locked040()) {
             if (i >= 0 && !dropLine040(i)) pushFault040();
             part = readPart040(pa, n, fc, fast);
         } else {
             const int old = i < 0 && allocate ? victim040(0, pa) : 0;
             u.cacheCounter_[0] = (uint8_t)(u.cacheCounter_[0] + ((int)(at & 7) + n > 8 ? 2 : 1)); // half-lines
             if (i >= 0) {
+                if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
                 part = lineBytes040(u.cacheData_[0][i], at, n);
             } else if (!allocate) {
                 part = readPart040(pa, n, fc, fast);
             } else {
                 const bool kept = allocate040(0, old, pa, fc, fast);
-                if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
+                if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
+                    if (MODEL == 6) fillFault060(pa); // src/m68060_fault.inc
+                    group0(2, u.access_.addr, false, fc);
+                }
                 part = lineBytes040(u.fill_, at, n);
                 if (kept && !tryPush040()) pushFault040();
             }
@@ -262,8 +293,8 @@ template <int MODEL>
 typename Core<MODEL>::Written Core<MODEL>::writeData040(uint32_t pa, uint32_t v, int left, int fc, bool fast,
                                                         uint8_t mode) {
     if (!dataCache040() || mode == M68040Unit::BYPASS)
-        return tryWrite040(pa, v, left, fc, fast) ? Written::DONE : Written::FAILED;
-    M68040Unit& u = *unit040_;
+        return writeMemory040(pa, v, left, fc, fast, mode) ? Written::DONE : Written::FAILED;
+    Unit& u = unit();
     while (left > 0) {
         const uint32_t at = pa & 15;
         const int n = left < (int)(16 - at) ? left : (int)(16 - at);
@@ -271,40 +302,62 @@ typename Core<MODEL>::Written Core<MODEL>::writeData040(uint32_t pa, uint32_t v,
         const uint32_t part = v >> (8 * left);
         int i = findLine040(0, pa);
         bool memory = true;
-        if (mode >= M68040Unit::NONCACHABLE || busLocked_) {
+        if (mode >= M68040Unit::NONCACHABLE || locked040()) {
             if (i >= 0 && !dropLine040(i)) return Written::PUSH_FIRST;
         } else if (mode == M68040Unit::WRITE_THROUGH) { // the line first (UM40 7-37)
-            if (i >= 0) setLineBytes040(u.cacheData_[0][i], at, n, part);
+            if (MODEL == 6 && i >= 0) {
+                writeThrough060(i, pa, part, n, fc, fast);
+                memory = false;
+            } else if (i >= 0) {
+                setLineBytes040(u.cacheData_[0][i], at, n, part);
+            }
             for (int done = 0; done < n; u.cacheCounter_[0]++) done += pieceBytes040(pa + (uint32_t)done, n - done);
         } else {
-            const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM); // its frame makes no new line (UM40 4-7)
-            const int old = i < 0 && !exception ? victim040(0, pa) : 0;
+            // The frame of an exception makes no new line (UM40 4-7, UM60 5-9)
+            const bool allocate = !exception040() && !(MODEL == 6 && (cacr_ & CACR060_NAD));
+            const int old = i < 0 && allocate ? victim040(0, pa) : 0;
             u.cacheCounter_[0]++;
             bool made = false;
-            if (i < 0 && !exception) {
+            if (i < 0 && allocate) {
                 if (allocate040(0, old, pa, fc, fast)) {
                     made = true;
                     i = old;
                 } else if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
+                    if (MODEL == 6) fillFault060(pa);
                     return Written::FAILED;
                 }
             }
             if (i >= 0) {
-                u.cacheTag_[0][i] |= setLineBytes040(u.cacheData_[0][i], at, n, part);
+                const uint32_t dirty = setLineBytes040(u.cacheData_[0][i], at, n, part);
+                u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
                 memory = false;
                 if (made && !tryPush040()) return left > 0 ? Written::PUSH_FIRST : Written::PUSHED;
             }
         }
-        if (memory && !tryWrite040(pa, part, n, fc, fast)) return Written::FAILED;
+        if (memory && !writeMemory040(pa, part, n, fc, fast, mode)) return Written::FAILED;
         pa += (uint32_t)n;
     }
     return Written::DONE;
 }
 
+// A write-through write of n bytes to line i. The line after the memory, for each bus cycle, so that it has nothing of
+// a write that failed and that the instruction does again after RTE
+template <int MODEL>
+void Core<MODEL>::writeThrough060(int i, uint32_t pa, uint32_t v, int n, int fc, bool fast) {
+    cleanLine060(i);
+    while (n > 0) {
+        const int part = pieceBytes040(pa, n);
+        n -= part;
+        writeMemory040(pa, v >> (8 * n), part, fc, fast, M68040Unit::WRITE_THROUGH);
+        setLineBytes040(unit().cacheData_[0][i], pa & 15, part, v >> (8 * n));
+        pa += (uint32_t)part;
+    }
+}
+
 // The long word of instructions at pa, a multiple of 4, into holdData_. False: bus error. The line is read from the
-// half-line on (UM40 7-13)
+// half-line on (UM40 7-13), on the 68060 from the long word on (UM60 7-16)
 template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const int i = findLine040(1, pa), w = (int)((pa >> 2) & 3);
     if (i >= 0) {
         u.cacheCounter_[1]++;
@@ -314,19 +367,22 @@ template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
     }
     const int old = victim040(1, pa);
     u.cacheCounter_[1]++;
+    if (MODEL == 6 && (cacr_ & CACR060_NAI)) return fetchPhysical040(pa, fc);
     t020_.fetching = true; // for the timing (src/m68040_timing.inc)
-    allocate040(1, old, pa & ~7u, fc, true);
+    allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
     t020_.fetching = false;
-    if (u.fillCount_ <= (w & 1)) return false;
+    if (MODEL == 6) t020_.fetchLongs++; // the 68060 has the 68020's times for now
+    if (u.fillCount_ <= (MODEL == 6 ? 0 : w & 1)) return false;
     holdData_ = u.fill_[w];
     return true;
 }
 
 // A descriptor of a table search (UM40 3-21): a hit is read from the line, a miss makes no new one. locked: for the
-// read-modify-write, the line leaves the cache first. False: bus error
+// read-modify-write, the line leaves the cache first. False: bus error. The searches of the 68060 go past the cache
+// (UM60 5-9)
 template <int MODEL> bool Core<MODEL>::walkRead040(uint32_t pa, uint32_t& d, bool locked) {
-    if (dataCache040()) {
-        M68040Unit& u = *unit040_;
+    if (MODEL != 6 && dataCache040()) {
+        Unit& u = unit();
         const int i = findLine040(0, pa);
         if (locked) {
             if (i >= 0) {
@@ -347,8 +403,8 @@ template <int MODEL> bool Core<MODEL>::walkRead040(uint32_t pa, uint32_t& d, boo
 
 // The unlocked write of a descriptor: write-through
 template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
-    if (dataCache040()) {
-        M68040Unit& u = *unit040_;
+    if (MODEL != 6 && dataCache040()) {
+        Unit& u = unit();
         const int i = findLine040(0, pa);
         if (i >= 0) u.cacheData_[0][i][(pa >> 2) & 3] = d;
         u.cacheCounter_[0]++;
@@ -363,8 +419,8 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
 // Bus::peek32() has it
 template <int MODEL> bool Core<MODEL>::peek040(uint32_t pa, uint32_t& d, bool locked) const {
     int i = -1;
-    if (dataCache040()) i = findLine040(0, pa);
-    if (i >= 0) {
+    if (MODEL != 6 && dataCache040()) i = findLine040(0, pa); // the 68060: walkRead040()
+    if (MODEL != 6 && i >= 0) {
         const uint32_t w = (pa >> 2) & 3, dirty = unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY;
         const uint32_t cached = unit040_->cacheData_[0][i][w];
         const bool pushed = (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w));
@@ -385,13 +441,13 @@ template <int MODEL> bool Core<MODEL>::peek040(uint32_t pa, uint32_t& d, bool lo
 // The dirty long words of line i of the data cache to memory, without cycles of the CPU. Not through push_, which a
 // push may be using when a Bus callback calls this
 template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
-    const uint32_t tag = unit040_->cacheTag_[0][i];
+    const uint32_t tag = unit().cacheTag_[0][i];
     const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
     CycleClass c;
     uint8_t* p = cyclePage(line, FC_SUPER_DATA, true, c);
     for (uint32_t n = 0; n < 4; n++) {
         if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
-        const uint32_t v = unit040_->cacheData_[0][i][n];
+        const uint32_t v = unit().cacheData_[0][i][n];
         if (p) {
             uint8_t* q = p + (line & 0xffff) + 4 * n;
             q[0] = (uint8_t)(v >> 24);
@@ -408,24 +464,25 @@ template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
 // this may run has its own jmp_buf, abort_ or iackAbort_, and goes on either way
 template <int MODEL> bool Core<MODEL>::snoopPush040(int i) {
     jmp_buf here;
-    void* const outer = unit040_->snoopAbort_; // of a snoop in whose write the Bus calls this one
+    void* const outer = unit().snoopAbort_; // of a snoop in whose write the Bus calls this one
     if (YAC68K_SETJMP(here)) {
-        unit040_->snoopAbort_ = outer;
+        unit().snoopAbort_ = outer;
         return false;
     }
-    unit040_->snoopAbort_ = &here;
+    unit().snoopAbort_ = &here;
     writeDirty040(i);
-    unit040_->snoopAbort_ = outer;
-    unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+    unit().snoopAbort_ = outer;
+    unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
     return true;
 }
 
-// A device is going to read or write length bytes at the physical address addr (a simple form of UM40 4-8 to 4-10).
-// First the dirty lines that it does not overwrite completely go to memory. Only when that has worked do lines become
-// invalid: after a bus error the device does not write, and no data is lost
+// A device is going to read or write length bytes at the physical address addr (a simple form of UM40 4-8 to 4-10; the
+// 68060's snooping only invalidates, UM60 5-10, but this does the same for it). First the dirty lines that it does not
+// overwrite completely go to memory. Only when that has worked do lines become invalid: after a bus error the device
+// does not write, and no data is lost
 template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, bool write) {
     if (length == 0) return true;
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const uint32_t last = length - 1 > ~addr ? 0xffffffffu : addr + (length - 1);
     const uint32_t lines = (last >> 4) - (addr >> 4) + 1;
     bool ok = true;
@@ -433,7 +490,7 @@ template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, 
         const int cache = pass == 2 ? 1 : 0;
         for (uint32_t n = 0; n < lines && n < 64; n++) {
             const int set = (int)(((addr >> 4) + n) & 63) * 4;
-            for (int i = set; i < set + 4; i++) {
+            for (int i = set; i < Unit::LINES; i += (i & 3) == 3 ? 253 : 1) { // 68060: also those of set + 64
                 const uint32_t tag = u.cacheTag_[cache][i];
                 const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
                 if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
@@ -453,30 +510,41 @@ template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, 
 // a page or all; An is a physical address. Afterwards the next words are fetched again (UM40 4-10). Choices:
 // - A push that fails: the line is invalid (UM40 7-37), and the instruction runs again after RTE for the other lines
 // - No interrupt is taken before all lines are done. The page size is TC.P, also with TC.E = 0
+// On the 68060 a push that fails does not stop the instruction, DPI keeps the lines of the data cache that CPUSH writes
+// (UM60 5-6), and with half a cache (FOC, FIC) all lines count, also those that no access finds then (a choice)
 template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const uint32_t addr = a_[op & 7];
     const int scope = (op >> 3) & 3;
     const uint32_t mask = scope == 1 ? ~15u : scope == 2 ? ~(pageSize040() - 1) : 0;
-    const int first = scope == 1 ? (int)((addr >> 4) & 63) * 4 : 0, end = scope == 1 ? first + 4 : 256;
-    uint16_t lines = 0; // pushed: they are in the time of CPUSHP and CPUSHA with 1 clock
+    const bool keep = MODEL == 6 && (cacr_ & CACR060_DPI);
+    // A line: the 4 of its set, on the 68060 of the two sets where it can be
+    const int first = scope == 1 ? (int)((addr >> 4) & 63) * 4 : 0;
+    const int next = scope == 1 ? 256 : (int)Unit::LINES, n = scope == 1 ? 4 : (int)Unit::LINES;
+    uint16_t lines = 0; // 68040: pushed; they are in the time of CPUSHP and CPUSHA with 1 clock
     for (int cache = 0; cache < 2; cache++) {
         if (!(op & (0x40 << cache))) continue;
-        for (int i = first; i < end; i++) {
-            const uint32_t tag = u.cacheTag_[cache][i];
-            const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
-            if (!(tag & M68040Unit::LINE_VALID) || ((line ^ addr) & mask)) continue;
-            if (cache == 0 && (op & 0x20)) {
-                if (!dropLine040(i)) pushFault040();
-                if (scope != 1 && u.pushDirty_) lines++;
-            } else {
-                u.cacheTag_[cache][i] = 0;
+        for (int start = first; start < Unit::LINES; start += next) {
+            for (int i = start; i < start + n; i++) {
+                const uint32_t tag = u.cacheTag_[cache][i];
+                const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
+                if (!(tag & M68040Unit::LINE_VALID) || ((line ^ addr) & mask)) continue;
+                if (cache == 0 && (op & 0x20) && keep) {
+                    cleanLine060(i);
+                } else if (cache == 0 && (op & 0x20)) {
+                    if (!dropLine040(i)) pushFault040();
+                    if (scope != 1 && u.pushDirty_) lines++;
+                } else {
+                    u.cacheTag_[cache][i] = 0;
+                }
             }
         }
     }
-    t020_.data = (uint16_t)(t020_.fetchCycles - lines); // the instruction waits for its pushes (UM40 10-8)
-    t020_.fetchCycles = 0;
+    if (MODEL == 4) {
+        t020_.data = (uint16_t)(t020_.fetchCycles - lines); // the instruction waits for its pushes (UM40 10-8)
+        t020_.fetchCycles = 0;
+    }
     refetch();
 }
 
@@ -486,17 +554,21 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
 // - A line of a noncachable page leaves the cache before the read or the write, as for other accesses: pushed if it is
 //   dirty, and invalidated. For a write to a cachable page it is only invalidated, as all of it is written
 // - The counter steps as for other accesses: by 2 half-lines and by 1 write, if the page is cachable
+// The 68060 (UM60 5-9) does the same, but a bus error of the write is that of a push, or of the instruction
+// (moveLine060(), src/m68060_fault.inc)
 template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const int fc = fcData();
     uint32_t pa;
     uint8_t mode;
     noteAccess040(from, 16, 0, fc, false);
     if (!translate040(from, fc, false, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
+    const bool cachable = mode < M68040Unit::NONCACHABLE && !(MODEL == 6 && locked040());
     const int i = dataCache040() ? findLine040(0, pa) : -1;
-    if (dataCache040() && mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0] = (uint8_t)(u.cacheCounter_[0] + 2);
-    if (i >= 0 && mode < M68040Unit::NONCACHABLE) {
+    if (dataCache040() && cachable) u.cacheCounter_[0] = (uint8_t)(u.cacheCounter_[0] + 2);
+    if (i >= 0 && cachable) {
         for (int n = 0; n < 4; n++) u.fill_[n] = u.cacheData_[0][i][n];
+        if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
     } else {
         if (i >= 0 && !dropLine040(i)) pushFault040();
         u.access_.why = M68040Unit::LINE; // for a bus error
@@ -512,8 +584,10 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     if (!translate040(to, fc, true, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     if (dataCache040()) {
         const int old = findLine040(0, pa);
-        // A noncachable write pushes a dirty line first (UM40 4-7); else the line is only invalidated
-        if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
+        // The 68060 pushes a dirty line first, but not on a copyback page (UM60 5-9, 5-10, 5-14). On the 68040 a
+        // noncachable write pushes a dirty line first (UM40 4-7); else the line is only invalidated
+        if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
+        if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
         if (old >= 0) u.cacheTag_[0][old] = 0;
         if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
     }
@@ -521,6 +595,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     u.pushAddr_ = pa;
     u.pushSize_ = 16;
     u.pushDirty_ = true;
+    if (MODEL == 6) return moveLine060(fc, mode);
     if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
 }
 

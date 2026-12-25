@@ -77,7 +77,7 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
   model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
-  47,978 and 47,939 instructions). An instruction must not have the illegal instruction, line A or line F handler,
+  47,978 and 47,979 instructions). An instruction must not have the illegal instruction, line A or line F handler,
   every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
   F until it comes); whoever adds it removes the mark. The
   68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
@@ -118,8 +118,12 @@ cd build && ctest
 - `m68060_access_error_test` (with `YAC68K_WITH_68060`): a bus error at each bus access of the opcodes below line F
   (four of the eight registers in bits 2-0, all of them for MOVEM), in user and in supervisor mode, with three kinds of
   extension words: the frame, RTE, and the result of a run without the error. The same with the store buffer, where the
-  write is lost. The fault status long word of single instructions, among them the operands of the FPU, and the test for
-  a device of UM 8-21, with literal values.
+  write is lost, and both again with the caches on. The fault status long word of single instructions, among them the
+  operands of the FPU, and the test for a device of UM 8-21, with literal values.
+- `m68060_cache_random_test` (with `YAC68K_WITH_68060`): random programs on two `Cpu`s, one with the caches off, the other
+  with cache modes and CACR bits that change while it runs, with bus errors, also on pushes and buffered writes, and
+  with a device beside it (the snoop functions). The reference is the same core without caches, so it tests the caches,
+  not the instructions. Arguments: the number of programs and the first one.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -262,10 +266,11 @@ cd build && ctest
   saved after each step and loaded into another `Cpu`; clocks, calls of the `Bus` and registers stay the same, also
   with STOP, LPSTOP, trace, interrupts, bus errors, BUSCR and FP instructions. An instruction fetch that fails, for each
   cause in the fault status long word. States that are damaged, impossible, of an older version or of another model. The
-  states of the MMU, the caches and the FPU are tested as soon as the headers declare them.
-- `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State` and `Fpu060State` field by field: which
-  values are accepted and refused, that a refused state changes nothing, and that a load alone brings back BUSCR, PCR,
-  the MMU registers and the ATCs. `Mmu060State` also on the MC68LC060, and on the MC68EC060, which refuses each entry.
+  states of the MMU, the caches and the FPU are saved and loaded with them.
+- `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State`, `Cache060State` and `Fpu060State`
+  field by field: which values are accepted and refused, that a refused state changes nothing, and that a load alone
+  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. The first two also on the MC68LC060 and MC68EC060;
+  the latter refuses each ATC entry.
 - `m68060_translate_test` (with `YAC68K_WITH_68060`): `Cpu::translate()` for reads and writes with each function code on
   random trees with random bits in TC, against the reference model of the MMU, and against the accesses of MOVES and
   PLPA in the core. Then every field after the faults that end a search early, and descriptors that cannot be read, also

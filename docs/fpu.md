@@ -160,7 +160,10 @@ Choices where that manual is open. They hold until results from real hardware sh
 | Case | Manual | Here |
 | --- | --- | --- |
 | FSGLDIV, FSGLMUL | unimplemented by Table 6-12 and page D-3; execution times in Table 10-25 | in the hardware |
-| Packed operand | vector 55; the stack frame is not clear | frame `$2`, for both directions. A source in memory is not read, and a destination is not written |
+| Packed operand | vector 55 with frame `$2` (6-21); the time is not clear: "pre-instruction" is said of every result in a register | at once, for both directions. A source in memory is not read, and a destination is not written |
+| Denormalized or unnormalized operand, result in an FP register | vector 55 as a "pre-instruction exception" (6-21); Table 8-3 (8-17) has it "before instruction is executed" | before the next FP instruction |
+| EXC after vector 11 or 55 | not stated | cleared, as by every instruction that starts |
+| An exception is pending and the next instruction has vector 60 | the pending one comes first for an unimplemented instruction (6-20); not stated for vector 60 | the pending one first |
 | INEX traps, source and destination are FP registers | the result is written (6-34); not stored "for opclass two", with a source in memory or Dn (C-19) | the result is stored (`storesInexact()` in `src/fpu_060.cpp`) |
 | FMOVE to memory or Dn with an arithmetic exception | an undefined result is stored (6-28 and 6-31 for OVFL and UNFL, Table C-2); the default result is not stored (C-18, C-19) | the result of the MC68881 is stored |
 | UNFL for a result with the exponent 0 | "a floating-point multiply" (6-31) | also for FSGLMUL; the exponent after rounding counts |

@@ -806,7 +806,7 @@ void testRefused() {
         STATE(true, s.mflag = !s.mflag);                 // M is there, and selects nothing
         STATE(false, s.otherSsp = 0x100);                // one supervisor stack
         STATE(false, s.caar = 1);                        // no CAAR
-        STATE(false, s.cacheDisabled = true);            // no CDIS here (README)
+        STATE(kCache, s.cacheDisabled = true); // the 68060 has CDIS since its caches (#194)
         STATE(false, s.copState = 1; s.copOp = 0xf200);  // no coprocessor interface
         STATE(false, s.loopActive = true; s.loopOp = 0x20d8); // the 68010's
         STATE(false, s.holdAddr |= 2);

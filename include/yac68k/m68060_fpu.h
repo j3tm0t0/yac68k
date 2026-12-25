@@ -75,8 +75,8 @@ public:
     int pendingException() const { return fpu_.pendingException(); }
     // The whole state. Also not from a callback of the Bus. Load it after Cpu::loadState(), which resets the FPU if it
     // changes the model. loadState() returns false and changes nothing for another VERSION, bits that FPCR or FPSR does
-    // not have, and what the FPU cannot have: with used = 0 an exception, or FPCR, FPSR or FPIAR other than 0; without
-    // an exception, waits or an operand; BSUN and divide by zero without waits.
+    // not have, and what the FPU cannot have: with used = 0 an exception or registers other than those
+    // of a reset; without an exception, waits or an operand; BSUN and divide by zero without waits.
     void saveState(Fpu060State& s) const;
     YAC68K_NODISCARD bool loadState(const Fpu060State& s);
 

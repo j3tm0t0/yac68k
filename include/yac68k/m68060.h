@@ -50,8 +50,8 @@ struct Control060Registers {
 };
 
 // The state of the 68060's MMUs and of its own control registers (Cpu::saveMmu060State() / loadMmu060State()), apart from
-// CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data. Also for
-// the 68LC060, and for the 68EC060, where no entry can be valid and the counters are 0
+// CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data. Also for the
+// 68LC060, and for the 68EC060, where no entry can be valid and the counters are 0
 struct Mmu060State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveMmu060State() writes VERSION; loadMmu060State() accepts only it
@@ -71,9 +71,26 @@ struct Mmu060State {
     uint32_t fetchFault;
 };
 
-// The memory management units of the MC68060, and what the access error needs. The caches are not there yet (#194).
-// About 1,200 bytes
-class M68060Unit : private detail::Unit040 {
+// The contents of the 68060's caches (Cpu::saveCache060State() / loadCache060State()), apart from CpuState: about 20
+// Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
+// loadCache060State() ignores what is in them. Also for the 68LC060 and 68EC060
+struct Cache060State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveCache060State() writes VERSION; loadCache060State() accepts only it
+    Model model;      // loadCache060State() returns false for another model than the Cpu's
+    struct Lines {
+        // 128 sets of 4 lines: line n is in set n / 4, the number of the physical address bits 10-4; with FOC (data) or
+        // FIC (instructions) without bit 10. CACR as it was when the line was made
+        uint32_t tag[512];     // physical address bits 31-10; bit 0: the line is valid; data cache: bits 1 to 4, all set
+                               // or all clear, say that the line is dirty, so memory does not have it yet
+        uint32_t data[512][4]; // the long words, the byte at the lowest address in bits 31-24
+        uint8_t counter;       // 0 to 3: the line of a full set that is replaced next
+    } inst, data;
+};
+
+// The memory management units and the caches of the MC68060, and what the access error needs. About 21,800 bytes,
+// 16,384 of them the data of the caches: on a small system better a static object than one on the stack
+class M68060Unit : private detail::CacheUnit040<128> {
 public:
     M68060Unit() {}
     M68060Unit(const M68060Unit&) = delete;
@@ -91,11 +108,11 @@ private:
     uint32_t buscr_ = 0;
     uint32_t pcr_ = 0; // EDEBUG, DFP and ESS: the bits that can be written
     uint8_t revision_ = 0;
-    // The ATCs and the operand in progress: detail::Unit040. The bits of the fault status long word (UM 8-22 to 8-24)
-    // that come from the translation: of the last one, of the two pages of the operand, and of the long word of
-    // instructions that could not be fetched (CpuCore::failedFetch_)
+    // The ATCs, the caches and the operand in progress: detail::CacheUnit040. The bits of the fault status long word
+    // (UM 8-22 to 8-24) that come from the translation: of the last one, of the two pages of the operand, and of the
+    // long word of instructions that could not be fetched (CpuCore::failedFetch_)
     uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
-    // The first buffered write of the instruction that had a bus error (CpuCore::writeFaults_)
+    // The first buffered write or push of the instruction that had a bus error (CpuCore::writeFaults_)
     uint32_t lostAddr_ = 0, lostStatus_ = 0;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };

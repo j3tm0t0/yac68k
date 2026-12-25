@@ -80,7 +80,7 @@ struct Cache040State {
 
 // The memory management units and the caches of the MC68040, and what the access error needs. About 12,600
 // bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
-class M68040Unit : private detail::Unit040 {
+class M68040Unit : private detail::CacheUnit040<64> {
 public:
     M68040Unit() {}
     M68040Unit(const M68040Unit&) = delete;
@@ -90,43 +90,16 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
-    // The ATCs and the operand in progress: detail::Unit040
     // The TC that counts (updateTranslate040()): mmu_.tc, or 0 on the MC68EC040, whose pages have 4 KB
     uint32_t tc_ = 0;
-    // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and the bus
-    // class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for each set the
-    // way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one takes its place
-    enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
-    uint8_t* host_[2][64] = {};
-    uint8_t known_[2][64] = {}, way_[2][16] = {};
-    void forgetXlat() {
-        for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
-    }
-    // Access errors (src/m68040_fault.inc), within one step:
+    // The ATCs, the caches and the operand in progress: detail::CacheUnit040. Access errors (src/m68040_fault.inc),
+    // within one step:
     Access writes_[4] = {};  // of the instruction: the write or push that failed; the writes after it, two of them only
                              // after a push. The fourth is never used: with it an index & 3 is always a valid one
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
     uint32_t undoA_[2] = {}, movemEa_ = 0;
-    // The caches (UM40 4-2 to 4-4; src/m68040_cache.inc), data and instructions: 64 sets of 4 lines of 4 long words.
-    // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0
-    enum : uint32_t { LINE_TAG = 0xfffffc00u, LINE_DIRTY = 0x1e, LINE_D0 = 2, LINE_VALID = 1 };
-    // The push buffer: what tryPush040() writes, 16 bytes or one long word, if pushDirty_. push_: the whole line
-    // failedPush_: the line of a push that failed, until the frame is written; a table search may push another before
-    uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
-    uint8_t pushSize_ = 0;
-    bool pushDirty_ = false;
-    void* snoopAbort_ = nullptr; // while a snoop function writes a line: the jmp_buf for a bus error in it
-    uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
-    uint8_t cacheCounter_[2] = {};
-    uint32_t fill_[4] = {};
-    uint32_t cacheTag_[2][256] = {};
     uint64_t busFree_ = 0, fpFree_ = 0; // the time when the bus and the FPU are idle again (src/m68040_timing.inc)
-    uint32_t cacheData_[2][256][4]; // read only where a tag is valid, so not initialized
-    void clearCaches() {
-        for (int i = 0; i < 256; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
-        cacheCounter_[0] = cacheCounter_[1] = 0;
-    }
 };
 
 } // namespace m68k
