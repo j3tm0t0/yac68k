@@ -239,6 +239,9 @@ public:
     static uint16_t classify060(uint16_t op);
     static void noteEntry060(int entry, uint16_t code);
     void noteIndexed060(uint16_t ext);
+    uint64_t now060() const;
+    uint64_t waitUntil060(uint64_t end);
+    void operand060();
     void busWait060();
     void busBeside060(int clocks);
     void bufferWait060(int clocks);

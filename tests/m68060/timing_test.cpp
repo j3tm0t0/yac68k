@@ -1186,6 +1186,39 @@ void testReview3() {
         title = "TST.L (A1) after TST.L (A6) that misses";
         check("after a push as without", t[1], t[0]);
     }
+    // The store buffer of four entries and the time line of one instruction (fable-fpu's F3): MOVEM.L D0-A7,(A1) with
+    // its 16 writes, 1 clock of its row each, takes what 16 x MOVE.L D0,(A1)+ take: 25, and the NOP after it 16, as
+    // the bus does a write in 2 clocks (write-through with ESB, no wait states, all in the caches)
+    {
+        uint64_t movem = 0, nop = 0, moves = 0;
+        for (int k = 0; k < 2; k++) {
+            if (k)
+                program("16 x MOVE.L D0,(A1)+, NOP", {0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0,
+                                                    0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0});
+            else
+                program("MOVEM.L D0-A7,(A1), NOP", {0x48d1, 0xffff});
+            setCacr(EDC | EIC | ESB);
+            uint64_t c = 0, mid = 0;
+            for (int run = 0; run < 2; run++) {
+                cpu.setRegisters(first);
+                cpu.step();
+                c = cpu.cycles();
+                for (int i = 0; i < (k ? 16 : 1); i++) cpu.step();
+                mid = cpu.cycles();
+                cpu.step(); // NOP
+            }
+            if (k)
+                moves = mid - c;
+            else
+                movem = mid - c;
+            nop = cpu.cycles() - mid;
+            title = k ? "16 x MOVE.L D0,(A1)+, NOP" : "MOVEM.L D0-A7,(A1), NOP";
+            check("the NOP waits for the bus", nop, 16);
+        }
+        title = "MOVEM.L D0-A7,(A1)";
+        check("clocks", movem, 25);
+        check("as 16 x MOVE.L D0,(A1)+", movem, moves);
+    }
 }
 
 int main() {

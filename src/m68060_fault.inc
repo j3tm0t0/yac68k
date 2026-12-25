@@ -96,7 +96,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     if (lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
-    unit060_->time_.operand = true; // src/m68060_timing.inc
+    operand060(); // src/m68060_timing.inc
     if (fast && translate040_ && !dataCache040()) {
         if (uint8_t* p = hostOperand040(addr, size, fc, Unit040::HOST_WRITE)) {
             for (int i = size - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;

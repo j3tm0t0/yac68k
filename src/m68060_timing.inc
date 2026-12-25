@@ -300,32 +300,52 @@ template <int MODEL> void Core<MODEL>::noteIndexed060(uint16_t ext) {
     t.ixKind[t.ixCount++] = k;
 }
 
-// The bus must be free before this cycle: the clocks that the instruction waits for buffered writes and pushes
+// The time line of a unit: the moment of the access under way is its start (cycles_), the clocks of its row that have
+// passed (Timing060::passed) and what it has waited and spent on its path (t020_.data). A wait for a moment that may
+// lie ahead (the bus, the store buffer, a fill) is the part of it after now, and moves now on (README)
+template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::now060() const {
+    return cycles_ + t020_.data + unit060_->time_.passed;
+}
+
+// Waits until the moment end if it lies ahead (by at most M68060Unit::BUS_AHEAD); the clocks waited
+template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::waitUntil060(uint64_t end) {
+    const uint64_t left = end - now060();
+    if (left == 0 || left > M68060Unit::BUS_AHEAD) return 0;
+    t020_.data = (uint16_t)(t020_.data + left);
+    return left;
+}
+
+// The bus must be free before this cycle: the instruction waits for buffered writes and pushes
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busWait060() {
-    Timing020& t = t020_;
-    const uint64_t now = cycles_ + t.data, left = unit060_->time_.busFree - now;
-    if (left <= M68060Unit::BUS_AHEAD) t.data = (uint16_t)(t.data + left);
-    unit060_->time_.busWaited = true;
+    waitUntil060(unit060_->time_.busFree);
 }
 
 // Before a write into the store buffer of four entries (UM60 section 5) that takes so many clocks on the bus: when it
 // is full, the instruction waits until the oldest entry is done (an estimate: the bus time ahead counts as entries of
 // this size)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::bufferWait060(int clocks) {
-    Timing020& t = t020_;
-    const uint64_t now = cycles_ + t.data, left = unit060_->time_.busFree - now, room = 3 * (uint64_t)clocks;
-    if (left <= M68060Unit::BUS_AHEAD && left > room) {
-        t.data = (uint16_t)(t.data + (left - room));
-        unit060_->time_.bufferWaited = (uint16_t)(unit060_->time_.bufferWaited + (left - room));
-    }
+    waitUntil060(unit060_->time_.busFree - 3 * (uint64_t)clocks);
 }
 
 // A cycle beside the instruction, of so many clocks
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::busBeside060(int clocks) {
     Timing060& m = unit060_->time_;
-    const uint64_t now = cycles_ + t020_.data;
+    const uint64_t now = now060();
     const uint64_t left = m.busFree - now;
     m.busFree = (left <= M68060Unit::BUS_AHEAD ? m.busFree : now) + (uint64_t)clocks;
+}
+
+// An operand of the unit, before its translation and bus cycles (readTranslated040(), writeSlow060()): the row has 1
+// clock for each operand before it (an estimate, README), and the operand waits for the rest of the fill of a data
+// line that an instruction before started, also if it hits another line (10.3.4); not in exception processing, which
+// waits for the bus at its end (charge060())
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::operand060() {
+    Timing060& m = unit060_->time_;
+    const Timing020& t = t020_;
+    if (m.operand) m.passed++;
+    m.operand = true;
+    if (!t.counting || t.exc >= 0 || t.row >= 0) return;
+    m.fillWaited = (uint16_t)(m.fillWaited + waitUntil060(m.lineWait));
 }
 
 // One bus cycle (busCycle020()); its wait states go to cycles_ at once if the instruction waits for it
@@ -455,8 +475,8 @@ template <int MODEL> void Core<MODEL>::beginUnit060() {
     m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
     m.ownBase = 0;
-    m.busWaited = m.operand = false;
-    m.bufferWaited = 0;
+    m.operand = false;
+    m.passed = m.fillWaited = 0;
     m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
 }
@@ -961,12 +981,9 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     if ((op >> 12) == 6 && ((op >> 8) & 15) > 1 && !flow_ && !t020_.var) r.cls = Res060::AS;
     const uint16_t uses = (uint16_t)(r.base | r.index);
     bool paired = false;
-    if (m.operand) r.mem = true; // also those whose operands resources060() does not name (MULU.L, JSR, ...)
-    // One with a memory operand while a data line fills is not beside the one before: it waits alone (10.3.4), for
-    // what is left of the fill after it waited for the store buffer
-    uint64_t fill = m.lineWait - cycles_;
-    fill = fill <= M68060Unit::BUS_AHEAD && fill > m.bufferWaited ? fill - m.bufferWaited : 0;
-    const bool filling = r.mem && !m.busWaited && fill != 0;
+    // One that waited for a fill (operand060()) is not beside the one before: it waits alone (10.3.4)
+    const int fill = m.fillWaited;
+    const bool filling = fill != 0;
     if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !filling &&
         !(uses & (m.lastExec | m.lastAddr))) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
@@ -990,8 +1007,9 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         return clocks;
     }
     int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
-    if (filling && (int)fill > stall) stall = (int)fill; // the fill by an instruction before; a miss waited already
-    clocks += stall;
+    // The stall and the wait for the fill (in t020_.data already) overlap
+    clocks += stall > fill ? stall - fill : 0;
+    if (fill > stall) stall = fill;
     m.lastStall = (uint8_t)(stall < 255 ? stall : 255);
     m.prevChanged = m.changed;
     m.prevQuick = m.quick;
