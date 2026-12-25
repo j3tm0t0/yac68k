@@ -35,7 +35,10 @@ struct Timing060 {
     uint8_t walkReads = 0, walks = 0; // the reads of the table search in progress; the searches of the unit
     uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
     uint16_t ownBase = 0; // their clocks without the wait states, for an access error that stops the unit
-    bool busWaited = false; // the unit has waited for the bus, so for the fill of a data line too
+    // The time line of the unit (now060()): the clocks of its row that have passed before the operand under way (1 for
+    // each operand before it), whether it has had an operand, and what it waited for the fill of a data line
+    uint16_t passed = 0, fillWaited = 0;
+    bool operand = false;
     bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
     bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())
     // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or
@@ -118,7 +121,7 @@ struct Mmu060State {
 
 // The contents of the 68060's caches (Cpu::saveCache060State() / loadCache060State()), apart from CpuState: about 20
 // Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
-// loadCache060State() ignores what is in them. Also for the 68LC060 and 68EC060
+// loadCache060State() ignores what is in them, but refuses one that is dirty. Also for the 68LC060 and 68EC060
 struct Cache060State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveCache060State() writes VERSION; loadCache060State() accepts only it

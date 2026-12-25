@@ -392,6 +392,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
     if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
+    if (MODEL == 6) operand060(); // src/m68060_timing.inc
     if (fast && translate040_ && !dataCache040()) {
         if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
             uint32_t v = 0;

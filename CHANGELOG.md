@@ -23,7 +23,8 @@ the changes listed under "Unreleased".
   too; an operand's access error under L has LK in the fault status long word. On every model, `reset()`,
   `loadState()` and a change of model end a bus lock that a callback left by leaving `step()` with `longjmp` inside
   TAS, CAS, CAS2 or a table search. `Mmu060State` gets `lock`, the state of LOCK, which `loadMmu060State()` restores
-  with a call of `busLock()` if it changes. `sizeof(M68060Unit)` grows by 4 bytes, `sizeof(Cpu)` does not change
+  with a call of `busLock()` if it changes. `sizeof(M68060Unit)` grows by 4 or 8 bytes (by the
+  padding of the target), `sizeof(Cpu)` does not change
   ([README](README.md#cpu-model), #195).
 - 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
   DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an

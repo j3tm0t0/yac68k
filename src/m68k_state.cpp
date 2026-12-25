@@ -473,6 +473,7 @@ void CpuCore::assignState(const CpuState& s) {
     cacheDisabled_ = v5 && s.cacheDisabled;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;
+    t020_.data = 0; // of a step() that a callback has left: faultTiming020() keeps it on the 68060
     clearTiming060(); // the 68060: loadCache060State() has it
     copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
     copInterrupts_ = v5 && s.copInterrupts;

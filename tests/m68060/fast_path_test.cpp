@@ -20,8 +20,9 @@ namespace {
 // As mix(), but a word at a time: there are 1,024 tags
 inline void mixWord(uint32_t& h, uint32_t v) { h = ((h << 7 | h >> 25) ^ v) * 16777619u; }
 
-struct Known { // what the fast path knows: host memory of data for reads and writes, and of instructions; anything
-    bool read, write, fetch, any;
+struct Known { // what the fast path knows: host memory of data for reads and writes, and of instructions; anything;
+               // host memory that no access looks for, because anyHost_ is not set
+    bool read, write, fetch, any, hidden;
 };
 
 } // namespace
@@ -67,8 +68,9 @@ public:
         uint8_t bits[2] = {0, 0};
         for (int unit = 0; unit < 2; unit++)
             for (uint8_t k : u.known_[unit]) bits[unit] |= k;
+        const bool host = ((bits[0] | bits[1]) & (Unit040::HOST_READ | Unit040::HOST_WRITE)) != 0;
         const Known k = {(bits[0] & Unit040::HOST_READ) != 0, (bits[0] & Unit040::HOST_WRITE) != 0,
-                         (bits[1] & Unit040::HOST_READ) != 0, (bits[0] | bits[1]) != 0};
+                         (bits[1] & Unit040::HOST_READ) != 0, (bits[0] | bits[1]) != 0, host && !u.anyHost_};
         return k;
     }
 };
@@ -290,6 +292,7 @@ struct Counts { // steps, in all runs
     uint64_t hostRead, hostWrite, hostFetch;               // the fast path has host memory, in the runs with it
     uint64_t frames, accessErrors, lostWrites, lostPushes; // exceptions; vector 2, and those with SBE, with PBE
     uint64_t knownOff;                                     // what the fast path knows in the runs without it
+    uint64_t hidden;                                       // host memory is known, but not used
 };
 
 class M68060 : public Tested {
@@ -389,6 +392,7 @@ public:
             counts.lostPushes += (g.d[7] & FSLW_PBE) != 0;
         }
         const Known k = Inside::known(unit);
+        counts.hidden += k.hidden;
         if (core->xlatOff_) counts.knownOff += k.any;
         else counts.hostRead += k.read, counts.hostWrite += k.write, counts.hostFetch += k.fetch;
         return on;
@@ -443,6 +447,7 @@ int main(int argc, char** argv) {
         if (!other.counts.hostRead) failures++, printf("FAIL no fast path\n");
         if (!same(fast, run(other, seed, 4000, false, true, true), true, seed, "LC060")) failures++;
         if (other.counts.knownOff) failures++, printf("FAIL the LC060's fast path is in use in the run without it\n");
+        if (other.counts.hidden) failures++, printf("FAIL the LC060 does not use the host memory that it knows\n");
     }
     // The programs have to do what they are for. Of a million steps, at least
     const Counts& n = model.counts;
@@ -473,6 +478,10 @@ int main(int argc, char** argv) {
         const bool few = k.count * 1000000 < k.least * n.steps;
         printf("  %-30s %llu%s\n", k.what, (unsigned long long)k.count, few ? "  FAIL: too few" : "");
         failures += few;
+    }
+    if (n.hidden) {
+        printf("FAIL host memory is known in %llu steps, but not used\n", (unsigned long long)n.hidden);
+        failures++;
     }
     if (n.knownOff) {
         printf("FAIL the fast path is in use in %llu steps without it\n", (unsigned long long)n.knownOff);

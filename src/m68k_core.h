@@ -197,9 +197,8 @@ public:
     void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
     // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
     void plainCycle(bool write) {
-        if (MODEL == 6)
-            plainCycle060();
-        else if (MODEL >= 2)
+        if (MODEL == 6) return; // the 68060's are in units (an interrupt, BKPT, LPSTOP): in their rows
+        if (MODEL >= 2)
             busCycle020(0, write);
         else
             cycles_ += 4;
@@ -237,11 +236,13 @@ public:
     static uint16_t classify060(uint16_t op);
     static void noteEntry060(int entry, uint16_t code);
     void noteIndexed060(uint16_t ext);
+    uint64_t now060() const;
+    uint64_t waitUntil060(uint64_t end);
+    void operand060();
     void busWait060();
     void busBeside060(int clocks);
     void bufferWait060(int clocks);
     void busCycle060(int waits, bool write);
-    void plainCycle060();
     void walk060(int unit);
     void misaligned060(uint32_t addr, int size, uint8_t mode, bool write);
     void beginUnit060();
@@ -828,6 +829,7 @@ public:
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
     uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false, bool control = false);
+    // control: FMOVEM of control registers, long words each one operand (68060: timing and LE)
     void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data, bool control = false);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();

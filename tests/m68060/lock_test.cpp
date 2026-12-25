@@ -520,8 +520,8 @@ void testOther() {
 
     // BFSET (A0){1:32}: an operand of 5 bytes in two bus cycles, both to the Bus, LE ends the lock after the second
     for (int le = 0; le < 2; le++) {
-        start(le ? "BFSET in a fast page, L and LE" : "BFSET in a fast page, L", {MOVEC_TO, BY_D6, 0xeed0, 0x0040, READ},
-              le ? L | LE : L);
+        start(le ? "BFSET in a fast page, L and LE" : "BFSET in a fast page, L",
+              {MOVEC_TO, BY_D6, 0xeed0, 0x0040, READ}, le ? L | LE : L);
         cpu.setFastPage(true, 0, mem.m, mem.m);
         cpu.setFastPage(false, 0, mem.m, mem.m);
         steps(3);
@@ -575,9 +575,9 @@ void testOperandEnd() {
                 steps(2);
                 const std::string t = text();
                 const size_t end = t.find("L-");
-                expect("ends after its last write", end != std::string::npos && t.rfind(" w", end) != std::string::npos &&
-                                                        t.find(" w", end) == std::string::npos &&
-                                                        t.rfind('*') < end && t.find("L+") == 0);
+                const bool last = end != std::string::npos && t.rfind(" w", end) != std::string::npos &&
+                                  t.find(" w", end) == std::string::npos;
+                expect("ends after its last write", last && t.rfind('*') < end && t.find("L+") == 0);
                 if (cache) same("the same as with the cache off", t, off);
                 else off = t;
                 check("busLock() doubled", (unsigned)mem.doubled, 0);
@@ -598,12 +598,19 @@ void testOperandEnd() {
     // FMOVEM.X FP0-FP1,(A1): each register one operand; FSAVE (A1): its frame one operand; MOVEM.L D0-D1,(A1): each
     // register one operand (choice)
     start("LE, FMOVEM.X FP0-FP1,(A1)", {MOVEC_TO, BY_D6, 0xf211, 0xf0c0, READ}, L | LE);
+    f.fp[1].signExp = 0x4000; // 2
+    f.fp[1].mant = 0x8000000000000000ull;
     expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
     steps(3);
     std::string t = text();
-    same("the first register, then the end", t.substr(0, t.find("L-") + 2),
-         "L+ w4 3100=3fff0000* w4 3104=c0000000* w4 3108=0* L-");
-    expect("the second register not locked", t.find('*', t.find("L-")) == std::string::npos);
+    same("the first register locked, then the second", t.substr(0, t.find(" r4")),
+         "L+ w4 3100=3fff0000* w4 3104=c0000000* w4 3108=0* L- w4 310c=40000000 w4 3110=80000000 w4 3114=0");
+    start("LE, FMOVEM.L FPCR/FPSR,(A1)", {MOVEC_TO, BY_D6, 0xf211, 0xb800, READ}, L | LE);
+    f.fpcr = 0x0010;
+    f.fpsr = 0x0080;
+    expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
+    steps(3);
+    same("one register (choice)", text(), "L+ w4 3100=10* L- w4 3104=80 r4 3000");
     start("LE, FSAVE (A1)", {MOVEC_TO, BY_D6, 0xf311, READ}, L | LE);
     steps(3);
     t = text();
@@ -612,6 +619,12 @@ void testOperandEnd() {
                                              t.find("w4 3104=") < end && t.find("w4 3108=") < end &&
                                              t.find('*', end) == std::string::npos);
     check("busLock() doubled", (unsigned)mem.doubled, 0);
+    // UNPK -(A0),-(A1),#0: its two bytes one operand
+    start("LE, UNPK -(A0),-(A1)", {MOVEC_TO, BY_D6, 0x8388, 0x0000, READ}, L | LE);
+    steps(3);
+    same("both bytes, then the end", text(), "L+ r1 2fff* w1 30ff=e* w1 30fe=f* L- r1 2fff r2 3000 r1 3002");
+    check("busLock() doubled", (unsigned)mem.doubled, 0);
+
     start("LE, MOVEM.L D0-D1,(A1)", {MOVEC_TO, BY_D6, 0x48d1, 0x0003, READ}, L | LE);
     steps(3);
     same("one register (choice)", text(), "L+ w4 3100=0* L- w4 3104=5 r4 3000");
@@ -957,29 +970,23 @@ void testOutside() {
             mem.log.clear();
             mem.doubled = 0;
             steps(1);
-            if (search) expect("the search locks again", text().find("L+ r4 9410* w4 9410=4009* L-") != std::string::npos);
+            if (search)
+                expect("the search locks again", text().find("L+ r4 9410* w4 9410=4009* L-") != std::string::npos);
             else same("TAS again", text(), "L+ r1 3000* w1 3000=b0* L-");
             check("busLock() doubled", (unsigned)mem.doubled, 0);
         }
     }
 
-    // A table search left by longjmp, then a change to the 68030 (or reset() and then the 68030): an ordinary bus error
-    // there is an access error, not a jump into the search that is gone (inWalk_)
+    // A table search left by longjmp, then a change to the 68030: an ordinary bus error there is an access error, not a
+    // jump into the search that is gone (inWalk_)
     if (chip != m68k::Model::M68EC060 && m68k::Cpu::modelAvailable(m68k::Model::M68030))
-        for (int how = 0; how < 2; how++) {
-            start(how ? "a search left, reset(), then a bus error on the 68030"
-                      : "a search left, then a bus error on the 68030",
-                  {0x2211}, 0);
+        for (int once = 0; once < 1; once++) {
+            start("a search left, then a bus error on the 68030", {0x2211}, 0);
             regs.a[1] = 0x4100;
             cpu.setRegisters(regs);
             tables();
             mem.leaveWrite = 0x9410;
             expect("the callback left step()", leftStep());
-            if (how) {
-                mem.put(0, 4, SSP);
-                mem.put(4, 4, CODE);
-                cpu.reset();
-            }
             expect("setModel() refused", cpu.setModel(m68k::Model::M68030));
             cpu.getRegisters(regs);
             regs.pc = CODE;
@@ -994,6 +1001,42 @@ void testOutside() {
             steps(1);
             check("PC: the handler of the bus error", regs.pc, handler(2));
         }
+
+    // The same with the 68030's own search (its lock for the whole search, UM30 9-...): left by longjmp in the write of
+    // U, then reset() alone, then an ordinary bus error
+    if (m68k::Cpu::modelAvailable(m68k::Model::M68030) && chip == m68k::Model::M68060) {
+        start("a 68030 search left, reset(), then a bus error", {0x2211}, 0);
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68030));
+        regs.a[1] = 0x4100;
+        cpu.setRegisters(regs);
+        // 4 KB pages, two levels of 10 bits (UM30 9-30): table A at $9800, table B at $9c00; page 4 has U = 0
+        mem.put(0x9800, 4, 0x9c00 | 2);
+        for (uint32_t p = 0; p < 16; p++) mem.put(0x9c00 + 4 * p, 4, p << 12 | (p == 4 ? 0 : 8) | 1);
+        m68k::MmuRegisters r;
+        cpu.getMmuRegisters(r);
+        r.crp = r.srp = (uint64_t)0x7fff0002 << 32 | 0x9800;
+        r.tc = 0x80c0aa00;
+        expect("setMmuRegisters() refused", cpu.setMmuRegisters(r));
+        mem.leaveWrite = 0x9c10;
+        expect("the callback left step()", leftStep());
+        mem.log.clear();
+        mem.put(0, 4, SSP);
+        mem.put(4, 4, CODE);
+        cpu.reset(); // TC is cleared: no search after it
+        same("one L-", text().substr(0, 2), "L-");
+        cpu.getRegisters(regs);
+        regs.pc = CODE;
+        regs.sr = 0x2700;
+        regs.ssp = SSP;
+        regs.a[0] = A;
+        mem.put(CODE, 2, READ);
+        regs.prefetch[0] = READ;
+        regs.prefetch[1] = (uint16_t)mem.get(CODE + 2, 2);
+        cpu.setRegisters(regs);
+        mem.failRead = A;
+        steps(1);
+        check("PC: the handler of the bus error", regs.pc, handler(2));
+    }
 
     // With L set, a callback that leaves step() under LOCK: reset() negates it once
     start("BUSCR lock left by a callback, then loadState()", {MOVEC_TO, BY_D6, READ, WRITE, READ}, L);

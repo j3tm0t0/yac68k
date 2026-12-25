@@ -201,6 +201,9 @@ void testTables() {
     hit("MOVE.L (16,A0),(16,A1) (10-7)", {0x2368, 0x0010, 0x0010}, 2);
     hit("MOVE.L ([A0]),D0 (memory indirect + 2)", {0x2030, 0x0151}, 4);
     hit("MOVE.L D0,([A1]) (destination memory indirect + 2)", {0x2380, 0x0151}, 4);
+    // The pointer is at A
+    hit("MOVE.L ([$FFC,PC]),D0 (PC memory indirect + 2)", {0x203b, 0x0161, A - (CODE + 4)}, 4);
+    hit("MOVE.L ([$FFC,PC]),(A1) (PC memory indirect + 2)", {0x22bb, 0x0161, A - (CODE + 4)}, 5);
     hit("MOVE.L (8,A0,D0.L),(0,A1,D0.L) (two indexed)", {0x2370, 0x0808, 0x0800}, 2);
     hit("MOVE.L (8,A0,D0.L),(0.L,A1,D0.L) (the second is full)", {0x23b0, 0x0808, 0x0930, 0, 0}, 3);
     hit("LEA (8,A0,D0.L),A2 (10-20)", {0x45f0, 0x0808}, 1);
@@ -346,6 +349,12 @@ void testPairs() {
     pair("MOVEQ #1,D0 / MOVE.L D0,(A1)", {0x7001, 0x2280}, 0);
     pair("LSR.L #1,D0 / MOVE.L D0,(A1)", {0xe288, 0x2280}, 0);
     pair("EXT.W D0 / MOVE.L D0,(A1): not long", {0x4880, 0x2280}, 1);
+    // EXTB.L is pOEP | sOEP as EXT (Table 10-2); its operation word is that of LEA with a register, which does not exist
+    pair("EXTB.L D0 / ADD.L D0,D1: test 6 fails", {0x49c0, 0xd280}, 1);
+    pair("ADD.L D1,D0 / EXTB.L D0: test 6 fails", {0xd081, 0x49c0}, 1);
+    pair("EXTB.L D0 / MOVE.L D0,(A1): <op>.L Dx and MOVE.L Dx,<mem>", {0x49c0, 0x2280}, 0);
+    pair("EXTB.L D0 / MOVE.L (A4),D1: A4 is not changed", {0x49c0, 0x2214}, 0);
+    pair("EXTB.L D0 (D0 stays 0) / MOVE.L (A0,D0.L*4),D1: 2", {0x49c0, 0x2230, 0x0c00}, 1 + 2, false);
     // The stalls (10-10), without ESS
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*4),D1: 2", {0xc1fc, 3, 0x2230, 0x0c00}, 1 + 2, false);
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*2),D1: 3", {0xc1fc, 3, 0x2230, 0x0a00}, 1 + 3, false);
@@ -1094,6 +1103,133 @@ void testReview() {
     }
 }
 
+// The third review of #200
+void testReview3() {
+    // An instruction whose operand resources060() does not name, as MULU.L (A1),D1, DIVU.L (A1),D1 and PEA (A1)
+    // (pOEP-only), waits for the fill of a data line as ADD.L (A1),D1 does when it hits another line (10.3.4); ADD.L
+    // (A0),D0 misses
+    {
+        static const char* const names[4] = {"ADD.L (A1),D1", "MULU.L (A1),D1", "DIVU.L (A1),D1", "PEA (A1)"};
+        static const uint16_t ops[4][2] = {{0xd291, NOP}, {0x4c11, 0x1001}, {0x4c51, 0x1001}, {0x4851, NOP}};
+        uint64_t d[4] = {0, 0, 0, 0};
+        for (int k = 0; k < 4; k++) {
+            uint64_t t[2] = {0, 0};
+            for (int miss = 0; miss < 2; miss++) {
+                program(names[k], {0xd090, ops[k][0], ops[k][1]});
+                mem.put(B, 4, 3);
+                setCacr(EDC | EIC);
+                copyback(true);
+                t[0] = measure(true, 2);
+                first.a[0] = A + 0xa00; // a line not in the cache
+                t[1] = measure(false, 2);
+            }
+            d[k] = t[1] - t[0];
+        }
+        title = "after ADD.L (A0),D0 that misses";
+        expect("ADD.L (A1),D1 waits for the fill", d[0] > 0);
+        check("MULU.L (A1),D1 as ADD.L (A1),D1", d[1], d[0]);
+        check("DIVU.L (A1),D1 as ADD.L (A1),D1", d[2], d[0]);
+        check("PEA (A1), a write, as ADD.L (A1),D1", d[3], d[0]);
+    }
+    // A buffered write while a data line fills: what it waited for the store buffer is no more wait for the fill.
+    // ADD.L (A0),D0 misses with 255 wait states on each read; then MOVE.L D1,(A1) to a write-through page with the
+    // store buffer waits as TST.L (A1), a hit, does, and takes its bus time beside
+    {
+        static const char* const names[2] = {"TST.L (A1)", "MOVE.L D1,(A1)"};
+        static const uint16_t ops[2] = {0x4a91, 0x2281};
+        uint64_t t[2] = {0, 0};
+        alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+        for (int k = 0; k < 2; k++) {
+            program(names[k], {0xd090, ops[k]});
+            setCacr(EDC | EIC | ESB);
+            expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+            m68k::BusClass slow;
+            slow.portWidth = 32;
+            slow.waits.read32 = 255;
+            expect("setBusClass() refused", cpu.setBusClass(1, slow));
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 1));
+            measure(true, 2);
+            first.a[0] = A + 0xc00; // a line not in the cache
+            t[k] = measure(false, 2);
+            expect("setPageClass() refused", cpu.setPageClass(0, 1, 0));
+        }
+        title = "after ADD.L (A0),D0 that misses, 255 wait states";
+        expect("TST.L (A1) waits for the fill", t[0] > 3 * 255);
+        check("MOVE.L D1,(A1) as TST.L (A1)", t[1], t[0]);
+    }
+    // A double fault after FDIV.X FP1,FP0: the halted exception processing waits for the FPU as the one that goes on
+    // does (charge060()). MOVE.L $5000.W,D0 fails, the vector odd or not
+    {
+        uint64_t t[2] = {0, 0};
+        for (int odd = 0; odd < 2; odd++) {
+            program(odd ? "FDIV, MOVE.L $5000.W,D0, vector odd: double fault" : "FDIV, MOVE.L $5000.W,D0",
+                    {0xf200, 0x0420, 0x2038, 0x5000});
+            setCacr(EIC);
+            if (odd) mem.put(8, 4, handler(2) + 1);
+            mem.readFailAt = 0x5000;
+            fpRegisters(0);
+            t[odd] = measure(true, 2);
+            expect("halted", cpu.halted() == (odd != 0));
+            mem.readFailAt = 0xffffffffu;
+        }
+        title = "FDIV.X FP1,FP0, MOVE.L $5000.W,D0";
+        check("double fault: as without", t[1], t[0]);
+        expect("it waits for the FPU", t[0] > 19 + 4);
+    }
+    // The push of a dirty line is no fill: a hit after it does not wait for it (README). Four lines of one set made
+    // dirty or clean by MOVE.L D1,(An) or TST.L (An), then TST.L (A6) misses in the same set and pushes or not; TST.L
+    // (A1) hits. CINVA DC first, then TST.L (A1) puts B's line in the cache
+    {
+        uint64_t t[2] = {0, 0};
+        for (int dirty = 0; dirty < 2; dirty++) {
+            const uint16_t w = dirty ? 0x2481 : 0x4a92; // MOVE.L D1,(A2) or TST.L (A2); +0x200 or +1 for the next An
+            const uint16_t step = dirty ? 0x200 : 1;
+            program(dirty ? "TST.L (A1) after a push" : "TST.L (A1) after a miss without a push",
+                    {0xf458, 0x4a91, w, (uint16_t)(w + step), (uint16_t)(w + 2 * step), (uint16_t)(w + 3 * step),
+                     0x4a96, 0x4a91});
+            setCacr(EDC | EIC);
+            copyback(true);
+            for (int i = 2; i <= 6; i++) first.a[i] = 0x6400 + 0x800 * (uint32_t)(i - 2); // one set
+            t[dirty] = measure(true, 8);
+        }
+        title = "TST.L (A1) after TST.L (A6) that misses";
+        check("after a push as without", t[1], t[0]);
+    }
+    // The store buffer of four entries and the time line of one instruction (fable-fpu's F3): MOVEM.L D0-A7,(A1) with
+    // its 16 writes, 1 clock of its row each, takes what 16 x MOVE.L D0,(A1)+ take: 25, and the NOP after it 16, as
+    // the bus does a write in 2 clocks (write-through with ESB, no wait states, all in the caches)
+    {
+        uint64_t movem = 0, nop = 0, moves = 0;
+        for (int k = 0; k < 2; k++) {
+            if (k)
+                program("16 x MOVE.L D0,(A1)+, NOP", {0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0,
+                                                    0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0});
+            else
+                program("MOVEM.L D0-A7,(A1), NOP", {0x48d1, 0xffff});
+            setCacr(EDC | EIC | ESB);
+            uint64_t c = 0, mid = 0;
+            for (int run = 0; run < 2; run++) {
+                cpu.setRegisters(first);
+                cpu.step();
+                c = cpu.cycles();
+                for (int i = 0; i < (k ? 16 : 1); i++) cpu.step();
+                mid = cpu.cycles();
+                cpu.step(); // NOP
+            }
+            if (k)
+                moves = mid - c;
+            else
+                movem = mid - c;
+            nop = cpu.cycles() - mid;
+            title = k ? "16 x MOVE.L D0,(A1)+, NOP" : "MOVEM.L D0-A7,(A1), NOP";
+            check("the NOP waits for the bus", nop, 16);
+        }
+        title = "MOVEM.L D0-A7,(A1)";
+        check("clocks", movem, 25);
+        check("as 16 x MOVE.L D0,(A1)+", movem, moves);
+    }
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -1105,6 +1241,7 @@ int main() {
     testExceptions();
     testFpu();
     testReview();
+    testReview3();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

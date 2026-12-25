@@ -2,6 +2,7 @@
 // functions accept, that a refused state changes nothing and an accepted one is saved again as it was, and that a load
 // alone brings back everything. Programs that are saved and loaded after each step are in saved_state_test.cpp; here
 // only those for the clocks of pairs and stalls.
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -33,6 +34,8 @@ public:
     uint8_t bytes[0x10000] = {};
     m68k::Cpu* cpu = nullptr;
     uint32_t fail = 1; // an access to it is a bus error
+    uint32_t leaveAt = 1; // a read of it leaves step()
+    jmp_buf left;
     uint32_t changeAt = 1, changeTo = 0; // a read of this long word gives its value, and the next ones changeTo
     uint32_t get(uint32_t a, int n) const {
         uint32_t v = 0;
@@ -44,6 +47,7 @@ public:
     }
     uint32_t in(uint32_t a, int n, int fc) {
         if (a == fail) cpu->busError(a, false, fc);
+        if (a == leaveAt) longjmp(left, 1);
         const uint32_t v = get(a, n);
         if (a == changeAt) put(a, 4, changeTo), changeAt = 1;
         return v;
@@ -311,6 +315,42 @@ void testCaches(Model model) {
     CHECK(m.cpu.setModel(Model::M68000) && !save(m, s0) && !load(m, s0), "a state of the 68060 on a 68000");
 }
 
+// A Cpu whose step() a callback has left in the middle of an instruction: nothing of its clocks is in those of a state
+// that is loaded then, also if its first step is the access error of a fetch that has failed
+bool leaves(Machine& m) {
+    if (setjmp(m.memory.left)) return true;
+    m.cpu.step();
+    return false;
+}
+void testLeftStep() {
+    static Machine from(Model::M68060), to(Model::M68060);
+    m68k::CpuState cpu;
+    from.memory.fail = CODE + 0x10;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch) break;
+    }
+    for (int i = 0; i < 20 && from.cpu.pc() != CODE + 0x10; i++) from.cpu.step();
+    from.cpu.saveState(cpu);
+    static m68k::Cache060State cache;
+    m68k::Mmu060State mmu;
+    CHECK(cpu.failedFetch && save(from, cache) && save(from, mmu), "no failed fetch that waits");
+    m68k::Registers r;
+    to.cpu.getRegisters(r);
+    r.a[0] = 0x5000;
+    r.prefetch[0] = 0x4cd0; // MOVEM.L (A0),D0-D7
+    r.prefetch[1] = 0x00ff;
+    to.cpu.setRegisters(r);
+    to.memory.leaveAt = 0x501c;
+    CHECK(leaves(to), "the callback did not leave step()");
+    CHECK(to.cpu.loadState(cpu) && load(to, mmu) && load(to, cache), "the state is refused");
+    from.cpu.step();
+    to.cpu.step();
+    CHECK(from.cpu.cycles() == to.cpu.cycles(), "%lu clocks, %lu after a step that was left",
+          (unsigned long)(from.cpu.cycles() - cpu.cycles), (unsigned long)(to.cpu.cycles() - cpu.cycles));
+}
+
 // Instructions that the next one can go beside or has to wait for (UM 10.1, 10.2), and traps, in random order with
 // PCR.ESS set: a Cpu that is saved and loaded into another one after each step takes the same clocks as one that runs
 // without a break
@@ -483,6 +523,60 @@ void testSetModel(Model model) {
           "model %d: fault status %08x, %08x", (int)model, frame[0][3], frame[1][3]);
 }
 
+// An instruction fetch that fails while BUSCR.L is set, by a bus error or in the MMU: its word is not used yet when the
+// state is saved and loaded, and L is clear when it is. LK is in the fault status, as the fetch was locked
+void testLockedFetch(Model model, bool page) {
+    const uint32_t ROOT = 0x2000, POINTERS = 0x2200, PAGES = 0x2400, HANDLER = CODE + 0x80;
+    const uint32_t start = page ? DATA + 0xff0 : CODE, why = page ? 0x02000200 : 0x02000020; // LK, PF or RE
+    Machine from(model), to(model);
+    for (Machine* m : {&from, &to}) {
+        m->memory.put(8, 4, HANDLER);
+        for (uint32_t a = PHYSICAL; a < PHYSICAL + 0x1000; a += 2) m->memory.put(a, 2, 0x4e71);
+        m->memory.put(ROOT + 4 * (DATA >> 25), 4, POINTERS | 0xa);
+        m->memory.put(POINTERS, 4, PAGES | 0xa);
+        m->memory.put(PAGES, 4, PHYSICAL | 0x19); // and the next page is not there
+        if (!page) m->memory.fail = CODE + 0x10;
+    }
+    m68k::Mmu060Registers mmu;
+    mmu.urp = mmu.srp = ROOT;
+    mmu.itt0 = mmu.dtt0 = 0x0000a040; // supervisor accesses below 16 Mbytes
+    if (page) mmu.tc = 0x8000;
+    else mmu.itt0 = 0; // no TTR in the fault status
+    CHECK(from.cpu.setMmu060Registers(mmu), "setMmu060Registers()");
+    m68k::Control060Registers control;
+    from.cpu.getControl060Registers(control);
+    control.buscr = 0x80000000;
+    CHECK(from.cpu.setControl060Registers(control), "setControl060Registers()");
+    m68k::Registers r;
+    from.cpu.getRegisters(r);
+    r.pc = start;
+    r.prefetch[0] = r.prefetch[1] = 0x4e71;
+    from.cpu.setRegisters(r);
+    m68k::CpuState cpu;
+    for (int i = 0; i < 20; i++) {
+        from.cpu.step();
+        from.cpu.saveState(cpu);
+        if (cpu.failedFetch) break;
+    }
+    m68k::Mmu060State s;
+    CHECK(cpu.failedFetch && cpu.failedFetchAtc == page && from.cpu.pc() != HANDLER, "no failed fetch that waits");
+    CHECK(save(from, s) && s.fetchFault == why, "model %d: fetchFault %08x", (int)model, s.fetchFault);
+    CHECK(to.cpu.loadState(cpu) && load(to, s), "model %d: the state is refused", (int)model);
+    uint32_t frame[2][4];
+    for (int i = 0; i < 2; i++) {
+        Machine& m = i ? to : from;
+        control.buscr = 0;
+        CHECK(m.cpu.setControl060Registers(control), "setControl060Registers()");
+        for (int k = 0; k < 10 && m.cpu.pc() != HANDLER; k++) m.cpu.step();
+        CHECK(m.cpu.pc() == HANDLER, "model %d: no access error", (int)model);
+        for (uint32_t k = 0; k < 4; k++) frame[i][k] = m.memory.get(STACK - 16 + 4 * k, 4);
+    }
+    CHECK(!memcmp(frame[0], frame[1], sizeof frame[0]), "model %d: another frame after the load", (int)model);
+    CHECK((frame[1][3] & 0x02001fe8) == (why & 0x02001fe8) && (frame[1][3] & 0x20) == (why & 0x20) &&
+              frame[1][2] == start + 0x10,
+          "model %d: address %08x, fault status %08x", (int)model, frame[1][2], frame[1][3]);
+}
+
 // The page descriptor changes between its read and the locked read that sets U: the later one is used, and its S and W
 // count. So a user's entry never has S, and each state that is saved can be loaded. MOVES.L (A0),D1 or D1,(A0)
 void testChangedDescriptor() {
@@ -555,12 +649,16 @@ int main() {
         testCaches(model);
         testClocks(model);
     }
+    testLeftStep();
     testFpu();
     testLoad(Model::M68060);
     testLoad(Model::M68LC060);
     testSetModel(Model::M68LC060);
     testSetModel(Model::M68EC060);
     testChangedDescriptor();
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testLockedFetch(model, false);
+    testLockedFetch(Model::M68060, true);
+    testLockedFetch(Model::M68LC060, true);
     if (failures) {
         printf("%d FAILED\n", failures);
         return 1;

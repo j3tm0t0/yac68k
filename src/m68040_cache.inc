@@ -569,6 +569,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     const int fc = fcData();
     uint32_t pa;
     uint8_t mode;
+    if (MODEL == 6) operand060(); // its source: the time line (src/m68060_timing.inc)
     noteAccess040(from, 16, 0, fc, false);
     if (!translate040(from, fc, false, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     const bool cachable = mode < M68040Unit::NONCACHABLE && !(MODEL == 6 && locked040());
