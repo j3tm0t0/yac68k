@@ -509,8 +509,7 @@ void runOne(uint64_t seed, Counts& n) {
         for (size_t e = 0; ok && e < want.size(); e++) ok = same(got[e], want[e]);
         if (ok && fault) {
             // The lock released if it was held, then the frame with the logical address of the cycle and the vector.
-            // The 68030 stacks the 68020's $B frame for now (92 bytes; README, the 68030; its own frames come with
-            // #140): the logical address of the cycle at +$10, the data cycle fault address
+            // $B (92 bytes): the logical address of the cycle at +$10, the data cycle fault address
             ok = faulted && !bus.locked;
             size_t q = want.size();
             if (heldAtFault) ok = ok && q < got.size() && got[q].size == 0 && !got[q].write;

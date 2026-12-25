@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68030's bus errors: $B has a version of its own (2), so the 68020 and the 68030 refuse each other's frame with the
+  format error; a failed opcode at 4n + 2 takes $B, whose stage C address is that of the opcode; FB is set with FC when
+  both stages are in the long word that failed; RTE makes an access of MOVES again in the space that the frame has; the
+  prefetch of the long word after that of a bus error handler's first word no longer halts; PMOVE, PFLUSH, PLOAD and
+  PTEST are not run twice when their last prefetch fails. `sizeof(Cpu)` does not change
+  ([README](README.md#mc68030), #140).
 - 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
   illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
   instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.
@@ -166,7 +172,7 @@ the changes listed under "Unreleased".
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 - The 68020's bus and address errors: the $A and $B frames, RTE of them continuing the instruction without making a
   completed bus access again, bus errors on instruction fetches taken only when the word is used, and the address
-  error of an odd branch target at the end of the instruction. The 68030 takes the same frames until its own (#140);
+  error of an odd branch target at the end of the instruction. The 68030 takes the same frames;
   the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
   with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
 - `CpuState` version 6 also adds `failedFetchNext` and `failedFetchLow`, and `failedFetch` holds the first failed fetch

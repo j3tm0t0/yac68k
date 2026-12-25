@@ -4,7 +4,7 @@
 // Each case runs one instruction at 0x1000 in supervisor mode and compares the Bus calls other than the program
 // fetches (FC 6) with a list. TT0 maps the supervisor spaces at 0x00xxxxxx as they are (code, vectors, stack); the
 // cases use other addresses, or the user spaces through MOVES with SFC / DFC. A bus error goes to a handler at
-// 0x3000 and stacks the 68020's $B frame for now (#140), whose data cycle fault address holds the logical address.
+// 0x3000 and stacks a $B frame, whose data cycle fault address holds the logical address.
 //
 // The choices that src/m68030_mmu.inc lists where the manual is unclear are tested as yac68k makes them; each such
 // case says so.

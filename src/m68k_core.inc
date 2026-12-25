@@ -267,6 +267,7 @@ template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
         addressError(addr, false, true);
     }
     setFaultPc(addr);
+    if (MODEL == 3 && inGroup0_) return handlerFetch030(addr); // src/m68030_fault.inc
     jump(addr, 2);
     if (MODEL == 6) { // no interrupt before the handler's first instruction (src/m68060_core.inc)
         interruptHeld_ = true;
@@ -1255,6 +1256,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_fault.inc"
+#include "m68030_fault.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68040_timing.inc"

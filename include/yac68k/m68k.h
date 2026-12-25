@@ -844,6 +844,7 @@ public:
     // long words of the instruction stream whose fetch had a bus error (pfMark_, src/m68020_fault.inc). pipeFault_:
     // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
     bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
+    bool mmuDone_ = false; // 68030: an MMU instruction has done all but its last prefetch (src/m68030_fault.inc)
     uint32_t pfMark_[2] = {}, pfWord_ = 0;
     // The logical address of the long word being fetched from the Bus (the 68030's Bus sees the physical one), for its
     // mark if the fetch fails
@@ -858,7 +859,7 @@ public:
     bool fetchHook_ = false;
     // No bus fault in progress or pending (setRegisters(), loadState(), reset())
     void clearFaults020() {
-        pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = opActive_ = fetchHook_ = false;
+        pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = mmuDone_ = opActive_ = fetchHook_ = false;
         pfMark_[0] = pfMark_[1] = imgKey_[0] = imgKey_[1] = 0;
         pfLow_ = 0;
         opLock_ = 0xffff;
