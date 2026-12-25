@@ -5978,6 +5978,14 @@
 + (void)old;
 @ m68060/lock_test
 
+[MC68060 BUSCR: an FP exception with a frame of its own leaves the lock]
+- if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
+- setFaultPc(pc_);
++ if (writeFaults_) restart060();
++ setFaultPc(pc_);
+@ m68060/lock_test
+
 [MC68060 BUSCR: an exception does not copy L and LE]
 - u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
 + u.buscr_ &= ~(BUSCR_L | BUSCR_LE);
@@ -6004,9 +6012,9 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: an address error keeps L]
-- if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
 - if (unit060_->buscr_) exceptionBuscr060();
-+ if (writeFaults_) restart060();
+- fpu060_->undo_ = false;
++ fpu060_->undo_ = false;
 @ m68060/lock_test
 
 [MC68060 BUSCR: an access error keeps L]
@@ -6589,6 +6597,15 @@
 - if (fpTime060(op, beside) >= 0 && (beside || opclass == 3)) r.cls = Res060::AS;
 @ m68060/timing_rules_test
 
+[MC68060 timing: each long word of FMOVEM is misaligned on its own]
+- fpOperand060(addr + 12 * (uint32_t)i, 12);
+@ m68060/timing_test
+
+[MC68060 timing: FPIAR from An has no column]
+- k == EA060_AN ? EA060_DN : k);
++ k);
+@ m68060/timing_test
+
 [MC68060 timing: FNOP does not wait for the FPU]
 - R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, T60F_FP)
 + R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, 0)
@@ -6653,7 +6670,9 @@
 [MC68060 access error: a lost write before an odd target is forgotten]
 - if (writeFaults_) restart060();
 - if (unit060_->buscr_) exceptionBuscr060();
+- fpu060_->undo_ = false;
 + if (unit060_->buscr_) exceptionBuscr060();
++ fpu060_->undo_ = false;
 @ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after reset()]
@@ -7331,6 +7350,7 @@
 [MC68060 core FP: a trace exception follows an exception]
 - noTrace_ = true;
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
 - rememberSystem040(frameInstr_);
 - const uint16_t old = getSR();
@@ -7339,6 +7359,7 @@
 - idle(4);
 - const uint32_t sp = a_[7] -= format == 4 ? 16 : 12;
 + if (writeFaults_) restart060();
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
 + rememberSystem040(frameInstr_);
 + const uint16_t old = getSR();
@@ -7587,12 +7608,17 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: FRESTORE has no format error]
-- if (!f.calls_->frameLength(frame[0])) return exception(14, frameInstr_, 4);
+- if (!f.calls_->frameLength(frame[0])) {
+- fpOperand060(0, 0);
+- return exception(14, frameInstr_, 4);
+- }
 @ m68060/fpu_core_test
 
 [MC68060 core FP: FRESTORE restores before it has read the whole frame]
 - for (int i = 1; i < fpu::Fpu060::kFrameLength; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
+- fpOperand060(0, 0);
 - f.calls_->restoreFrame(f, frame);
++ fpOperand060(0, 0);
 + f.calls_->restoreFrame(f, frame);
 + for (int i = 1; i < fpu::Fpu060::kFrameLength; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
 @ m68060/fpu_core_test
@@ -7749,10 +7775,10 @@
 
 [MC68060 core FP: an FP exception comes before the bus error of a buffered store]
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
-- rememberSystem040(frameInstr_);
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
-+ rememberSystem040(frameInstr_);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: RTE that takes an FP exception does not start again]
@@ -7809,4 +7835,10 @@
 [MC68060 timing: FMOVEM of two control registers as a double]
 - const bool control = c.transfer == fpu::kControlIn || c.transfer == fpu::kControlOut;
 + const bool control = false;
+@ m68060/timing_test
+
+[MC68060 timing: FSAVE written as long words]
+- fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength);
+- for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>
++ for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>
 @ m68060/timing_test

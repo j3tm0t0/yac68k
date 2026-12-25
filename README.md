@@ -1419,7 +1419,10 @@ bool start060(m68k::Cpu& cpu) {
     opposite sense. A second exception, a bus error on the frame for example, copies again. Reset and a change of
     model end the lock too.
   - `setControl060Registers()` writes BUSCR as MOVEC does. Whether the lock is asserted is not saved: with L set, it
-    comes with the next operand access unless it is asserted already.
+    comes with the next operand access unless it is asserted already. `loadState()` and `setRegisters()` leave BUSCR
+    and the lock alone.
+  - The reads of RTE's frame are operands: as the first access after L is set, they are locked. A table search whose
+    update of U comes before the first locked access locks the bus for that update on its own.
   - LK in the FSLW: for an operand's access error while L is set (UM60 8-22), also after the write with LE; not for an
     instruction fetch.
 - Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
@@ -1607,10 +1610,10 @@ bool start060(m68k::Cpu& cpu) {
     second instruction of a pair waits for a register that the dispatch before the pair changed, as far as its stall
     is longer than that of the first; only the dispatch just before counts for a stall (one instruction between
     removes the whole stall). Of the FPU: FMOVE of FPCR, FPSR or FPIAR takes its row without the 3 clocks of a long
-    operand; FMOVEM of two or three of them, FSAVE and FRESTORE take the column (An), the only one printed, in every
-    mode; FNOP, which is FBF to the next word, takes the column of FBcc forward not taken (2); FBcc takes its row of
-    Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time, as its result goes to the integer
-    side, but lets an instruction go beside it (Table 10-4).
+    operand, and the column Dn for FPIAR and An; FMOVEM of two or three of them, FSAVE and FRESTORE take the column
+    (An), the only one printed, in every mode; FNOP, which is FBF to the next word, takes the column of FBcc forward
+    not taken (2); FBcc takes its row of Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time,
+    as its result goes to the integer side, but lets an instruction go beside it (Table 10-4).
   - `reset()` takes the 45 clocks of Table 10-26, with its two reads and the first long word of instructions; 47 if
     the PC is 2 mod 4, as the first instruction is then in two long words.
   - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only

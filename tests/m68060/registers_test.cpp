@@ -17,8 +17,8 @@
 // - Reset clears M. It keeps what the manual does not name: SFC, DFC, USP, URP, SRP and the other bits of the TTRs.
 //
 // BUSCR and PCR are tested as registers only: the lock of L and LE and their copy to SL and SLE on an exception (UM
-// 7-5) are in lock_test.cpp, and what DFP does is a later step (#190; software has to run FNOP before it sets DFP, UM
-// 3-6).
+// 7-5) are in lock_test.cpp, and what DFP does is in fpu_core_test.cpp (software has to run FNOP before it sets DFP,
+// UM 3-6).
 //
 // Written without reading the core.
 #include "model_bus.h"

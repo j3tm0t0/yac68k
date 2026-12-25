@@ -35,6 +35,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     t020_.special = true;
     noTrace_ = true;
     if (writeFaults_) restart060(); // the store of an FMOVE (src/m68060_fault.inc), as in exception020()
+    if (unit060_->buscr_) exceptionBuscr060(); // SL and SLE, the end of the lock (src/m68k_state.cpp)
     setFaultPc(pc_);
     rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68060_fault.inc)
     const uint16_t old = getSR();
@@ -274,7 +275,9 @@ template <int MODEL> void Core<MODEL>::opFsave060(uint16_t op) {
     uint32_t frame[fpu::Fpu060::kFrameLength];
     f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * fpu::Fpu060::kFrameLength);
+    fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength); // one operand of 12 bytes for the timing (UM60 10.2, 5.)
     for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+    fpOperand060(0, 0);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * fpu::Fpu060::kFrameLength);
     prefetch();
@@ -288,9 +291,14 @@ template <int MODEL> void Core<MODEL>::opFrestore060(uint16_t op) {
     M68060Fpu& f = *fpu060_;
     const uint32_t addr = fpAddress040(op, 0);
     uint32_t frame[fpu::Fpu060::kFrameLength];
+    fpOperand060(addr, 4 * fpu::Fpu060::kFrameLength); // one operand of 12 bytes for the timing (UM60 10.2, 5.)
     frame[0] = read<4>(addr);
-    if (!f.calls_->frameLength(frame[0])) return exception(14, frameInstr_, 4);
+    if (!f.calls_->frameLength(frame[0])) {
+        fpOperand060(0, 0);
+        return exception(14, frameInstr_, 4);
+    }
     for (int i = 1; i < fpu::Fpu060::kFrameLength; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
+    fpOperand060(0, 0);
     f.calls_->restoreFrame(f, frame);
     fpFinishAn040(op, 4 * fpu::Fpu060::kFrameLength);
     prefetch();

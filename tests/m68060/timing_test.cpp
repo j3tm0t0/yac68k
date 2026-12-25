@@ -620,6 +620,14 @@ void testFpu() {
     check("FMOVE.D (A1),FP0 at B + 4", fpTime("FMOVE.D (4,A1),FP0", {0xf229, 0x5400, 4}, 1), 1 + 1);
     check("FMOVE.D (A1),FP0 at B + 2", fpTime("FMOVE.D (2,A1),FP0", {0xf229, 0x5400, 2}, 1), 1 + 1);
     check("FMOVE.D (A1),FP0 at B + 8", fpTime("FMOVE.D (8,A1),FP0", {0xf229, 0x5400, 8}, 1), 1);
+    // FMOVEM: each register an operand of 12 bytes
+    check("FMOVEM.X (2,A1),FP0-FP1: 1 + 3n and 1, once for each register",
+          fpTime("FMOVEM.X (2,A1),FP0-FP1", {0xf229, 0xd0c0, 2}, 1), 7 + 2);
+    check("FMOVEM.X FP0-FP1,(2,A1): 1 + 3n and 2 for each", fpTime("FMOVEM.X FP0-FP1,(2,A1)", {0xf229, 0xf0c0, 2}, 1),
+          7 + 4);
+    // FPIAR from and to An: the column Dn
+    check("FMOVE.L A2,FPIAR", fpTime("FMOVE.L A2,FPIAR", {0xf20a, 0x8400}, 1), 8);
+    check("FMOVE.L FPIAR,A2", fpTime("FMOVE.L FPIAR,A2", {0xf20a, 0xa400}, 1), 4);
 
     // 10-8: FDIV holds the OEP for one clock, the integer unit goes on; the next FP instruction waits
     check("FDIV.X FP1,FP0; 3 x ADDQ", fpTime("FDIV; ADDQ", {0xf200, 0x0420, 0x5280, 0x5280, 0x5280}, 4), 37);
@@ -688,6 +696,32 @@ void testFpu() {
         check("NOP after FDIV", got[1], got[0] + (how >= 4 ? 36 : 0)); // FDIV: 37, of which 1 is past
     }
 
+    // An exception that FDIV.X FP1,FP0 left, which runs beside the integer unit: the next FP instruction waits for its
+    // end, then takes 19
+    {
+        program("FDIV.X FP1,FP0 by 0; FMOVE.X FP2,FP3", {0xf200, 0x0420, 0xf200, 0x0980});
+        setCacr(EDC | EIC);
+        mem.put(handler(50), 2, 0xf311); // FSAVE (A1) takes the exception away
+        mem.put(handler(50) + 2, 2, RTE);
+        uint64_t t = 0;
+        for (int run = 0; run < 2; run++) {
+            fpRegisters(0x400);
+            m68k::M68060FpuRegisters f;
+            fpu.getRegisters(f);
+            f.fp[1].signExp = 0; // 0
+            f.fp[1].mant = 0;
+            expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
+            cpu.setRegisters(first);
+            cpu.step();
+            cpu.step(); // FDIV: 1
+            const uint64_t c = cpu.cycles();
+            cpu.step();
+            t = cpu.cycles() - c;
+            cpu.step(); // FSAVE
+        }
+        check("FMOVE.X FP2,FP3: the rest of FDIV, then the exception", t, 36 + 19);
+    }
+
     // An exception that FDIV left takes 19 at the next FP instruction, also at FMOVE to memory (Table 10-26). The
     // handler takes it away with FSAVE (A1), so that the second run starts as the first
     for (int own = 0; own < 2; own++) {
@@ -741,6 +775,49 @@ void testReview() {
         expect("fetches not cached cost something", otherMiss > otherHit);
         check("the fetches as for ADDI.W", miss - hit, otherMiss - otherHit);
     }
+    // TAS and CAS hold only their operands in their rows: their fetches cost as those of MOVEQ and ADDI.W #1,D3, of the
+    // same lengths (fable-fpu's cases), the instruction cache off; after 0 to 1 MOVEQ, for both alignments
+    for (int pad = 0; pad < 2; pad++) {
+        static const char* const names[4] = {"TAS (A0)", "MOVEQ #1,D0", "CAS.L D0,D1,(A0)", "ADDI.W #1,D3"};
+        static const uint16_t words[4][2] = {{0x4ad0, NOP}, {0x7001, NOP}, {0x0ed0, 0x0040}, {0x0643, 0x0001}};
+        uint64_t d[4];
+        for (int k = 0; k < 4; k++) {
+            uint64_t t[2];
+            for (int ic = 0; ic < 2; ic++) {
+                if (pad)
+                    t[ic] = timed(names[k], {0x7203, words[k][0], words[k][1]}, EDC | (ic ? EIC : 0), 2);
+                else
+                    t[ic] = timed(names[k], {words[k][0], words[k][1]}, EDC | (ic ? EIC : 0), 1);
+            }
+            d[k] = t[0] - t[1];
+        }
+        title = pad ? "fetches not cached, after MOVEQ" : "fetches not cached";
+        check("TAS (A0) as MOVEQ", d[0], d[1]);
+        check("CAS.L as ADDI.W", d[2], d[3]);
+        expect("a fetch costs", pad || d[1] + d[3] > 0);
+    }
+    // ADD.L (A0),D0 that misses, MOVEQ, MOVEQ, ADD.L (4,A0),D1: with ESS the last waits for the fill as without it
+    {
+        uint64_t t[2][4] = {};
+        for (int ess = 0; ess < 2; ess++) {
+            program("ADD.L (A0),D0 / MOVEQ / MOVEQ / ADD.L (4,A0),D1", {0xd090, 0x7001, 0x7402, 0xd2a8, 4});
+            setCacr(EDC | EIC);
+            copyback(true);
+            setPcr((uint32_t)ess);
+            measure(true, 4);
+            first.a[0] = A + 0x400 + 0x40 * (uint32_t)ess; // a line not in the cache
+            cpu.setRegisters(first);
+            cpu.step();
+            for (int i = 0; i < 4; i++) {
+                const uint64_t c = cpu.cycles();
+                cpu.step();
+                t[ess][i] = cpu.cycles() - c;
+            }
+            setPcr(0);
+        }
+        title = "ADD.L (A0),D0 / MOVEQ / MOVEQ / ADD.L (4,A0),D1";
+        check("the last, ESS: it waits", t[1][3] + t[1][2], t[0][3] + t[0][2] + t[0][1] - t[1][1]);
+    }
     // One with a memory operand does not go beside the one before while a data line fills (10.3.4, README): MOVE.W
     // (A0),D0 misses, ADD.L D0,D3 (test 6 fails), then MOVE.L (A1),D1 that hits takes the time it takes without ESS
     {
@@ -791,6 +868,13 @@ void testReview() {
           fpTime("FMOVEM.X (8,A1),FP0-FP2", {0xf229, 0xd0e0, 8}, 1) + 3);
     check("FMOVEM.X FP0,(4,A1): aligned", fpTime("FMOVEM.X FP0,(4,A1)", {0xf229, 0xf080, 4}, 1),
           fpTime("FMOVEM.X FP0,(8,A1)", {0xf229, 0xf080, 8}, 1));
+    // UM60 10.2, 5. (fable-fpu's numbers): FMOVEM.X of eight registers 25 aligned, at 2 mod 4 33 (read) and 41 (write)
+    check("FMOVEM.X (8,A1),FP0-FP7", fpTime("FMOVEM.X (8,A1),FP0-FP7", {0xf229, 0xd0ff, 8}, 1), 25);
+    check("FMOVEM.X (2,A1),FP0-FP7", fpTime("FMOVEM.X (2,A1),FP0-FP7", {0xf229, 0xd0ff, 2}, 1), 33);
+    check("FMOVEM.X FP0-FP7,(2,A1)", fpTime("FMOVEM.X FP0-FP7,(2,A1)", {0xf229, 0xf0ff, 2}, 1), 41);
+    // FSAVE and FRESTORE: the frame of 12 bytes is one operand (a NULL frame: all 0)
+    check("FSAVE (2,A1)", fpTime("FSAVE (2,A1)", {0xf329, 2}, 1), fpTime("FSAVE (8,A1)", {0xf329, 8}, 1) + 2);
+    check("FRESTORE (2,A1)", fpTime("FRESTORE (2,A1)", {0xf369, 2}, 1), fpTime("FRESTORE (8,A1)", {0xf369, 8}, 1) + 1);
     // FMOVEM of two control registers: long words, aligned at a multiple of 4 also when that is no multiple of 8
     check("FMOVEM.L (4,A1),FPCR/FPSR", fpTime("FMOVEM.L (4,A1),FPCR/FPSR", {0xf229, 0x9800, 4}, 1),
           fpTime("FMOVEM.L (8,A1),FPCR/FPSR", {0xf229, 0x9800, 8}, 1));
