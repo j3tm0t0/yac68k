@@ -164,6 +164,7 @@ template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int 
     if (mode == FAULT_DONE) {
         low = faultData_ & bytesMask(rest); // the data input buffer, right-justified (UM 6-25)
     } else {                                // FAULT_RERUN: the rest of the operand at the frame's fault address
+        if (MODEL == 3) fc = faultSsw_ & 7; // the SSW's space: a handler may have changed SFC (UM30 8-29)
         opAddr_ = operandAddr020(addr, skip);
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
@@ -190,6 +191,7 @@ template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int siz
     if (mode == FAULT_RERUN) {
         const int skip = faultSkip_ < size ? faultSkip_ : 0;
         const int rest = size - skip;
+        if (MODEL == 3) fc = faultSsw_ & 7; // the SSW's space: a handler may have changed DFC (UM30 8-29)
         opAddr_ = operandAddr020(addr, skip);
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
@@ -367,6 +369,10 @@ template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
     }
     const int fc = fcProg();
     if (pfMarked020(pc_, fc)) {
+        if (MODEL == 3 && (pc_ & 2)) {
+            frameOpcode030(); // $B: stage C of $A is in another long word (src/m68030_fault.inc)
+            return true;
+        }
         frameA020(2, 0xb000); // FC, RC, RB: the opcode is not in the frame (no stage D); RTE fetches it again
         return true;
     }
@@ -424,7 +430,8 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const bool low = !again && (pipe || imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1));
     keepMovem020();
     const uint32_t st = istate_;
-    if (((st >> 16) & 0xff) == 1) {
+    if (MODEL == 3 && deferMmu030()) { // an MMU instruction that is done (src/m68030_fault.inc)
+    } else if (((st >> 16) & 0xff) == 1) {
         const bool inMovem = (st & IS_MOVEM) != 0;
         // The operands completed: those of this run, and those a replay (RTE of $B) had not given yet, in order
         const int n = (int)(st & 0xff) + replayLeft_, reads = (int)((st >> 8) & 0xff);
@@ -483,6 +490,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
 // The time: a unit of its own, as in execOne(); that of the run the fault ended is not counted, but its wait states
 template <int MODEL> void Core<MODEL>::rerunFetch020() {
     prefetchRerun_ = false;
+    if (MODEL == 3 && endMmu030()) return; // src/m68030_fault.inc
     const uint16_t op = ird_;
     const bool trace = tflag_ || t0flag_;
     curOp_ = op;
@@ -597,7 +605,8 @@ template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
 // A bus error (group0() with MODEL >= 2). Kinds (bits 2-0 of +$08): 0 an instruction, run again with its log; 1
 // exception processing between instructions (nothing to run again: RTE goes to the instruction it was for); 2 the log
 // does not fit (RTE takes the format error); 3 an instruction that has changed nothing yet; 4 MOVEM to registers (goes
-// on after the registers it has loaded); 5 a read-modify-write sequence
+// on after the registers it has loaded); 5 a read-modify-write sequence; 6 the 68030's failed opcode at 4n + 2, with
+// nothing to run again (src/m68030_fault.inc)
 template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
     (void)write;
     const bool data = opActive_, used = pfUsed_;
@@ -608,7 +617,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     copDialog_ = false;
     const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
     // A fetch marks its logical address: the Bus of the 68030 has seen the physical one
-    if (!data && !used && !dialog) deferFetch020(t020_.fetching ? fetchLa_ : addr, fc); // returns if taken now
+    const uint32_t fetchAddr = t020_.fetching ? fetchLa_ : addr;
+    if (!data && !used && !dialog) deferFetch020(fetchAddr, fc); // returns if taken now
     faultTiming020(vector, true); // the unit becomes the exception processing: Bus Cycle Fault (Long), UM 8-40
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
@@ -696,6 +706,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         ssw |= (uint16_t)(0x0100 | (write ? 0 : 0x40) | (rest & 3) << 4 | 7); // DF, RW, SIZE, FC 7
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
+        // 68030: FB too if stage B, the word after stage C, is in the long word that failed: neither has its word
+        // (stage C is at 4n + 2 for example when DBcc ends its loop: it reads the word after its displacement)
+        if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
     }
     if (noStageC) ssw |= 0x2000;
     uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
@@ -727,7 +740,11 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x1e / 2] = instrOp_;
     w[0x20 / 2] = (uint16_t)(delta >> 16);
     w[0x22 / 2] = (uint16_t)delta;
-    const uint32_t stageB = used ? pfWord_ + 2 : instr + 4; // stage B address (UM 6-22); stage C is the word before
+    uint32_t stageB = used ? pfWord_ + 2 : instr + 4; // stage B address (UM 6-22); stage C is the word before
+    if (MODEL == 3 && !data && !cir && !used && inInstr) { // a fetch fault taken at once: the long word that failed
+        stageB = (fetchAddr & ~3u) + 2;
+        w[0x0c / 2] = 0;
+    }
     w[0x24 / 2] = (uint16_t)(stageB >> 16);
     w[0x26 / 2] = (uint16_t)stageB;
     w[0x28 / 2] = (uint16_t)((fits ? logN : 0) << 8 | (n & 0xff));
@@ -796,11 +813,18 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     w[1] = (uint16_t)hi;
     w[2] = (uint16_t)(lo >> 16);
     w[3] = (uint16_t)lo;
-    for (int i = 4; i < FRAME_A_SIZE / 2; i += 2) {
+    int end = FRAME_A_SIZE / 2;
+    if (MODEL == 3) { // both ends first, then a bus error halts, as for $B (UM30 8-8, 8-26)
+        (void)read<4>(sp + FRAME_A_SIZE - 4); // (an internal word: not used)
+        end -= 2;
+        inGroup0_ = true;
+    }
+    for (int i = 4; i < end; i += 2) {
         const uint32_t v = read<4>(sp + 2 * (uint32_t)i);
         w[i] = (uint16_t)(v >> 16);
         w[i + 1] = (uint16_t)v;
     }
+    if (MODEL == 3) inGroup0_ = false;
     const uint32_t pc = (uint32_t)w[1] << 16 | w[2];
     const uint16_t ssw = w[5];
     a_[7] = sp + FRAME_A_SIZE;
@@ -853,13 +877,17 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const int n = w[0x28 / 2] & 0xff, logN = w[0x28 / 2] >> 8;
     const int skip = w[0x2a / 2] & 7, size = (w[0x2a / 2] >> 4) & 7;
     const int first = kind == 4 ? 2 : 0;
-    if (kind == 2 || kind > 5 || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
+    if (kind == 2 || kind > (MODEL == 3 ? 6 : 5) || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
         (data && (size < 1 || size > 4 || skip >= size))) {
         noTrace_ = true;
         exception(14, frameInstr_, 4);
         return;
     }
     idle(4);
+    if (MODEL == 3 && kind == 6) {
+        a_[7] = sp + FRAME_B_SIZE;
+        return rteOpcode030(w);
+    }
     const uint32_t instr = (uint32_t)w[0x14 / 2] << 16 | w[0x16 / 2];
     // The SR at the start, with the bits that the handler changed in the stacked SR (+$00) taken from there: RTE
     // restores the state from the frame (UM 6.4)
