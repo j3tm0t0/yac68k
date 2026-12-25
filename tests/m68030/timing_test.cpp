@@ -1857,10 +1857,11 @@ void testAlignments() {
         bus.forget();
         const Model models[] = {rowsNamed(TABLE(FETCH), "full (d16,An,Xn) or (d16,PC,Xn)", "MOVE EA,Dn"),
                                 rowsNamed(TABLE(FETCH_IMM), "#<data>.W,(d16,An)", "CMPI #<data>,Mem")};
-        int fetched = 0;
+        int fetched = 0, sum = 0;
         for (int i = 0; i < 2; i++) {
             const Model& m = models[i];
             const int clocks = step(name), f = bus.program - fetched, cached = m.clocksAfter(0);
+            sum += clocks;
             fetched = bus.program;
             const int least = cached + (m.noCache(0) - cached) * f / m.prefetches();
             const char* const what = i ? "clocks of CMPI" : "clocks of MOVE";
@@ -1868,6 +1869,8 @@ void testAlignments() {
             credit(clocks >= least && clocks <= least + 1, m);
         }
         expect(bus.program == 3, name, "fetches", bus.program, 3);
+        // 11-9 and 11-10 print 16 at both alignments; each instruction's share of the NCC is truncated (README)
+        expect(sum == 15, name, "clocks of both", sum, 15);
         uint32_t next = 0;
         std::vector<uint32_t> reads;
         for (int i = 0; i < bus.count; i++) {
