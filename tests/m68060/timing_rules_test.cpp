@@ -10,10 +10,13 @@
 //   backlog of buffered writes with up to 255 wait states, access errors in an interrupt and in CAS, TAS and MOVE16
 // - every operation word with a memory operand (pushes and pulls, too: UM60 5-12, "all subsequent data cache requests")
 //   while a line fill goes on, and every operation word after ADDQ.L #4,An (which An it uses for an address, the stack
-//   pointer of PEA, JSR, RTS, ... too)
+//   pointer of PEA, JSR, RTS, ... too), and before TST.L with an address register (which An it changes, and how: also
+//   if the value stays the same)
 // - the synchronizing instructions of 10.2, 6. and MOVE16 while the FPU, the store buffer or a line fill is busy, and
 //   the FP instructions after FSQRT: the wait comes before their own bus cycles (10-8: "the OEPs will stall")
-// - MOVEM, FMOVEM, TAS, CAS and MOVE16 with each cache, the store buffer, translation and fast pages on and off
+// - MOVEM, FMOVEM, TAS, CAS and MOVE16 with each cache, the store buffer, translation and fast pages on and off; the
+//   clocks with fast pages are the same as without them
+// - bit fields of one and two parts with buffered writes
 // - buffered writes during a line fill, and a double fault after FDIV and buffered writes
 // - n buffered writes by one instruction (MOVEM.L, FMOVEM.X) and by n, against a model of the four entries
 //
@@ -2560,6 +2563,190 @@ void testAddressRegisters() {
     restoreData(0x00040004);
 }
 
+// --- Which address registers an operation word changes, and how: a decoder written from the PRM
+
+struct Results {
+    int how[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // a bit for each Writer: two if the update of (An)+ has the same register
+    void add(int r, Writer w) { how[r] |= 1 << w; }
+};
+
+Results resultsOf(const Words& w) {
+    Results u;
+    const uint16_t op = w[0];
+    const int line = op >> 12, mode = op >> 3 & 7, reg = op & 7, size = op >> 6 & 3, other = op >> 9 & 7;
+    const int opmode = op >> 6 & 7;
+    const bool ea = !((op & 0xfff8) == 0x4e58 || (op & 0xfff8) == 0x4e60 || (op & 0xfff8) == 0x4e68 || line == 6 ||
+                      line == 7 || (line == 15 && op >= 0xf400) || (op & 0xff80) == 0xf280 ||
+                      (line == 14 && size != 3)) &&
+                    !(line == 15 && op < 0xf240 && w[1] >> 13 != 2 && w[1] >> 13 < 3);
+    if (ea && (mode == 3 || mode == 4)) u.add(reg, OPTIMIZED);
+    if (line >= 1 && line <= 3 && (opmode == 3 || opmode == 4)) u.add(other, OPTIMIZED);
+    if (line == 0 && (op & 0xff00) == 0x0e00 && !(w[1] & 0x800) && (w[1] & 0x8000)) u.add(w[1] >> 12 & 7, ANY_OTHER);
+    if ((line == 2 || line == 3) && opmode == 1) { // MOVEA
+        const bool isMemoryMode = mode >= 2 && !(mode == 7 && reg == 4);
+        u.add(other, line == 3 || mode < 2 ? ANY_OTHER : isMemoryMode ? LOAD_OF_AN : OPTIMIZED);
+    }
+    if ((line == 9 || line == 13) && size == 3) u.add(other, ANY_OTHER);                      // SUBA, ADDA
+    if (line == 5 && size != 3 && mode == 1) u.add(reg, ANY_OTHER);                           // ADDQ, SUBQ
+    if ((op & 0xf1f8) == 0xc148) u.add(reg, ANY_OTHER), u.add(other, ANY_OTHER);              // EXG Ax,Ay
+    if ((op & 0xf1f8) == 0xc188) u.add(reg, ANY_OTHER);                                       // EXG Dx,Ay
+    const bool pair = (line == 8 || line == 9 || line == 12 || line == 13) && opmode >= 4 && opmode < 7 && mode == 1;
+    if ((pair && line != 12) || (op & 0xf1f8) == 0xc108 || (line == 11 && opmode >= 4 && opmode < 7 && mode == 1)) {
+        u.add(reg, OPTIMIZED), u.add(other, OPTIMIZED);
+    }
+    if (line == 4) {
+        if ((op & 0x1c0) == 0x1c0 && mode >= 2) u.add(other, OPTIMIZED);                      // LEA
+        // LINK and RTD: A7 is more than -(A7) or (A7)+, as the displacement is added
+        if ((op & 0xfff8) == 0x4e50 || (op & 0xfff8) == 0x4808) u.add(reg, ANY_OTHER), u.add(7, ANY_OTHER);
+        if (op == 0x4e74) u.add(7, ANY_OTHER);
+        if ((op & 0xfff8) == 0x4e58) u.add(reg, ANY_OTHER), u.add(7, ANY_OTHER);              // UNLK
+        if ((op & 0xfff8) == 0x4e68) u.add(reg, ANY_OTHER);                                   // MOVE USP,An
+        if (op == 0x4e7a && (w[1] & 0x8000)) u.add(w[1] >> 12 & 7, ANY_OTHER);                // MOVEC
+        if ((op & 0xff80) == 0x4c80) {                                                        // MOVEM
+            for (int a = 0; a < 8; a++) {
+                if (w[1] >> (8 + a) & 1) u.add(a, ANY_OTHER);
+            }
+        }
+        if (((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || op == 0x4e75 || op == 0x4e77) {
+            u.add(7, OPTIMIZED); // PEA, JSR, RTS, RTR
+        }
+    }
+    if ((op & 0xff00) == 0x6100) u.add(7, OPTIMIZED);                                         // BSR
+    if ((op & 0xfff8) == 0xf208 && w[1] == 0xa400) u.add(reg, ANY_OTHER);                     // FMOVE.L FPIAR,An
+    if ((op & 0xffb8) == 0xf588) u.add(reg, ANY_OTHER);                                       // PLPA
+    if ((op & 0xfff0) == 0xf600) u.add(reg, OPTIMIZED);                                       // MOVE16 with (An)+
+    if ((op & 0xfff8) == 0xf620) u.add(reg, OPTIMIZED), u.add(w[1] >> 12 & 7, OPTIMIZED);
+    return u;
+}
+
+// The instruction, and then TST.L with an An as the base or the index: the stall of the README for what the first one
+// has done to that An. It is the difference to the same two with a NOP between them. Once more with the results of the
+// first run in the address registers: whether a value changes does not matter
+bool stallsUser(const std::string& name, const Words& w) {
+    const Results u = resultsOf(w);
+    const uint16_t op = w[0];
+    const m68k::Registers start = m->start;
+    bool counted = false;
+    for (int same = 0; same < 2; same++) {
+        m->load(w);
+        m->begin();
+        m->cpu.step();
+        const uint32_t next = m->cpu.pc();
+        if (m->vector() || (next & 1) || next < 0x400 || next + 16 > sizeof m->bus.m) break;
+        // A branch to itself, or into its own displacement: the TST would change it
+        const bool isBranch = (op >> 12 == 6 && ((op & 0xff) == 0 || (op & 0xff) == 0xff)) || (op & 0xff80) == 0xf280 ||
+                              (op & 0xf0f8) == 0x50c8;
+        const uint32_t length = !isBranch ? 2 : (op & 0xff) == 0xff || (op & 0xffc0) == 0xf2c0 ? 6 : 4;
+        if (next >= Machine::kAt - 8 - 16 && next < Machine::kAt + length) break;
+        counted = true;
+        uint8_t old[16];
+        memcpy(old, m->bus.m + next, sizeof old);
+        m68k::Registers results;
+        m->cpu.getRegisters(results);
+        for (int r = 0; r < 8; r++) {
+            if (!u.how[r] && r != (op & 7) && r != (op >> 9 & 7) && r != 7) continue;
+            int base = 0;
+            while (base < 7 && (u.how[base] || base == r)) base++;
+            for (int use = 0; use < (u.how[r] && base < 7 ? 3 : 1); use++) { // (Ar); Ar.L*1; Ar.L*2
+                const uint16_t index = (uint16_t)(0x8800 | r << 12 | (use == 2 ? 0x200 : 0));
+                const Words user = use ? Words{(uint16_t)(0x4ab0 | base), index} : Words{(uint16_t)(0x4a90 | r)};
+                int t[2] = {0, 0};
+                for (int apart = 0; apart < 2; apart++) {
+                    Words program = apart ? join({kNop}, user) : user;
+                    program.push_back(kNop);
+                    for (size_t i = 0; i < program.size(); i++) m->bus.put(next + 2 * (uint32_t)i, 2, program[i]);
+                    invalidate(0xf498, 0);
+                    for (int pass = 0; pass < 2; pass++) {
+                        m->begin();
+                        for (int i = 0; i < 1 + apart; i++) m->cpu.step();
+                        t[apart] = m->cpu.step();
+                        if (!pass) m->cpu.step();
+                    }
+                }
+                int allowed = 0; // a bit for each stall
+                for (int k = 0; k < 3; k++) {
+                    if (!(u.how[r] >> k & 1)) continue;
+                    int n = stallOf((Writer)k, use == 0 ? BASE : use == 1 ? INDEX_L_1_4 : INDEX_OTHER);
+                    if (n < 0) n = use == 2 ? 3 : 1; // README: an index that MOVE.L <mem>,An has loaded
+                    allowed |= 1 << n;
+                }
+                if (!allowed) allowed = 1;
+                const int stall = t[0] - t[1];
+                static const char* const kUses[] = {" as a base", " as an index .L*1", " as an index .L*2"};
+                if (!check(name + ", then A" + std::to_string(r) + kUses[use] + (same ? ", same value" : ""), "stall",
+                           stall >= 0 && stall < 4 && (allowed >> stall & 1), 1)) {
+                    printf("    got %d, want one of the bits %x\n", stall, allowed);
+                }
+            }
+        }
+        memcpy(m->bus.m + next, old, sizeof old);
+        for (int r = 0; r < 7; r++) m->start.a[r] = results.a[r];
+        m->start.ssp = results.ssp;
+        if (memcmp(m->start.a, start.a, sizeof start.a) == 0 && m->start.ssp == start.ssp) break;
+        // Not if the instruction would then use other addresses
+        const Uses uses = usesOf(w);
+        bool moves = false;
+        for (int r = 0; r < 8; r++) moves = moves || (u.how[r] && uses.stall[r]);
+        if (moves && (op & 0xffb8) != 0xf588) break; // PLPA gives the address that it has got
+    }
+    m->start = start;
+    return counted;
+}
+
+void testAddressResults() {
+    long count = 0;
+    m->cacheMode(1);
+    m->control(kCaches);
+    m->superscalar(false);
+    resetRegisters();
+    restoreData(0x00040004);
+    for (uint32_t i = 0; i < 0x10000; i++) {
+        const uint16_t op = (uint16_t)i;
+        // LPSTOP, STOP; CINV and CPUSH may empty the instruction cache; with a new SR, A7 may be the other one
+        if (op == 0xf800 || op == 0x4e72 || (op & 0xff00) == 0xf400 || op == 0x4e73 || (op & 0xffc0) == 0x46c0 ||
+            op == 0x007c || op == 0x027c || op == 0x0a7c) {
+            continue;
+        }
+        const Known& k = known[kindOf(op)];
+        for (int variant = 0; variant < 2; variant++) {
+            resetRegisters();
+            Words w = {op, 0, 0, 0, 0, 0};
+            if (k.set) {
+                m->start = k.start;
+                w = k.words;
+                w[0] = op;
+                const int reg = op & 7, was = k.op & 7;
+                if (((op & 0xff80) == 0x4e80 && (op >> 3 & 7) < 7) || (op & 0xfff8) == 0x4e58) { // JMP, JSR, UNLK
+                    if (reg == 7) m->start.ssp = k.start.a[was];
+                    else m->start.a[reg] = k.start.a[was];
+                }
+            }
+            m->start.a[6] = kData + 0x300;
+            m->start.usp = kData + 0x240;
+            if (variant) { // results that the extension word names
+                if ((op & 0xff80) == 0x4c80) w[1] = 0x2500;              // MOVEM: A0, A2, A5
+                else if ((op & 0xff00) == 0x0e00) w[1] = 0xa000;         // MOVES to A2
+                else if (op == 0x4e7a) w[1] = 0xa801;                    // MOVEC VBR,A2
+                else if ((op & 0xfff8) == 0xf208) w = {op, 0xa400, 0};   // FMOVE.L FPIAR,An
+                else break;
+            }
+            char name[24];
+            snprintf(name, sizeof name, "%04x %04x", op, w.size() > 1 ? w[1] : 0);
+            count += stallsUser(name, w);
+            if (m->bus.written) {
+                resetRegisters();
+                restoreData(0x00040004);
+            }
+        }
+    }
+    printf("  %ld operation words before TST.L with an address register\n", count);
+    check("operation words", "before TST.L", count > 40000, 1);
+    if (m->fpu.pendingException()) m->execute({0xf327});
+    resetFpu();
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
 // A read that misses, then writes to the store buffer while the line comes, with the program in the instruction cache:
 // the first write waits for the rest of the line, once, and its bus cycle comes after that. So until the NOP, or the
 // cycle of a read that is not in the cache, can go on, the time is the rest of the line and the cycles of the writes,
@@ -2793,6 +2980,8 @@ void testStoreBuffer() {
 
 // The clocks of a program of `count` instructions from kAt on, with its words in the instruction cache and the line of
 // kMiss not in the data cache. last: only those of the last instruction
+int vectorOfLast; // that clocksWithMiss() has come to, or 0
+
 int clocksWithMiss(const Words& w, int count, bool last = false) {
     int sum = 0;
     m->load(w);
@@ -2805,6 +2994,7 @@ int clocksWithMiss(const Words& w, int count, bool last = false) {
             const int t = m->cpu.step();
             sum = last ? t : sum + t;
         }
+        vectorOfLast = m->vector();
         for (int i = 0; i < 4 && !pass; i++) m->cpu.step();
     }
     return sum;
@@ -2821,38 +3011,54 @@ void testSynchronizing() {
         const char* name;
         Words words;
         bool synchronizes;
+        int vector; // or 0
+        uint16_t sr;
     } kLast[] = {
-        {"NOP", {kNop}, true},
-        {"ORI.W #0,SR", {0x007c, 0}, true},
-        {"ANDI.W #$FFFF,SR", {0x027c, 0xffff}, true},
-        {"EORI.W #0,SR", {0x0a7c, 0}, true},
-        {"MOVE.W #$2700,SR", {0x46fc, 0x2700}, true},
-        {"MOVE.W (A1),SR", {0x46d1}, true},
-        {"CAS.B D2,D3,(A1)", {0x0ad1, 0x00c2}, true},
-        {"CAS.W D2,D3,(A1)", {0x0cd1, 0x00c2}, true},
-        {"CAS.L D2,D3,(A1)", {0x0ed1, 0x00c2}, true},
-        {"TAS (A1)", {0x4ad1}, true},
-        {"TAS (8,A1)", {0x4ae9, 8}, true},
-        {"MOVEC VBR,D3", {0x4e7a, 0x3801}, true},
-        {"MOVEC D5,CACR", {0x4e7b, 0x5002}, true},
-        {"RESET", {0x4e70}, true},
-        {"RTE", {0x4e73}, true},
-        {"STOP #$2700", {0x4e72, 0x2700}, true},
-        {"LPSTOP #$2700", {0xf800, 0x01c0, 0x2700}, true},
-        {"BKPT #0", {0x4848}, true},
-        {"HALT, here an illegal instruction", {0x4ac8}, true},
-        {"CINVL DC,(A3)", {0xf44b}, true},
-        {"CINVA DC", {0xf458}, true},
-        {"CPUSHL DC,(A3)", {0xf46b}, true},
-        {"CPUSHA DC", {0xf478}, true},
-        {"PFLUSHN (A3)", {0xf503}, true},
-        {"PFLUSH (A3)", {0xf50b}, true},
-        {"PFLUSHAN", {0xf510}, true},
-        {"PFLUSHA", {0xf518}, true},
-        {"PLPAW (A3)", {0xf58b}, true},
-        {"PLPAR (A3)", {0xf5cb}, true},
-        {"MOVE16 (A3)+,(A4)+", {0xf623, 0xc000}, false},
-        {"MOVE16 (A3)+,(xxx).L, source in the cache", {0xf603, 0, 0x8300}, false},
+        {"NOP", {kNop}, true, 0, 0x2700},
+        {"ORI.W #0,SR", {0x007c, 0}, true, 0, 0x2700},
+        {"ANDI.W #$FFFF,SR", {0x027c, 0xffff}, true, 0, 0x2700},
+        {"EORI.W #0,SR", {0x0a7c, 0}, true, 0, 0x2700},
+        {"MOVE.W #$2700,SR", {0x46fc, 0x2700}, true, 0, 0x2700},
+        {"MOVE.W (A1),SR", {0x46d1}, true, 0, 0x2700},
+        {"CAS.B D2,D3,(A1)", {0x0ad1, 0x00c2}, true, 0, 0x2700},
+        {"CAS.W D2,D3,(A1)", {0x0cd1, 0x00c2}, true, 0, 0x2700},
+        {"CAS.L D2,D3,(A1)", {0x0ed1, 0x00c2}, true, 0, 0x2700},
+        {"TAS (A1)", {0x4ad1}, true, 0, 0x2700},
+        {"TAS (8,A1)", {0x4ae9, 8}, true, 0, 0x2700},
+        {"MOVEC VBR,D3", {0x4e7a, 0x3801}, true, 0, 0x2700},
+        {"MOVEC D5,CACR", {0x4e7b, 0x5002}, true, 0, 0x2700},
+        {"RESET", {0x4e70}, true, 0, 0x2700},
+        {"RTE", {0x4e73}, true, 0, 0x2700},
+        {"STOP #$2700", {0x4e72, 0x2700}, true, 0, 0x2700},
+        {"LPSTOP #$2700", {0xf800, 0x01c0, 0x2700}, true, 0, 0x2700},
+        {"BKPT #0", {0x4848}, true, 4, 0x2700},
+        {"HALT, here an illegal instruction", {0x4ac8}, true, 4, 0x2700},
+        {"CINVL DC,(A3)", {0xf44b}, true, 0, 0x2700},
+        {"CINVA DC", {0xf458}, true, 0, 0x2700},
+        {"CPUSHL DC,(A3)", {0xf46b}, true, 0, 0x2700},
+        {"CPUSHA DC", {0xf478}, true, 0, 0x2700},
+        {"PFLUSHN (A3)", {0xf503}, true, 0, 0x2700},
+        {"PFLUSH (A3)", {0xf50b}, true, 0, 0x2700},
+        {"PFLUSHAN", {0xf510}, true, 0, 0x2700},
+        {"PFLUSHA", {0xf518}, true, 0, 0x2700},
+        {"PLPAW (A3)", {0xf58b}, true, 0, 0x2700},
+        {"PLPAR (A3)", {0xf5cb}, true, 0, 0x2700},
+        {"MOVE16 (A3)+,(A4)+", {0xf623, 0xc000}, false, 0, 0x2700},
+        {"MOVE16 (A3)+,(xxx).L, source in the cache", {0xf603, 0, 0x8300}, false, 0, 0x2700},
+        // In user mode: privilege violations
+        {"MOVE.W #0,SR, user", {0x46fc, 0}, true, 8, 0},
+        {"ORI.W #0,SR, user", {0x007c, 0}, true, 8, 0},
+        {"ANDI.W #0,SR, user", {0x027c, 0}, true, 8, 0},
+        {"EORI.W #0,SR, user", {0x0a7c, 0}, true, 8, 0},
+        {"MOVEC VBR,D3, user", {0x4e7a, 0x3801}, true, 8, 0},
+        {"RESET, user", {0x4e70}, true, 8, 0},
+        {"RTE, user", {0x4e73}, true, 8, 0},
+        {"STOP #0, user", {0x4e72, 0}, true, 8, 0},
+        {"LPSTOP #0, user", {0xf800, 0x01c0, 0}, true, 8, 0},
+        {"CINVA DC, user", {0xf458}, true, 8, 0},
+        {"CPUSHA DC, user", {0xf478}, true, 8, 0},
+        {"PFLUSHA, user", {0xf518}, true, 8, 0},
+        {"PLPAR (A3), user", {0xf5cb}, true, 8, 0},
     };
     enum Before { FPU_BUSY, WRITE, FILL, FPU_AND_WRITE, WRITE_AND_FPU, kBefores };
     static const char* const kBeforeNames[] = {"FSQRT", "MOVE.L D0,(A5)", "a miss", "FSQRT, MOVE.L D0,(A5)",
@@ -2873,8 +3079,10 @@ void testSynchronizing() {
             m->bus.put(kData + 0x220, 4, 0x27002700); // for MOVE.W (A1),SR
             const Words frame = {0x2700, 0, 0x3000, 0};
             for (uint32_t i = 0; i < 4; i++) m->bus.put(m->start.ssp + 2 * i, 2, frame[i]);
+            m->start.sr = x.sr;
             m->waits(waits);
-            for (int ess = 0; ess < 2; ess++) {
+            for (int ess = 0; ess < 4; ess++) { // 2 and 3: the stack is not cachable, so that a frame has wait states
+                if (ess == 2) m->start.ssp += 0x02000000;
                 int own = 0;
                 for (int before = -1; before < kBefores; before++) {
                     // Some of the instructions empty the cache. The page of A5 is write-through, the others copyback
@@ -2885,13 +3093,15 @@ void testSynchronizing() {
                     m68k::Mmu060Registers page;
                     page.tc = 1 << 8;
                     page.dtt0 = 0x0100c000;
+                    page.dtt1 = 0x0200c040; // $02xxxxxx is noncachable, precise
                     if (!m->cpu.setMmu060Registers(page)) check("DTT0", "accepted", 0, 1);
-                    m->superscalar(ess);
+                    m->superscalar(ess & 1);
                     const bool two = before == FPU_AND_WRITE || before == WRITE_AND_FPU;
                     const Words w = before < 0 ? x.words : join(kBeforeWords[before], x.words);
                     const int t = clocksWithMiss(w, before < 0 ? 1 : two ? 3 : 2);
                     if (before < 0) {
                         own = t;
+                        check(x.name, "vector", vectorOfLast, x.vector);
                         continue;
                     }
                     // When the FPU, the bus and the instructions before are ready
@@ -2905,9 +3115,10 @@ void testSynchronizing() {
                     if (!x.synchronizes && before == FPU_AND_WRITE) ready = 1 + busy;
                     if (!x.synchronizes && before == WRITE_AND_FPU) ready = std::max(2, busy);
                     // One clock of a line fill, or of a write beside FSQRT, may be a part of the instruction
-                    const bool open = before == FILL || (!x.synchronizes && before == FPU_AND_WRITE && ess);
+                    const bool open = before == FILL || (!x.synchronizes && before == FPU_AND_WRITE && (ess & 1));
                     const std::string name = std::string(kBeforeNames[before]) + ", " + x.name + ", " +
-                                             std::to_string(waits) + " wait states" + (ess ? ", ESS" : "");
+                                             std::to_string(waits) + " wait states" + (ess & 1 ? ", ESS" : "") +
+                                             (ess & 2 ? ", stack not cachable" : "");
                     if (!check(name, "the wait comes first", t == ready + own || (open && t == ready + own - 1), 1)) {
                         printf("    got %d, want %d\n", t, ready + own);
                     }
@@ -3034,6 +3245,7 @@ void testSettings() {
                             least = most = x.own + x.cycles * (3 + w);
                         }
                     }
+                    int alone[4], withNop[4];
                     for (int access = 0; access < 4; access++) {
                         const bool translated = access & 1, fast = access & 2;
                         resetRegisters();
@@ -3051,7 +3263,10 @@ void testSettings() {
                         r.srp = r.urp = root;
                         if (!m->cpu.setMmu060Registers(r)) check("MMU", "accepted", 0, 1);
                         m->control((edc ? kEdc : 0) | (esb ? kEsb : 0) | (eic ? kEic : 0));
-                        const int t = m->measure(join(x.words, {kNop}), 1)[0];
+                        const std::vector<int> steps = m->measure(join(x.words, {kNop}), 2);
+                        const int t = steps[0];
+                        alone[access] = t;
+                        withNop[access] = t + steps[1];
                         const int fetches = eic ? 0 : 2 * (2 + w) + beside; // two long words, or one of them
                         const std::string name = std::string(x.name) + (mode == 0   ? ", WT"
                                                                       : mode == 1 ? ", CB"
@@ -3063,6 +3278,10 @@ void testSettings() {
                             printf("    got %d, want %d to %d\n", t, least, most + fetches);
                         }
                         check(name, "vector", m->vector(), 0);
+                        if (fast) { // the same as with calls of the Bus
+                            check(name, "clocks as without fast pages", t, alone[access - 2]);
+                            check(name, "clocks with a NOP as without them", withNop[access], withNop[access - 2]);
+                        }
                         m->cpu.clearFastPages();
                     }
                 }
@@ -3071,6 +3290,40 @@ void testSettings() {
     }
     m->waits(0);
     m->control(kCaches);
+    m->cacheMode(1);
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
+// A bit field in memory that is changed: its one or two parts are read, one clock each, and then written. So the first
+// write is handed to the store buffer after as many clocks as there are parts, and a NOP waits for the last one
+void testBitFieldWrites() {
+    static const struct {
+        const char* name;
+        uint16_t op;
+    } kOps[] = {{"BFCHG", 0xead0}, {"BFCLR", 0xecd0}, {"BFSET", 0xeed0}, {"BFINS", 0xefd0}};
+    const int nop = clocksOf(row(MISCELLANEOUS, "NOP").cells[0]);
+    m->cacheMode(0);
+    m->control(kCaches);
+    for (int waits : {0, 3, 10, 40}) {
+        m->waits(waits);
+        for (const auto& x : kOps) {
+            for (int parts = 1; parts < 3; parts++) {
+                resetRegisters();
+                m->start.a[0] = kData + 0x200;
+                const uint16_t field = (uint16_t)(parts == 2 ? 1 << 6 : 1 << 6 | 8); // {1:32} or {1:8}
+                const std::vector<int> t = m->measure({x.op, field, kNop}, 2);
+                const char* const size = parts == 2 ? "= 5 Bytes" : "< 5 Bytes";
+                const int own = cell(row(BIT_FIELD, x.name, size), DESTINATIONS, IND);
+                const std::string name = std::string(x.name) + (parts == 2 ? " (A0){1:32}, " : " (A0){1:8}, ") +
+                                         std::to_string(waits) + " wait states";
+                check(name, "bus cycles", m->bus.calls, parts);
+                check(name, "clocks", t[0], own);
+                check(name, "clocks with the NOP", t[0] + t[1], std::max(own, parts + parts * (2 + waits)) + nop);
+            }
+        }
+    }
+    m->waits(0);
     m->cacheMode(1);
     resetRegisters();
     restoreData(0x00040004);
@@ -3403,6 +3656,7 @@ int main(int argc, char** argv) {
     testLineFill();
     testFillOpwords();
     testAddressRegisters();
+    testAddressResults();
     testWriteInFill();
     testDoubleFault();
     testBacklog();
@@ -3410,6 +3664,7 @@ int main(int argc, char** argv) {
     testSynchronizing();
     testFpuWait();
     testSettings();
+    testBitFieldWrites();
     testAccessErrors();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
