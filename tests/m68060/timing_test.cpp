@@ -201,6 +201,9 @@ void testTables() {
     hit("MOVE.L (16,A0),(16,A1) (10-7)", {0x2368, 0x0010, 0x0010}, 2);
     hit("MOVE.L ([A0]),D0 (memory indirect + 2)", {0x2030, 0x0151}, 4);
     hit("MOVE.L D0,([A1]) (destination memory indirect + 2)", {0x2380, 0x0151}, 4);
+    // The pointer is at A
+    hit("MOVE.L ([$FFC,PC]),D0 (PC memory indirect + 2)", {0x203b, 0x0161, A - (CODE + 4)}, 4);
+    hit("MOVE.L ([$FFC,PC]),(A1) (PC memory indirect + 2)", {0x22bb, 0x0161, A - (CODE + 4)}, 5);
     hit("MOVE.L (8,A0,D0.L),(0,A1,D0.L) (two indexed)", {0x2370, 0x0808, 0x0800}, 2);
     hit("MOVE.L (8,A0,D0.L),(0.L,A1,D0.L) (the second is full)", {0x23b0, 0x0808, 0x0930, 0, 0}, 3);
     hit("LEA (8,A0,D0.L),A2 (10-20)", {0x45f0, 0x0808}, 1);
@@ -346,6 +349,12 @@ void testPairs() {
     pair("MOVEQ #1,D0 / MOVE.L D0,(A1)", {0x7001, 0x2280}, 0);
     pair("LSR.L #1,D0 / MOVE.L D0,(A1)", {0xe288, 0x2280}, 0);
     pair("EXT.W D0 / MOVE.L D0,(A1): not long", {0x4880, 0x2280}, 1);
+    // EXTB.L is pOEP | sOEP as EXT (Table 10-2); its operation word is that of LEA with a register, which does not exist
+    pair("EXTB.L D0 / ADD.L D0,D1: test 6 fails", {0x49c0, 0xd280}, 1);
+    pair("ADD.L D1,D0 / EXTB.L D0: test 6 fails", {0xd081, 0x49c0}, 1);
+    pair("EXTB.L D0 / MOVE.L D0,(A1): <op>.L Dx and MOVE.L Dx,<mem>", {0x49c0, 0x2280}, 0);
+    pair("EXTB.L D0 / MOVE.L (A4),D1: A4 is not changed", {0x49c0, 0x2214}, 0);
+    pair("EXTB.L D0 (D0 stays 0) / MOVE.L (A0,D0.L*4),D1: 2", {0x49c0, 0x2230, 0x0c00}, 1 + 2, false);
     // The stalls (10-10), without ESS
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*4),D1: 2", {0xc1fc, 3, 0x2230, 0x0c00}, 1 + 2, false);
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*2),D1: 3", {0xc1fc, 3, 0x2230, 0x0a00}, 1 + 3, false);
