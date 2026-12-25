@@ -79,6 +79,8 @@ public:
     jmp_buf out_;
     // After this many calls nothing fails any more (< 0: no limit), so that a step() that makes no progress ends
     int guard = -1;
+    // The calls since it was set to 0; more than maxCalls (if not 0) leave step() with longjmp
+    int calls = 0, maxCalls = 0;
     // Every write that includes a byte of [badLo, badHi) fails (while badHi != 0)
     uint32_t badLo = 0, badHi = 0;
 
@@ -108,6 +110,7 @@ public:
         for (uint32_t b : badCodes)
             if (b && prog && kind == 'r' && touches(a, size, b, 4)) fail = true;
         if (badHi && kind == 'w' && touches(a, size, badLo, badHi - badLo)) fail = true;
+        if (maxCalls && ++calls > maxCalls) longjmp(out_, 1);
         if (guard > 0) guard--;
         if (guard == 0) fail = false;
         if (fail) {
@@ -1406,6 +1409,72 @@ void testRegistersWithMark() {
     if (!cpu.setModel(m68k::Model::M68020)) expect("setRegisters() with a failed fetch", "setModel back", false);
 }
 
+// RTE of a $B frame whose instruction address (+$14) a handler has made odd, and of frames with random changes, also at
+// an odd SSP and with a frame in the log: step() returns, whatever the frame is, after a limited number of calls
+void testAnyFrameReturns() {
+    const char* name = "RTE of any $B frame";
+    uint32_t x = 2463534242u;
+    auto rnd = [&]() { x ^= x << 13, x ^= x >> 17, x ^= x << 5; return x >> 3; };
+    const int RANDOM = 200000;
+    for (int model = 0; model < 2; model++) {
+        if (model && !cpu.setModel(m68k::Model::M68030)) continue; // not in this build
+        const uint16_t ops[] = {0x2210, 0x2081, 0x4ad0, 0x4cd0, 0x4e73, 0x4e40, 0x44c0, 0x48e7};
+        for (int i = 0; i < 4 + RANDOM; i++) {
+            if (i % 1000 == 0 || i == 4) fill();
+            for (uint32_t v = 2; v < 48; v++) { // the instruction before may have written there
+                mem.put(4 * v, 4, handler((int)v));
+                mem.put(handler((int)v), 2, RTE);
+            }
+            const uint16_t op = i < 4 ? 0x2210 : ops[rnd() % 8];
+            const uint16_t code[] = {0x2210, 0x00ff, NOP};
+            start(code, 3, 0x2700);
+            mem.failKind = 'r';
+            mem.failAddr = DATA;
+            cpu.step();
+            uint32_t f = inHandler(name, 2, 0xb);
+            if (!f) return;
+            mem.put(f + 0x1e, 2, op); // the instruction that runs again
+            if (i < 4) {
+                mem.put(f + 0x14, 4, 0x000b);
+                mem.put(f + 0x0a, 2, (uint32_t)i << 12);
+            } else {
+                for (int k = 1 + (int)(rnd() % 8); k; k--) {
+                    const uint32_t o = (rnd() % 46) * 2;
+                    if (o == 0x06 || o == 0x36) continue; // the format, the version
+                    const uint32_t v = rnd();
+                    mem.put(f + o, 2, v & 0x10000 ? v : v & 0x20000 ? v & 15 : mem.get(f + o, 2) ^ 1u << (v & 15));
+                }
+                if (rnd() % 4 == 0) { // a nested frame in the log
+                    mem.put(f + 0x28, 2, 0x0303);
+                    mem.put(f + 0x38, 4, 0x27000000);
+                    mem.put(f + 0x3c, 4, 0x1000b008);
+                }
+                if (rnd() % 4 == 0) {
+                    f -= 3;
+                    for (uint32_t b = 0; b < 92; b++) mem.at(f + b) = mem.at(f + 3 + b);
+                }
+            }
+            m68k::Registers r = regs();
+            r.ssp = f;
+            cpu.setRegisters(r);
+            mem.badCode = rnd() % 4 == 0 ? CODE + 4 * (rnd() % 3) : 0;
+            mem.calls = 0;
+            mem.maxCalls = 5000;
+            if (setjmp(mem.out_) == 0) {
+                cpu.step();
+            } else {
+                printf("  %s: case %d, op %04x: step() does not end\n", name, i, op);
+                failures++;
+                return;
+            }
+            mem.maxCalls = 0;
+            mem.badCode = 0;
+            if (cpu.halted()) cpu.reset();
+        }
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect(name, "setModel back", false);
+}
+
 // Every opcode, with each long word of its stream unreadable for good: step() returns. A failed fetch runs the
 // instruction again from its start, and each time one word more must be known as failed
 void testStepReturns() {
@@ -2496,6 +2565,7 @@ int main() {
     testImageRefetched();
     testRegistersWithMark();
     testStepReturns();
+    testAnyFrameReturns();
     testJumpToMarked();
     testImagesAndHandlers();
     testDataAndPrefetchFault();

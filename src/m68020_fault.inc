@@ -406,14 +406,16 @@ template <int MODEL> void Core<MODEL>::keepMovem020() {
 // if the fault is taken now (two marks already, or a log that does not fit)
 template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const uint32_t key = (addr & busMask() & ~3u) | 1 | (uint32_t)((fc >> 2) & 1) << 1;
-    // A marked long word makes no bus cycle, so its fetch does not fail again; but one with a mark for its second word
-    // only does, when its first word is fetched without an image: then the mark is for both words
-    const int slot = !pfMark_[0] || pfMark_[0] == key ? 0 : !pfMark_[1] || pfMark_[1] == key ? 1 : -1;
+    // Every deferral marks something new: a long word in a free mark, or the first word of one whose mark was for the
+    // second word only (fetched without an image). So there are at most four of them until a fault is taken, and step()
+    // returns, whatever fails. A long word that is marked whole makes no bus cycle; its fetch can fail again only with
+    // an address error (a frame changed by a handler), which is taken now
+    auto usable = [&](int n) { return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n))); };
+    const int slot = usable(0) ? 0 : pfMark_[0] != key && usable(1) ? 1 : -1; // (the second is not used before the first)
     if (slot < 0) return;
     const uint32_t la = addr & busMask() & ~3u;
     // The first word is good if it comes from an image, or if the instruction has it in the pipe since its start (IRC;
-    // after a change of flow or refetch() it is wanted from memory). But never a second time for the same long word:
-    // each failed fetch has to mark one word more, so that the runs come to an end
+    // after a change of flow or refetch() it is wanted from memory). But not a second time for the same long word
     const bool again = pfMark_[slot] == key;
     const bool pipe = ((istate_ >> 16) & 0xff) == 1 && !flow_ && !(istate_ & IS_REFETCH) &&
                       la == ((instrPc_ + 2) & busMask()) && !pfMarked020(la, fc);

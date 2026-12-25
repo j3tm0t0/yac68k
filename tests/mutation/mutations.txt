@@ -7965,13 +7965,13 @@
 @ m68020/fault_test
 
 [68020 faults: a mark for the second word stays one when the first word fails]
-- !pfMark_[0] || pfMark_[0] == key ? 0 :
-+ !pfMark_[0] ? 0 :
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (n && pfMark_[n] == key && (pfLow_ & (1 << n)));
 @ m68020/fault_test
 
 [68020 faults: a second mark for the second word stays one when the first word fails]
-- !pfMark_[1] || pfMark_[1] == key ? 1 :
-+ !pfMark_[1] ? 1 :
+- return !pfMark_[n] || (pfMark_[n] == key && (pfLow_ & (1 << n)));
++ return !pfMark_[n] || (!n && pfMark_[n] == key && (pfLow_ & (1 << n)));
 @ m68020/fault_test
 
 [68020 faults: a jump to a failed second word reads its long word again]
@@ -7992,6 +7992,11 @@
 +     finishTiming020();
 + }
 + dropImages020();
+@ m68020/fault_test
+
+[68020 faults: a failed fetch of a long word that is marked whole is deferred again and again]
+- (pfMark_[n] == key && (pfLow_ & (1 << n)))
++ pfMark_[n] == key
 @ m68020/fault_test
 
 [68020 faults: a word that refetch() reads again counts as in the pipe]
