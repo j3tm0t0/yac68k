@@ -12,7 +12,7 @@
 // the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
 // cycles per instruction differ with the caches and between versions. The bus error measurement is for the 68000 and
-// 68010 only (the frames $A and $B of the 68020 and 68030 are not written yet).
+// 68010 only: its handler drops their frames.
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or

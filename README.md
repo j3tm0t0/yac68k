@@ -1553,7 +1553,7 @@ supplies two objects, which have to exist as long as the `Cpu` uses them. Withou
 #include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches, BUSCR and PCR
 #include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (library yac68k::fpu_060)
 
-static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 22,900 bytes
+static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 23,000 bytes
 static m68k::M68060Fpu fpu;
 
 bool start060(m68k::Cpu& cpu) {
