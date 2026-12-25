@@ -280,8 +280,8 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
 - CPU space (function code 7): one `cpuSpaceRead()` / `cpuSpaceWrite()` call per operand, of size 1, 2 or 4, for MOVES
   with SFC / DFC = 7, BKPT (its answer is executed), CALLM / RTM with access level hardware, and the coprocessor
   interface (an FPU, for example). Each is described below; by default nothing answers.
-- `busLock(true)` and `busLock(false)` around the read-modify-write cycles of CAS, CAS2 and TAS. On the 68060 also for
-  L in the BUSCR, where the lock can last over several instructions and their fetches ([MC68060](#bus-lock-of-the-68060)).
+- `busLock(true)` and `busLock(false)` around the read-modify-write cycles of CAS, CAS2 and TAS. On the 68060 also for L
+  in the BUSCR, where the lock can last over several instructions and their fetches ([MC68060](#bus-lock-of-the-68060)).
 - Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
 
   ```cpp
@@ -1525,9 +1525,10 @@ Approximate or missing:
 #### The MMU of the 68060
 
 - The MMU registers are also in `m68k::Mmu060Registers`, with `getMmu060Registers()` and `setMmu060Registers()`, which
-  also flushes both ATCs. `Mmu060State` saves them with BUSCR, PCR, the state of LOCK and both ATCs, and why an instruction fetch failed
-  whose word is not used yet ([saving and restoring state](#saving-and-restoring-state)); with `loadState()` alone that
-  frame has PF, or RE for a bus error. Reset clears TC and E of the four transparent translation registers (UM60 8-14).
+  also flushes both ATCs. `Mmu060State` saves them with BUSCR, PCR, the state of LOCK and both ATCs, and why an
+  instruction fetch failed whose word is not used yet ([saving and restoring state](#saving-and-restoring-state)); with
+  `loadState()` alone that frame has PF, or RE for a bus error. Reset clears TC and E of the four transparent
+  translation registers (UM60 8-14).
 - `Cpu::translate()` works on it too ([translating addresses](#translating-addresses-for-a-debugger)).
 - Address translation (UM60 section 4) is that of the 68040, with its transparent translation registers, 64 entries for
   data and 64 for instructions, table searches on the Bus and PFLUSH, but:

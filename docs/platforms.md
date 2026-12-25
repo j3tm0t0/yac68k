@@ -156,4 +156,5 @@ its pipeline and the writes and fetches beside it ([Time of the 68040](../README
 | `libyac68k.a`, every model but the 68060 | - | (final) |
 
 The `M68040Unit` and `M68060Unit` hold the ATCs and the caches; a program that has no 68040 or 68060 does not need them,
-and `sizeof(Cpu)` is the same in every build. Each model adds its opcode table in `.bss`, 128 KB and a few KB more (above).
+and `sizeof(Cpu)` is the same in every build. Each model adds its opcode table in `.bss`, 128 KB and a few KB more
+(above).
