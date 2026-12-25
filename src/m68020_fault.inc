@@ -605,7 +605,8 @@ template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
 // A bus error (group0() with MODEL >= 2). Kinds (bits 2-0 of +$08): 0 an instruction, run again with its log; 1
 // exception processing between instructions (nothing to run again: RTE goes to the instruction it was for); 2 the log
 // does not fit (RTE takes the format error); 3 an instruction that has changed nothing yet; 4 MOVEM to registers (goes
-// on after the registers it has loaded); 5 a read-modify-write sequence
+// on after the registers it has loaded); 5 a read-modify-write sequence; 6 the 68030's failed opcode at 4n + 2, with
+// nothing to run again (src/m68030_fault.inc)
 template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
     (void)write;
     const bool data = opActive_, used = pfUsed_;

@@ -19,7 +19,6 @@ namespace detail {
 // The next opcode, at pc_ = 4n + 2, could not be fetched: $B at the instruction boundary, kind 6 (nothing to run
 // again), stacked PC the opcode. Stage C is the opcode (FC, RC), stage B the word after it (RB: not fetched)
 template <int MODEL> void Core<MODEL>::frameOpcode030() {
-    if (t020_.counting) finishTiming020();
     faultTiming020(2, true);
     clearFaults020();
     updateAttention();

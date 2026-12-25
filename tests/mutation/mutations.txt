@@ -8080,6 +8080,16 @@
 + if (false) {
 @ m68030/fault_recovery_test
 
+[68030 fault: T0 traces an MMU instruction whose last prefetch fails]
+- if ((tflag_ || t0flag_) && traced020()) {
++ if (tflag_ || t0flag_) {
+@ m68030/fault_recovery_test
+
+[68030 fault: a failed fetch in exception processing named by its long word]
+- if (MODEL == 3 && !data && !cir && !used && inInstr) {
++ if (MODEL == 3 && !data && !cir && !used) {
+@ m68030/fault_recovery_test
+
 [68030 fault: a bus error on a $A frame that RTE loads does not halt]
 - end -= 2;
 - inGroup0_ = true;

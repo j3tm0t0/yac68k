@@ -561,9 +561,14 @@ static void testFrames() {
         check(n, "SSW", m.frame(0xa, 2), 0xb000);
         if (low) check(n, "stage B address", m.frame(0x24, 4), target + 2);
     }
-    for (int traced = 0; traced < 2; traced++) { // PTEST done, its last prefetch fails: not run again
-        const char* n = traced ? "PTEST before a page's last word, traced" : "PTEST before a page's last word";
-        Machine m(Model::M68030, traced ? 0xa700 : 0x2700);
+    for (int trace = 0; trace < 3; trace++) { // PTEST done, its last prefetch fails: not run again
+        // T0 traces only a change of flow (UM30 8-12), and PTEST is none
+        static const uint16_t SRS[] = {0x2700, 0xa700, 0x6700};
+        const bool traced = trace == 1;
+        const char* n = traced      ? "PTEST before a page's last word, traced"
+                        : trace > 1 ? "PTEST before a page's last word, T0"
+                                    : "PTEST before a page's last word";
+        Machine m(Model::M68030, SRS[trace]);
         m.mem.put(PCODE + 0xffa, 4, 0xf0109e15); // PTESTR #5,(A0),#7; then a NOP at $FFE
         m.r.a[0] = LDATA;
         m.mem.put(TABLE_CODE + 4, 4, 0);
@@ -586,6 +591,46 @@ static void testFrames() {
         m.cpu.getMmuRegisters(u);
         check(n, "MMUSR", u.mmusr, 0x0002);
     }
+}
+
+// Three fetches fail before a word of them is used: behind a JMP, at its target, and, as T0 traces the JMP, at the trace
+// handler. Two can wait; the third is taken at once, in the processing of the trace exception. RTE takes the trace again
+static void testThirdFetch() {
+    const char* n = "a third failed fetch, that of the trace handler";
+    const uint32_t target = LCODE + 0x1100, handler = LCODE + 0x1200;
+    Machine m(Model::M68030, 0x6700);
+    m.mem.put(PCODE + 0xffe, 2, 0x4ed0);  // JMP (A0), the last word of its page; a NOP before it
+    m.mem.put(PCODE + 0x1100, 2, 0x7011); // MOVEQ #$11,D0
+    m.mem.put(PCODE + 0x1200, 2, 0x4e73); // RTE
+    m.mem.put(9 * 4, 4, handler);
+    m.mem.put(TABLE_CODE + 4, 4, 0);
+    m.r.a[0] = target;
+    m.go(LCODE + 0xffc);
+    m.step(); // the NOP: its prefetch fails
+    check(n, "PC after the NOP", m.r.pc, LCODE + 0xffe);
+    m.step();
+    check(n, "PC", m.r.pc, HANDLER + 32);
+    check(n, "format word", m.frame(6, 2), 0xb008);
+    check(n, "stacked PC", m.frame(2, 4), target);
+    check(n, "DF, FC and FB", m.frame(0xa, 2) & 0xc100, 0); // no data, and no word of the program was used
+    check(n, "stage B address", m.frame(0x24, 4), target + 4); // the stages of the program, not of the handler
+    const uint32_t trace = m.r.ssp + 92; // the frame of the trace, which the bus error came after
+    check(n, "SSP", trace, STACK - 12);
+    check(n, "format word of the trace", m.mem.get(trace + 6, 2), 0x2024);
+    m.mem.put(TABLE_CODE + 4, 4, (PCODE + 0x1000) | DESC);
+    MmuRegisters u;
+    m.cpu.getMmuRegisters(u);
+    if (!m.cpu.setMmuRegisters(u)) check(n, "setMmuRegisters()", 0, 1); // it empties the ATC
+    m.step();                                                           // RTE of $B
+    check(n, "PC after RTE", m.r.pc, handler);
+    check(n, "format word after RTE", m.frame(6, 2), 0x2024);
+    check(n, "stacked PC after RTE", m.frame(2, 4), target);
+    check(n, "address of the traced instruction", m.frame(8, 4), LCODE + 0xffe);
+    m.step(); // RTE of the trace
+    check(n, "PC after the RTE of the trace", m.r.pc, target);
+    check(n, "SSP at the end", m.r.ssp, STACK);
+    m.step();
+    check(n, "D0", m.r.d[0], 0x11);
 }
 
 // RTE of the $B frame of an opcode at 4n + 2: a stage comes from the frame if its rerun bit is clear, else from memory
@@ -902,6 +947,7 @@ int main(int argc, char** argv) {
     const size_t common = programs.size();
     programs.insert(programs.end(), MMU_PROGRAMS, MMU_PROGRAMS + sizeof MMU_PROGRAMS / sizeof *MMU_PROGRAMS);
     testFrames();
+    testThirdFetch();
     testOpcodeStages();
     testOpcodeImages();
     testOpcodeImageOnce();
