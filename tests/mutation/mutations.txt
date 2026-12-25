@@ -6536,10 +6536,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: the next instruction does not wait for the write buffer before NOP]
-- if (flags & T60F_SYNC) {
-- const uint64_t bus = m.busFree - now;
-+ if (false) {
-+ const uint64_t bus = m.busFree - now;
+- if ((flags & T60F_SYNC) && bus <= M68060Unit::BUS_AHEAD && bus > end - now) end = m.busFree;
 @ m68060/timing_test
 
 [MC68060 timing: two instructions of no clocks in a row]
@@ -6634,8 +6631,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: NOP does not wait for the FPU]
-- if (left > M68060Unit::BUS_AHEAD) left = 0;
-+ if (left > M68060Unit::BUS_AHEAD || !(flags & T60F_FP)) left = 0;
+- if (fp > M68060Unit::BUS_AHEAD) end = now;
++ if (fp > M68060Unit::BUS_AHEAD || !(flags & T60F_FP)) end = now;
 @ m68060/timing_test
 
 [MC68060 timing: no 3 clocks for an FP operand of a byte, word or long]
@@ -8385,14 +8382,14 @@
 
 [MC68060 timing: a read of the Bus path is no operand]
 - if (MODEL == 6) operand060();
-- if (fast && translate040_ && !dataCache040()) {
-+ if (fast && translate040_ && !dataCache040()) {
+- if (slow040_) return readTranslated040(addr, S, fc, FAST);
++ if (slow040_) return readTranslated040(addr, S, fc, FAST);
 @ m68060/timing_test
 
 [MC68060 timing: a write is no operand]
-- if (lock060_) fast = false;
-- operand060();
-+ if (lock060_) fast = false;
+- if (MODEL == 6) operand060();
+- if (slow040_) return writeSlow040(addr, v, S, fc, FAST);
++ if (slow040_) return writeSlow040(addr, v, S, fc, FAST);
 @ m68060/timing_test
 
 [MC68060 timing: no clocks of the row pass between the operands of an instruction]
@@ -8429,4 +8426,25 @@
 [MC68060 timing: a hit waits for a push as for a fill]
 - if (!write) m.lineFree = m.busFree;
 + m.lineFree = m.busFree;
+@ m68060/timing_test
+
+# The fourth review of #200
+
+[MC68060 timing: an instruction synchronizes at its end]
+- m.lineWait = m.lineFree;
+- sync060(flags);
++ m.lineWait = m.lineFree;
+@ m68060/timing_test
+
+[MC68060 timing: MOVE16 does not wait for the bus]
+- if (!t.fetching) busWait060();
+@ m68060/timing_test
+
+[MC68060 timing: an instruction without an EA field has one]
+- if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
++ if (!r.ea) eaRes060(f, 0, r);
+@ m68060/timing_test
+
+[MC68060 timing: no address registers of the other instructions with an EA]
+- if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
 @ m68060/timing_test

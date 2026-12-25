@@ -1654,7 +1654,9 @@ bool start060(m68k::Cpu& cpu) {
     instruction that synchronizes the pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them, but a hit does
     not wait for a push. These waits lie on one time line of the instruction (an estimate: the manual does not say when
     in its row an operand comes): its start, 1 clock of its row for each operand before the one under way, and what it
-    has waited so far. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take.
+    has waited so far. So MOVEM.L of 16 registers to memory takes what 16 MOVE.L Dn,(An)+ take. An instruction that
+    synchronizes (TAS and CAS too: 10.2, assumption 6) or an FP instruction waits for the bus and the FPU before its
+    first operand, an exception at its end; the bus cycles of MOVE16, which its row holds, wait for the bus first.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.). An operand of the FPU
     of 8 bytes is misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4; each costs once, also
     each register of FMOVEM.X and the frame of FSAVE and FRESTORE (12 bytes). FMOVEM of two or three control

@@ -1258,6 +1258,109 @@ void testReview3() {
     }
 }
 
+// Wait states on every access of the 64 KB of the test (0: none)
+void waitStates(int read, int write) {
+    alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
+    expect("setExtension() refused", cpu.setExtension(extension, sizeof extension));
+    m68k::BusClass slow;
+    slow.portWidth = 32;
+    slow.waits.read8 = slow.waits.read16 = slow.waits.read32 = (uint8_t)read;
+    slow.waits.write8 = slow.waits.write16 = slow.waits.write32 = (uint8_t)write;
+    expect("setBusClass() refused", cpu.setBusClass(1, slow));
+    expect("setPageClass() refused", cpu.setPageClass(0, 1, read || write ? 1 : 0));
+}
+
+// The clocks of the instructions words after the NOP and with the NOP after them (steps: the instructions), in the
+// second run; FP registers set for each run
+uint64_t clocksOf(const char* name, std::initializer_list<uint16_t> words, int steps, uint32_t cacr, int read = 0,
+                  int write = 0) {
+    program(name, words);
+    setCacr(cacr);
+    waitStates(read, write);
+    mem.put(A, 4, 3); // no divide by zero
+    mem.put(A + 4, 4, 3);
+    mem.put(B, 4, 3);
+    uint64_t t = 0;
+    for (int run = 0; run < 2; run++) {
+        fpRegisters(0);
+        cpu.setRegisters(first);
+        cpu.step();
+        const uint64_t c = cpu.cycles();
+        for (int i = 0; i <= steps; i++) cpu.step();
+        t = cpu.cycles() - c;
+    }
+    waitStates(0, 0);
+    return t;
+}
+
+// The fourth review of #200 (astra's six): the classes of one time line, one place for every operand, the registers of
+// every effective address
+void testReview4() {
+    // MOVEM.L D0-A7,(A1) with the caches and translation off goes through the same time line (the direct path of a
+    // write): as 16 x MOVE.L D0,(A1)+, both with the NOP after them
+    {
+        const uint64_t movem = clocksOf("MOVEM.L D0-A7,(A1), caches off", {0x48d1, 0xffff}, 1, EIC | ESB);
+        const uint64_t moves = clocksOf("16 x MOVE.L D0,(A1)+, caches off",
+                                        {0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0,
+                                         0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0, 0x22c0},
+                                        16, EIC | ESB);
+        title = "MOVEM.L D0-A7,(A1), caches off";
+        check("as 16 x MOVE.L D0,(A1)+", movem, moves);
+        check("and NOP", movem, 41);
+        // With the instruction cache off too (no cache: the direct path), only the fetches cost more, about as for
+        // ADDI.W #1,D3 of the same length (the time line of the writes adds no 15 clocks)
+        const uint64_t m0 = clocksOf("MOVEM.L D0-A7,(A1), no cache", {0x48d1, 0xffff}, 1, ESB);
+        const uint64_t a0 = clocksOf("ADDI.W #1,D3, no cache", {0x0643, 0x0001}, 1, ESB);
+        const uint64_t a1 = clocksOf("ADDI.W #1,D3", {0x0643, 0x0001}, 1, EIC | ESB);
+        expect("no cache: the fetches cost", a0 > a1);
+        expect("no cache: only the fetches cost more", m0 - movem < 2 * (a0 - a1));
+    }
+    // MOVE16 waits for the bus that a buffered write before it uses: MOVE.L D0,(A0) or MOVE.L D0,D3 before it, 30 wait
+    // states on writes; the difference is the time left of the write (2 + 30, less the 1 of MOVE.L)
+    {
+        const uint64_t after = clocksOf("MOVE.L D0,(A0), MOVE16 (A1)+,(A2)+", {0x2080, 0xf621, 0xa000}, 2, EIC | ESB, 0,
+                                        30);
+        const uint64_t alone = clocksOf("MOVE.L D0,D3, MOVE16 (A1)+,(A2)+", {0x2600, 0xf621, 0xa000}, 2, EIC | ESB, 0,
+                                        30);
+        title = "MOVE16 after a buffered write";
+        check("it waits for the write", after - alone, 2 + 30 - 1);
+    }
+    // The wait for the FPU comes before the first operand: after FSQRT.X FP1,FP0, FMOVEM.L (A1),FPCR/FPSR takes as
+    // much more than FMOVE.L (A1),FPCR as it does alone
+    {
+        const uint64_t two = clocksOf("FSQRT, FMOVEM.L (A1),FPCR/FPSR", {0xf200, 0x0404, 0xf211, 0x9800}, 2, EIC | EDC);
+        const uint64_t one = clocksOf("FSQRT, FMOVE.L (A1),FPCR", {0xf200, 0x0404, 0xf211, 0x9000}, 2, EIC | EDC);
+        const uint64_t twoAlone = clocksOf("FMOVEM.L (A1),FPCR/FPSR", {0xf211, 0x9800}, 1, EIC | EDC);
+        const uint64_t oneAlone = clocksOf("FMOVE.L (A1),FPCR", {0xf211, 0x9000}, 1, EIC | EDC);
+        title = "FMOVEM.L (A1),FPCR/FPSR after FSQRT";
+        check("the second register as alone", two - one, twoAlone - oneAlone);
+    }
+    // TAS waits for the FPU before its own bus cycles (10.2, 6.): after FSQRT their wait states add as much as alone
+    {
+        const uint64_t slow = clocksOf("FSQRT, TAS (A0), 10 wait states", {0xf200, 0x0404, 0x4ad0}, 2, EIC, 10, 10);
+        const uint64_t fast = clocksOf("FSQRT, TAS (A0)", {0xf200, 0x0404, 0x4ad0}, 2, EIC);
+        const uint64_t slowAlone = clocksOf("TAS (A0), 10 wait states", {0x4ad0}, 1, EIC, 10, 10);
+        const uint64_t fastAlone = clocksOf("TAS (A0)", {0x4ad0}, 1, EIC);
+        title = "TAS (A0) after FSQRT";
+        expect("wait states cost", slowAlone > fastAlone);
+        check("its wait states as alone", slow - fast, slowAlone - fastAlone);
+    }
+    // PFLUSHA has no effective address: no stall after ADDQ.L #1,A0 ($F518 is no (A0)+)
+    check("PFLUSHA after ADDQ.L #1,A0", clocksOf("ADDQ.L #1,A0, PFLUSHA", {0x5288, 0xf518}, 2, EIC),
+          clocksOf("ADDQ.L #1,A1, PFLUSHA", {0x5289, 0xf518}, 2, EIC));
+    // MULU.L (A0),D1 and DIVU.L (A0),D1 use A0 for the address: 2 clocks of stall after ADDQ.L #4,A0 (10.2, 3.)
+    {
+        static const char* const names[2] = {"MULU.L (A0),D1", "DIVU.L (A0),D1"};
+        static const uint16_t ops[2] = {0x4c10, 0x4c50};
+        for (int k = 0; k < 2; k++) {
+            const uint64_t a0 = clocksOf(names[k], {0x5888, ops[k], 0x1001}, 2, EIC | EDC);
+            const uint64_t a2 = clocksOf(names[k], {0x588a, ops[k], 0x1001}, 2, EIC | EDC);
+            title = names[k];
+            check("a stall of 2 after ADDQ.L #4,A0", a0 - a2, 2);
+        }
+    }
+}
+
 int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
@@ -1270,6 +1373,7 @@ int main() {
     testFpu();
     testReview();
     testReview3();
+    testReview4();
     if (failures) {
         printf("FAILED: %d\n", failures);
         return 1;

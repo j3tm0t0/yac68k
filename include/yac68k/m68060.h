@@ -39,6 +39,7 @@ struct Timing060 {
     // each operand before it), whether it has had an operand, and what it waited for the fill of a data line
     uint16_t passed = 0, fillWaited = 0;
     bool operand = false;
+    bool synced = false; // it has waited for the FPU and the bus (sync060())
     bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
     bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())
     // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or
