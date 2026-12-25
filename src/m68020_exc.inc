@@ -25,12 +25,17 @@ namespace detail {
 // the instruction)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
     frameInstr_ = pc_;
-    flow_ = false;
     if (MODEL == 4) undo040_ = 0; // src/m68040_fault.inc
     if (MODEL == 6) undo040_ = UNDO_REGISTERS; // those of beginSnap020() (src/m68060_fault.inc)
-    traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
+    traceFlow_ = t0flag_ && flowTraced020(op);
     beginSnap020(); // (instrPc_ too)
     if (FAULT020) setInInstr(IS_INSTR);
+    flow_ = false; // (last, beside execOne()'s flags: one store)
+}
+
+// With T0 set: whether op is traced only if it changes the flow of control
+template <int MODEL> bool Core<MODEL>::flowTraced020(uint16_t op) const {
+    return !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
 }
 
 // The snapshot for a bus error (src/m68020_fault.inc), at the start of an instruction or of exception processing
@@ -105,6 +110,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
         rememberSystem040(vector == 9 ? pc_ : frameInstr_);
     }
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
+    if (HAS_COP && copDialog_) copExc_ = true; // a trap at the end of a coprocessor instruction (cpTRAPcc)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
     const uint16_t old = getSR();
@@ -131,7 +137,13 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
-    copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
+    copDialog_ = cop; // (or, during that dialog, one in the dialog before its response read: src/m68020_fault.inc)
+    if (cop) {
+        copPhase_ = COPP_RESPONSE;
+        copStep_ = 0;
+        copStepPc_ = pc_;
+        copExc_ = true; // (its frame and vector are written and read again)
+    }
     setFaultPc(pc_);
     const uint16_t old = getSR();
     saveSys();

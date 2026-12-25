@@ -122,6 +122,9 @@ static inline uint64_t seq030(uint64_t a, uint64_t b) {
     return s | (a & ((uint64_t)0xff << 24)) | (b & ((uint64_t)0xff << 32));
 }
 
+// The fields that are not added when rows are: head, tail and "+op head"
+static constexpr uint64_t HEAD_TAIL30 = ((uint64_t)0xffff << 24) | ((uint64_t)1 << 55);
+
 // The effective address tables by EaTable030 and the size of the immediate (.W, .L)
 static const uint64_t noEa030[K30_COUNT] = {};
 static const uint64_t* const eaTables030[7][2] = {
@@ -283,26 +286,24 @@ template <int MODEL> void Core<MODEL>::charge030(uint64_t pre, uint64_t ea, uint
     Timing020& t = t020_;
     int tprev = t.carry;
     int64_t total = 0;
-    int extra = 0, fetches = 0; // the no-cache case less the cache case, and the prefetches of the no-cache case
-    int rows = 0, roww = 0;  // reads and writes of the rows
+    // The two rows added field by field: the times, the prefetches of the no-cache case (at most 4 of an ea row and 3 of
+    // an operation's: they fit), the reads and writes
+    const uint64_t sum = (ea & ~HEAD_TAIL30) + (op & ~HEAD_TAIL30);
+    int extra = ncc30(sum) - cc30(sum); // the no-cache case less the cache case
+    int fetches = pre30(sum), rows = reads30(sum), roww = writes30(sum), readsBefore = 0;
     if (pre) {
         total += cc30(pre) - (head30(pre) < tprev ? head30(pre) : tprev);
         tprev = tail30(pre);
         extra += ncc30(pre) - cc30(pre);
         fetches += pre30(pre);
-        rows += reads30(pre);
+        rows += readsBefore = reads30(pre);
         roww += writes30(pre);
     }
     int hop = head30(op), top = tail30(op), ccop = cc30(op);
-    extra += ncc30(op) - ccop;
-    fetches += pre30(op);
-    const int rEa = ea ? reads30(ea) : 0, readsBefore = rows;
+    const int rEa = reads30(ea);
     if (ea) {
         int hea = head30(ea) + (opHead30(ea) ? hop : 0), tea = tail30(ea), ccea = cc30(ea);
-        extra += ncc30(ea) - ccea;
-        fetches += pre30(ea);
-        roww += writes30(ea);
-        const int i = rows + rEa - 1; // the operand read of a fetch part (rule 2: memory indirection as one read)
+        const int i = readsBefore + rEa - 1; // the operand read of a fetch part (rule 2: memory indirection as one read)
         if ((how & H30_FETCH) && rEa > 0 && i < t.reads030) {
             if (i < 8 && (t.hitBits030 >> i & 1)) { // 11-16 rule 1
                 if (tea == 1) tea = 0, ccea -= 1;
@@ -314,8 +315,6 @@ template <int MODEL> void Core<MODEL>::charge030(uint64_t pre, uint64_t ea, uint
         total += ccea - (hea < tprev ? hea : tprev);
         tprev = tea;
     }
-    rows += rEa + reads30(op);
-    roww += writes30(op);
     const int overlap = hop < tprev ? hop : tprev;
     total += ccop - overlap;
     if (ea) extra += overlap; // the NCC has no overlap, not even inside the instruction (11-8)
@@ -335,10 +334,7 @@ template <int MODEL> void Core<MODEL>::charge030(uint64_t pre, uint64_t ea, uint
         top += ww;
     }
     // Prefetches from the Bus, and data cycles beyond the rows
-    if (t.fetchLongs) {
-        if (fetches > 0) total += (int64_t)extra * t.fetchLongs / fetches;
-        if (t.fetchCycles > t.fetchLongs) total += 2 * (int64_t)(t.fetchCycles - t.fetchLongs);
-    }
+    if (t.fetchLongs) total += prefetchTime030(extra, fetches);
     const int busReads = t.reads030 - t.hits030;
     if (busReads > rows) total += 2 * (int64_t)(busReads - rows);
     if (t.writes030 > roww) total += 2 * (int64_t)(t.writes030 - roww);
@@ -346,6 +342,29 @@ template <int MODEL> void Core<MODEL>::charge030(uint64_t pre, uint64_t ea, uint
     cycles_ += (uint64_t)total;
     t.carry = (uint8_t)(top > 255 ? 255 : top);
     t.counting = false;
+}
+
+// charge030() for one row alone in a unit without data accesses: most instructions between registers, and branches
+template <int MODEL> YAC68K_HOT void Core<MODEL>::chargeAlone030(uint64_t op) {
+    Timing020& t = t020_;
+    const int cc = cc30(op), hop = head30(op), tprev = t.carry;
+    int64_t total = cc - (hop < tprev ? hop : tprev);
+    if (t.fetchLongs) total += prefetchTime030(ncc30(op) - cc, pre30(op));
+    if (total < 0) total = 0;
+    cycles_ += (uint64_t)total;
+    t.carry = (uint8_t)tail30(op); // (a row's tail is at most 255)
+    t.counting = false;
+}
+
+// Rule 1: the long words prefetched from the Bus. extra: the no-cache case less the cache case; fetches: the prefetches
+// of the no-cache case
+template <int MODEL> YAC68K_HOT int64_t Core<MODEL>::prefetchTime030(int extra, int fetches) const {
+    const Timing020& t = t020_;
+    int64_t v = 0;
+    if (fetches == t.fetchLongs) v = extra;
+    else if (fetches > 0) v = (int64_t)extra * t.fetchLongs / fetches;
+    if (t.fetchCycles > t.fetchLongs) v += 2 * (int64_t)(t.fetchCycles - t.fetchLongs);
+    return v;
 }
 
 // A unit without a row: 2 clocks for each of its bus cycles, at least 1
@@ -364,6 +383,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr030() {
     unsigned how;
     if (t020_.special || !quickTime030(t020_.op, ea, op, how))
         finishTiming030();
+    else if (!ea && !t020_.data && !t020_.hits030)
+        chargeAlone030(op);
     else
         charge030(0, ea, op, how);
 }

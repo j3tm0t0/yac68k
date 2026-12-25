@@ -20,13 +20,21 @@ fixed with this release; `loadState()` also accepts 4 and 5. The states of the c
 start with `VERSION` 1.
 
 A program for 1.1 that uses none of them builds and runs as before, but has to be compiled with this library again:
-`sizeof(Cpu)` grows from 9,656 to 10,656 bytes on a 64-bit host. The 68000 and the 68010 make the same bus cycles and
-take the same clocks, the 68000 with 3 to 6% fewer host instructions, the 68010 with 2% fewer to 1% more
+`sizeof(Cpu)` grows from 9,656 to 10,672 bytes on a 64-bit host. The 68000 and the 68010 make the same bus cycles and
+take the same clocks, the 68000 with 4 to 7% fewer host instructions, the 68010 with up to 3% fewer
 ([docs/platforms.md](docs/platforms.md#size-and-speed-of-the-models)). A `static_assert(m68k::CpuState::VERSION == 5)`
 next to the code that stores states stops the build, as it should: version 6 adds fields that only the 68020 and later
 use, so write them too (they are 0 on the 68000 and 68010). A state saved by 1.1 loads; one saved by 1.2 does not load
 into 1.1.
 
+- 68020 and 68030: a bus error in the dialog of a coprocessor instruction (any access after its first one) stacks $B of
+  a new kind (7 in bits 2-0 of +$08) whose RTE goes on in the dialog where it was: the accesses that were complete are
+  not made again, the one that failed is made again with the frame's data, or not when the handler cleared DF. Its RTE
+  was a format error before. A failed write to an interface register has its data in the data output buffer.
+  `sizeof(Cpu)` grows by 40 bytes on a 64-bit host ([README](README.md#mc68020), #222).
+- 68020 and 68030: a bus error on the frame or the vector of an exception that a coprocessor instruction takes (line F
+  when no coprocessor answers, or one that the coprocessor asks for) in user mode no longer can write the supervisor
+  SP into the USP, and its $B frame has the SR and the SP change of the instruction's start (#181).
 - The README has a section for the 68060 ([MC68060](README.md#mc68060)): how to switch it on, its `Bus`, what is exact
   and what approximate, access errors, and all choices in one table. `examples/m68060.cpp` shows the MMU with a page on
   demand, a copyback page and the snoop functions (#201).
@@ -36,6 +44,10 @@ into 1.1.
   prefetch of the long word after that of a bus error handler's first word no longer halts; PMOVE, PFLUSH, PLOAD and
   PTEST are not run twice when their last prefetch fails. `sizeof(Cpu)` does not change
   ([README](README.md#mc68030), #140).
+- 68020 and 68030: a data write that RTE of a $B frame makes again (DF set) sends the frame's data output buffer (+$18),
+  not the value that the instruction has in that run, so a register that the bus error handler has changed does not
+  change it; nor does one with the offset or width of a bit field. TAS, CAS and CAS2 run again whole, as before
+  ([README](README.md#mc68020), #222).
 - 68060: PULSE ($4ACC) does nothing, in both modes, and HALT ($4AC8) is a privilege violation in user mode and the
   illegal instruction exception in supervisor mode, as there is no debug port (a choice; README). Both were illegal
   instructions before. The 68LC060 and 68EC060 do the same; the other models are unchanged.
@@ -92,6 +104,11 @@ into 1.1.
 - The core runs fewer host instructions: about 7% fewer on the 68000 with short `run()` calls and long words in fast
   pages, 2 to 4% in a mixed loop, 1 to 3% on the 68010, and about 1% on the 68020 and later (GCC 14, 64-bit Arm). The
   emulated behaviour is the same. `yac68k_bench fixed short` measures that loop, with `run()` calls of 256 cycles (#130).
+- The 68020 and the 68030 run 14 to 29% fewer host instructions than before this change (Apple Clang, 64-bit Arm), the
+  68030 with its MMU on 5 to 13% fewer; a build with the 68010 and the 68020 is 20 to 26% below 1.1.0 on the 68020
+  ([numbers](docs/platforms.md#size-and-speed-of-the-models)). The emulated behaviour is the same, except that the
+  internal long word at +$30 of a $B frame is 0 when no byte of the operand had been read. `sizeof(Cpu)` shrinks by 24
+  bytes on a 64-bit host (#294).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies

@@ -126,6 +126,7 @@ void setup(const std::vector<uint16_t>& code, uint32_t at = CODE) {
     c.vbr = 0;
     c.isp = SSP;
     c.msp = 0x9000;
+    c.cacr = 8; // the instruction cache off and empty
     if (!cpu.setControlRegisters(c)) printf("control\n");
     Registers r;
     cpu.getRegisters(r);
@@ -347,23 +348,36 @@ void testImages() {
         bool stageB;   // the reserved word is the image of stage B ($1006), else of stage C ($1004)
         bool rc;       // RC set: stage C is fetched again, only stage B's image is used
         uint32_t fail; // the long word whose fetch fails in the run after RTE
+        bool cache;    // with the instruction cache
     };
     const Case cs[] = {
-        {"stage C image", {0x4e71, 0x2030, 0x1000}, false, false, 0x1008},
-        {"stage C image, no failed fetch", {0x4e71, 0x2030, 0x1000}, false, false, 0},
-        {"stage B image", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, true, 0x1008},
-        {"stage C and B images", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, false, 0x1008},
+        {"stage C image", {0x4e71, 0x2030, 0x1000}, false, false, 0x1008, false},
+        {"stage C image, no failed fetch", {0x4e71, 0x2030, 0x1000}, false, false, 0, false},
+        {"stage B image", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, true, 0x1008, false},
+        {"stage C and B images", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, false, 0x1008, false},
+        // At 4n stage C is in the long word of the opcode: fetched again from the Bus, or found in the cache
+        {"stage B image at 4n", {0x4e71, 0x4e71, 0x21a9, 0x0010, 0x1000}, true, true, 0, false},
+        {"stage B image at 4n, cache on", {0x4e71, 0x4e71, 0x21a9, 0x0010, 0x1000}, true, true, 0, true},
     };
     for (const Case& t : cs) {
         char name[96];
         snprintf(name, sizeof name, "images: %s", t.name);
-        setup(t.code);
-        cpu.step();
+        const uint32_t nops = t.code[1] == 0x4e71 ? 2 : 1, instr = CODE + 2 * nops;
+        const auto start = [&] { // up to the instruction
+            setup(t.code);
+            if (t.cache) {
+                ControlRegisters c;
+                cpu.getControlRegisters(c);
+                c.cacr = 1; // E
+                expect(name, "CACR", cpu.setControlRegisters(c));
+            }
+            for (uint32_t i = 0; i < nops; i++) cpu.step();
+        };
+        start();
         cpu.step();
         const Registers ref = regs();
         const std::vector<uint8_t> refMem(b.m + 0x20000, b.m + 0x30000);
-        setup(t.code);
-        cpu.step(); // NOP
+        start();
         b.failAt = b.dataCalls + 1;
         cpu.step();
         Registers r = regs();
@@ -375,11 +389,17 @@ void testImages() {
         b.w16(sp + (t.stageB ? 0x0e : 0x0c), 0x0118); // full format, bit 3: reserved
         b.failProg = t.fail;
         b.failProgCount = t.fail != 0;
+        b.log.clear();
         cpu.step(); // RTE: the run again
+        if (nops == 2) {
+            uint32_t n = 0;
+            for (const B::Call& k : b.log) n += k.a == instr;
+            check(name, "bus reads of the long word of the opcode and stage C", n, t.cache ? 0 : 1);
+        }
         r = regs();
         if (!check(name, "illegal instruction", r.pc, handler(4))) continue;
         check(name, "stacked SR", b.r16(r.ssp), 0x2700);
-        check(name, "stacked PC: the instruction", b.r32(r.ssp + 2), 0x1002);
+        check(name, "stacked PC: the instruction", b.r32(r.ssp + 2), instr);
         check(name, "format $0, vector 4", b.r16(r.ssp + 6), 0x0010);
         check(name, "the frame at the SSP of the start", r.ssp, SSP - 8);
         cpu.step(); // RTE of vector 4: the instruction again, its words from memory
