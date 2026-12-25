@@ -352,6 +352,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copEa = cop ? copEa_ : 0;
     s.failedFetch = marksModel(model_) ? pfMark_[0] : failedFetch_; // (the other one is 0 on each model)
     s.failedFetchNext = pfMark_[1];
+    s.failedFetchLow = pfLow_;
     s.failedFetchAtc = failedFetchAtc_;
     s.interruptHeld = interruptHeld_;
 }
@@ -402,6 +403,8 @@ bool CpuCore::validState(const CpuState& s) {
         if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
     if (s.version >= 6 && marks && ((s.failedFetch != 0 && !(s.failedFetch & 1)) || s.failedFetchAtc)) return false;
+    const int lowBits = !marks || !s.failedFetch ? 0 : s.failedFetchNext ? 3 : 1;
+    if (s.version >= 6 && (s.failedFetchLow & ~lowBits) != 0) return false;
     if (s.version >= 6 && s.failedFetchNext != 0 && (!marks || !(s.failedFetchNext & 1) || !s.failedFetch))
         return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
@@ -487,6 +490,7 @@ void CpuCore::assignState(const CpuState& s) {
     const bool v6 = s.version >= 6, marks = marksModel(s.model); // version 5 has no failed fetch
     pfMark_[0] = v6 && marks ? s.failedFetch : 0;
     pfMark_[1] = v6 && marks ? s.failedFetchNext : 0;
+    pfLow_ = v6 && marks ? s.failedFetchLow : 0;
     fetchHook_ = pipeFault_ = pfMark_[0] != 0;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;

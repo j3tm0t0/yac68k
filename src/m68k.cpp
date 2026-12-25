@@ -84,6 +84,7 @@ void clearMissing(detail::CpuCore* c) {
     if (marks && c->failedFetch_) {
         c->pfMark_[0] = c->failedFetch_;
         c->pfMark_[1] = 0;
+        c->pfLow_ = 0;
         c->fetchHook_ = c->pipeFault_ = true;
         c->failedFetch_ = 0;
         c->failedFetchAtc_ = false; // (a bus error on these models, whatever the 68040's cause was)

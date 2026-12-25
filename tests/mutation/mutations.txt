@@ -7302,17 +7302,17 @@
 @ m68020/fault_test
 
 [68020 faults: RTE of $A fetches stage C again when FC is set]
-- imgKey_[0] = (ssw & 0x2000) ? 0 : ((pc + 2) & busMask()) | 1;
-+ imgKey_[0] = (ssw & 0xa000) ? 0 : ((pc + 2) & busMask()) | 1;
+- imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
++ imgKey_[0] = (ssw & 0xa000) ? 0 : ((stageB - 2) & busMask()) | 1;
 @ m68020/fault_test
 
 [68020 faults: RTE of $A ignores stage B]
-- imgKey_[1] = (ssw & 0x1000) ? 0 : ((pc + 4) & busMask()) | 1;
+- imgKey_[1] = (ssw & 0x1000) ? 0 : (stageB & busMask()) | 1;
 + imgKey_[1] = 0;
 @ m68020/fault_test
 
 [68020 faults: RTE of $A loses stage B in the next long word]
-- if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
+- if (!(pc & 3) && imgKey_[1] == (((pc + 4) & busMask()) | 1)) (void)fetch(pc + 4);
 + (void)0;
 @ m68020/fault_test
 
@@ -7498,4 +7498,44 @@
 - rerunDepth_ = replayLeft_ = 0;
 - faultMode_ = FAULT_NONE;
 + rerunDepth_ = replayLeft_ = 0;
+
+[68020 faults: RTE of $B of a locked instruction that the handler did ignores the images]
+- setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
+- jumpImages020(instr + w[0x34 / 2]);
++ jump(instr + w[0x34 / 2]);
+@ m68020/fault_test
+
+[68020 faults: a failed long word marks the word that has an image, too]
+- (low ? 1 << slot : 0)
++ 0
+@ m68020/fault_test
+
+[68020 faults: a word with an image is read again in the run with the mark]
+- v = hi && (lo || noLow) ? 0 :
++ v = hi && lo ? 0 :
+@ m68020/fault_test
+
+[68020 faults: the image in the holding register is dropped at the instruction boundary]
+- if (!pfMarked020(pc_ + 2, fc) && !heldImage020(pc_ + 4)) {
++ if (!pfMarked020(pc_ + 2, fc)) {
+@ m68020/fault_test
+
+[68020 faults: RTE to the second word of a long word reads it although that word has an image]
+- if (fetchHook_ && (addr & 2) && image020(addr, image)) return image;
++ (void)image;
+@ m68020/fault_test
+
+[68020 faults: a mark for the second word stays one when the first word fails]
+- !pfMark_[0] || pfMark_[0] == key ? 0 :
++ !pfMark_[0] ? 0 :
+@ m68020/fault_test
+
+[CpuState: failedFetchLow is not loaded]
+- pfLow_ = v6 && marks ? s.failedFetchLow : 0;
++ pfLow_ = 0;
+@ m68020/fault_test
+
+[CpuState: loadState() takes a failedFetchLow without its failed fetch]
+- if (s.version >= 6 && (s.failedFetchLow & ~lowBits) != 0) return false;
++ (void)lowBits;
 @ m68020/fault_test

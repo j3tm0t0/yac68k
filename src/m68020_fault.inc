@@ -310,7 +310,14 @@ template <int MODEL> void Core<MODEL>::oddTarget020(uint32_t addr) {
 // is used: as an extension word ($B, useWord020()) or as the next opcode ($A, pipeBoundary020())
 template <int MODEL> bool Core<MODEL>::pfMarked020(uint32_t addr, int fc) const {
     const uint32_t key = (addr & busMask() & ~3u) | 1 | (uint32_t)((fc >> 2) & 1) << 1;
-    return pfMark_[0] == key || pfMark_[1] == key;
+    // (pfLow_: only the second word of that long word failed)
+    return (pfMark_[0] == key && (!(pfLow_ & 1) || (addr & 2))) || (pfMark_[1] == key && (!(pfLow_ & 2) || (addr & 2)));
+}
+
+// The word at addr is in the holding register, beside one whose fetch failed: it came from an image
+template <int MODEL> bool Core<MODEL>::heldImage020(uint32_t addr) const {
+    const int fc = fcProg();
+    return holdKey_ == ((addr & ~3u) | HOLD_VALID | (uint32_t)(fc >> 2)) && pfMarked020(addr | 2, fc);
 }
 
 // The instruction uses the word at addr (an extension word, or one that it fetches and uses at once)
@@ -321,6 +328,16 @@ template <int MODEL> void Core<MODEL>::useWord020(uint32_t addr) {
     group0(2, addr, false, fcProg());
 }
 
+// An image of the word at addr, from the frame of the RTE that runs
+template <int MODEL> bool Core<MODEL>::image020(uint32_t addr, uint16_t& v) const {
+    for (int i = 0; i < 2; i++) {
+        if (imgKey_[i] != ((addr & busMask()) | 1)) continue;
+        v = imgVal_[i];
+        return true;
+    }
+    return false;
+}
+
 // The fetch of the long word at addr when fetchHook_ is set: a marked one gives 0 without a bus cycle; one with
 // images from a $B frame takes them in place of its words (a word without an image is read from the Bus: the whole
 // long word, which can fault again). Neither goes into the cache
@@ -329,15 +346,13 @@ template <int MODEL> bool Core<MODEL>::fetchSpecial020(uint32_t addr, int fc, ui
         v = 0;
         return true;
     }
-    int hi = -1, lo = -1;
-    for (int i = 0; i < 2; i++) {
-        if (imgKey_[i] == ((addr & busMask()) | 1)) hi = i;
-        if (imgKey_[i] == (((addr + 2) & busMask()) | 1)) lo = i;
-    }
-    if (hi < 0 && lo < 0) return false;
-    v = hi >= 0 && lo >= 0 ? 0 : busFetch020(addr, fc); // a prefetch, past the caches
-    if (hi >= 0) v = (v & 0xffff) | (uint32_t)imgVal_[hi] << 16;
-    if (lo >= 0) v = (v & 0xffff0000u) | imgVal_[lo];
+    const bool noLow = pfMark_[0] && pfMarked020(addr + 2, fc); // the first word of this long word has not failed
+    uint16_t first = 0, second = 0;
+    const bool hi = image020(addr, first), lo = image020(addr + 2, second);
+    if (!hi && !lo) return false;
+    v = hi && (lo || noLow) ? 0 : busFetch020(addr, fc); // a prefetch, past the caches
+    if (hi) v = (v & 0xffff) | (uint32_t)first << 16;
+    if (lo) v = (v & 0xffff0000u) | second;
     return true;
 }
 
@@ -354,8 +369,9 @@ template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
         frameA020(2, 0xb000); // FC, RC, RB: the opcode is not in the frame (no stage D); RTE fetches it again
         return true;
     }
-    if (!pfMarked020(pc_ + 2, fc)) {
+    if (!pfMarked020(pc_ + 2, fc) && !heldImage020(pc_ + 4)) {
         pfMark_[0] = pfMark_[1] = 0;
+        pfLow_ = 0;
         fetchHook_ = false; // (no images: those of a $B frame end with the run again, or with an exception in it)
         holdKey_ = 0;
         pipeFault_ = false;
@@ -390,8 +406,12 @@ template <int MODEL> void Core<MODEL>::keepMovem020() {
 // if the fault is taken now (two marks already, or a log that does not fit)
 template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const uint32_t key = (addr & busMask() & ~3u) | 1 | (uint32_t)((fc >> 2) & 1) << 1;
-    const int slot = !pfMark_[0] ? 0 : !pfMark_[1] ? 1 : -1;
-    if (slot < 0) return; // (a marked long word makes no bus cycle: its fetch does not fail again)
+    // A marked long word makes no bus cycle, so its fetch does not fail again; but one with a mark for its second word
+    // only does, when its first word is fetched without an image: then the mark is for both words
+    const int slot = !pfMark_[0] || pfMark_[0] == key ? 0 : !pfMark_[1] || pfMark_[1] == key ? 1 : -1;
+    if (slot < 0) return;
+    const uint32_t la = addr & busMask() & ~3u;
+    const bool low = imgKey_[0] == (la | 1) || imgKey_[1] == (la | 1); // an image of the first word: that is good
     keepMovem020();
     const uint32_t st = istate_;
     if (((st >> 16) & 0xff) == 1) {
@@ -438,6 +458,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         irc_ = 0;
     }
     pfMark_[slot] = key;
+    pfLow_ = (uint8_t)((pfLow_ & ~(1 << slot)) | (low ? 1 << slot : 0));
     fetchHook_ = true;
     holdKey_ = 0;
     opLock_ = 0xffff;
@@ -470,8 +491,7 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
         exception(9, pc_, 4);
         finishTiming020();
     }
-    imgKey_[0] = imgKey_[1] = 0; // the images of a $B frame were for this run only
-    fetchHook_ = pfMark_[0] != 0;
+    dropImages020(); // those of a $B frame were for this run only
 } // (aborted() ends the step: endStep020())
 
 // RTE of $B around the instruction it runs again: its timing record kept, and put back in one place (the counts of
@@ -510,8 +530,7 @@ template <int MODEL> void Core<MODEL>::dropRerun020() {
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
-    imgKey_[0] = imgKey_[1] = 0;
-    fetchHook_ = pfMark_[0] != 0;
+    dropImages020();
 }
 
 template <int MODEL> void Core<MODEL>::endRteUnit020() {
@@ -735,6 +754,29 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     YAC68K_LONGJMP(abort_, 1);
 }
 
+// The images of stages C and B in a frame, for the words at stageB - 2 and stageB: taken in place of a fetch where the
+// handler has cleared RC and RB (it may have filled them)
+template <int MODEL> void Core<MODEL>::setImages020(uint32_t stageB, uint16_t ssw, uint16_t c, uint16_t b) {
+    imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
+    imgKey_[1] = (ssw & 0x1000) ? 0 : (stageB & busMask()) | 1;
+    imgVal_[0] = c;
+    imgVal_[1] = b;
+    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
+}
+
+template <int MODEL> void Core<MODEL>::dropImages020() {
+    imgKey_[0] = imgKey_[1] = 0;
+    fetchHook_ = pfMark_[0] != 0;
+}
+
+// RTE goes on at pc with the images set. One of the word at pc + 4 goes to the holding register, in its long word: at
+// pc = 4n + 2 it is there already, with the word at pc + 2
+template <int MODEL> void Core<MODEL>::jumpImages020(uint32_t pc) {
+    jump(pc);
+    if (!(pc & 3) && imgKey_[1] == (((pc + 4) & busMask()) | 1)) (void)fetch(pc + 4);
+    dropImages020();
+}
+
 // RTE of a $A frame (32 bytes at sp; the first two long words read). RC and RB (not FC
 // and FB: UM30 8-28, 8-29) say what happens to stage C, the word at PC + 2, and stage B, that at PC + 4: set, it is
 // fetched again; clear, it is taken from the frame. The opcode at PC is always fetched (the frame has no stage D)
@@ -754,16 +796,8 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     a_[7] = sp + FRAME_A_SIZE;
     setSR(w[0]);
     if (pc & 1) return oddTarget020(pc);
-    imgKey_[0] = (ssw & 0x2000) ? 0 : ((pc + 2) & busMask()) | 1;
-    imgKey_[1] = (ssw & 0x1000) ? 0 : ((pc + 4) & busMask()) | 1;
-    imgVal_[0] = w[6];
-    imgVal_[1] = w[7];
-    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
-    jump(pc);
-    // Stage B goes to the holding register, in its long word: at PC + 2 = 4n it is there already, with stage C
-    if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
-    imgKey_[0] = imgKey_[1] = 0;
-    fetchHook_ = pfMark_[0] != 0;
+    setImages020(pc + 4, ssw, w[6], w[7]);
+    jumpImages020(pc);
 }
 
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
@@ -823,9 +857,11 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const uint16_t startSr = (uint16_t)((w[0x1c / 2] & ~changed) | (w[0] & changed));
     a_[7] = sp + FRAME_B_SIZE + ((uint32_t)w[0x20 / 2] << 16 | w[0x22 / 2]);
     const bool df = (ssw & 0x0100) != 0;
+    const uint32_t stageB = (uint32_t)w[0x24 / 2] << 16 | w[0x26 / 2];
     if (kind == 5 && !df) { // the handler did the whole read-modify-write instruction: go on after it
         setSR(w[0]);
-        jump(instr + w[0x34 / 2]);
+        setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
+        jumpImages020(instr + w[0x34 / 2]);
         if (startSr & 0x8000) { // traced with T1 (it is not a change of flow for T0)
             frameInstr_ = instr;
             traceFlow_ = false;
@@ -834,8 +870,11 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         return;
     }
     setSR(startSr);
+    // The pipe: stage C and B from their images where RC / RB are clear, else fetched again. The rerun reads its
+    // extension words from there
+    setImages020(stageB, ssw, w[0x0c / 2], w[0x0e / 2]);
     if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
-        jump(instr);
+        jumpImages020(instr);
         if (w[0x08 / 2] & 0x200) {
             frameInstr_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
             traceFlow_ = false; // it was taken
@@ -843,14 +882,6 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         }
         return;
     }
-    // The pipe: stage C and B from their images where RC / RB are clear (the handler may have filled them), else
-    // fetched again. The rerun reads its extension words from there
-    const uint32_t stageB = ((uint32_t)w[0x24 / 2] << 16 | w[0x26 / 2]) & busMask();
-    imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
-    imgKey_[1] = (ssw & 0x1000) ? 0 : stageB | 1;
-    imgVal_[0] = w[0x0c / 2];
-    imgVal_[1] = w[0x0e / 2];
-    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
     holdKey_ = 0;
     pc_ = instr;
     ird_ = w[0x1e / 2];
@@ -885,8 +916,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
-    imgKey_[0] = imgKey_[1] = 0;
-    fetchHook_ = pfMark_[0] != 0;
+    dropImages020();
     if ((startSr & 0xc000) && !noTrace_ && traced020()) trace020(); // traced as it was at its start
     noTrace_ = true; // (execOne() ends the step: endStep020())
 }

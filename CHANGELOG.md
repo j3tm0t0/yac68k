@@ -149,8 +149,8 @@ the changes listed under "Unreleased".
   error of an odd branch target at the end of the instruction. The 68030 takes the same frames until its own (#140);
   the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
   with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
-- `CpuState` version 6 also adds `failedFetchNext`, and `failedFetch` holds the first failed fetch of the 68020 and 68030
-  as well (#40).
+- `CpuState` version 6 also adds `failedFetchNext` and `failedFetchLow`, and `failedFetch` holds the first failed fetch
+  of the 68020 and 68030 as well (#40).
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,
   what is exact and what is approximate, and a list of its choices. `examples/m68020.cpp` runs a program with the
   instruction cache off and on; `yac68k_bench` takes a model (`68010`, `68020`, `68020c`) as its last argument (#45).
@@ -315,4 +315,4 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
   `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
   68010; a version 4 state of another model does not exist.
 - Version 5 to 6 (#165, #40): `loadState()` does it. The fields that version 6 adds (`failedFetch`,
-  `failedFetchNext`) are 0; a version 5 state of a 68030 or 68040 does not exist.
+  `failedFetchNext`, `failedFetchLow`) are 0; a version 5 state of a 68030 or 68040 does not exist.
