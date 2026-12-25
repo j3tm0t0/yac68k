@@ -894,7 +894,9 @@ public:
     // loadState()), or FRESTORE with its addressing modes
     static bool copResumable(uint16_t op, uint16_t internal);
     static bool copRestoreOp(uint16_t op);
-    // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
+    // What validState() demands of a dialog that waits (state COP_RESPONSE or COP_RESTORE), besides IRD = op and not
+    // halted or stopped; also checked where a dialog starts to wait (copSuspend()), so that no frame leads elsewhere
+    static bool copWaitValid(Model model, int state, uint16_t op, uint16_t internal, uint16_t format, bool interrupts);
     bool copInterrupts_ = false;
     uint8_t writeFaults_ = 0; // 68040, below
     bool failedFetchAtc_ = false, translate040_ = false, slow040_ = false;
@@ -903,6 +905,31 @@ public:
     bool interruptHeld_ = false;
     uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
     uint32_t copPc_ = 0, copEa_ = 0;
+    // The position in the dialog, for a bus error there ($B kind 7, src/m68020_fault.inc; #222): the dialog is a row of
+    // steps, each with at most one access, whose effects count only when it is complete. copPhase_: what runs (the
+    // response read, a primitive, the end of the instruction, the frame of FSAVE, the rest of FRESTORE); copResp_: the
+    // primitive in service; copStep_: the steps complete in the phase; copSel_: the value that the phase read from the
+    // register select, operand address or restore CIR (or the condition); copHeld_: the value on its way between two
+    // steps; copStepPc_: the PC at the start of the step. A bus error puts back the registers as at the start of the
+    // step (beginSnap020()'s snapshot, taken again after each step), and RTE skips the complete steps (copSkip_). These
+    // are dead when step() returns: the waits begin at the response read, which needs none of them
+    enum : uint8_t { COPP_RESPONSE = 0, COPP_PRIMITIVE = 1, COPP_END = 2, COPP_SAVE = 3, COPP_RESTORE = 4 };
+    uint8_t copPhase_ = 0;
+    bool copResuming_ = false;
+    // RTE of $B kind 7 with DF clear for a failed access to an interface register: the handler made it; a read gives
+    // copHandlerValue_ (the frame's data input buffer)
+    bool copHandlerDid_ = false;
+    // RTE of $B kind 7 for a failed write to an interface register, DF set: it is made again with the frame's data
+    // output buffer (the handler may have changed it, or the register that the value came from)
+    bool copResend_ = false, copPendingWrite_ = false;
+    uint8_t copPendingCir_ = 0, copPendingSize_ = 0; // the failed access, from the frame's internal words (not +$10)
+    uint32_t copResendValue_ = 0;
+    bool copExc_ = false; // exception processing in the dialog (copTake(), a trap): its frame is written again
+    bool copTraceTake_ = false; // copTake() of a post-instruction exception that is traced, while it fetches the handler
+    uint16_t copStepIrd_ = 0;
+    uint32_t copHandlerValue_ = 0;
+    uint16_t copResp_ = 0, copStep_ = 0, copSkip_ = 0;
+    uint32_t copSel_ = 0, copHeld_ = 0, copStepPc_ = 0;
     // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
     // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
     // Above, with the other small members: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_

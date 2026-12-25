@@ -303,6 +303,16 @@ bool CpuCore::copRestoreOp(uint16_t op) {
     return mode == 2 || mode == 3 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3);
 }
 
+bool CpuCore::copWaitValid(Model model, int state, uint16_t op, uint16_t internal, uint16_t format, bool interrupts) {
+    if (state != COP_RESPONSE && state != COP_RESTORE) return false;
+    // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
+    if (is030(model) && (op & 0x0e00) == 0) return false;
+    if (state == COP_RESPONSE) return copResumable(op, internal) && format == 0;
+    // cpRESTORE waits without interrupts, and with no evaluated address of a primitive. Also in user mode: S is checked
+    // at its start only, and RTE of $B kind 7 may continue it with S cleared in the frame's SR
+    return copRestoreOp(op) && !interrupts && (internal & ~(COP_T1 | COP_T0)) == 0;
+}
+
 void CpuCore::saveState(CpuState& s) const {
     s.version = CpuState::VERSION;
     for (int i = 0; i < 8; i++) {
@@ -428,15 +438,8 @@ bool CpuCore::validState(const CpuState& s) {
         if (s.copInterrupts) return false;
         if ((s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
     } else {
-        if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
-        // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
-        if (is030(s.model) && (s.copOp & 0x0e00) == 0) return false;
-        if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
-                                       : !copRestoreOp(s.copOp))
-            return false;
-        // FRESTORE waits only in supervisor mode, without interrupts, and with no evaluated address of a primitive
-        if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
-            return false;
+        if (s.halted || s.stopped || s.ird != s.copOp) return false;
+        if (!copWaitValid(s.model, s.copState, s.copOp, s.copInternal, s.copFormat, s.copInterrupts)) return false;
     }
     // Loop mode: the 68010 only, the fields 0 outside it; in it, a loopable instruction, and IRD holds the DBcc, or the
     // instruction with the DBcc in IRC

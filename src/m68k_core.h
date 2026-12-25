@@ -309,12 +309,26 @@ public:
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
         inGroup0_ = false;
+        if (HAS_COP) { // a continuation of a coprocessor dialog (RTE of $B kind 7) that the exception has ended
+            copSkip_ = 0;
+            copResuming_ = copHandlerDid_ = copResend_ = false;
+        }
         if (FAULT020 && prefetchRerun_) {
             rerunFetch020();
         } else if (MODEL >= 2) {
             if (FAULT020 && rerunDepth_) endRteUnit020(); // a longjmp out of the run again by RTE of $B (reservedEa())
             rerunDepth_ = 0;
             if (t020_.counting) finishTiming020();
+        }
+        // The fetch of a coprocessor's post-instruction exception handler failed and is marked (deferFetch020(); a
+        // fault taken at once clears copTraceTake_ in fault020()). Not after a double fault, which halts
+        if (HAS_COP && copTraceTake_) {
+            copTraceTake_ = false;
+            if (!halted_) {
+                beginTrace020();
+                exception(9, pc_, 4);
+                if (t020_.counting) finishTiming020();
+            }
         }
         endStep020();
     }
@@ -549,7 +563,7 @@ public:
     template <bool FAST = true> uint32_t readRest020(int n, uint32_t addr, int fc);
     template <bool FAST = true> void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     template <bool FAST = true> uint32_t gateRead020(int size, uint32_t addr, int fc);
-    template <bool FAST = true> void gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
+    template <bool FAST = true> void gateWrite020(int size, uint32_t addr, int fc);
     bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
     bool lockStart020();
@@ -953,7 +967,30 @@ public:
     bool copFirstAccess(int cir, bool write, uint32_t& v);
     uint32_t copRead(int cir, int size);
     void copWrite(int cir, int size, uint32_t v);
-    void copDialog();
+    void copDialog(bool resume = false);
+    int copPrimitive(uint16_t w);
+    void copMark();
+    bool copStep() {
+        if (!copSkip_) return true;
+        copSkip_--;
+        copStep_++;
+        return false;
+    }
+    void copDone() {
+        copStep_++;
+        copMark();
+    }
+    void copEnter(int phase, uint32_t sel);
+    bool copContinue();
+    void copSaveRest();
+    bool copFrameValid(const uint16_t* w) const;
+    // +$56 of $B kind 7: the access to an interface register that failed (0: none, the fault was elsewhere)
+    enum : uint16_t { COP_CIR_FAILED = 0x8000, COP_CIR_WRITE = 0x4000 };
+    uint16_t copCirWord(bool cir) const {
+        return cir ? (uint16_t)(COP_CIR_FAILED | (opWrite_ ? COP_CIR_WRITE : 0) | (opSize_ & 7) << 8 | (opAddr_ & 0x1f)) : 0;
+    }
+    bool copPending(int cir, int size, bool write) const;
+    static int copStepLimit(int phase, uint16_t op, uint16_t resp, uint32_t sel, uint16_t format);
     void copSuspend(int state, bool interrupts);
     void copResume();
     void copEndGeneral();

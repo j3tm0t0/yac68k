@@ -110,6 +110,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
         rememberSystem040(vector == 9 ? pc_ : frameInstr_);
     }
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
+    if (HAS_COP && copDialog_) copExc_ = true; // a trap at the end of a coprocessor instruction (cpTRAPcc)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
     const uint16_t old = getSR();
@@ -136,7 +137,13 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
-    copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
+    copDialog_ = cop; // (or, during that dialog, one in the dialog before its response read: src/m68020_fault.inc)
+    if (cop) {
+        copPhase_ = COPP_RESPONSE;
+        copStep_ = 0;
+        copStepPc_ = pc_;
+        copExc_ = true; // (its frame and vector are written and read again)
+    }
     setFaultPc(pc_);
     const uint16_t old = getSR();
     saveSys();
