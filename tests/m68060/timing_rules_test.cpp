@@ -2882,6 +2882,45 @@ void testNewSr() {
     restoreData(0x00040004);
 }
 
+// Results that are what the register held before: they stall the next instruction as any other
+void testUnchangedResults() {
+    static const struct {
+        const char* name;
+        Words words;
+        uint32_t d2;
+        int changed; // the register that it names: 2 for D2, 15 for A7
+    } kOps[] = {
+        {"CAS.L D2,D3,(A1), equal", {0x0ed1, 0x00c2}, 0x00040004, 2},
+        {"CAS.B D2,D3,(A1), equal", {0x0ad1, 0x00c2}, 0, 2},
+        {"DBT D2", {0x50ca, 8}, 5, 2},
+        {"NBCD D2", {0x4802}, 0, 2},
+        {"TAS D2", {0x4ac2}, 0x80, 2},
+        {"MOVE.W SR,D2", {0x40c2}, 0x2700, 2},
+        {"MOVE.W CCR,D2", {0x42c2}, 0, 2},
+        {"ORI.W #0,SR", {0x007c, 0}, 0, 15},
+        {"ANDI.W #$FFFF,SR", {0x027c, 0xffff}, 0, 15},
+        {"EORI.W #0,SR", {0x0a7c, 0}, 0, 15},
+        {"MOVE.W #$2700,SR", {0x46fc, 0x2700}, 0, 15},
+    };
+    for (const auto& x : kOps) {
+        resetRegisters();
+        restoreData(0x00040004);
+        m->start.d[2] = x.d2;
+        m->start.d[3] = 0x00040004;
+        m->load(x.words);
+        m->begin();
+        m->cpu.step();
+        m68k::Registers after;
+        m->cpu.getRegisters(after);
+        check(x.name, "D2 as before", (long)after.d[2], (long)x.d2);
+        check(x.name, "A7 as before", (long)after.ssp, (long)m->start.ssp);
+        check(x.name, "a result of the decoder", resultsOf(x.words).how[x.changed], 1 << ANY_OTHER);
+        check(x.name, "runs", stallsUser(x.name, x.words), 1);
+    }
+    resetRegisters();
+    restoreData(0x00040004);
+}
+
 // A read that misses, then writes to the store buffer while the line comes, with the program in the instruction cache:
 // the first write waits for the rest of the line, once, and its bus cycle comes after that. So until the NOP, or the
 // cycle of a read that is not in the cache, can go on, the time is the rest of the line and the cycles of the writes,
@@ -3798,6 +3837,7 @@ int main(int argc, char** argv) {
     testAddressRegisters();
     testResults();
     testNewSr();
+    testUnchangedResults();
     testWriteInFill();
     testDoubleFault();
     testBacklog();
