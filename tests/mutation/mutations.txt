@@ -6975,6 +6975,7 @@
 
 [MC68060 access error: the address of the extension word]
 - if (fslw & FSLW_IO) addr = frameInstr_;
++ if (fslw & FSLW_IO) addr = u.access_.addr;
 @ m68060/mmu_test
 
 [MC68060 access error: RW = 11 only for locked accesses]
@@ -8250,7 +8251,7 @@
 - cycles_ += (uint64_t)time;
 - t.data = 0;
 + cycles_ += (uint64_t)time;
-@ m68060/timing_test
+@ m68060/saved_state_test
 
 [MC68060 timing: BTST changes its register]
 - if (sz != 0) r.exec = rn;

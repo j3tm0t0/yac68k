@@ -1530,6 +1530,17 @@ void testBuscrLock() {
     for (uint32_t i = 0; i < 4; i++) moved[i] = pattern(BANK2 + 4 * i);
     same("read, push, write", calls(), join(join(lineRead(BANK2), push(A, v)), push(A, moved)));
 
+    fresh("BUSCR.L: MOVE16 from a dirty line");
+    setMode(A, COPYBACK);
+    setCacr(EDC);
+    writeL(A + 4, 0x13572468);
+    lineData(A, v);
+    cpu.getControl060Registers(c);
+    c.buscr = 0x80000000;
+    expect("setControl060Registers()", cpu.setControl060Registers(c));
+    run({0xf620, 0x9000}, A, BANK2);
+    same("push, read, write", calls(), join(join(push(A, v), lineRead(A)), push(BANK2, v)));
+
     fresh("BUSCR.L: a write is precise");
     setCacr(EDC | ESB);
     cpu.getControl060Registers(c);
