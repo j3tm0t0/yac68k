@@ -735,9 +735,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     YAC68K_LONGJMP(abort_, 1);
 }
 
-// RTE of a $A frame (32 bytes at sp; the first two long words read). RC set: the word at PC + 2 is fetched again,
-// clear: stage C is taken from the frame. The opcode at PC is always fetched (the frame has no stage D). The $A of a
-// failed opcode (FC set) names that opcode with FC and RC: its image is not used, the opcode is fetched again
+// RTE of a $A frame (32 bytes at sp; the first two long words read). RC and RB (not FC
+// and FB: UM30 8-28, 8-29) say what happens to stage C, the word at PC + 2, and stage B, that at PC + 4: set, it is
+// fetched again; clear, it is taken from the frame. The opcode at PC is always fetched (the frame has no stage D)
 template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_t lo) {
     uint16_t w[FRAME_A_SIZE / 2];
     w[0] = (uint16_t)(hi >> 16);
@@ -754,8 +754,16 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     a_[7] = sp + FRAME_A_SIZE;
     setSR(w[0]);
     if (pc & 1) return oddTarget020(pc);
+    imgKey_[0] = (ssw & 0x2000) ? 0 : ((pc + 2) & busMask()) | 1;
+    imgKey_[1] = (ssw & 0x1000) ? 0 : ((pc + 4) & busMask()) | 1;
+    imgVal_[0] = w[6];
+    imgVal_[1] = w[7];
+    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
     jump(pc);
-    if (!(ssw & 0xa000)) irc_ = w[6];
+    // Stage B goes to the holding register, in its long word: at PC + 2 = 4n it is there already, with stage C
+    if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
+    imgKey_[0] = imgKey_[1] = 0;
+    fetchHook_ = pfMark_[0] != 0;
 }
 
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read

@@ -7406,3 +7406,18 @@
 - (startSR() & 0x2000) ? 6 : 2);
 + 6);
 @ m68020/fault_test
+
+[68020 faults: RTE of $A fetches stage C again when FC is set]
+- imgKey_[0] = (ssw & 0x2000) ? 0 : ((pc + 2) & busMask()) | 1;
++ imgKey_[0] = (ssw & 0xa000) ? 0 : ((pc + 2) & busMask()) | 1;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A ignores stage B]
+- imgKey_[1] = (ssw & 0x1000) ? 0 : ((pc + 4) & busMask()) | 1;
++ imgKey_[1] = 0;
+@ m68020/fault_test
+
+[68020 faults: RTE of $A loses stage B in the next long word]
+- if (imgKey_[1] && !(pc & 2)) (void)fetch(pc + 4);
++ (void)0;
+@ m68020/fault_test

@@ -552,17 +552,18 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   - Instruction fetches are not logged: the run after RTE fetches its words again. The stage C and B images (+$0C,
     +$0E) are used in place of fetching those two words when the handler clears RC or RB, in that run only: an
     exception that the instruction takes ends it, and after that exception's handler the words come from memory.
-  - A bus error on an instruction fetch is taken only if the word is used (UM 5-55, 6-22): the long word is marked
-    (at most two), the instruction runs again from its start with the marked long word giving no bus cycle, and the
-    fault comes when a marked word is used: as an extension word, $B with FC and RC (stage C is that word); as the
-    next opcode, $A (32 bytes) at the end of the instruction, stacked PC that opcode, with FC, RC and RB. There FC
-    and RC name the word at the stacked PC, not at PC + 2 as stage C would (the frame has no stage D): RTE fetches
-    the opcode again whatever RC says, so a handler repairs it by removing the cause. A branch away from it takes
-    no exception. A data fault before the word is used: its $B has RC without FC if stage C, the word after the first of
-    the instruction, is a marked one. The run again replays the reads the instruction had completed: when they do not
-    fit in its log (32 long words; CALLM copying many arguments), the fault is taken at once, $B with FC and RC whose
-    RTE is the format error, as for a data fault whose log does not fit. The marks are in `CpuState` (`failedFetch`,
-    version 6).
+  - A bus error on an instruction fetch is taken only if the word is used (UM 5-55, 6-22): the long word is marked (at
+    most two), the instruction runs again from its start with the marked long word giving no bus cycle, and the fault
+    comes when a marked word is used: as an extension word, $B with FC and RC (stage C is that word); as the next
+    opcode, $A (32 bytes) at the end of the instruction, stacked PC that opcode, with FC, RC and RB. There FC and RC
+    name the word at the stacked PC, not at PC + 2 as stage C would: the frame has no stage D, so RTE always fetches the
+    opcode again, and a handler repairs it by removing the cause. The images are those of the words at PC + 2 (stage C)
+    and PC + 4 (stage B): RTE takes each one whose bit RC or RB the handler has cleared, whatever FC says, and fetches
+    the others. A branch away from it takes no exception. A data fault before the word is used: its $B has RC without FC
+    if stage C, the word after the first of the instruction, is a marked one. The run again replays the reads the
+    instruction had completed: when they do not fit in its log (32 long words; CALLM copying many arguments), the fault
+    is taken at once, $B with FC and RC whose RTE is the format error, as for a data fault whose log does not fit. The
+    marks are in `CpuState` (`failedFetch`, version 6).
   - An odd branch target (jump, branch, return, RTE, JSR after pushing its return address) is an address error at the
     end of that instruction, before the next fetch: $A, stacked PC the odd target, RC and RB set (UM 6-22), no bus
     cycle at the target. DBcc whose count runs out does not branch, so an odd target is no address error there; it

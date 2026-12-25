@@ -1243,6 +1243,49 @@ void testAImageCleared() {
     check(name, "SSP", r.ssp, SSP);
 }
 
+// $A of a next opcode whose fetch failed: the handler removes the cause, and gives images for stage C (the word at
+// PC + 2) and stage B (that at PC + 4) or not, clearing RC and RB for them. RTE goes by RC and RB, not by FC (UM30 8-28,
+// 8-29). The CPU's state is saved and loaded after the RTE. With both images in one long word, that is not read: it may
+// still have a bus error
+void testAImages() {
+    for (int i = 0; i < 128; i++) {
+        const bool c = i & 1, b = i & 2, odd = i & 4, fc = i & 8, super = i & 16, m030 = i & 32, still = i & 64;
+        if (still && !(c && b && odd)) continue;
+        if (!cpu.setModel(m030 ? m68k::Model::M68030 : m68k::Model::M68020)) continue; // not in this build
+        const uint32_t p = CODE + (odd ? 10 : 8);
+        char name[128];
+        snprintf(name, sizeof name, "$A at 4n+%d, 680%d0, %s, RC %d, RB %d, FC %d%s", odd ? 2 : 0, m030 ? 3 : 2,
+                 super ? "supervisor" : "user", !c, !b, !fc, still ? ", the next long word unreadable" : "");
+        fill();
+        const uint16_t code[] = {(uint16_t)(0x6000 | (p - CODE - 2))}; // BRA.B p
+        start(code, 1, super ? 0x2700 : 0x0000);
+        // MOVEQ #1,D2; MOVEQ #1,D3; MOVEQ #1,D4; MOVEQ #1,D5; the images: MOVEQ #5
+        for (uint32_t k = 0; k < 4; k++) mem.put(p + 2 * k, 2, 0x7401 + 0x200 * k);
+        mem.badCode = p & ~3u;
+        if (!expect(name, "no fault", stepToHandler(3))) continue;
+        const uint32_t f = inHandler(name, 2, 0xa);
+        if (!f) continue;
+        check(name, "stacked PC", mem.get(f + 2, 4), p);
+        check(name, "SSW", mem.get(f + 0x0a, 2), S_FC | S_RC | S_RB);
+        mem.badCode = still ? p + 2 : 0;
+        mem.put(f + 0x0c, 4, 0x76057805);
+        mem.put(f + 0x0a, 2, (fc ? 0 : S_FC) | (c ? 0 : S_RC) | (b ? 0 : S_RB));
+        cpu.step(); // RTE
+        check(name, "PC after RTE", regs().pc, p);
+        static m68k::CpuState s;
+        cpu.saveState(s);
+        expect(name, "loadState()", cpu.loadState(s));
+        for (int k = 0; k < (still ? 3 : 4); k++) cpu.step();
+        const m68k::Registers r = regs();
+        check(name, "PC at the end", r.pc, still ? p + 6 : p + 8);
+        check(name, "D2 (the opcode)", r.d[2], 1);
+        check(name, "D3 (stage C)", r.d[3], c ? 5 : 1);
+        check(name, "D4 (stage B)", r.d[4], b ? 5 : 1);
+        if (!still) check(name, "D5 (the word behind)", r.d[5], 1);
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect("images of $A", "setModel back", false);
+}
+
 // The prefetch of the word after an instruction of one word failed, and then the instruction's data access fails too:
 // $B with DF, and RC without FC (stage C is not valid, and was not used: UM30 8-28). The handler removes both causes,
 // and does the access itself or not, and fills stage C or not: the word is fetched again, or taken from the image
@@ -2046,6 +2089,7 @@ int main() {
     testRteChain();
     testStageImages();
     testAImageCleared();
+    testAImages();
     testDataAndPrefetchFault();
     testLockedThenFetchFault();
     testSeveralFetchFaults();
