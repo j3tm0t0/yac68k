@@ -434,8 +434,10 @@ public:
     uint32_t indexValue(uint16_t ext);
     uint32_t indexed020(uint32_t base, bool pc); // src/m68020_ea.inc
     [[noreturn]] void reservedEa();
+    uint32_t eaExtension(int mode, int reg, int idxIdle);
     template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
     uint32_t eaControlJump(int mode, int reg);
+    template <int S> uint32_t readNonRegister(int mode, int reg, uint32_t& addr);
     template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);
     template <int S> void writeOperand(int mode, int reg, uint32_t addr, uint32_t v);
     template <int S> uint32_t readImm();
