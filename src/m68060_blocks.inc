@@ -178,6 +178,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     uintptr_t last_;    // the last Uop of the one before it, or 0, and flags of this pass of the block:
     enum : uintptr_t { TAKEN = 1, WAITED = 2, STEPPED = 4 }; // came by a jump; waited_ and stepped_ are of it
     const Uop* waited_;  // the last one in it that waited for the bus, and its stall then (Timing060::lastStall)
+    const Uop* rest_;    // the one in cur_ before which run() ended, or nullptr
     const Uop* stepped_; // the one after the last instruction that went through execOne()
     uint32_t waitedFor_;
     uint32_t gen_, bias_, nearBias_; // nearBias_: with LINE_BUSY while a line is read, then no key fits
@@ -226,7 +227,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         full_ = false;
         cur_ = nullptr;
         last_ = 0;
-        waited_ = stepped_ = nullptr;
+        waited_ = stepped_ = rest_ = nullptr;
         waitedFor_ = 0;
         serial_ = 1;
         cfg_ = 0;
@@ -403,6 +404,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_NOINLINE void atEnd(B6_ARGS) {
         (void)end;
         leave(c, u, cyc, b, steps, END);
+        b->rest_ = u;
     }
     static YAC68K_NOINLINE void leaveSlow(B6_ARGS) {
         (void)end;
@@ -422,23 +424,26 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             return;
         }
         b->why_ = AGAIN;
-        const Uop* const n = u + 1;
-        if (!usable(c) || c->pc_ != k->pc + 2 * ((unsigned)n->w - k->base)) return;
+        if (!usable(c) || c->pc_ != addrOfUop(k, u + 1)) return;
         b->look(c);
-        if (k->gen != gen) return;
-        const uint16_t* const code = k->code();
-        const unsigned l = (n->w + 1u) >> 1;
-        if (b->gen_ != gen || c->ird_ != code[n->w] || c->irc_ != code[n->w + 1] ||
-            c->holdKey_ != (((k->pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_) ||
-            c->holdData_ != longAt(code + 2 * l))
-            return;
-        if (!pastOf(c).same(b->pasts_[n->past])) return;
-        b->last_ = (b->last_ & ~(uintptr_t)WAITED) | STEPPED;
-        b->stepped_ = n;
-        u = n;
+        if (b->gen_ != gen || !b->goesOn(c, k, u + 1, steps)) return;
         cyc = c->cycles_;
-        steps = 0 - ((uint64_t)fetched(l - ((k->base + 1u) >> 1), k->atc) << 32); // put() counts them from its start
+        u++;
         B6_TAIL u->fn(B6_PASS);
+    }
+    static uint32_t addrOfUop(const Block* k, const Uop* u) { return k->pc + 2 * ((unsigned)u->w - k->base); }
+    // After look(): whether the block k can go on with u, which is at the PC, from the state of the core. steps: for that
+    YAC68K_ALWAYS_INLINE bool goesOn(const Core* c, const Block* k, const Uop* u, uint64_t& steps) {
+        const uint16_t* const code = k->code();
+        const unsigned l = (u->w + 1u) >> 1;
+        if (k->gen != gen_ || c->ird_ != code[u->w] || c->irc_ != code[u->w + 1] ||
+            c->holdKey_ != (((k->pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_) || c->holdData_ != longAt(code + 2 * l) ||
+            !pastOf(c).same(pasts_[u->past]))
+            return false;
+        last_ = (last_ & ~(uintptr_t)WAITED) | STEPPED;
+        stepped_ = u;
+        steps = 0 - ((uint64_t)fetched(l - ((k->base + 1u) >> 1), k->atc) << 32); // put() counts them from its start
+        return true;
     }
     static void other060(B6_ARGS) { // an instruction without a function here
         B6_ENTER;
@@ -3033,6 +3038,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (!slow && usable(c)) {
                 if (b->full_) b->drop();
                 b->look(c);
+                if (const Uop* const u = b->rest_) { // on in the same block, if nothing has changed
+                    uint64_t steps;
+                    b->rest_ = nullptr;
+                    if (c->pc_ == addrOfUop(b->cur_, u) && b->goesOn(c, b->cur_, u, steps)) {
+                        u->fn(c, u, c->cycles_, end - c->cycles_ > LONGEST ? c->cycles_ + LONGEST : end, b, steps);
+                        if (b->why_ == STOPPED) return;
+                        slow = b->why_ == SLOW;
+                        continue;
+                    }
+                }
                 if (c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (uint32_t)c->sflag_)) {
                     const uint16_t past = b->number(pastOf(c));
                     b->hint_.next = nullptr;
@@ -3054,6 +3069,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 }
             }
             slow = false;
+            b->rest_ = nullptr;
             STAT(1, c->ird_);
 #ifdef B6_DEBUG
             dump(c, "one");
