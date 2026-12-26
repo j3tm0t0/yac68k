@@ -208,6 +208,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum { NONES = 256 };
     None none_[NONES];
     Page pages_[2][PAGES]; // for reads, for writes
+    uint32_t pagesUsed_[2], used_[2][PLACES / 32]; // bits: those of pages_, read_ and write_ that may have a key
     Block nowhere_;
     struct Undo {
         uint64_t busFree, lineFree;
@@ -272,36 +273,48 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
         for (int i = 0; i < NONES; i++) none_[i].pc = 1;
+        for (int unit = 0; unit < 2; unit++) {
+            pagesUsed_[unit] = ~0u;
+            for (uint32_t n = 0; n < PLACES / 32; n++) used_[unit][n] = ~0u;
+        }
+        for (int i = 0; i < PLACES; i++) {
+            read_[i].tag = write_[i].tag = &noTag_;
+            near_[2 * PLACES + i].steps = 0;
+        }
         forgetPlaces();
     }
     // In the key of a place of near_ for writes: they go through the store buffer to memory that has a pointer, that of
     // write_, and into the line if there is one. (Like noKey() it is in the bits 11-4, so no line has this key)
     enum : uint32_t { THROUGH = 0x800 };
     static uint32_t noKey(uint32_t i) { return (i ^ 1) << 4; } // as Unit040::dropNear()
+    // Only those that place() has been called for since the last time: some programs come here thousands of times a frame
     void forgetPlaces() {
-        for (uint32_t i = 0; i < PAGES; i++) pages_[0][i].key = pages_[1][i].key = NO_PAGE;
-        for (int i = 0; i < PLACES; i++) {
-            read_[i].tag = write_[i].tag = &noTag_; // that is no line
-            read_[i].want = write_[i].want = 1;
-            read_[i].mask = write_[i].mask = 0;
-            near_[2 * PLACES + i].steps = 0;
-            write_[i].busKey = noKey((uint32_t)i);
-            near_[i].key = near_[PLACES + i].key = noKey((uint32_t)i);
+        for (int unit = 0; unit < 2; unit++) {
+            for (uint32_t m = pagesUsed_[unit]; m; m &= m - 1) pages_[unit][lowest(m)].key = NO_PAGE;
+            pagesUsed_[unit] = 0;
+            for (uint32_t n = 0; n < PLACES / 32; n++) {
+                for (uint32_t m = used_[unit][n]; m; m &= m - 1) forgetPlace(unit, 32 * n + lowest(m));
+                used_[unit][n] = 0;
+            }
         }
     }
-
+    void forgetPlace(int unit, uint32_t i) {
+        Place& p = (unit ? write_ : read_)[i];
+        p.key = p.busKey = near_[unit * PLACES + i].key = noKey(i);
+    }
     // The same for the addresses that are this one but for the bits that are not in mask, at least 4 KB
     void forgetPage(uint32_t a, uint32_t mask) {
         a &= mask;
-        for (int unit = 0; unit < 2; unit++)
-            for (uint32_t i = 0; i < PAGES; i++)
-                if ((pages_[unit][i].key & mask) == a) pages_[unit][i].key = NO_PAGE;
-        for (uint32_t i = 0; i < PLACES; i++) {
-            if ((read_[i].key & mask) == a) read_[i].key = noKey(i);
-            if ((write_[i].key & mask) == a) write_[i].key = noKey(i);
-            if ((write_[i].busKey & mask) == a) write_[i].busKey = noKey(i);
-            if ((near_[i].key & mask) == a) near_[i].key = noKey(i);
-            if ((near_[PLACES + i].key & mask) == a) near_[PLACES + i].key = noKey(i);
+        for (int unit = 0; unit < 2; unit++) {
+            for (uint32_t m = pagesUsed_[unit]; m; m &= m - 1)
+                if ((pages_[unit][lowest(m)].key & mask) == a) pages_[unit][lowest(m)].key = NO_PAGE;
+            for (uint32_t n = 0; n < PLACES / 32; n++)
+                for (uint32_t m = used_[unit][n]; m; m &= m - 1) {
+                    const uint32_t i = 32 * n + lowest(m);
+                    const Place& p = (unit ? write_ : read_)[i];
+                    // (all of them, if one is of the page: that is right for each)
+                    if ((p.key & mask) == a || (p.busKey & mask) == a || (near_[unit * PLACES + i].key & mask) == a) forgetPlace(unit, i);
+                }
         }
     }
 
@@ -942,6 +955,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_NOINLINE bool place(Core* c, uint32_t a, bool write) {
         Unit6& m = *c->unit060_;
         Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
+        used_[write][(a >> 9) & (PLACES / 32 - 1)] |= 1u << ((a >> 4) & 31);
         p.tag = &noTag_;
         p.want = 1;
         p.mask = 0;
@@ -959,6 +973,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             for (int i = 0; i < 3; i++) g.waits[i] = k.waits ? k.waits[(write ? 3 : 0) + i] : 0;
             g.host = page ? page + (g.pa & 0xffff) : nullptr;
             g.key = (a & ~4095u) | bias_;
+            pagesUsed_[write] |= 1u << ((a >> 12) & (PAGES - 1));
         }
         const uint32_t pa = g.pa | (a & 0xff0);
         uint32_t steps = g.steps;
