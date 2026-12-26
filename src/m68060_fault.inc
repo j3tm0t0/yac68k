@@ -140,6 +140,25 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
     unit060_->time_.kind = Timing060::NONE;
 }
 
+// The bus cycle of a buffered write of S bytes, for the blocks. False: bus error, and nothing else has been done: the
+// instruction comes again, and failAgain060() gives its write the same end
+template <int MODEL> bool Core<MODEL>::busStore060(uint32_t pa, uint32_t v, int size) {
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+        return false;
+    } else {
+        inIack_ = true;
+        busWriteCycle(pa, size, v, fcData());
+        inIack_ = false;
+        return true;
+    }
+}
+template <int MODEL> void Core<MODEL>::failAgain060() {
+    unit060_->failed_ = false;
+    cycles_ += unit060_->failedWaits_;
+    YAC68K_LONGJMP(iackAbort_, 1);
+}
+
 // A buffered write or a push is lost: the FSLW and the address for the frame. The first one counts, but SBE and PBE are
 // both set if there was one of each kind
 template <int MODEL> void Core<MODEL>::lose060(uint32_t fslw, uint32_t addr) {

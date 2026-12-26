@@ -192,6 +192,8 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu060Registers mmu_;
+    uint64_t failedWaits_ = 0; // src/m68060_blocks.inc: a write that has failed comes again, without its callback, but
+    bool failed_ = false;      // with the wait states that this added
     uint32_t buscr_ = 0;
     // The LOCK pin as BUSCR drives it: CpuCore::LOCK_NONE (L = 0), LOCK_ARMED (L is set, no operand since), LOCK_ON,
     // LOCK_ENDED (the write with LE set is done, L is still set)

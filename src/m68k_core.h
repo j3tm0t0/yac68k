@@ -768,6 +768,8 @@ public:
     }
     void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    YAC68K_NOINLINE bool busStore060(uint32_t pa, uint32_t v, int size);
+    void failAgain060();
     // LOCK of BUSCR (src/m68k_state.cpp): asserted before the first bus cycle of an operand, after a line push and the
     // table search; negated after the bus cycles of a write with LE set. Not by the accesses of a table search
     // (inIack_)

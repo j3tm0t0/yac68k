@@ -160,6 +160,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t lines;  // no line: dataLines_ then, as a new line can be this one
         bool precise;    // a write that the instruction waits for
         uint8_t waits[3]; // wait states of 1, 2 and 4 bytes
+        uint32_t busKey, pa; // a write through the store buffer with a callback of the Bus: as key; for busStore()
     };
     enum { MAXI = 32, MAXW = 80, PLACES = 64, TABLE = 2048, PASTS = 2048, SEEN = 4096 };
     // Clocks until run() is seen again. At most so many that no field of steps overflows
@@ -236,6 +237,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             read_[i].tag = write_[i].tag = &noTag_; // that is no line
             read_[i].want = write_[i].want = 1;
             read_[i].mask = write_[i].mask = 0;
+            write_[i].busKey = noKey((uint32_t)i);
             near_[i].key = near_[PLACES + i].key = noKey((uint32_t)i);
         }
     }
@@ -455,6 +457,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The clocks of an instruction besides its row: as t020_.data, slack and busSlack of Timing060
     struct Late {
         uint32_t data = 0, slack = 0, busSlack = NO_LIMIT, passed = 0;
+        uint32_t waits = 0;  // of reads, which cycles() has at once
+        uint64_t waited = 0; // Cpu::addCycles() in a callback
         uint32_t misread = 1; // the address of a misaligned read (misaligned060())
         enum : uint32_t { NO_LIMIT = 0xffff };
     };
@@ -580,6 +584,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint8_t* h = p->host + (a & 15);
             waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
             t.data += 4u + p->waits[S >> 1];
+            t.waits += p->waits[S >> 1];
             v = S == 1 ? h[0] : S == 2 ? (uint32_t)h[0] << 8 | h[1] : (uint32_t)h[0] << 24 | (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
             return true;
         }
@@ -601,6 +606,20 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         return lineIdle(c, b, cyc) ? p : nullptr;
     }
+    // A write through the store buffer with w wait states: bufferWait060(), busBeside060()
+    static YAC68K_ALWAYS_INLINE void beside(Unit6& m, uint32_t w, uint64_t cyc, Late& t) {
+        uint64_t now = cyc + t.passed + t.data, left = ahead(m.time_.busFree, now);
+        const uint32_t q = 2 + w;
+        if (left > 3 * q) {
+            const uint64_t wait = left - 3 * q;
+            waitFor(t, wait);
+            now += wait;
+            left -= wait;
+        }
+        const uint32_t slack = t.slack + (uint32_t)left;
+        if (slack < t.busSlack) t.busSlack = slack;
+        m.time_.busFree = now + left + q;
+    }
     template <int S>
     static YAC68K_ALWAYS_INLINE void store(Core* c, Blocks* b, const Place* p, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps, Late& t) {
         if (S == 4 && (a & 3)) return writeSplit(b, a, v, steps, t);
@@ -620,22 +639,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 h[0] = (uint8_t)v;
             }
             const uint32_t w = p->waits[S >> 1];
-            uint64_t now = cyc + t.passed + t.data;
-            uint64_t left = ahead(m.time_.busFree, now);
             if (YAC68K_UNLIKELY(p->precise)) { // busWait060(), and 3 + w
-                waitFor(t, left);
+                waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
                 t.data += 5 + w;
-            } else { // bufferWait060(), busBeside060()
-                const uint32_t q = 2 + w;
-                if (left > 3 * q) {
-                    const uint64_t wait = left - 3 * q;
-                    waitFor(t, wait);
-                    now += wait;
-                    left -= wait;
-                }
-                const uint32_t slack = t.slack + (uint32_t)left;
-                if (slack < t.busSlack) t.busSlack = slack;
-                m.time_.busFree = now + left + q;
+            } else {
+                beside(m, w, cyc, t);
             }
         }
         if (p->line) {
@@ -677,6 +685,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_NEXT(time);                                                                                                 \
     } while (0)
 
+    bool bus(const Core* c, Place& p, uint32_t a, uint32_t pa, uint32_t steps) {
+        if (!esb_) return false;
+        p.lines = c->unit060_->dataLines_;
+        p.steps = steps;
+        p.pa = pa;
+        p.busKey = (a & ~15u) | bias_;
+        return false; // not for store()
+    }
     // Finds out where the 16 bytes of a are, for reads or for writes. False: the instruction goes the slow way
     YAC68K_NOINLINE bool place(Core* c, uint32_t a, bool write) {
         Unit6& m = *c->unit060_;
@@ -684,6 +700,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         p.tag = &noTag_;
         p.want = 1;
         p.mask = 0;
+        p.busKey = noKey((a >> 4) & (PLACES - 1));
         if (blocked_) return false;
         const bool cached = !(bias_ & UNCACHED);
         const int fc = c->fcData();
@@ -711,9 +728,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             } else if (!write || mode == Unit040::COPYBACK) {
                 return false; // a miss
             } else if (!p.host) {
-                return false;
+                return bus(c, p, a, pa, steps);
             }
         } else {
+            if (write && !p.host && esb_ && mode != Unit040::NONCACHABLE && !(cached && c->findLine040(0, pa) >= 0))
+                return bus(c, p, a, pa, steps);
             if (!p.host || (cached && c->findLine040(0, pa) >= 0)) return false;
         }
         if (write && p.host) p.precise = !esb_ || mode == Unit040::NONCACHABLE;
@@ -842,6 +861,53 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->a_[u->rd] = addr<4, M>(c, u->rs, u->imm, u->xs);
         B6_NEXT(u->clk);
     }
+    // A write through the store buffer to memory of the Bus, after which the instruction of u is done. t: before it, for
+    // the time and the wait states of a read. DONE: time is that of the instruction; LEAVE: the same, but the callback has
+    // changed something. A bus error: the instruction is done again by execOne(), where the write fails without a callback
+    enum BusStore { NOT_BUS, DONE, LEAVE, FAILED };
+    template <int S>
+    static YAC68K_ALWAYS_INLINE BusStore busStore(Core* c, const Uop* u, Blocks* b, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps, Late& t) {
+        const Place* const p = &b->write_[(a >> 4) & (PLACES - 1)];
+        Unit6& m = *c->unit060_;
+        if (p->busKey != keyOf<S>(a, b->bias_) || p->lines != m.dataLines_) return NOT_BUS;
+        if (!lineIdle(c, b, cyc)) return NOT_BUS;
+        const uint64_t before = cyc + t.waits;
+        c->cycles_ = before;
+        c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - 1 - b->cur_->base);
+        if (!c->busStore060(p->pa | (a & 15), S == 4 ? v : v & Mask<S>::v, S)) {
+            m.failedWaits_ = c->cycles_ - before;
+            m.failed_ = true;
+            return FAILED;
+        }
+        steps += p->steps;
+        beside(m, p->waits[S >> 1], cyc, t);
+        t.waited = c->cycles_ - before;
+        return t.waited || c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || p->lines != m.dataLines_ ? LEAVE : DONE;
+    }
+    // After LEAVE: run() goes on
+    static YAC68K_NOINLINE void leaveStore(B6_ARGS) { // cyc: after it
+        (void)end;
+        const bool same = b->why_ == DONE;
+        put(c, u + 1, cyc, b, steps);
+        if (!same) c->t020_.carry = 0;
+        b->why_ = AGAIN;
+    }
+#define B6_BUS_STORE(S, before, after)                                                                                       \
+    do {                                                                                                               \
+        const BusStore done = busStore<S>(c, u, b, a, v, cyc, steps, t);                                               \
+        if (done == NOT_BUS || done == FAILED) {                                                                       \
+            before;                                                                                                    \
+            B6_SLOW;                                                                                                   \
+        }                                                                                                              \
+        after;                                                                                                         \
+        c->template logic<S>(v);                                                                                       \
+        if (done == DONE) B6_FINISH(t);                                                                                \
+        uint32_t time;                                                                                                 \
+        finish(c, u, b, t, time);                                                                                      \
+        cyc += time + t.waited;                                                                                        \
+        b->why_ = t.data ? LEAVE : DONE;                                                                               \
+        B6_TAIL leaveStore(B6_PASS);                                                                                   \
+    } while (0)
     template <int S, int M, int D, bool N> static void moveToM(B6_ARGS) { // from a register or a constant
         B6_ENTER;
         const uint32_t v = M == DN ? c->d_[u->rs] : M == AN ? c->a_[u->rs] : u->imm;
@@ -857,7 +923,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         Late t;
         const Place* const p = canStore<S>(c, b, a, cyc);
-        if (!p) B6_SLOW;
+        if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
         moved<S, D>(c, u->rd, a);
         c->template logic<S>(v);
@@ -885,12 +951,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             steps = both + n->steps;
         } else {
             const Place* const p = canStore<S>(c, b, a, cyc);
-            if (!p) {
-                c->a_[u->rs] = old;
-                B6_SLOW;
-            }
+            const uint64_t none = steps;
             steps = both;
             t.passed = 1;
+            if (!p) B6_BUS_STORE(S, (c->a_[u->rs] = old, steps = none), movedOf<S>(c, u->md, u->rd, a));
             store<S>(c, b, p, a, v, cyc, steps, t);
         }
         movedOf<S>(c, u->md, u->rd, a);

@@ -133,6 +133,7 @@ template <int MODEL> void Core<MODEL>::writeRest040(uint32_t addr, uint32_t v, i
             for (int i = n - 1; i >= 0; i--, part >>= 8) p[i] = (uint8_t)part;
         } else {
             unit().cycleAddr_ = addr;
+            if (MODEL == 6 && unit060_->failed_) failAgain060(); // src/m68060_fault.inc
             busWriteCycle(addr, n, part, fc);
         }
         addr += (uint32_t)n;
