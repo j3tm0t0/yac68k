@@ -163,7 +163,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t waits[3]; // wait states of 1, 2 and 4 bytes
         uint32_t busKey, pa; // a write through the store buffer with a callback of the Bus: as key; for busStore()
     };
-    enum { MAXI = 32, MAXW = 80, PLACES = 64, TABLE = 2048, PASTS = 2048, SEEN = 4096 };
+    // A block begins in a line of the instruction cache and has no instruction that begins after the next line: MAXI and
+    // MAXW (from its long word on) are enough
+    enum { MAXI = 16, MAXW = 32, PLACES = 64, TABLE = 2048, PASTS = 2048, SEEN = 4096 };
     // Clocks until run() is seen again. At most so many that no field of steps overflows
 #ifdef B6_ALWAYS_TAIL
     enum { LONGEST = 8192 };
@@ -1457,8 +1459,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_TAIL u->fn(B6_PASS);                                                                                        \
     } while (0)
 
-    // WAITS: the last dispatch before it, which the instructions after it look at, may have waited longer
-    template <int CC, bool WAITS> static void bcc(B6_ARGS) {
+    template <int CC> static void bcc(B6_ARGS) {
         B6_ENTER;
         const uint32_t N = c->flagN_, Z = c->flagZ_, V = c->flagV_, C = c->flagC_;
         const bool yes = CC == 0   ? true
@@ -1476,7 +1477,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                          : CC == 13 ? N != V
                          : CC == 14 ? !(Z | (N ^ V))
                                     : (Z | (N ^ V)) != 0;
-        if (WAITS && (b->last_ & WAITED)) B6_LEAVE;
         if (yes) {
             const Way& w = wayOf(u, 1);
             if (!open(b, w)) B6_TAIL seek<1>(B6_PASS);
@@ -1486,11 +1486,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!open(b, w)) B6_TAIL seek<0>(B6_PASS);
         B6_GO(w, 0, w.clk);
     }
-    template <bool ALWAYS_COUNTS, bool WAITS> static void dbcc(B6_ARGS) { // ALWAYS_COUNTS: DBRA
+    template <bool ALWAYS_COUNTS> static void dbcc(B6_ARGS) { // ALWAYS_COUNTS: DBRA
         B6_ENTER;
         const uint32_t d = c->d_[u->rd];
         const bool count = ALWAYS_COUNTS || !c->cond(u->rs);
-        if (WAITS && (b->last_ & WAITED)) B6_LEAVE;
         if (count && (d & 0xffff) != 0) {
             const Way& w = wayOf(u, 1);
             if (!open(b, w)) B6_TAIL seek<1>(B6_PASS);
@@ -1717,17 +1716,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         default: return &lea<PCX>;
         }
     }
-    template <bool W> static Fn pickBcc(int cc) {
-        static const Fn f[16] = {&bcc<0, W>, nullptr,     &bcc<2, W>,  &bcc<3, W>,  &bcc<4, W>,  &bcc<5, W>,
-                                 &bcc<6, W>, &bcc<7, W>,  &bcc<8, W>,  &bcc<9, W>,  &bcc<10, W>, &bcc<11, W>,
-                                 &bcc<12, W>, &bcc<13, W>, &bcc<14, W>, &bcc<15, W>};
+    static Fn pickBcc(int cc) {
+        static const Fn f[16] = {&bcc<0>, nullptr,     &bcc<2>,  &bcc<3>,  &bcc<4>,  &bcc<5>,
+                                 &bcc<6>, &bcc<7>,  &bcc<8>,  &bcc<9>,  &bcc<10>, &bcc<11>,
+                                 &bcc<12>, &bcc<13>, &bcc<14>, &bcc<15>};
         return f[cc];
     }
     // The function of a branch at the end of a block (for the others, decode())
-    static Fn pickBranch(uint16_t op, bool waits) {
+    static Fn pickBranch(uint16_t op) {
         const int cc = (op >> 8) & 15;
-        if ((op >> 12) == 6) return waits ? pickBcc<true>(cc) : pickBcc<false>(cc);
-        return cc == 1 ? (waits ? &dbcc<true, true> : &dbcc<true, false>) : (waits ? &dbcc<false, true> : &dbcc<false, false>);
+        if ((op >> 12) == 6) return pickBcc(cc);
+        return cc == 1 ? &dbcc<true> : &dbcc<false>;
     }
 
     // The effective address in mode and reg whose extension words begin at w[n] (n: words from the instruction at pc):
@@ -2047,7 +2046,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                     u.rd = (uint8_t)reg;
                     u.rs = (uint8_t)((op >> 8) & 15);
                     u.fault = 1;
-                    u.fn = pickBranch(op, false);
+                    u.fn = pickBranch(op);
                 } else if (mode == 0) {
                     u.rd = (uint8_t)reg;
                     u.rs = (uint8_t)((op >> 8) & 15);
@@ -2086,7 +2085,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 break;
             }
             d.end = cc == 0 ? Decoded::ALWAYS : Decoded::BRANCH;
-            u.fn = pickBranch(op, false);
+            u.fn = pickBranch(op);
             break;
         }
         case 0x7:
@@ -2286,6 +2285,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (s != tag) return s = tag, nullptr;
         return full_ ? nullptr : build(c, pc, past);
     }
+    // After build(), which uses the functions of the timing
+    static void restore(Core* c, const Timing060& time, const Timing020& unit, uint32_t pc, uint32_t instr, bool flow) {
+        c->unit060_->time_ = time;
+        c->t020_ = unit;
+        c->pc_ = pc;
+        c->frameInstr_ = instr;
+        c->flow_ = flow;
+    }
     Block* build(Core* c, uint32_t pc, uint16_t past) {
         uint32_t pa;
         bool atc;
@@ -2333,7 +2340,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint16_t now = past;
         Decoded d;
         d.end = Decoded::ON;
-        for (; i <= MAXI; i++) {
+        for (; ; i++) {
             Uop& u = u_[i];
             u.w = (uint8_t)w;
             u.past = now;
@@ -2342,24 +2349,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             d.end = Decoded::ON;
             used = w + 2;
             // Blocks end with the second line of the cache: then few depend on whether later ones are there
-            if (i == MAXI || w + 2 > words || (i && at0 + 2 * w >= 32)) {
-                break;
-            }
+            if (w + 2 > words || (i && at0 + 2 * w >= 32)) break;
             const uint32_t at = pc + 2 * (w - k.base);
             Decoded e;
             decode(&w_[w], at, u, e);
             if (!e.words) break;
             const unsigned next = w + (unsigned)e.words;
             // An instruction goes on to the one after it and one word more
-            if (next + e.ahead > words || (e.end == Decoded::ON && next + 2 > words)) {
-                break;
-            }
+            if (next + e.ahead > words || (e.end == Decoded::ON && next + 2 > words)) break;
             k.noFall = e.end == Decoded::BRANCH && next + 2 > words;
-            if (k.noFall && i && words >= MAXW) { // the next block begins with it
-                k.noFall = false;
-                break;
-            }
-            if (k.noFall) k.cut = !page && words < MAXW;
+            k.cut = k.noFall && !page;
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
             bool second = false;
@@ -2395,14 +2394,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 clk[way] = u.clk;
             }
             if (!second) dispatch = (uint8_t)i;
-            // (a jump whose two directions leave another past)
-            const bool bad = e.end == Decoded::JUMP && k.after[0] != k.after[1];
-            if (bad || full_) {
-                u.fn = nullptr;
-                now = u.past;
-                dispatch = u.dispatch;
-                break;
-            }
+            if (full_) return restore(c, time, unit, oldPc, oldInstr, flow), nullptr;
             d = e;
             w = next;
             if (e.end != Decoded::ON) {
@@ -2414,12 +2406,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 break;
             }
         }
-        m = time;
-        c->t020_ = unit;
-        c->pc_ = oldPc;
-        c->frameInstr_ = oldInstr;
-        c->flow_ = flow;
-        if (!i || full_) return nullptr;
+        restore(c, time, unit, oldPc, oldInstr, flow);
+        if (!i) return nullptr;
         const bool open = d.end == Decoded::ON;
         if (open) k.after[0] = now;
         if (open) u_[i].fn = &stop;
@@ -2434,8 +2422,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.n = (uint8_t)i;
         k.fall = (uint8_t)w;
         k.words = (uint8_t)((used + 1) & ~1u);
-        if ((d.end == Decoded::BRANCH || d.end == Decoded::ALWAYS) && dispatch != i - 1 && dispatch != NONE)
-            u_[i - 1].fn = pickBranch(w_[u_[i - 1].w], true);
         const unsigned at = (k.base + 1u) >> 1;
         k.fetches[0] = fetched(((w + 1) >> 1) - at, atc);
         k.fetches[1] = fetched(((u_[i - 1].w + 1u) >> 1) - at, atc);
