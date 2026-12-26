@@ -994,6 +994,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!same) c->t020_.carry = 0;
         b->why_ = AGAIN;
     }
+    // Whether the write of u, a MOVE, comes before the fetch of the last long word with the next two words: not if that is
+    // the first of the two, unless it writes from memory to an absolute long address, and not for -(An) (Uop::opcode)
+    static bool fetchesAfter(const Blocks* b, const Uop* u) {
+        if (u[1].w & 1) return !u->opcode;
+        const uint16_t op = b->cur_->code()[u->w];
+        return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c;
+    }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
     // of another long word: that comes now (Uop::opcode: that fetch was before the write). cyc: when it began
     static YAC68K_NOINLINE void fetchAfter(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, const Late& t) {
@@ -1021,7 +1028,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         time.slack = (uint16_t)t.slack;
         time.busSlack = (uint16_t)t.busSlack;
         c->pc_ -= 2;
-        c->irc_ = c->ird_;
+        c->irc_ = u[1].w & 1 ? c->ird_ : c->fetch(c->pc_ + 2);
         c->prefetch();
         c->endInstr060(c->factOf060(code[u->w]));
         c->endStep020();
@@ -1038,7 +1045,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->template logic<S>(v);                                                                                       \
         cyc += t.waited;                                                                                               \
         if (done == DONE) B6_FINISH(t);                                                                                \
-        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1) && !u->opcode) return fetchAfter(c, u, cyc - t.waited, b, steps, t);           \
+        if (c->unit060_->codeGen_ != b->codeGen_ && fetchesAfter(b, u)) return fetchAfter(c, u, cyc - t.waited, b, steps, t);           \
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
         cyc += time;                                                                                                   \
