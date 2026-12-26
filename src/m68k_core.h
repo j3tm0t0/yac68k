@@ -117,7 +117,7 @@ public:
     // its row, and in bits 63-56 which effective address table it adds, or how its time is found
     static uint64_t timeEntry_[MODEL >= 2 && MODEL != 6 ? MAX_HANDLERS : 1];
     // 68060: for each opcode the number of its record, each distinct record once (src/m68060_timing.inc): with 16
-    // bytes for each opcode it would take 1 MB, for a gain of 1%
+    // bytes for each opcode it would take 1 MB, for a gain of 1 to 2%
     static constexpr int MAX_FACTS060 = MODEL == 6 ? 4352 : 1;
     static uint16_t factIndex060_[MODEL == 6 ? 65536 : 1];
     static Fact060 facts060_[MAX_FACTS060];

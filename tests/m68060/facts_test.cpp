@@ -1,6 +1,7 @@
 // What the core of the MC68060 keeps about each opcode (Fact060 in src/m68k_core.h, through the hook Facts68060): the
 // table against the function that fills it, and the length of an instruction from its opcode and first extension word
-// against the PC after it has run. The times themselves are checked by timing_test and timing_rules_test.
+// against the PC after it has run. Also that the end of a branch depends on nothing but whether it branched. The times
+// themselves are checked by timing_test and timing_rules_test.
 #include <stdio.h>
 #include <string.h>
 
