@@ -234,7 +234,7 @@ need one of the two objects; the same for the MC68LC060 (`Model::M68LC060`) and 
 68060. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
 [MC68020](#mc68020), [MC68030](#mc68030), [MC68040](#mc68040) and [MC68060](#mc68060) describe the later models.
 
-Each model adds its code and a 128 KB opcode table, the 68060 another 209 KB ([Platforms](docs/platforms.md)). In a build with more than one
+Each model adds its code and a 128 KB opcode table, the 68060 another 205 KB ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
 with the 68000 only (`run()` checks once per call and is unchanged).
 

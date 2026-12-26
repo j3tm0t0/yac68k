@@ -547,7 +547,7 @@ static int eaKind060(int f, int slot, const Given060& g) {
         EA060_ABSW, EA060_ABSL, EA060_D16PC, EA060_D8PC, EA060_IMM, EA060_IMM, EA060_IMM, EA060_IMM};
     int k = kinds[f & 63];
     if (k == EA060_D8X || k == EA060_D8PC) {
-        // not decoded if an exception came first
+        // not known for the table of facts, and not decoded if an exception came first
         const int ix = slot < g.ixCount ? g.ixKind[slot] : (int)EA060_D8X;
         k = k == EA060_D8PC ? ix + (EA060_D8PC - EA060_D8X) : ix;
     }
@@ -776,7 +776,7 @@ static void eaRes060(int f, int slot, const Given060& g, Res060& r) {
     if (mode == 7 && reg <= 1) return;
     if (mode == 7) r.secondary = false; // the PC
     if (mode == 6 || f == 0x3b) {
-        // The bound of ixKind[]: an indexed mode that indexed020() did not decode (tests/coverage/gaps.txt)
+        // Known only at the end of the instruction, not for the table of facts
         if (slot < g.ixCount) {
             if (g.ixKind[slot] != EA060_D8X) r.secondary = false;
             if (g.ixReg[slot] < 16) {
