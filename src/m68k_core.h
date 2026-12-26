@@ -220,7 +220,7 @@ public:
     void beginInterrupt020();
     void beginTrace020();
     void finishTiming020();
-    void endInstr020();
+    YAC68K_ALWAYS_INLINE void endInstr020();
     void chargeUnit020(uint64_t v);
     void endHalted020();
     void faultTiming020(int vector, bool frameB = false);
@@ -242,8 +242,8 @@ public:
     int column040(int f, int slot) const;
     uint32_t groupTime040(int g, int column) const;
     uint32_t rowTime040(uint16_t op, unsigned& flags, unsigned& fpClocks) const;
-    void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
-    void endInstr040();
+    YAC68K_ALWAYS_INLINE void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
+    YAC68K_ALWAYS_INLINE void endInstr040();
     void finishTiming040();
     // The 68060's (src/m68060_timing.inc)
     static uint16_t classify060(uint16_t op);
@@ -270,7 +270,7 @@ public:
     int fpTime060(uint16_t op, bool& beside) const;
     void fpOperand060(uint32_t addr, int len);
     void charge060(int clocks, unsigned flags);
-    void endInstr060();
+    YAC68K_ALWAYS_INLINE void endInstr060();
     void finishTiming060();
     void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
@@ -297,12 +297,12 @@ public:
     YAC68K_HOT void chargeAlone030(uint64_t op);
     YAC68K_HOT int64_t prefetchTime030(int extra, int fetches) const;
     void chargeUnknown030();
-    void endInstr030();
+    YAC68K_ALWAYS_INLINE void endInstr030();
     void finishTiming030();
     Parts030 exceptionTime030(int vector, uint16_t op);
     int eaKind030(int f, int slot, bool immLong) const;
     Parts030 moveParts030(int src, int dst) const;
-    bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
+    YAC68K_ALWAYS_INLINE bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
     Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
     Parts030 rowTime030(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
