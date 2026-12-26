@@ -1,0 +1,210 @@
+# Deliberate errors in the 68060 that tests/equiv060 has to find (mutate.py). As in tests/mutation/mutations.txt:
+# [name], "- " the old text (once in src/ or include/; spaces and line breaks do not matter), "+ " the new one.
+
+[time: PACK of registers 3 clocks]
+- {2, 2, NONE_060, NONE_060}, // PACK
++ {3, 2, NONE_060, NONE_060}, // PACK
+
+[time: MOVE.L (bd,PC,Xi),(bd,An,Xi) 5 clocks]
+- {2, 2, 3, 3, 3, 3, 3, 4, 3}, // (bd,PC,Xi*SF)
++ {2, 2, 3, 3, 3, 3, 3, 5, 3}, // (bd,PC,Xi*SF)
+
+[time: a double immediate of the FPU without its clock]
+- if (format == 5 && k == EA060_IMM) time++;
++
+
+[time: MOVE16 from the cache 12]
+- clocks = m.ownReads ? 18 : 11;
++ clocks = m.ownReads ? 18 : 12;
+
+[time: a jump with the branch cache as without]
+- cells[(cacr_ & CACR060_EBC) ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
++ cells[(cacr_ & CACR060_EBC) && op < 0 ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
+
+[time: a DBcc backward that ends as predicted]
+- c = backward == taken ? (taken ? 4 : 5) : 6;
++ c = backward == taken ? (taken ? 4 : 5) : 5;
+
+[pair: two memory operands]
+- && !(m.lastMem && r.mem) && !m.fillWaited
++ && !m.fillWaited
+
+[pair: also while a line fills]
+- && !(m.lastMem && r.mem) && !m.fillWaited
++ && !(m.lastMem && r.mem)
+
+[pair: a PC-relative mode in the second]
+- m.pairable && r.cls == Res060::PS && r.secondary
++ m.pairable && r.cls == Res060::PS
+
+[pair: test 6 without the exception of <op>.L]
+- || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
++ ;
+
+[pair: the An of (An)+ of the first is no result]
+- !(uses & (m.lastExec | m.lastAddr))
++ !(uses & m.lastExec)
+
+[stall: a slow index 2]
+- (slow & bit) ? 3 : (quick & bit)
++ (slow & bit) ? 2 : (quick & bit)
+
+[stall: after MOVE.L <mem>,An 2]
+- (loaded & bit) ? 1 : 2;
++ 2;
+
+[stall: that of a pair not less than that of the first]
+- clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
++ clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded));
+
+[bus: a buffered write keeps it busy 1 clock less]
+- bufferWait060(2 + waits); busBeside060(2 + waits); return; default: break;
++ bufferWait060(2 + waits); busBeside060(1 + waits); return; default: break;
+
+[bus: a store buffer of 5]
+- busFree - 3 * (uint64_t)clocks
++ busFree - 4 * (uint64_t)clocks
+
+[bus: the rest of a line not waited for]
+- m.lineWait = m.lineFree;
++
+
+[time: a misaligned write after its read 2]
+- m.misReadSet && m.misRead == addr ? 1 : 2
++ 2
+
+[time: after an exception the changed registers stay]
+- unit060_->time_.pairable = false; unit060_->time_.changed = 0;
++ unit060_->time_.pairable = false;
+
+[time: loadState() and setRegisters() keep the times]
+- void detail::CpuCore::clearTiming060() {
++ void detail::CpuCore::clearTiming060() { if (unit060_) return;
+
+[time: setCycles() does not move the times]
+- if (core()->is060(core()->model_)) core()->moveTiming060(c - core()->cycles_);
++
+
+[FPU: busy for 1 clock less]
+- m.fpFree = cycles_ + m.fpRest;
++ m.fpFree = cycles_ + (m.fpRest ? m.fpRest - 1 : 0);
+
+[ATC: the counter does not step on the fast path]
+- if (k >= 0) { // the fast path (src/m68040_mmu.inc)
+- const uint32_t e = u.atcData_[unit][k], in = pageSize040() - 1;
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ if (k >= 0) {
++ const uint32_t e = u.atcData_[unit][k], in = pageSize040() - 1;
+
+[ATC: PFLUSH (An) keeps the entry of the instructions]
+- for (int unit = 0; unit < 2; unit++) for (int i = 0; i < 64; i++) if ((all ||
++ for (int unit = 0; unit < (all ? 2 : 1); unit++) for (int i = 0; i < 64; i++) if ((all ||
+
+[ATC: PFLUSHN also flushes global entries]
+- (global || !(u.atcData_[unit][i] & mmu040::G))
++ (global || true)
+
+[ATC: the wrong way in a full set]
+- return invalid >= 0 ? invalid : set + u.atcCounter_[unit];
++ return invalid >= 0 ? invalid : set + (u.atcCounter_[unit] ^ 1);
+
+[ATC: FITC ignored]
+- (0x800u >> unit)) ? 7 : 15;
++ (0x800u >> unit)) && !unit ? 7 : 15;
+
+[MMU: a change of a fast page leaves what is known]
+- void CpuCore::forgetXlat() { forgetEntries(0xffffffffu);
++ void CpuCore::forgetXlat() { forgetEntries(0xffffffffu); if (is060(model_) && running_) return;
+
+[MMU: no fetch again after MOVEC to TC, a TTR or a root pointer]
+- if ((c >= 0x003 && c <= 0x007) || c == 0x806 || c == 0x807) return refetch();
++ (void)c;
+
+[cache: the counter does not step on an instruction hit]
+- if (i >= 0) { u.cacheCounter_[1]++; holdData_
++ if (i >= 0) { holdData_
+
+[cache: a read across two half-lines counts once]
+- ((int)(at & 7) + n > 8 ? 2 : 1)
++ 1
+
+[cache: FIC ignored]
+- (cache ? CACR060_FIC : CACR060_FOC)
++ (cache ? 0 : CACR060_FOC)
+
+[cache: DPI ignored]
+- const bool keep = MODEL == 6 && (cacr_ & CACR060_DPI);
++ const bool keep = false;
+
+[stale code: CINVL leaves a line of instructions]
+- } else { u.cacheTag_[cache][i] = 0; }
++ } else if (!(cache == 1 && scope == 1)) { u.cacheTag_[cache][i] = 0; }
+
+[stale code: CINVA leaves the last set]
+- } else { u.cacheTag_[cache][i] = 0; }
++ } else if (!(cache == 1 && scope == 3 && i >= 508)) { u.cacheTag_[cache][i] = 0; }
+
+[stale code: cacheSnoopWrite() leaves the instructions]
+- pass <= (write ? 2 : 0) && ok
++ pass <= (write ? 1 : 0) && ok
+
+[stale code: the words after CINV and CPUSH not fetched again]
+- if (MODEL == 6) unit060_->time_.ownFetch = true; // src/m68060_timing.inc
+- refetch();
++ if (MODEL == 6) { unit060_->time_.ownFetch = true; prefetch(); return; }
++ refetch();
+
+[stale code: the line follows memory without CINV]
+- holdData_ = u.cacheData_[1][i][w];
++ holdData_ = u.cacheData_[1][i][w]; { CycleClass c; if (const uint8_t* q = cyclePage(pa, fc, false, c)) { q += pa & 0xffff; holdData_ = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3]; } }
+
+# Decoded code, by the logical address of an instruction
+[decoded code: kept while the instruction cache is off]
+- uint16_t op = ird_; curOp_ = op; if (MODEL >= 2) beginInstr020(op);
++ uint16_t op = ird_; if (MODEL == 6) { static uint32_t at[65536]; static uint16_t was[65536]; static bool sup[65536];
++ const uint32_t k = (pc_ >> 1) & 0xffff;  const bool on = (cacr_ & 0x8000) && !cacheDisabled_;
++ if (at[k] == (pc_ | 1) && (!on && sup[k] == sflag_)) op = was[k]; else { at[k] = pc_ | 1; was[k] = op; sup[k] = sflag_; } }
++ curOp_ = op; if (MODEL >= 2) beginInstr020(op);
+
+[decoded code: only CINV and CPUSH drop it]
+- uint16_t op = ird_; curOp_ = op; if (MODEL >= 2) beginInstr020(op);
++ uint16_t op = ird_; if (MODEL == 6) { static uint32_t at[65536]; static uint16_t was[65536]; static bool sup[65536];
++ const uint32_t k = (pc_ >> 1) & 0xffff; if ((op & 0xff00) == 0xf400) for (int i = 0; i < 65536; i++) at[i] = 0; const bool on = (cacr_ & 0x8000) && !cacheDisabled_;
++ if (at[k] == (pc_ | 1) && (on && sup[k] == sflag_)) op = was[k]; else { at[k] = pc_ | 1; was[k] = op; sup[k] = sflag_; } }
++ curOp_ = op; if (MODEL >= 2) beginInstr020(op);
+
+[decoded code: of the supervisor for the user, whose pages are others]
+- uint16_t op = ird_; curOp_ = op; if (MODEL >= 2) beginInstr020(op);
++ uint16_t op = ird_; if (MODEL == 6) { static uint32_t at[65536]; static uint16_t was[65536]; static bool sup[65536];
++ const uint32_t k = (pc_ >> 1) & 0xffff;  const bool on = (cacr_ & 0x8000) && !cacheDisabled_;
++ if (at[k] == (pc_ | 1) && (sup[k] != sflag_)) op = was[k]; else { at[k] = pc_ | 1; was[k] = op; sup[k] = sflag_; } }
++ curOp_ = op; if (MODEL >= 2) beginInstr020(op);
+
+[fault: the line has a write-through write that failed]
+- const int part = pieceBytes040(pa, n); n -= part; writeMemory040(
++ const int part = pieceBytes040(pa, n); n -= part; setLineBytes040(unit().cacheData_[0][i], pa & 15, part, v >> (8 * n)); writeMemory040(
+
+[fault: the other bus cycles of a buffered write not done]
+- u.fieldAddr_ : u.access_.addr); }
++ u.fieldAddr_ : u.access_.addr); break; }
+
+[fault: X not put back]
+- void Core<MODEL>::undoRegisters060() { if (!(undo040_ & UNDO_REGISTERS)) return;
++ void Core<MODEL>::undoRegisters060() { if (!(undo040_ & UNDO_REGISTERS)) return; snapFlags_[0] = flagX_;
+
+[fault: TRAPV with the address of itself]
+- if (flagV_) exception(7, pc_, 0);
++ if (flagV_) exception(7, pc_ - 2, 0);
+
+[fault: cacheSnoopRead() and cacheSnoopWrite() do not say that a push failed]
+- } return ok; }
+- // ---------------------------------------------------------------- the instructions
++ } return true; }
+
+[trace: lost after an instruction of 0 clocks]
+- if (trace && !noTrace_ && (MODEL < 2 || traced020())) {
++ if (trace && !noTrace_ && !(MODEL == 6 && (t020_.carry & 1)) && (MODEL < 2 || traced020())) {
+
+[interrupt: before the first instruction of a handler]
+- const bool held = MODEL == 6 && interruptHeld_;
++ const bool held = false;

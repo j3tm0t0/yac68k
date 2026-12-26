@@ -432,13 +432,15 @@ cd build && ctest
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
   `m68040_example`, `m68060_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|short
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|slices|short
   [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
-  with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
+  with fast pages, `run()` calls of 2560 cycles with fast pages, or a loop of long words with fast pages and `run()`
+  calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or 68060.
   `68020c`, `68030c`, `68040c` and `68060c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm`,
-  `68040cm` and `68060cm` both. Do not compare the forms of one model with each other by `fixed`: their cycles per
+  `68040cm` and `68060cm` both. `68060cs` and `68060cms` have the store buffer, the branch cache and superscalar
+  dispatch on too. Do not compare the forms of one model with each other by `fixed`: their cycles per
   instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
@@ -601,6 +603,30 @@ The check fails, with status 1, for each of these:
 
 It also stops if the unchanged core does not pass the tests, if two copies of it compile to different code (then
 `NOT COMPILED` could not be found), or if a test includes a file of `src/` or `include/` by an absolute path.
+
+## Two versions of the 68060
+
+`tests/equiv060/run.sh` shows whether the 68060 of a source tree does exactly what that of 1.2.1 does, or of another
+version (`BASE=...`): for a change that has to leave the behaviour as it is, such as one for speed. It builds the same
+program with each library and runs random programs in both: with the caches, the MMU and the FPU in many settings,
+exceptions, bus errors, interrupts, code that changes, `run()` with slices of all lengths, and saved states that go on in
+another `Cpu`. It compares every Bus call with its `Cpu::cycles()`, what `step()` and `run()` return, the registers, all
+saved states and the memory. After a difference it shows the first one. It does not compare what a Bus callback reads from
+the `Cpu` except `cycles()`; with `PC=1` also `pc()`, and with `REGS=1` the registers and `translate()`, whose moment of
+change inside an instruction is not promised.
+
+```sh
+tests/equiv060/run.sh .                    # this tree, 2000 programs; some seconds
+FIRST=2000 tests/equiv060/run.sh . 100000  # others, and more of them
+PC=1 tests/equiv060/run.sh .               # Cpu::pc() inside the Bus calls too
+REGS=1 tests/equiv060/run.sh .             # getRegisters() and translate() inside the Bus calls too
+tests/equiv060/run.sh stats                # what the programs do: instructions, vectors, hits, pairs, stalls
+tests/equiv060/mutate.py                   # does it find errors? Makes those of mutations.txt, one at a time
+```
+
+`m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 100 of the programs and compares one hash of everything with that of
+1.2.1, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
+there, after `run.sh` has shown that only what was meant is different.
 
 ## SingleStepTests/m68000
 
