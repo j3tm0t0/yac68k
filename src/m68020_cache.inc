@@ -46,8 +46,13 @@ template <int MODEL> uint16_t Core<MODEL>::fetchMiss020(uint32_t addr, uint32_t 
             const DirectCache<64, 1>& c = cache_.inst020;
             if (c.hit(addr, tag)) return hold020(addr, key, c.data[c.slot(addr)]);
         }
+        return fetchFill020(addr, key);
     }
-    return fetchFill020(addr, key);
+    return fetchUncached020(addr, key); // skip the cache checks in fetchLong020()
+}
+
+template <int MODEL> uint16_t Core<MODEL>::fetchUncached020(uint32_t addr, uint32_t key) {
+    return hold020(addr, key, busFetch020(addr & ~3u, fcProg()));
 }
 
 template <int MODEL> uint16_t Core<MODEL>::fetchFill020(uint32_t addr, uint32_t key) {
@@ -86,10 +91,10 @@ template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::fetchLong020(uint32_t addr
 }
 
 // The bus cycles of a prefetch of the long word at addr (logical): never through the data cache of the 68030
-template <int MODEL> uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
+template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     fetchLa_ = addr;       // for a bus error: the fault marks the logical address (src/m68020_fault.inc)
-    const uint32_t v = readCycles<4, true, true, false>(addr, fc);
+    const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;
     return v;

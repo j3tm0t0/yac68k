@@ -131,11 +131,12 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     YAC68K_NOINLINE uint16_t fetchMiss020(uint32_t addr, uint32_t key);
+    YAC68K_NOINLINE uint16_t fetchUncached020(uint32_t addr, uint32_t key);
     YAC68K_NOINLINE uint16_t fetchFill020(uint32_t addr, uint32_t key);
     YAC68K_NOINLINE uint16_t fetchHooked020(uint32_t addr, uint32_t key);
     YAC68K_HOT uint16_t hold020(uint32_t addr, uint32_t key, uint32_t v);
     YAC68K_HOT uint32_t fetchLong020(uint32_t addr, int fc);
-    uint32_t busFetch020(uint32_t addr, int fc);
+    YAC68K_HOT uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
@@ -172,6 +173,7 @@ public:
     // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
     // XLATE = false: a physical address, not translated by the 68030's MMU (its table searches)
     // DATA: a data access, which the 68030's data cache sees (not instruction fetches; XLATE = false: table searches)
+    template <int S, bool FAST, bool XLATE, bool DATA> YAC68K_HOT uint32_t readCycles020(uint32_t addr, int fc);
     template <int S, bool FAST = true, bool XLATE = true, bool DATA = true> uint32_t readCycles(uint32_t addr, int fc);
     template <int S, bool FAST = true, bool XLATE = true, bool DATA = true>
     void writeCycles(uint32_t addr, uint32_t v, int fc);

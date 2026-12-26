@@ -2158,11 +2158,11 @@
 @ m68020/cache_test
 
 [68030: a data cycle after a fill counts as a prefetch]
-- const uint32_t v = readCycles<4, true, true, false>(addr, fc);
+- const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
 - t020_.fetching = false;
 - t020_.fetchLongs++;
 - return v;
-+ const uint32_t v = readCycles<4, true, true, false>(addr, fc);
++ const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
 + return v;
 @ m68030/timing_test
