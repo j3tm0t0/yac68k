@@ -2056,21 +2056,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 c->t020_.var = e.end != Decoded::ON && (int32_t)(e.target - at) <= 0;
                 c->frameInstr_ = 0x1000; // for JMP and JSR: way 1 is forward
                 c->pc_ = way ? 0x2000 : 0x1000;
-                unsigned flags;
-                const int row = c->rowTime060(op, flags);
-                Res060 r;
-                c->resources060(op, r);
-                const int all = c->dispatch060(op, row);
-                second = before.pairable && r.cls == Res060::PS && !m.pairable;
+                const Fact060& f = c->factOf060(op);
+                Ended060 ended;
+                const int all = c->decide060(f, ended);
+                second = before.pairable && (f.flags & Fact060::SECOND) && !m.pairable;
                 int t = all;
                 const bool forced = t == 0 && (c->t020_.carry & 1);
                 if (forced) t = 1;
                 c->t020_.carry = t == 0;
                 u.clk = (uint8_t)t;
-                u.row = (uint8_t)(second ? 0 : row);
+                u.row = (uint8_t)(second ? 0 : ended.clocks);
                 u.stall = (uint8_t)(all - u.row);
                 u.odd = t == 0 || forced ? ODD_DATA : 0;
-                if (second && i && ((r.base | r.index) & before.prevChanged)) u_[i - 1].odd |= ODD_WAIT;
+                if (second && i && (ended.uses & before.prevChanged)) u_[i - 1].odd |= ODD_WAIT;
                 now = number(pastOf(c));
                 k.after[way] = now;
                 clk[way] = u.clk;
