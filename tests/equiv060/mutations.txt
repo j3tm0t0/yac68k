@@ -192,6 +192,15 @@
 - void Core<MODEL>::undoRegisters060() { if (!(undo040_ & UNDO_REGISTERS)) return;
 + void Core<MODEL>::undoRegisters060() { if (!(undo040_ & UNDO_REGISTERS)) return; snapFlags_[0] = flagX_;
 
+[fault: TRAPV with the address of itself]
+- if (flagV_) exception(7, pc_, 0);
++ if (flagV_) exception(7, pc_ - 2, 0);
+
+[fault: cacheSnoopRead() and cacheSnoopWrite() do not say that a push failed]
+- } return ok; }
+- // ---------------------------------------------------------------- the instructions
++ } return true; }
+
 [trace: lost after an instruction of 0 clocks]
 - if (trace && !noTrace_ && (MODEL < 2 || traced020())) {
 + if (trace && !noTrace_ && !(MODEL == 6 && (t020_.carry & 1)) && (MODEL < 2 || traced020())) {

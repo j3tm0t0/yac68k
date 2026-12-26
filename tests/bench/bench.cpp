@@ -356,7 +356,7 @@ int main(int argc, char** argv) {
                                v[3] >= '0' && v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
             fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030, 68040 or 68060 (c, m or cm after "
-                            "it)\n",
+                            "it; 68060: also cs or cms)\n",
                     argv[i]);
             return 2;
         }

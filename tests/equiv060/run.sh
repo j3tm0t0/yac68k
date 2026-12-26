@@ -12,15 +12,19 @@
 #   BUILD=DIR     where to build (build-equiv060 in the repository of this script)
 #   CXX=...       the compiler of both; CMAKE_ARGS: more options for both, such as -DCMAKE_CXX_FLAGS=-mcpu=cortex-a76
 #   PC=1          Cpu::pc() inside the Bus calls too
+#   REGS=1        the registers and translate() inside the Bus calls too. The library does not promise when an instruction
+#                 changes them, so a difference that only this shows need not be an error
+#   LIMIT=600     seconds for one process (at most 50 seeds), then it counts as a difference
 #   STOP=1        no more seeds after a difference
 #
 # tests/equiv060/run.sh stats [SEEDS]: what the programs of so many seeds (200) do.
 set -eu -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-[ $# -ge 1 ] || { sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
 seeds=${2:-2000}
 jobs=${3:-$(getconf _NPROCESSORS_ONLN)}
+[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] || { echo "SEEDS and JOBS have to be numbers from 1 on"; exit 2; }
 first=${FIRST:-0}
 base=${BASE:-v1.2.1}
 build=${BUILD:-$repo/build-equiv060}
@@ -42,7 +46,7 @@ make_one() {
 commit=$(git -C "$repo" rev-parse "$base^{commit}")
 if [ ! -e "$build/src-$commit/CMakeLists.txt" ]; then
     mkdir -p "$build/src-$commit"
-    git -C "$repo" archive "$commit" | tar -x -C "$build/src-$commit"
+    git -C "$repo" archive "$commit" | tar -x -f - -C "$build/src-$commit"
 fi
 name=base-$(echo "$commit" | cut -c1-12)
 make_one "$name" "$build/src-$commit"
@@ -54,19 +58,23 @@ other=test-$(printf %s "$tree" | cksum | cut -d " " -f 1)
 make_one "$other" "$tree"
 
 A="$build/equiv060-$name" B="$build/equiv060-$other"
-STOP=${STOP:-} OPTIONS=${PC:+-p} END=$(( first + seeds )) CHUNK=$(( seeds / (jobs * 8) + 1 ))
+STOP=${STOP:-} OPTIONS="${PC:+-p }${REGS:+-g}" END=$(( first + seeds )) CHUNK=$(( seeds / (jobs * 8) + 1 ))
 [ "$CHUNK" -le 50 ] || CHUNK=50
 OUT=$(mktemp -d "$build/out.XXXXXX")
 trap 'rm -r "${OUT:?}"' EXIT
-export A B STOP OPTIONS END CHUNK OUT
+export A B STOP OPTIONS END CHUNK OUT LIMIT=${LIMIT:-600}
+# A command that ends after LIMIT seconds (there is no timeout(1) on macOS)
+limited() { perl -e 'alarm shift; exec @ARGV or die' "$LIMIT" "$@"; }
+export -f limited
+command -v perl > /dev/null || { echo "perl is missing"; exit 2; }
 start=$(date +%s)
 # Both programs for a chunk of seeds from $1 on
 one() {
     [ -z "$STOP" ] || [ ! -e "$OUT/differs" ] || return 0
     local s=$1 n=$CHUNK a b
     [ $(( s + n )) -le "$END" ] || n=$(( END - s ))
-    a=$("$A" $OPTIONS "$s" "$n" 2>&1) || { echo "the base failed: seeds $s, $n" >> "$OUT/differs"; }
-    b=$("$B" $OPTIONS "$s" "$n" 2>&1) || { echo "seeds $s, $n: exit status $? of the tree" >> "$OUT/differs"; }
+    a=$(limited "$A" $OPTIONS "$s" "$n" 2>&1) || { echo "the base failed: seeds $s, $n" >> "$OUT/differs"; }
+    b=$(limited "$B" $OPTIONS "$s" "$n" 2>&1) || { echo "seeds $s, $n: exit status $? of the tree" >> "$OUT/differs"; }
     echo "$a" | awk '{ c += $4 } END { print NR, c }' > "$OUT/$s.ok"
     if [ "$a" != "$b" ]; then
         echo "$a" > "$OUT/$s.a"
@@ -83,7 +91,9 @@ find "$OUT" -name '*.ok' -exec cat {} + | awk -v t=$(( $(date +%s) - start )) \
 [ -e "$OUT/differs" ] || { echo "PASS"; exit 0; }
 grep -v 'not the same' "$OUT/differs" || true
 bad=$(find "$OUT" -name '*.bad' -exec cat {} + | sort -n)
-echo "$(echo "$bad" | wc -l | tr -d ' ') seeds differ: $(echo "$bad" | head -20 | tr '\n' ' ')"
-[ -z "$bad" ] || "$here/first.sh" "$A" "$B" "$(echo "$bad" | head -1)" $OPTIONS || true
+if [ -n "$bad" ]; then
+    echo "$(echo "$bad" | wc -l | tr -d ' ') seeds differ: $(echo "$bad" | head -20 | tr '\n' ' ')"
+    "$here/first.sh" "$A" "$B" "$(echo "$bad" | head -1)" $OPTIONS || true
+fi
 echo "FAIL"
 exit 1

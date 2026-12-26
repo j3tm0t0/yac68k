@@ -611,12 +611,15 @@ version (`BASE=...`): for a change that has to leave the behaviour as it is, suc
 program with each library and runs random programs in both: with the caches, the MMU and the FPU in many settings,
 exceptions, bus errors, interrupts, code that changes, `run()` with slices of all lengths, and saved states that go on in
 another `Cpu`. It compares every Bus call with its `Cpu::cycles()`, what `step()` and `run()` return, the registers, all
-saved states and the memory. After a difference it shows the first one.
+saved states and the memory. After a difference it shows the first one. It does not compare what a Bus callback reads from
+the `Cpu` except `cycles()`; with `PC=1` also `pc()`, and with `REGS=1` the registers and `translate()`, whose moment of
+change inside an instruction is not promised.
 
 ```sh
 tests/equiv060/run.sh .                    # this tree, 2000 programs; some seconds
 FIRST=2000 tests/equiv060/run.sh . 100000  # others, and more of them
 PC=1 tests/equiv060/run.sh .               # Cpu::pc() inside the Bus calls too
+REGS=1 tests/equiv060/run.sh .             # getRegisters() and translate() inside the Bus calls too
 tests/equiv060/run.sh stats                # what the programs do: instructions, vectors, hits, pairs, stalls
 tests/equiv060/mutate.py                   # does it find errors? Makes those of mutations.txt, one at a time
 ```

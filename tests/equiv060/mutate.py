@@ -3,7 +3,7 @@
 
     tests/equiv060/mutate.py [--seeds 1000] [--jobs N] [--only TEXT] [TREE]
 
-TREE (this one) should be the same as 1.2.1 for the harness. A table: how many seeds of 1000 differ, the first one, and
+TREE (this one) has to be the same as 1.2.1 for the harness, which is checked first. A table: how many seeds of 1000 differ, the first one, and
 what differed first. Exit status 1 if an error is not found, or does not fit the source or compile. BUILD=DIR as for
 run.sh. By hand; some seconds for each error.
 """
@@ -46,16 +46,27 @@ def main():
     tree = pathlib.Path(a.tree).resolve()
     build = pathlib.Path(os.environ.get("BUILD", HERE.parents[1] / "build-equiv060")).resolve()
     copy = build / "mutant"
+    entries = [e for e in read(HERE / "mutations.txt") if a.only in e[0]]
+    if not entries:
+        sys.exit(f"no error has \"{a.only}\" in its name")
+    # New times for all files: the build directory can have objects of the last error of an earlier run
     copy.mkdir(parents=True, exist_ok=True)
     for name in ("CMakeLists.txt", "yac68k.cmake", "yac68k.mk"):
-        shutil.copy2(tree / name, copy / name)
+        shutil.copyfile(tree / name, copy / name)
     for name in ("src", "include", "cmake"):
-        shutil.copytree(tree / name, copy / name, dirs_exist_ok=True)
+        shutil.rmtree(copy / name, ignore_errors=True)
+        shutil.copytree(tree / name, copy / name, copy_function=shutil.copyfile)
+
+    def run():
+        return subprocess.run([str(HERE / "run.sh"), str(copy), str(a.seeds), str(a.jobs)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+
+    r = run()
+    if r.returncode:
+        sys.exit(f"{r.stdout}without an error the tree has to be the same as the base")
     missed = 0
     print(f"{'error':<66} {'of ' + str(a.seeds):>8} {'first':>6}  what differed first", flush=True)
-    for name, old, new in read(HERE / "mutations.txt"):
-        if a.only not in name:
-            continue
+    for name, old, new in entries:
         files = sorted((copy / "src").iterdir()) + sorted((copy / "include").rglob("*.h"))
         found = [(p, m) for p in files if p.suffix in (".cpp", ".h", ".inc")
                  for m in re.finditer(pattern(old), p.read_text(encoding="utf-8"))]
@@ -67,8 +78,7 @@ def main():
         text = path.read_text(encoding="utf-8")
         path.write_text(text[:m.start()] + new + text[m.end():], encoding="utf-8")
         try:
-            r = subprocess.run([str(HERE / "run.sh"), str(copy), str(a.seeds), str(a.jobs)], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            r = run()
         finally:
             path.write_text(text, encoding="utf-8")
         n = re.search(r"^(\d+) seeds differ: (\d+)", r.stdout, re.M)

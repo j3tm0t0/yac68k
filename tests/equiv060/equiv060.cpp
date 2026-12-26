@@ -1,5 +1,5 @@
 // Is the 68060 of this library the same as that of another one? Runs random programs (program.h) and prints a hash of
-// everything that a program that embeds the core can see. Built once with each library, by run.sh, which compares the
+// what a program that embeds the core can see (below). Built once with each library, by run.sh, which compares the
 // output and shows the first difference.
 //
 //   equiv060 [options] SEED [COUNT]      one line for each seed: the seed, its hash, slices, clocks
@@ -9,6 +9,8 @@
 //     -s               no hashes: what the programs do (instructions, vectors, hits, pairs, stalls), counted with step()
 //     -e PERCENT       the length of a seed: percent of the normal number of slices
 //     -p               Cpu::pc() in the Bus calls too
+//     -g               the registers and translate() of the access in the Bus calls too. The library does not promise when
+//                      an instruction changes them, so another version can differ here and be right
 //     -x HASH          exit status 1 if the hash of all seeds together is not this one: the test m68060_equiv_test, with
 //                      the hash of 1.2.1. A change that is meant to change the 68060 (or program.h) puts the new one in
 //                      CMakeLists.txt, after run.sh has shown that nothing else changed
@@ -38,7 +40,8 @@ using m68k::Model;
 // ---- the hash and the trace ----
 
 static uint64_t hash;
-static bool tracing = false, withPc = false;
+static bool tracing = false, withPc = false, withRegisters = false;
+static void registers();
 static inline void mix(uint64_t v) {
     hash = (hash ^ v) * 0x9fb21c651e98df25ull;
     hash ^= hash >> 32;
@@ -102,11 +105,15 @@ static m68k::M68060Unit units[2];
 static m68k::M68060Fpu fpus[2];
 // Memory for decoded instructions, if the library takes it (M68060Unit::setBlockMemory()): its size and place by the
 // seed. It must not change anything that can be seen
-alignas(8) static char blockMemory[2][(1 << 20) + 64];
 template <class UNIT>
 static auto giveMemory(UNIT& u, int i, uint32_t seed, int) -> decltype(UNIT::MIN_BLOCK_MEMORY, void()) {
-    if (!u.setBlockMemory(blockMemory[i] + seed % 61, seed % 3 ? sizeof blockMemory[i] - 64 : UNIT::MIN_BLOCK_MEMORY))
-        abort();
+    alignas(8) static char memory[2][(1 << 20) + 64];
+    if (seed % 4 == 3) {
+        (void)u.setBlockMemory(nullptr, 0); // without
+    } else if (!u.setBlockMemory(memory[i] + seed % 61, seed % 3 ? sizeof memory[i] - 64 : UNIT::MIN_BLOCK_MEMORY)) {
+        fprintf(stderr, "setBlockMemory() failed\n");
+        exit(2);
+    }
 }
 template <class UNIT> static void giveMemory(UNIT&, int, uint32_t, long) {}
 alignas(void*) static unsigned char extensions[2][Cpu::extensionSize(2)];
@@ -125,6 +132,7 @@ struct Events {
     uint32_t total = 0;
     int waits = 0;        // fixed ones, by the address
     uint32_t inhibit = 0; // areas of 64 KB that Bus::cacheInhibit() keeps out of the caches
+    int failWrite = 0;    // the write that ends with a bus error, counted from the next one; 0: none
 };
 static Events ev;
 static uint64_t events[7]; // how many of each: printStats()
@@ -133,8 +141,8 @@ static Rng br(0); // the random numbers of the Bus
 static void setFast(uint32_t page, uint32_t how) { // bit 0: supervisor reads, 1: its writes, 2, 3: the user's
     uint8_t* const at = mem + ((page & 15) << 16);
     for (int i = 0; i < 2; i++) {
-        (void)cpus[i]->setFastPage32(true, page, how & 1 ? at : nullptr, how & 2 ? at : nullptr);
-        (void)cpus[i]->setFastPage32(false, page, how & 4 ? at : nullptr, how & 8 ? at : nullptr);
+        mix(cpus[i]->setFastPage32(true, page, how & 1 ? at : nullptr, how & 2 ? at : nullptr));
+        mix(cpus[i]->setFastPage32(false, page, how & 4 ? at : nullptr, how & 8 ? at : nullptr));
     }
 }
 static uint32_t anyPage(Rng& r) { // one of those that the programs use
@@ -146,10 +154,11 @@ static uint32_t anyFast(Rng& r) {
     return how[r.below(6)];
 }
 // A place of the code that changes, in memory
-static void flipCode(Rng& r, uint32_t& addr) {
+static void flipCode(Rng& r, bool known) { // known: to the caches
     if (!program->patchCount) return;
     const Patch& c = program->patches[r.below((uint32_t)program->patchCount)];
-    addr = c.addr;
+    const uint32_t addr = c.addr;
+    if (known) mix(cpu->cacheSnoopWrite(addr, 2));
     mem[addr] ^= (uint8_t)(c.flip >> 8);
     mem[addr + 1] ^= (uint8_t)c.flip;
 }
@@ -208,12 +217,19 @@ struct TestBus : m68k::Bus {
     }
     void before(uint32_t a, bool write, int fc) {
         if (ev.waits && !ev.depth && ev.on) cpu->addCycles((int)((a >> 17) & 3) * ev.waits);
+        if (write && ev.failWrite && !--ev.failWrite) cpu->busError(a, write, fc);
         if (--ev.left <= 0) event(a, write, fc);
     }
     void note(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc) {
         mix((uint64_t)a << 32 | v);
         mix(cpu->cycles() << 8 ^ (uint64_t)kind << 3 ^ (uint64_t)fc);
         if (withPc) mix(cpu->pc());
+        if (withRegisters) {
+            registers();
+            m68k::Translation t;
+            mix(cpu->translate(a, fc & 3 ? fc : 5, (kind & 1) != 0, t));
+            mix((uint64_t)t.physical << 32 | (uint32_t)t.fault << 8 | (uint32_t)t.cacheMode);
+        }
         if (tracing) {
             printf("  %s %08x %x fc%d @%llu", name, a, v, fc, (unsigned long long)cpu->cycles());
             if (withPc) printf(" pc %08x", cpu->pc());
@@ -455,6 +471,7 @@ struct Seed {
         } else {
             for (int i = 0; i < 4; i++)
                 if (r.one(2)) st.tc[i] |= r.next() & 0x03de;
+            if (r.one(16)) st.tc[1] |= 0x20; // no writes at all
         }
         for (int i = 0; i < 4; i++) st.itt[i] = ttr(false), st.dtt[i] = ttr(true);
         if (mmu && r.pct(60)) st.itt[0] = st.dtt[0] = st.itt[1] = st.dtt[1] = 0;
@@ -473,6 +490,7 @@ struct Seed {
         }
         if (!ev.total) ev.period = 0;
         ev.left = 1;
+        ev.failWrite = 0;
         ev.waits = r.one(4) ? 1 + (int)r.below(3) : 0;
         ev.inhibit = r.one(4) ? r.next() & r.next() & 0xfffe : 0;
     }
@@ -593,7 +611,7 @@ struct Seed {
 
     // Something from the outside between two slices
     void outside() {
-        const uint32_t k = r.below(26);
+        const uint32_t k = r.below(32);
         if (tracing) printf(" outside %u\n", k);
         switch (k) {
         case 0: case 1: // saved and loaded again
@@ -629,9 +647,8 @@ struct Seed {
         case 8: case 9: case 10: { // the code changes in memory, and the caches know it or not
             const uint32_t n = 1 + r.below(4);
             for (uint32_t i = 0; i < n; i++) {
-                uint32_t at = CODE;
-                flipCode(r, at);
-                if (!r.one(3)) deviceWrites(at, 2);
+                const bool known = !r.one(3);
+                flipCode(r, known);
             }
             break;
         }
@@ -707,8 +724,43 @@ struct Seed {
             if (model == Model::M68060) need(fpus[active].setRegisters(f), "M68060Fpu::setRegisters");
             break;
         }
+        case 25: // memory for decoded instructions: another place, or none
+            giveMemory(units[active], active, r.below(1000), 0);
+            break;
+        case 26: case 27: { // a bus error in a snoop, which writes what only the caches have
+            const bool write = r.one(3);
+            const uint32_t at = r.one(2) ? 0 : (uint32_t)DATA, n = r.one(2) ? 0x100000 : 0x4000;
+            ev.on = true;
+            ev.failWrite = 1 + (int)r.below(6);
+            mix(write ? cpu->cacheSnoopWrite(at, n) : cpu->cacheSnoopRead(at, n));
+            ev.failWrite = 0;
+            ev.on = false;
+            break;
+        }
+        case 28: refused(); break;
+        case 30: ev.failWrite = 1 + (int)r.below(r.one(2) ? 4 : 60); break; // in what runs next, also in a push
+        case 29: // an NMI that is gone before the CPU looks, and one that stays for a while
+            cpu->setIPL(7);
+            if (r.one(3)) returned(cpu->step());
+            cpu->setIPL(0);
+            break;
         default: enter((int)r.below(Program::BLOCKS)); break;
         }
+    }
+    // States with a wrong value: the load functions say no, and change nothing (what follows shows that)
+    void refused() {
+        save(now);
+        switch (r.below(8)) {
+        case 0: now.c.version ^= 1; break;
+        case 1: now.c.flagX = 2; break;
+        case 2: now.c.ipl = 9; break;
+        case 3: now.m.version ^= 1; break;
+        case 4: now.m.data.counter = 4; break;
+        case 5: now.m.inst.tag[r.below(64)] ^= 0x4000; break; // mostly another set
+        case 6: now.k.version ^= 1; break;
+        default: now.k.data.tag[r.below(512)] ^= 0x800; break;
+        }
+        load(now);
     }
 
     // The handlers, vectors and tables as they were, for a CPU that has lost its way
@@ -760,12 +812,12 @@ struct Seed {
             }
             const bool one = r.one(2);
             for (int i = 0; i < 2; i++) {
-                cpus[i]->setExtension(extensions[i], sizeof extensions[i]);
-                for (int k = 1; k < 4; k++) cpus[i]->setBusClass(k, c[k]);
+                mix(cpus[i]->setExtension(extensions[i], sizeof extensions[i]));
+                for (int k = 1; k < 4; k++) mix(cpus[i]->setBusClass(k, c[k]));
             }
             for (uint32_t page = 0; page < 48; page++) {
                 const uint32_t n = one ? 1 : r.below(4);
-                for (int i = 0; i < 2; i++) cpus[i]->setPageClass(page < 32 ? page : page + 224, 1, (int)n);
+                for (int i = 0; i < 2; i++) mix(cpus[i]->setPageClass(page < 32 ? page : page + 224, 1, (int)n));
             }
         }
         const uint32_t fast = r.below(3); // none, all, some
@@ -775,7 +827,7 @@ struct Seed {
         cpu->reset();
         registers();
         setMmu(), setPcr(st.pcr[0]), setCacr(st.cacr[0]);
-        if (r.one(12)) (void)cpu->setCacheDisabled(true);
+        if (r.one(12)) need(cpu->setCacheDisabled(true), "setCacheDisabled");
 
         const int episodes = 6, each_ = 32, slices = episodes * each_ * percent / 100;
         for (int n = 0; n < slices; n++) {
@@ -823,13 +875,14 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "-c")) each = true;
         else if (!strcmp(argv[i], "-s")) counting = true;
         else if (!strcmp(argv[i], "-p")) withPc = true;
+        else if (!strcmp(argv[i], "-g")) withRegisters = true;
         else if (!strcmp(argv[i], "-x") && i + 1 < argc) expected = argv[++i];
         else if (!strcmp(argv[i], "-e") && i + 1 < argc) percent = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-t") && i + 2 < argc) first = atoi(argv[i + 1]), last = atoi(argv[i + 2]), i += 2;
         else break;
     }
     if (i >= argc || argv[i][0] == '-') {
-        fprintf(stderr, "equiv060 [-c] [-s] [-p] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
+        fprintf(stderr, "equiv060 [-c] [-s] [-p] [-g] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
         return 2;
     }
     const uint64_t seed = strtoull(argv[i], nullptr, 0), count = i + 1 < argc ? strtoull(argv[i + 1], nullptr, 0) : 1;
