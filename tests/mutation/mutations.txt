@@ -9553,8 +9553,8 @@
 @ m68060/timing_rules_test
 
 [MC68060 facts: a Bcc that falls through has none beside it]
-- const int allows = (f.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
-+ const int allows = 0;
+- (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0);
++ 0);
 @ m68060/timing_rules_test
 
 [MC68060 facts: records with the same hash are the same]
