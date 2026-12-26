@@ -992,7 +992,14 @@ private:
             touchA(n);
             break;
         }
-        case 3: w(0xd0b0 | to | b), w((uint32_t)x << 12 | scale | 0x110); break;                 // add.l (An,Xi), full
+        case 3: { // add.l (bd,An,Xi) or move.w Dn,(bd,An,Xi), full: at times without the index register
+            const uint32_t bd = 1 + r.below(3), full = (uint32_t)x << 12 | scale | 0x100 | bd << 4 | (r.one(4) ? 0x40u : 0);
+            if (r.one(2)) w(0xd0b0 | to | b), w(full);
+            else w(0x3180 | (uint32_t)b << 9 | d), w(full);
+            if (bd == 2) w(2 * r.below(32));
+            if (bd == 3) l(2 * r.below(32));
+            break;
+        }
         case 4: w(0x2018 | to | b); break;
         case 5: w(0x2020 | to | b); break;
         case 6: w(0x2028 | to | b), w(4 * r.below(16)); break;

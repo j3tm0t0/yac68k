@@ -191,6 +191,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     Near near_[3 * PLACES]; // lines of the data cache: reads, then writes (copyback, dirty already)
     Place read_[PLACES], write_[PLACES];
     Block nowhere_;
+    struct Undo {
+        uint64_t busFree, lineFree;
+        uint32_t tag, data[4];
+        int line;
+    } undo_; // what fill() has changed last
     // Links to blocks: from bit 20 a part of the hash of the one that it leads to, so that most others are not looked at;
     // below, its place from this object in units of 64 bytes. 0: none
     enum : uint32_t { LINK = (1u << 20) - 1 };
@@ -468,6 +473,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t data = 0, slack = 0, busSlack = NO_LIMIT, passed = 0;
         uint32_t waits = 0;  // of reads, which cycles() has at once
         uint64_t waited = 0; // Cpu::addCycles() in a callback
+        bool filled = false; // it has read a line
         bool began = false;  // it found a line being read, or has read one itself. Then:
         uint32_t lineSlack;  // as busSlack, for the rest of that line
         uint32_t misread = 1; // the address of a misaligned read (misaligned060())
@@ -603,6 +609,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         m.cacheCounter_[0] = counter;
         if ((m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) || !begin(c, u, b, cyc, t)) return false;
         const uint32_t w = k.waits ? k.waits[2] : 0;
+        b->undo_.busFree = m.time_.busFree;
+        b->undo_.lineFree = m.time_.lineFree;
         const uint64_t busy = ahead(m.time_.busFree, cyc + t.passed + t.data);
         waitFor(t, busy);
         t.data += 4 + w;
@@ -612,21 +620,37 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (t.slack + left < t.busSlack) t.busSlack = t.slack + (uint32_t)left;
         t.lineSlack = t.busSlack;
         m.time_.busFree = m.time_.lineFree = now + left + 3 * (1 + w);
+        Undo& old = b->undo_;
+        old.line = i;
+        old.tag = m.cacheTag_[0][i];
         from += pa & 0xfff0;
+        for (int n = 0; n < 4; n++) old.data[n] = m.cacheData_[0][i][n];
         for (int n = 0; n < 4; n++, from += 4)
             m.cacheData_[0][i][n] = (uint32_t)from[0] << 24 | (uint32_t)from[1] << 16 | (uint32_t)from[2] << 8 | from[3];
         m.dropNear(i);
         m.cacheTag_[0][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
         b->nearBias_ = b->bias_ | LINE_BUSY;
-        t.began = true;
+        t.began = t.filled = true;
         return true;
     }
-    // A read for an instruction that then writes to a: a line only if the write goes to memory, as nothing can stop it
-    template <int S>
+    // Takes fill() back, for an instruction that execOne() does again
+    static void unfill(Core* c, Blocks* b) {
+        Unit6& m = *c->unit060_;
+        const Undo& old = b->undo_;
+        m.dropNear(old.line);
+        m.cacheTag_[0][old.line] = old.tag;
+        for (int n = 0; n < 4; n++) m.cacheData_[0][old.line][n] = old.data[n];
+        m.time_.busFree = old.busFree;
+        m.time_.lineFree = old.lineFree;
+    }
+    // A read for an instruction that then writes to a: a line only if the write goes to memory, as nothing can stop it.
+    // BUS: or to memory of the Bus with busStore(), which can take the line back
+    template <int S, bool BUS = false>
     static YAC68K_ALWAYS_INLINE bool loadFor(Core* c, const Uop* u, Blocks* b, uint32_t from, uint32_t a, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
         if (YAC68K_LIKELY((load<S, false>(c, u, b, from, cyc, steps, t, v)))) return true;
         const Place* const p = canStore<S>(c, u, b, a, cyc, t);
-        return p && p->host && load<S>(c, u, b, from, cyc, steps, t, v);
+        return (p ? p->host != nullptr : BUS && onBus<S>(b, &b->write_[(a >> 4) & (PLACES - 1)], a) && begin(c, u, b, cyc, t)) &&
+               load<S>(c, u, b, from, cyc, steps, t, v);
     }
     // Reads. False: not here, and nothing has changed
     // FILL: also if the line has to be read
@@ -667,9 +691,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
             if (S == 4 && (a & 3)) return canSplit(c, u, b, a, cyc, t, true) ? p : nullptr;
-            if ((a & (S - 1)) || !b->place(c, a, true)) return nullptr;
+            if ((a & (S - 1)) || onBus<S>(b, p, a) || !b->place(c, a, true)) return nullptr;
         }
         return begin(c, u, b, cyc, t) ? p : nullptr;
+    }
+    // Whether p is that of a for a write through the store buffer to memory of the Bus (busStore())
+    template <int S> static YAC68K_ALWAYS_INLINE bool onBus(const Blocks* b, const Place* p, uint32_t a) {
+        return p->busKey == keyOf<S>(a, b->bias_) && (*p->tag & p->mask) == p->want && (p->line || p->lines == b->linesAt(a));
     }
     // A write through the store buffer with w wait states: bufferWait060(), busBeside060()
     static YAC68K_ALWAYS_INLINE void beside(Unit6& m, uint32_t w, uint64_t cyc, Late& t) {
@@ -941,15 +969,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE BusStore busStore(Core* c, const Uop* u, Blocks* b, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps, Late& t) {
         const Place* const p = &b->write_[(a >> 4) & (PLACES - 1)];
         Unit6& m = *c->unit060_;
-        if (p->busKey != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want ||
-            (!p->line && p->lines != b->linesAt(a))) return NOT_BUS;
-        if (!begin(c, u, b, cyc, t)) return NOT_BUS;
+        if (!onBus<S>(b, p, a) || !begin(c, u, b, cyc, t)) return NOT_BUS;
         const uint64_t before = cyc + t.waits;
         c->cycles_ = before;
         c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - 1 - b->cur_->base);
         if (!c->busStore060(p->pa | (a & 15), S == 4 ? v : v & Mask<S>::v, S)) {
             m.failedWaits_ = c->cycles_ - before;
             m.failed_ = true;
+            if (t.filled) unfill(c, b);
             return FAILED;
         }
         steps += p->steps;
@@ -957,7 +984,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         // (if the callback has not taken the line away)
         if (p->line && (*p->tag & p->mask) == p->want) toLine<S>(p->line, a, v);
         t.waited = c->cycles_ - before;
-        return t.waited || c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ ? LEAVE : DONE;
+        return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ ? LEAVE : DONE;
     }
     // After LEAVE: run() goes on
     static YAC68K_NOINLINE void leaveStore(B6_ARGS) { // cyc: after it
@@ -1009,11 +1036,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }                                                                                                              \
         after;                                                                                                         \
         c->template logic<S>(v);                                                                                       \
+        cyc += t.waited;                                                                                               \
         if (done == DONE) B6_FINISH(t);                                                                                \
-        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1)) return fetchAfter(c, u, cyc, b, steps, t);           \
+        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1)) return fetchAfter(c, u, cyc - t.waited, b, steps, t);           \
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
-        cyc += time + t.waited;                                                                                        \
+        cyc += time;                                                                                                   \
         b->why_ = t.data ? LEAVE : DONE;                                                                               \
         B6_TAIL leaveStore(B6_PASS);                                                                                   \
     } while (0)
@@ -1048,7 +1076,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!(N ? nearRead<S>(b, from, both, v) : load<S, false>(c, u, b, from, cyc, both, t, v))) {
             if (N) B6_TAIL moveMem<S, false>(B6_PASS);
             movedOf<S>(c, u->ms, u->rs, from);
-            const bool ok = loadFor<S>(c, u, b, from, addrOf<S>(c, u->md, u->rd, u->imm2, u->xd), cyc, both, t, v);
+            const uint32_t to = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
+            const bool ok = u->ms == IX || u->ms == PCX || u->md == IX ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
+                                                                       : loadFor<S, true>(c, u, b, from, to, cyc, both, t, v);
             c->a_[u->rs] = old;
             if (!ok) B6_SLOW;
         }
@@ -1338,6 +1368,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const bool split = S == 4 && !N && (at & 3);
         Late t;
         if (split && !allThere(c, u, b, at, size, cyc, t, true)) B6_SLOW;
+        // (the order of the writes, from the last on, matters if the page before is written in another way)
+        if (!N && u->ms == PD && ((at ^ (at + size - 1)) & ~0xfffu)) B6_SLOW;
         for (uint32_t a = at; !split && a - at < size; a = (a & ~15u) + 16) {
             if (N) {
                 if (YAC68K_UNLIKELY(!nearLine<S>(b, a | (at & (S - 1))))) B6_TAIL movemToM<S, false>(B6_PASS);
@@ -2017,8 +2049,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             e.m = mode == 6 ? IX : PCX;
             if (ext & 0x0100) { // the full format
                 static const uint8_t more[4] = {0, 0, 1, 2};
-                n += more[(ext >> 4) & 3] + more[ext & 3];
-                e.m = -1;
+                const int bd = more[(ext >> 4) & 3];
+                if ((ext & 0xcf) || !(ext & 0x30)) e.m = -1; // an indirect one, without a register, or not legal
+                e.k = base + (bd == 2 ? (uint32_t)w[n] << 16 | w[n + 1] : bd ? sext16(w[n]) : 0);
+                n += bd + more[ext & 3];
             }
             e.fault = (uint8_t)(n - 1);
             return e;
