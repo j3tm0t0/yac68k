@@ -26,6 +26,17 @@ struct Unit040 {
     // For src/m68060_blocks.inc: how often a line of the instruction cache, a translation, and a new line in the data
     // cache have changed what was there
     uint32_t codeGen_ = 1, atcGen_ = 1, dataLines_ = 1;
+    // Lines of the data cache that the blocks have found: by bits 9-4 of the address, for reads and then for writes.
+    // dropNear(): line i has another tag, or is not dirty any more
+    enum : uint32_t { NO_KEY = 2 };
+    struct Near {
+        uint32_t key, steps;
+        uint32_t* line;
+    };
+    Near* near_ = nullptr;
+    void dropNear(int i) {
+        if (near_) near_[(i >> 2) & 63].key = near_[64 + ((i >> 2) & 63)].key = NO_KEY;
+    }
     bool anyHost_ = false; // HOST_READ was set for an entry: without fast pages no access looks for one
     uint8_t atcCounter_[2] = {}; // of the ATCs
     void forgetXlat() {
@@ -80,6 +91,7 @@ template <int SETS> struct CacheUnit040 : Unit040 {
     void clearCaches() {
         codeGen_++;
         dataLines_++;
+        for (int i = 0; i < 64; i++) dropNear(4 * i);
         for (int i = 0; i < 4 * SETS; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
         cacheCounter_[0] = cacheCounter_[1] = 0;
     }

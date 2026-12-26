@@ -183,6 +183,7 @@ public:
         blockMemory_ = size >= MIN_BLOCK_MEMORY ? memory : nullptr;
         blockSize_ = blockMemory_ ? size : 0;
         blocks_ = nullptr;
+        near_ = nullptr;
         return blockMemory_ != nullptr || memory == nullptr;
     }
 

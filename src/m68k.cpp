@@ -1,6 +1,8 @@
 // yac68k: Cpu and the MC68000 core
 #include "yac68k/m68k.h"
 
+#include <string.h>
+
 #include "yac68k/m68040.h"
 #include "yac68k/m68k_internal.h"
 
