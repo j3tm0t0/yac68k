@@ -2017,6 +2017,33 @@ that is there is not used. `set68060()` and a change to the 68060 work as for th
   TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
   PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
 
+#### Speed of the 68060
+
+Give the 68060 memory for decoded instructions if it is to be fast:
+
+```cpp
+static char blocks[2 << 20];                  // 256 KB at least, better 1 MB or more
+unit.setBlockMemory(blocks, sizeof blocks);   // the M68060Unit; false: too small
+```
+
+While the instruction cache is on, `run()` then decodes the instructions in it once, with their time, and goes from one
+to the next without looking them up again. It is still an interpreter in portable C++: it writes no code for the host.
+What the program and the Bus see stays the same, to the clock, with one difference: in a Bus callback
+`getRegisters()` may give some registers as they are before or after the instruction where it gives the other without
+this memory. `step()` does not use it, nor does `run()` with a trace bit set.
+
+- The memory is the unit's until `setBlockMemory()` is called again; `nullptr` gives it back. It holds nothing that has
+  to be saved: `saveState()` and `loadState()` work as without it.
+- Most instructions of a program go this way with their operands in the data cache, in a [fast page](#fast-pages), or
+  written to the Bus through the store buffer. A miss in the data cache, a read from the Bus, an access that faults and
+  the rarer instructions (the FPU, bit fields in memory, full index words) are executed as without the memory, one at a
+  time.
+- So what makes it fast is what makes a real 68060 fast: both caches, the store buffer, the branch cache and superscalar
+  dispatch on, and the program's memory cachable. RAM and ROM should be fast pages, as the lines of the caches are
+  filled from them.
+- The compiler should turn a call at the end of a function into a jump. Clang is told to; GCC does so with `-O2` and
+  `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs more stack.
+
 #### Choices of the 68060
 
 Where the manual says nothing or contradicts itself. The choices of the [68040](#mc68040) and the [68020](#mc68020) hold

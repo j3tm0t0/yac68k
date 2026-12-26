@@ -7,14 +7,15 @@
 //
 // What makes the results the same:
 // - The instructions of a block are in the instruction cache, in lines that hold the same words as when it was made,
-//   and the fetches would be translated without a table search and without a fault. M68060Unit::codeGen_ counts the
-//   changes of the cache and the ATCs; a block that was made or checked at another count is checked again (current()).
-//   The emulated cache does not follow writes to memory, so these need no care
+//   and the fetches would be translated without a table search and without a fault. When a line changes
+//   (Unit040::dropCode()), the blocks with words in it are not used until current() has found the words again; when a
+//   translation may have changed (atcGen_), no block is until its own has been looked up. The emulated cache does not
+//   follow writes to memory, so these need no care
 // - A block starts from one exact state of the pipelines (Past: what the last dispatches leave for the pairing and the
 //   stalls). It is made by the functions of src/m68060_timing.inc, with the state that each instruction finds. The
 //   same instructions after another past are another block
-// - An operand that is in the data cache and in the ATC, and a write that the store buffer takes, are done here. All
-//   else (a miss, a fault, the Bus, instructions without a function here) goes through execOne(), from the exact
+// - An operand that is in the data cache and in the ATC, and a write that the store buffer takes, are done here, for MOVE
+//   also one to the Bus (busStore()). All else (a miss, a fault, a read from the Bus, instructions without a function here) goes through execOne(), from the exact
 //   state before the instruction (put()). If it leaves what the block has expected, the block goes on (step())
 // - A write that waits for the store buffer takes longer than its Uop says. That is counted here (store()); if it also
 //   changes the time of the instructions after it, the block is left and another one found, for that past

@@ -744,7 +744,7 @@ struct Seed {
             units[i].~M68060Unit(), fpus[i].~M68060Fpu();
             new (&units[i]) m68k::M68060Unit(), new (&fpus[i]) m68k::M68060Fpu();
             units[i].setRevision(revision);
-            giveMemory(units[i], i, (uint32_t)seed, 0);
+            if (seed & 3) giveMemory(units[i], i, (uint32_t)seed, 0);
             if (!cpus[i]->set68060(&units[i], &fpus[i]) || !cpus[i]->setModel(model)) {
                 fprintf(stderr, "no 68060 in this library\n");
                 exit(2);
