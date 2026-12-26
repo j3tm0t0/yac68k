@@ -202,8 +202,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // below, its place from this object in units of 64 bytes. 0: none
     enum : uint32_t { LINK = (1u << 20) - 1 };
     uint32_t table_[TABLE];
-    Past pasts_[PASTS];
-    uint32_t pastCount_;
+    Past* pasts_; // behind this object: at least PASTS, and more if there is more memory; pastMask_: their number - 1
+    uint32_t pastMask_, pastCount_;
     uint16_t seen_[SEEN];
     uint32_t users_[Unit6::LINES];
     // While a block is made
@@ -215,9 +215,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static Blocks* make(void* memory, size_t size) {
         const uintptr_t at = ((uintptr_t)memory + 63) & ~(uintptr_t)63;
         const size_t lost = (size_t)(at - (uintptr_t)memory);
-        if (size < lost + sizeof(Blocks) + LEAST) return nullptr;
+        if (size < lost + sizeof(Blocks) + PASTS * sizeof(Past) + LEAST) return nullptr;
         Blocks* b = reinterpret_cast<Blocks*>(at);
-        b->arena_ = reinterpret_cast<char*>(at + ((sizeof(Blocks) + 63) & ~(size_t)63));
+        size_t pasts = PASTS; // (a program of many instructions has many; if they are too few, all blocks are made again)
+        while (pasts < 32768 && 2 * pasts * sizeof(Past) <= size / 8) pasts *= 2;
+        const uintptr_t behind = at + ((sizeof(Blocks) + 63) & ~(size_t)63);
+        b->pasts_ = reinterpret_cast<Past*>(behind);
+        b->pastMask_ = (uint32_t)pasts - 1;
+        b->arena_ = reinterpret_cast<char*>((behind + pasts * sizeof(Past) + 63) & ~(uintptr_t)63);
         const size_t reach = (size_t)LINK * 64; // more would have no link
         b->top_ = size - lost > reach ? reinterpret_cast<char*>(at + reach) : static_cast<char*>(memory) + size;
         b->drop();
@@ -243,7 +248,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < TABLE; i++) table_[i] = 0;
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
-        for (int i = 0; i < PASTS; i++) pasts_[i].used = 0;
+        for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
         forgetPlaces();
     }
     static uint32_t noKey(uint32_t i) { return (i ^ 1) << 4; } // as Unit040::dropNear()
@@ -312,14 +317,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
               (uint32_t)p.pairable << 25 | (uint32_t)p.lastMem << 26) * 0x9e3779b1u;
         x ^= x >> 16;
         for (;; x++) {
-            Past& e = pasts_[x & (PASTS - 1)];
+            Past& e = pasts_[x & pastMask_];
             if (!e.used) {
-                if (pastCount_ >= PASTS * 3 / 4) return full_ = true, (uint16_t)0;
+                if (pastCount_ > pastMask_ / 4 * 3) return full_ = true, (uint16_t)0;
                 pastCount_++;
                 e = p;
-                return (uint16_t)(x & (PASTS - 1));
+                return (uint16_t)(x & pastMask_);
             }
-            if (e.same(p)) return (uint16_t)(x & (PASTS - 1));
+            if (e.same(p)) return (uint16_t)(x & pastMask_);
         }
     }
 
@@ -1621,6 +1626,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         hint_.next = &k;
         return true;
     }
+    // Whether the first instruction of k goes on into its line j (build(): it cannot be done without that)
+    static bool reaches(const Block& k, unsigned j) {
+        const Uop* const u = k.uops();
+        const int line = k.code()[u->w] >> 12;
+        return u[1].w + (line < 4 || line > 6 ? 2u : 0u) > 8 * j - ((k.pc & 12) >> 1);
+    }
     // The block for the instruction at `to` after past, if of its lines only those from first to last are not in the cache
     YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, unsigned first, unsigned last, Miss& s) {
         if ((to & 1) || full_ || (c->cacr_ & CACR060_NAI)) return false;
@@ -1644,6 +1655,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (!codeAt(c, to & ~15u, pa, atc) || pa != k->pa || atc != k->atc) continue;
             }
             if (fits(c, *k, first, last, s)) return s.next = k, true;
+            for (unsigned j = last + 1; j < k->lines(); j++)
+                if (c->findLine040(1, k->pa + 16 * j) < 0) {
+                    if (reaches(*k, j)) return false;
+                    break;
+                }
         }
         if (!seen(to)) return false;
         Block* const k = build(c, to, past, first, last);
@@ -2785,6 +2801,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const Current now = k->gen == gen_ ? YES : current(c, *k);
             if (now == YES) best = k;
             if (now == NEVER) forget(k);
+            if (now == NOT_NOW && k->xlat == gen_) { // build() does no better if its first instruction waits for a line
+                unsigned j = 0;
+                while (k->uses()[j].line >= 0) j++;
+                if (j == 0 || reaches(*k, j)) return nullptr;
+            }
         }
         if (best) {
             if (!more(c, *best) || full_) return best;
