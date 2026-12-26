@@ -192,6 +192,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     typedef Unit040::Near Near;
     Near near_[3 * PLACES]; // lines of the data cache: reads, then writes (copyback, dirty already)
     Place read_[PLACES], write_[PLACES];
+    // What place() has found for 4 KB, valid as long as the places
+    struct Page {
+        uint32_t key; // address | bias_, or NO_PAGE
+        uint32_t pa, steps;
+        uint8_t* host;
+        uint8_t mode, waits[3];
+    };
+    enum : uint32_t { PAGES = 32, NO_PAGE = ~0u };
+    Page pages_[2][PAGES]; // for reads, for writes
     Block nowhere_;
     struct Undo {
         uint64_t busFree, lineFree;
@@ -259,6 +268,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static uint32_t noKey(uint32_t i) { return (i ^ 1) << 4; } // as Unit040::dropNear()
     void forgetPlaces() {
+        for (uint32_t i = 0; i < PAGES; i++) pages_[0][i].key = pages_[1][i].key = NO_PAGE;
         for (int i = 0; i < PLACES; i++) {
             read_[i].tag = write_[i].tag = &noTag_; // that is no line
             read_[i].want = write_[i].want = 1;
@@ -876,14 +886,22 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         p.key = p.busKey = noKey((a >> 4) & (PLACES - 1));
         if (blocked_) return false;
         const bool cached = !(bias_ & UNCACHED);
-        const int fc = c->fcData();
-        uint32_t pa, steps;
-        uint8_t mode;
-        if (!where(c, a & ~15u, fc, write, pa, mode, steps)) return false;
-        CycleClass k;
-        uint8_t* const page = c->cyclePage(pa, fc, write, k);
-        for (int i = 0; i < 3; i++) p.waits[i] = k.waits ? k.waits[(write ? 3 : 0) + i] : 0;
-        p.host = page ? page + (pa & 0xffff) : nullptr;
+        Page& g = pages_[write][(a >> 12) & (PAGES - 1)];
+        if (YAC68K_UNLIKELY(g.key != ((a & ~4095u) | bias_))) {
+            const int fc = c->fcData();
+            g.key = NO_PAGE;
+            if (!where(c, a & ~4095u, fc, write, g.pa, g.mode, g.steps)) return false;
+            CycleClass k;
+            uint8_t* const page = c->cyclePage(g.pa, fc, write, k);
+            for (int i = 0; i < 3; i++) g.waits[i] = k.waits ? k.waits[(write ? 3 : 0) + i] : 0;
+            g.host = page ? page + (g.pa & 0xffff) : nullptr;
+            g.key = (a & ~4095u) | bias_;
+        }
+        const uint32_t pa = g.pa | (a & 0xff0);
+        uint32_t steps = g.steps;
+        const uint8_t mode = g.mode;
+        for (int i = 0; i < 3; i++) p.waits[i] = g.waits[i];
+        p.host = g.host ? g.host + (a & 0xff0) : nullptr;
         p.line = nullptr;
         p.precise = false;
         uint32_t *tag = &noTag_, want = 0, mask = 0;
