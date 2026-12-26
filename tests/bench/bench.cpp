@@ -4,10 +4,11 @@
 // Not a pass/fail test: CI runs it on each compiler and prints the numbers (docs/platforms.md, Compilers).
 //
 //   yac68k_bench [seconds per measurement, default 1] [model]
-//   yac68k_bench fixed bus|fast|step|short [million cycles, default 300] [model]
+//   yac68k_bench fixed bus|fast|step|slices|short [million cycles, default 300] [model]
 // model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030, 68040 or 68060, if the
 // build has it. The 68030, 68040 and 68060 can have c (both caches on), m (address translation on, with pages of 4 KB)
-// or cm after it.
+// or cm after it, and the 68060 then s: store buffer, branch cache and superscalar dispatch on, as
+// operating systems set it
 // The pages of the 68040 and 68060 are write-through, as all of the memory is without translation, so that c and cm do
 // the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
@@ -17,7 +18,8 @@
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
 // `perf stat` report), which a shared or noisy machine does not disturb as much as the time. short: a loop of long
-// words in fast pages with run(256), as embedders that run devices between short run() calls do.
+// words in fast pages with run(256), as embedders that run devices between short run() calls do. slices: the mixed
+// loop in fast pages with run(2560), 25.6 us at 100 MHz.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -160,9 +162,11 @@ void load(const uint16_t* prog, size_t n) {
     for (uint32_t i = 0; i < 16; i++) board.write32(PAGES + 4 * i, i << 12 | 0x19, 5); // write-through, M, U, resident
 }
 
-// The model of the last argument, if it names one; sets cache and mmu for the letters after it
+bool gAll = false; // the 68060's s: store buffer, branch cache and superscalar dispatch
+
+// The model of the last argument, if it names one; sets cache, mmu and gAll for the letters after it
 bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
-    cache = mmu = false;
+    cache = mmu = gAll = false;
     if (strcmp(name, "68000") == 0) {
         model = m68k::Model::M68000;
     } else if (strcmp(name, "68010") == 0) {
@@ -174,6 +178,7 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
         const char* after = name + 5;
         if (*after == 'c') cache = true, after++;
         if (*after == 'm') mmu = true, after++;
+        if (name[3] == '6' && cache && *after == 's') gAll = true, after++;
         if (*after) return false;
         model = name[3] == '3' ? m68k::Model::M68030 : name[3] == '4' ? m68k::Model::M68040 : m68k::Model::M68060;
     } else {
@@ -221,7 +226,14 @@ void startCacheAndMmu(m68k::Cpu& cpu) {
     cpu.getControlRegisters(c);
     // DE and IE (68040), EDC and EIC (68060); ED and EI; the 68020's E
     c.cacr = cpu.model() == m68k::Model::M68040 || cpu.model() == m68k::Model::M68060 ? 0x80008000 : m68030 ? 0x101 : 1;
+    if (gAll) c.cacr |= 0x20800000; // ESB and EBC
     if (!cpu.setControlRegisters(c)) fprintf(stderr, "setControlRegisters() failed\n");
+    if (gAll) {
+        m68k::Control060Registers p;
+        cpu.getControl060Registers(p);
+        p.pcr |= 1; // ESS
+        if (!cpu.setControl060Registers(p)) fprintf(stderr, "setControl060Registers() failed\n");
+    }
 }
 
 // The program never halts: if it did, the numbers would mean nothing
@@ -296,9 +308,10 @@ double cyclesPerInstruction(m68k::Cpu& cpu) {
 
 int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     const bool step = strcmp(mode, "step") == 0, shortRuns = strcmp(mode, "short") == 0;
-    const bool fast = step || shortRuns || strcmp(mode, "fast") == 0;
+    const bool slices = strcmp(mode, "slices") == 0;
+    const bool fast = step || shortRuns || slices || strcmp(mode, "fast") == 0;
     if (!fast && strcmp(mode, "bus") != 0) {
-        fprintf(stderr, "fixed: mode is bus, fast, step or short\n");
+        fprintf(stderr, "fixed: mode is bus, fast, step, slices or short\n");
         return 2;
     }
     if (!(mcycles > 0 && mcycles < 1e9)) {
@@ -324,7 +337,7 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     if (step) {
         while (cpu.cycles() < total && !cpu.halted()) cpu.step();
     } else {
-        while (cpu.cycles() < total && !cpu.halted()) cpu.run(shortRuns ? 256 : 100000);
+        while (cpu.cycles() < total && !cpu.halted()) cpu.run(shortRuns ? 256 : slices ? 2560 : 100000);
     }
     return halted(cpu) ? 1 : 0;
 }
@@ -343,7 +356,7 @@ int main(int argc, char** argv) {
                                v[3] >= '0' && v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
             fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030, 68040 or 68060 (c, m or cm after "
-                            "it)\n",
+                            "it; 68060: also cs or cms)\n",
                     argv[i]);
             return 2;
         }
