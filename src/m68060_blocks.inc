@@ -71,6 +71,12 @@ namespace detail {
     if (YAC68K_UNLIKELY(cyc >= end)) B6_TAIL atEnd(B6_PASS)
 #define B6_SLOW B6_TAIL step(B6_PASS)
 #define B6_LEAVE B6_TAIL leaveSlow(B6_PASS)
+// After load() or loadFor(), which may have read a line
+#define B6_SLOW_AFTER(t)                                                                                               \
+    do {                                                                                                               \
+        takeBack(c, b, t);                                                                                             \
+        B6_SLOW;                                                                                                       \
+    } while (0)
 
 template <int MODEL> struct Core<MODEL>::Blocks {
     typedef M68060Unit Unit6;
@@ -803,7 +809,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         t.data++; // before the read of the line
         if (!fill(c, u, b, first ? a + 2 : a, cyc, steps + (first ? CACHE_STEP : 0), t)) return false;
         t.data--;
-        return cached(c, b, a, false) && (!two || cached(c, b, a + 2, false));
+        if (cached(c, b, a, false) && (!two || cached(c, b, a + 2, false))) return true;
+        takeBack(c, b, t); // (the line has pushed out the other one)
+        return false;
     }
     // Takes fill() back, for an instruction that execOne() does again
     static void unfill(Core* c, Blocks* b) {
@@ -814,6 +822,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int n = 0; n < 4; n++) m.cacheData_[0][old.line][n] = old.data[n];
         m.time_.busFree = old.busFree;
         m.time_.lineFree = old.lineFree;
+    }
+    // For an instruction that is to leave everything as it was
+    static YAC68K_ALWAYS_INLINE void takeBack(Core* c, Blocks* b, Late& t) {
+        if (YAC68K_UNLIKELY(t.filled)) unfill(c, b), t.filled = false;
     }
     // A read for an instruction that then writes to a: a line only if the write goes to memory, as nothing can stop it.
     // BUS: or to memory of the Bus with busStore(), which can take the line back
@@ -838,7 +850,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 return true;
             }
             if (a & (S - 1)) return false;
-            if (!b->place(c, a, false) && !(FILL && fill(c, u, b, a, cyc, steps, t) && b->place(c, a, false))) return false;
+            if (!b->place(c, a, false)) {
+                if (!FILL || !fill(c, u, b, a, cyc, steps, t)) return false;
+                if (!b->place(c, a, false)) return takeBack(c, b, t), false;
+            }
         }
         if (!begin(c, u, b, cyc, t)) return false;
         steps += p->steps;
@@ -1149,7 +1164,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!c->busStore060(p->pa | (a & 15), S == 4 ? v : v & Mask<S>::v, S)) {
             m.failedWaits_ = c->cycles_ - before;
             m.failed_ = true;
-            if (t.filled) unfill(c, b);
+            takeBack(c, b, t);
             return FAILED;
         }
         steps += p->steps;
@@ -1213,7 +1228,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const BusStore done = busStore<S>(c, u, b, a, v, cyc, steps, t);                                               \
         if (done == NOT_BUS || done == FAILED) {                                                                       \
             before;                                                                                                    \
-            B6_SLOW;                                                                                                   \
+            B6_SLOW_AFTER(t);                                                                                          \
         }                                                                                                              \
         after;                                                                                                         \
         c->template logic<S>(v);                                                                                       \
@@ -1269,7 +1284,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const bool ok = u->ms == IX || u->ms == PCX || u->md == IX || u->md == PCX ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
                                                                        : loadFor<S, true>(c, u, b, from, to, cyc, both, t, v);
             c->a_[u->rs] = old;
-            if (!ok) B6_SLOW;
+            if (!ok) B6_SLOW_AFTER(t);
         }
         movedOf<S>(c, u->ms, u->rs, from);
         const uint32_t a = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
@@ -1293,7 +1308,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (!p && (u->ms == IX || u->ms == PCX || u->md == IX || u->md == PCX)) {
                 c->a_[u->rs] = old;
                 steps = none;
-                B6_SLOW;
+                B6_SLOW_AFTER(t);
             }
             if (!p) B6_BUS_STORE(S, (c->a_[u->rs] = old, steps = none), movedOf<S>(c, u->md, u->rd, a));
             store<S>(c, b, p, a, v, cyc, steps, t);
@@ -1332,7 +1347,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (OP == CMP || OP == TST) {
             if (!(N ? nearRead<S>(b, a, steps, d) : load<S>(c, u, b, a, cyc, steps, t, d))) {
                 if (N) B6_TAIL toMem<S, REG_SOURCE, OP, false>(B6_PASS);
-                B6_SLOW;
+                B6_SLOW_AFTER(t);
             }
             if (OP == CMP) c->template cmp<S>(v, d);
             else c->template logic<S>(d);
@@ -1353,11 +1368,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         } else {
             uint64_t both = steps;
             if (OP != CLR) {
-                if (!loadFor<S>(c, u, b, a, a, cyc, both, t, d)) B6_SLOW;
+                if (!loadFor<S>(c, u, b, a, a, cyc, both, t, d)) B6_SLOW_AFTER(t);
                 t.passed = 1;
             }
             const Place* const p = canStore<S>(c, u, b, a, cyc, t);
-            if (!p) B6_SLOW;
+            if (!p) B6_SLOW_AFTER(t);
             steps = both;
             store<S>(c, b, p, a, alu<S, OP>(c, v, d), cyc, steps, t);
         }
@@ -1491,10 +1506,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
         } else {
             uint64_t both = steps;
-            if (!loadFor<1>(c, u, b, a, a, cyc, both, t, v)) B6_SLOW;
+            if (!loadFor<1>(c, u, b, a, a, cyc, both, t, v)) B6_SLOW_AFTER(t);
             if (OP != BTST) {
                 const Place* const p = canStore<1>(c, u, b, a, cyc, t);
-                if (!p) B6_SLOW;
+                if (!p) B6_SLOW_AFTER(t);
                 t.passed = 1;
                 store<1>(c, b, p, a, bitOf(OP, v, bit), cyc, both, t);
             }
