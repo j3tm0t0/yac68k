@@ -1603,7 +1603,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             if (fits(c, *k, first, last, s)) return s.next = k, true;
         }
-        return false;
+        if (!seen(to)) return false;
+        Block* const k = build(c, to, past, first, last);
+        return k && fits(c, *k, first, last, s) && (s.next = k, true);
     }
     // Whether k has the words of its lines; those that are to be read (from line `first` to line `last` of it) from memory
     static bool fits(Core* c, Block& k, unsigned first, unsigned last, Miss& s) {
@@ -1617,13 +1619,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint8_t* from = nullptr;
             if (l < 0) {
                 if (j < first || j > last) return false;
-                CycleClass e;
-                from = c->cyclePage(pa, c->fcProg(), false, e);
-                if (!from || c->inhibited040(pa, c->fcProg(), true)) return false;
-                from += pa & 0xfff0;
+                from = lineAt(c, pa, s.waits[s.lines]);
+                if (!from) return false;
                 s.from[s.lines] = pa;
-                s.host[s.lines] = from;
-                s.waits[s.lines++] = e.waits ? e.waits[2] : 0;
+                s.host[s.lines++] = from;
             }
             const unsigned end = 8 * j + 8 < before + k.words ? 8 * j + 8 : before + k.words;
             for (unsigned i = j ? 8 * j : before; i < end; i += 2) {
@@ -1632,6 +1631,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
         }
         return s.lines != 0;
+    }
+    // The memory of the line at pa, if that can be read here into the instruction cache
+    static const uint8_t* lineAt(Core* c, uint32_t pa, uint32_t& waits) {
+        CycleClass e;
+        const uint8_t* const p = c->cyclePage(pa, c->fcProg(), false, e);
+        if (!p || c->inhibited040(pa, c->fcProg(), true)) return nullptr;
+        waits = e.waits ? e.waits[2] : 0;
+        return p + (pa & 0xfff0);
     }
     static uint32_t hostLong(const uint8_t* p) {
         return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -2700,6 +2707,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static uint32_t hash(uint32_t pc, uint32_t past, uint32_t cfg) {
         return ((pc >> 1) + cfg * 0x101u) * 0x9e3779b1u ^ past * 0x85ebca6bu;
     }
+    static uint16_t seenTag(uint32_t pc) { return (uint16_t)((pc >> 13) ^ (pc >> 28) ^ 0x8000); }
+    bool seen(uint32_t pc) const { return seen_[(pc >> 1) & (SEEN - 1)] == seenTag(pc); }
     // The block for the instruction at pc after past; nullptr: none (yet)
     YAC68K_NOINLINE Block* find(Core* c, uint32_t pc, uint16_t past) {
         Block* best = nullptr; // the longest
@@ -2721,9 +2730,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             return k;
         }
         // At the first time an instruction goes through execOne(), which also brings it into the cache
-        uint16_t& s = seen_[(pc >> 1) & (SEEN - 1)];
-        const uint16_t tag = (uint16_t)((pc >> 13) ^ (pc >> 28) ^ 0x8000);
-        if (s != tag) return s = tag, nullptr;
+        if (!seen(pc)) return seen_[(pc >> 1) & (SEEN - 1)] = seenTag(pc), nullptr;
         return full_ ? nullptr : build(c, pc, past);
     }
     // After build(), which uses the functions of the timing
@@ -2734,13 +2741,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->frameInstr_ = instr;
         c->flow_ = flow;
     }
-    Block* build(Core* c, uint32_t pc, uint16_t past) {
+    // first, last: these lines of it may be in memory only, and then it is not to be used before they are read. nullptr if
+    // it has none of them
+    Block* build(Core* c, uint32_t pc, uint16_t past, unsigned first = 1, unsigned last = 0) {
         uint32_t pa;
         bool atc;
         if (!codeAt(c, pc & ~15u, pa, atc)) return nullptr;
         // The words that are in the cache, in this page
         const uint32_t from = pc & ~3u;
         unsigned words = 0;
+        unsigned absent = MAXW; // the first line that is not there
         bool page = false;
         while (words < MAXW) {
             const uint32_t a = from + 2 * words;
@@ -2750,16 +2760,24 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             const uint32_t at = pa + (a - (pc & ~15u));
             const int l = c->findLine040(1, at);
-            if (l < 0) break;
-            const uint32_t v = c->unit060_->cacheData_[1][l][(at >> 2) & 3];
+            const unsigned j = ((pc & 12) + 2 * words) >> 4;
+            uint32_t v, waits;
+            if (l >= 0) {
+                v = c->unit060_->cacheData_[1][l][(at >> 2) & 3];
+            } else {
+                const uint8_t* const host = j < first || j > last ? nullptr : lineAt(c, at & ~15u, waits);
+                if (!host) break;
+                v = hostLong(host + (at & 12));
+                if (absent > j) absent = j;
+            }
             w_[words++] = (uint16_t)(v >> 16);
             w_[words++] = (uint16_t)v;
         }
         // (that the first instruction needs more is known without decode())
-        const unsigned first = (pc & 2) >> 1;
-        if (words < first + 2) return nullptr;
-        const unsigned least = first + (unsigned)Core::words060(w_[first], w_[first + 1]);
-        const int line = w_[first] >> 12;
+        const unsigned odd = (pc & 2) >> 1;
+        if (words < odd + 2) return nullptr;
+        const unsigned least = odd + (unsigned)Core::words060(w_[odd], w_[odd + 1]);
+        const int line = w_[odd] >> 12;
         if (least > words || (least + 2 > words && (line < 4 || line > 6))) return nullptr;
         STAT(3, pc);
         for (unsigned i = words; i < MAXW; i++) w_[i] = 0;
@@ -2803,8 +2821,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
             bool second = false;
-            const int first = e.end == Decoded::ALWAYS ? 1 : 0, last = e.end == Decoded::ON ? 0 : 1;
-            for (int way = first; way <= last; way++) {
+            const int from = e.end == Decoded::ALWAYS ? 1 : 0, to = e.end == Decoded::ON ? 0 : 1;
+            for (int way = from; way <= to; way++) {
                 c->beginTiming020();
                 m.ext = w_[w + 1];
                 if ((op & 0xfb80) == 0x4880) c->t020_.n = (uint16_t)popcount16(w_[w + 1]); // MOVEM
@@ -2864,6 +2882,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.n = (uint8_t)i;
         k.fall = (uint8_t)w;
         k.words = (uint8_t)((used + 1) & ~1u);
+        if (first <= last && absent >= k.lines()) return nullptr;
         const unsigned at = (k.base + 1u) >> 1;
         k.fetches[0] = fetched(((w + 1) >> 1) - at, atc);
         k.fetches[1] = fetched(((u_[i - 1].w + 1u) >> 1) - at, atc);
@@ -2894,7 +2913,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             b->uses()[j].block = offset(b);
             b->uses()[j].line = -1;
         }
-        current(c, *b); // (it is)
+        current(c, *b); // (it is, if all of its lines are there)
         const uint32_t x = hash(pc, past, cfg_);
         uint32_t& t = table_[place(x)];
         b->chain = t;
