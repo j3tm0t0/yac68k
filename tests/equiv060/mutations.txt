@@ -158,6 +158,28 @@
 - holdData_ = u.cacheData_[1][i][w];
 + holdData_ = u.cacheData_[1][i][w]; { CycleClass c; if (const uint8_t* q = cyclePage(pa, fc, false, c)) { q += pa & 0xffff; holdData_ = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3]; } }
 
+# Decoded code, by the logical address of an instruction
+[decoded code: kept while the instruction cache is off]
+- uint16_t op = ird_; curOp_ = op; if (MODEL >= 2) beginInstr020(op);
++ uint16_t op = ird_; if (MODEL == 6) { static uint32_t at[65536]; static uint16_t was[65536]; static bool sup[65536];
++ const uint32_t k = (pc_ >> 1) & 0xffff;  const bool on = (cacr_ & 0x8000) && !cacheDisabled_;
++ if (at[k] == (pc_ | 1) && (!on && sup[k] == sflag_)) op = was[k]; else { at[k] = pc_ | 1; was[k] = op; sup[k] = sflag_; } }
++ curOp_ = op; if (MODEL >= 2) beginInstr020(op);
+
+[decoded code: only CINV and CPUSH drop it]
+- uint16_t op = ird_; curOp_ = op; if (MODEL >= 2) beginInstr020(op);
++ uint16_t op = ird_; if (MODEL == 6) { static uint32_t at[65536]; static uint16_t was[65536]; static bool sup[65536];
++ const uint32_t k = (pc_ >> 1) & 0xffff; if ((op & 0xff00) == 0xf400) for (int i = 0; i < 65536; i++) at[i] = 0; const bool on = (cacr_ & 0x8000) && !cacheDisabled_;
++ if (at[k] == (pc_ | 1) && (on && sup[k] == sflag_)) op = was[k]; else { at[k] = pc_ | 1; was[k] = op; sup[k] = sflag_; } }
++ curOp_ = op; if (MODEL >= 2) beginInstr020(op);
+
+[decoded code: of the supervisor for the user, whose pages are others]
+- uint16_t op = ird_; curOp_ = op; if (MODEL >= 2) beginInstr020(op);
++ uint16_t op = ird_; if (MODEL == 6) { static uint32_t at[65536]; static uint16_t was[65536]; static bool sup[65536];
++ const uint32_t k = (pc_ >> 1) & 0xffff;  const bool on = (cacr_ & 0x8000) && !cacheDisabled_;
++ if (at[k] == (pc_ | 1) && (sup[k] != sflag_)) op = was[k]; else { at[k] = pc_ | 1; was[k] = op; sup[k] = sflag_; } }
++ curOp_ = op; if (MODEL >= 2) beginInstr020(op);
+
 [fault: the line has a write-through write that failed]
 - const int part = pieceBytes040(pa, n); n -= part; writeMemory040(
 + const int part = pieceBytes040(pa, n); n -= part; setLineBytes040(unit().cacheData_[0][i], pa & 15, part, v >> (8 * n)); writeMemory040(
