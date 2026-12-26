@@ -205,12 +205,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < PASTS; i++) pasts_[i].used = 0;
         forgetPlaces();
     }
+    static uint32_t noKey(uint32_t i) { return (i ^ 1) << 4; } // as Unit040::dropNear()
     void forgetPlaces() {
         for (int i = 0; i < PLACES; i++) {
             read_[i].tag = write_[i].tag = &noTag_; // that is no line
             read_[i].want = write_[i].want = 1;
             read_[i].mask = write_[i].mask = 0;
-            near_[i].key = near_[PLACES + i].key = Unit040::NO_KEY;
+            near_[i].key = near_[PLACES + i].key = noKey((uint32_t)i);
         }
     }
 
@@ -336,6 +337,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 (int)c->flagX_, (int)c->flagN_, (int)c->flagZ_, (int)c->flagV_, (int)c->flagC_);
         for (int i = 0; i < 8; i++) fprintf(stderr, " %x", c->d_[i]);
         for (int i = 0; i < 8; i++) fprintf(stderr, " %x", c->a_[i]);
+        uint32_t h = 0;
+        for (int i = 0; i < 512; i++) h = h * 31 + m.cacheTag_[0][i];
+        fprintf(stderr, " tags %x", h);
         fprintf(stderr, " op %04x %s\n", c->ird_, what);
     }
 #endif
@@ -541,8 +545,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (p->line) {
             toLine<S>(p->line, a, v);
             if (!p->host) {
+                Near* const r = &b->near_[(a >> 4) & (PLACES - 1)];
+                if (!(*p->tag & M68040Unit::LINE_DIRTY)) r->key = noKey((a >> 4) & (PLACES - 1)); // a read may push it (write-through)
                 *p->tag |= M68040Unit::LINE_DIRTY;
-                Near& n = b->near_[PLACES + ((a >> 4) & (PLACES - 1))];
+                Near& n = r[PLACES];
                 n.key = p->key;
                 n.steps = p->steps;
                 n.line = p->line;

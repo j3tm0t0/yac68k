@@ -27,15 +27,16 @@ struct Unit040 {
     // cache have changed what was there
     uint32_t codeGen_ = 1, atcGen_ = 1, dataLines_ = 1;
     // Lines of the data cache that the blocks have found: by bits 9-4 of the address, for reads and then for writes.
-    // dropNear(): line i has another tag, or is not dirty any more
-    enum : uint32_t { NO_KEY = 2 };
+    // dropNear(): line i has another tag, or is dirty and was not, or the reverse
     struct Near {
         uint32_t key, steps;
         uint32_t* line;
     };
     Near* near_ = nullptr;
+    // No address belongs to the key that is put there: its bits 9-4 are of another place
     void dropNear(int i) {
-        if (near_) near_[(i >> 2) & 63].key = near_[64 + ((i >> 2) & 63)].key = NO_KEY;
+        const uint32_t n = (uint32_t)(i >> 2) & 63;
+        if (near_) near_[n].key = near_[64 + n].key = (n ^ 1) << 4;
     }
     bool anyHost_ = false; // HOST_READ was set for an entry: without fast pages no access looks for one
     uint8_t atcCounter_[2] = {}; // of the ATCs

@@ -341,6 +341,7 @@ typename Core<MODEL>::Written Core<MODEL>::writeData040(uint32_t pa, uint32_t v,
             }
             if (i >= 0) {
                 const uint32_t dirty = setLineBytes040(u.cacheData_[0][i], at, n, part);
+                u.dropNear(i);
                 u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
                 memory = false;
                 if (made && !tryPush040()) return left > 0 ? Written::PUSH_FIRST : Written::PUSHED;
