@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <new>
+
 #include "program.h"
 #include "yac68k/m68060.h"
 #include "yac68k/m68060_fpu.h"
@@ -716,6 +718,7 @@ struct Seed {
         hash = 0x1234567;
         br = Rng(seed ^ 0x5555555555ull);
         style(seed);
+        memset(mem, 0, sizeof mem); // nothing of the seed before
         Program code(mem, r, st);
         program = &code;
         code.writeAll();
@@ -723,6 +726,9 @@ struct Seed {
         memcpy(original, mem, MEM);
         const uint8_t revision = (uint8_t)r.below(3);
         for (int i = 0; i < 2; i++) {
+            // new ones: reset() leaves some of what a unit holds
+            units[i].~M68060Unit(), fpus[i].~M68060Fpu();
+            new (&units[i]) m68k::M68060Unit(), new (&fpus[i]) m68k::M68060Fpu();
             units[i].setRevision(revision);
             if (!cpus[i]->set68060(&units[i], &fpus[i]) || !cpus[i]->setModel(model)) {
                 fprintf(stderr, "no 68060 in this library\n");

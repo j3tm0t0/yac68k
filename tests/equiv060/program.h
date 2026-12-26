@@ -313,7 +313,7 @@ private:
         memcpy(m + CODE + SHADOW, m + CODE, CODE_SIZE);
         for (int i = 0; i < patchCount; i++) {
             const uint32_t a = patches[i].addr;
-            if (a < CODE || !r.one(2)) continue;
+            if (a - CODE >= CODE_SIZE || !r.one(2)) continue; // those of the leaves have no copy
             m[a + SHADOW] ^= (uint8_t)(patches[i].flip >> 8);
             m[a + SHADOW + 1] ^= (uint8_t)patches[i].flip;
         }
@@ -1307,7 +1307,8 @@ private:
         uint32_t last = 0;
         for (uint32_t i = 0; i < n; i++) {
             // mostly a place of this loop: it is run again
-            const uint32_t span = (uint32_t)(r.one(4) ? patchCount : patchCount - loopPatches);
+            const bool any = r.one(4) || patchCount <= loopPatches;
+            const uint32_t span = (uint32_t)(any ? patchCount : patchCount - loopPatches);
             const Patch& c = patches[(uint32_t)patchCount - 1 - r.below(span)];
             uint32_t at = c.addr;
             const uint32_t alias = r.below(16);
