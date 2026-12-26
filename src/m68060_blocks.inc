@@ -633,6 +633,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         t.began = t.filled = true;
         return true;
     }
+    // The same for a long word at 4n + 2, if one line is missing. t: also with its clock then, which readSplit() adds again
+    static YAC68K_NOINLINE bool fillSplit(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t) {
+        if ((a & 3) != 2 || (a & 0xffe) == 0xffe || !begin(c, u, b, cyc, t)) return false;
+        const bool two = (a & 15) == 14, first = cached(c, b, a, false);
+        if (two && first == cached(c, b, a + 2, false)) return false;
+        t.data++; // before the read of the line
+        if (!fill(c, u, b, first ? a + 2 : a, cyc, steps + (first ? CACHE_STEP : 0), t)) return false;
+        t.data--;
+        return cached(c, b, a, false) && (!two || cached(c, b, a + 2, false));
+    }
     // Takes fill() back, for an instruction that execOne() does again
     static void unfill(Core* c, Blocks* b) {
         Unit6& m = *c->unit060_;
@@ -660,7 +670,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
             if (S == 4 && (a & 3)) {
-                if (!canSplit(c, u, b, a, cyc, t, false)) return false;
+                if (!canSplit(c, u, b, a, cyc, t, false) && !(FILL && fillSplit(c, u, b, a, cyc, steps, t))) return false;
                 v = readSplit(b, a, steps, t);
                 return true;
             }
