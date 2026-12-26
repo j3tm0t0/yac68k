@@ -201,9 +201,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // Links to blocks: from bit 20 a part of the hash of the one that it leads to, so that most others are not looked at;
     // below, its place from this object in units of 64 bytes. 0: none
     enum : uint32_t { LINK = (1u << 20) - 1 };
-    uint32_t table_[TABLE];
-    Past* pasts_; // behind this object: at least PASTS, and more if there is more memory; pastMask_: their number - 1
-    uint32_t pastMask_, pastCount_;
+    // Behind this object: at least TABLE and PASTS, and more if there is more memory; the masks: their number - 1
+    uint32_t* table_;
+    Past* pasts_;
+    uint32_t tableMask_, pastMask_, pastCount_;
     uint16_t seen_[SEEN];
     uint32_t users_[Unit6::LINES];
     // While a block is made
@@ -215,14 +216,18 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static Blocks* make(void* memory, size_t size) {
         const uintptr_t at = ((uintptr_t)memory + 63) & ~(uintptr_t)63;
         const size_t lost = (size_t)(at - (uintptr_t)memory);
-        if (size < lost + sizeof(Blocks) + PASTS * sizeof(Past) + LEAST) return nullptr;
+        if (size < lost + sizeof(Blocks) + TABLE * sizeof(uint32_t) + PASTS * sizeof(Past) + LEAST) return nullptr;
         Blocks* b = reinterpret_cast<Blocks*>(at);
         size_t pasts = PASTS; // (a program of many instructions has many; if they are too few, all blocks are made again)
         while (pasts < 32768 && 2 * pasts * sizeof(Past) <= size / 8) pasts *= 2;
+        size_t table = TABLE; // (for a block in 256 bytes; place() has 16 bits)
+        while (table < 65536 && table * 256 < size) table *= 2;
         const uintptr_t behind = at + ((sizeof(Blocks) + 63) & ~(size_t)63);
-        b->pasts_ = reinterpret_cast<Past*>(behind);
+        b->table_ = reinterpret_cast<uint32_t*>(behind);
+        b->tableMask_ = (uint32_t)table - 1;
+        b->pasts_ = reinterpret_cast<Past*>(behind + table * sizeof(uint32_t));
         b->pastMask_ = (uint32_t)pasts - 1;
-        b->arena_ = reinterpret_cast<char*>((behind + pasts * sizeof(Past) + 63) & ~(uintptr_t)63);
+        b->arena_ = reinterpret_cast<char*>((behind + table * sizeof(uint32_t) + pasts * sizeof(Past) + 63) & ~(uintptr_t)63);
         const size_t reach = (size_t)LINK * 64; // more would have no link
         b->top_ = size - lost > reach ? reinterpret_cast<char*>(at + reach) : static_cast<char*>(memory) + size;
         b->drop();
@@ -246,7 +251,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         codeGen_ = atcGen_ = 0;
         dataCfg_ = ~0u; // that of no CACR: look() forgets the places
         pastCount_ = 0;
-        for (int i = 0; i < TABLE; i++) table_[i] = 0;
+        for (uint32_t i = 0; i <= tableMask_; i++) table_[i] = 0;
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
@@ -456,14 +461,31 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_ENTER;
         B6_SLOW;
     }
+    // After put(): on in a block for the past that is there now, as run() does
+    static YAC68K_NOINLINE void onward(B6_ARGS) {
+        (void)u;
+        (void)steps;
+        b->why_ = AGAIN;
+        const uint16_t past = b->number(pastOf(c));
+        if (b->full_ || cyc >= end) return;
+        Block* const k = b->find(c, c->pc_, past);
+        if (!k) return;
+        b->cur_ = k;
+        b->last_ = 0;
+        u = k->uops();
+        steps = 0;
+        B6_TAIL u->fn(B6_PASS);
+    }
     // The Uop at the end of a block without a branch
     static void stop(B6_ARGS) {
         B6_ENTER;
         const Way& w = wayOf(u, 0);
         const uintptr_t last = b->last_;
         // (the last dispatch waited longer than the next block expects: run() looks for the one after this past)
-        if ((last & WAITED) && u->dispatch != NONE && b->waited_ == b->cur_->uops() + u->dispatch)
-            B6_TAIL atEnd(B6_PASS);
+        if ((last & WAITED) && u->dispatch != NONE && b->waited_ == b->cur_->uops() + u->dispatch) {
+            put(c, u, cyc, b, steps);
+            B6_TAIL onward(B6_PASS);
+        }
         if (!open(b, w)) B6_TAIL seek<0>(B6_PASS);
         Block* const n = w.next;
         steps += w.steps;
@@ -782,14 +804,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         return (u->odd & ODD_DATA) != 0;
     }
     static YAC68K_NOINLINE void again(B6_ARGS) { // cyc: after it
-        (void)end;
         // the next instruction finds what this one left, but no zero clocks
         put(c, u + 1, cyc, b, steps);
         c->t020_.carry = 0;
 #ifdef B6_DEBUG
         dump(c, "again");
 #endif
-        b->why_ = AGAIN;
+        B6_TAIL onward(B6_PASS);
     }
 #define B6_FINISH(t)                                                                                                   \
     do {                                                                                                               \
@@ -2783,7 +2804,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k->gen = 0; // no link leads to it any more
     }
     Block* at(uint32_t link) { return reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + (size_t)(link & LINK) * 64); }
-    static uint32_t place(uint32_t hash) { return hash >> 16 & (TABLE - 1); }
+    uint32_t place(uint32_t hash) const { return hash >> 16 & tableMask_; }
     static uint32_t tagOf(uint32_t hash) { return hash << 16 & ~(uint32_t)LINK; }
     static uint32_t hash(uint32_t pc, uint32_t past, uint32_t cfg) {
         return ((pc >> 1) + cfg * 0x101u) * 0x9e3779b1u ^ past * 0x85ebca6bu;
