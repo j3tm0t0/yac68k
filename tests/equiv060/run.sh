@@ -23,10 +23,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 [ $# -ge 1 ] || { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
 OUT= compared=
-# Every end but that of a comparison has the status 0 or 2
+# Where this script ends for another reason than a comparison, it has the status 0 or 2
 finish() {
     local status=$?
-    [ -z "$OUT" ] || rm -r "${OUT:?}"
+    [ -z "$OUT" ] || rm -r "${OUT:?}" || status=2
     [ "$status" = 0 ] || [ -n "$compared" ] || status=2
     exit "$status"
 }
@@ -40,7 +40,8 @@ for n in "$seeds" "$jobs" "$first" "$limit"; do
     *[!0-9]* | "" | 0?* | ??????????????*) echo "SEEDS, JOBS, FIRST and LIMIT have to be decimal numbers"; exit 2 ;;
     esac
 done
-[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] && [ "$limit" -ge 1 ] || { echo "SEEDS, JOBS and LIMIT have to be at least 1"; exit 2; }
+[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] && [ "$limit" -ge 1 ] && [ "$limit" -le 1000000 ] || {
+    echo "SEEDS, JOBS and LIMIT (at most 1000000) have to be at least 1"; exit 2; }
 base=${BASE:-v1.2.1}
 build=${BUILD:-$repo/build-equiv060}
 mkdir -p "$build"
@@ -48,26 +49,36 @@ build=$(cd "$build" && pwd)
 
 # $1: name, $2: source tree. The library and this program with it
 make_one() {
+    # The object files are good only for the sources that they were made from: by the contents, as make sees a file that
+    # changes but keeps an old time as unchanged
+    local key again=
+    key=$(cd "$2" && find CMakeLists.txt cmake include src -type f -exec cksum {} + | LC_ALL=C sort)
+    key="$key ${CXX:-} ${CMAKE_ARGS:-}"
+    [ -e "$build/$1.key" ] && [ "$key" = "$(cat "$build/$1.key")" ] || again=--clean-first
+    [ -z "$again" ] || rm -f "${build:?}/${1:?}.key"
     # shellcheck disable=SC2086
     { cmake -S "$2" -B "$build/$1" -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68060=ON -DYAC68K_BUILD_TESTS=OFF \
         -DYAC68K_BUILD_EXAMPLES=OFF ${CXX:+-DCMAKE_CXX_COMPILER="$CXX"} ${CMAKE_ARGS:-} &&
-      cmake --build "$build/$1" --parallel "$jobs" --target yac68k yac68k_fpu_060 &&
+      cmake --build "$build/$1" --parallel "$jobs" $again --target yac68k yac68k_fpu_060 &&
       "${CXX:-c++}" -std=c++11 -O2 -Wall -Wextra -DYAC68K_WITH_68060 -I "$2/include" -I "$here" \
         "$here/equiv060.cpp" "$build/$1/libyac68k.a" "$build/$1/libyac68k_fpu_060.a" -o "$build/equiv060-$1.new"
     } > "$build/$1.log" 2>&1 || { cat "$build/$1.log"; echo "the build with $2 failed"; exit 2; }
     mv "$build/equiv060-$1.new" "$build/equiv060-$1"
+    echo "$key" > "$build/$1.key"
 }
 
 commit=$(git -C "$repo" rev-parse "$base^{commit}")
 if [ ! -e "$build/src-$commit/CMakeLists.txt" ]; then
-    mkdir -p "$build/src-$commit"
-    git -C "$repo" archive "$commit" | tar -x -f - -C "$build/src-$commit"
+    new=$(mktemp -d "$build/new.XXXXXX") # whole or not there
+    git -C "$repo" archive "$commit" | tar -x -f - -C "$new"
+    mv "$new" "$build/src-$commit"
 fi
 name=base-$(echo "$commit" | cut -c1-12)
 make_one "$name" "$build/src-$commit"
 if [ "$1" = stats ]; then
     [ $# -ge 2 ] || seeds=200
-    exec "$build/equiv060-$name" -s "$first" "$seeds"
+    "$build/equiv060-$name" -s "$first" "$seeds"
+    exit 0
 fi
 tree=$(cd "$1" && pwd)
 other=test-$(printf %s "$tree" | cksum | cut -d " " -f 1)
@@ -93,20 +104,22 @@ one() {
     limited "$B" $OPTIONS "$s" "$n" > "$b" 2>&1 || {
         local status=$?
         case $status in
-        126 | 127) echo "the program of the tree did not start: seeds $s, $n" >> "$OUT/differs" ;;
+        2 | 126 | 127) # equiv060 has 2 when it cannot begin; an error of the 68060 cannot make it
+            echo "the program of the tree did not run: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" >> "$OUT/differs" ;;
         *) echo "seeds $s, $n: exit status $status of the tree" >> "$OUT/differs" ;;
         esac
     }
     # The base has to give one line for every seed: two programs that both stop early would be the same
     awk -v s="$s" -v n="$n" '
-        $1 != s + NR - 1 || NF != 4 || length($2) != 16 || $2 ~ /[^0-9a-f]/ || $3 != 192 || $4 !~ /^[0-9]+$/ { bad = 1 }
+        $1 !~ /^[0-9]+$/ || $1 != s + NR - 1 || $3 !~ /^192$/ || $4 !~ /^[0-9]+$/ || NF != 4 { bad = 1 }
+        length($2) != 16 || $2 ~ /[^0-9a-f]/ { bad = 1 }
         { c += $4 } END { print NR, c; exit bad || NR != n }' "$a" > "$OUT/$s.ok" ||
         echo "the base failed: seeds $s, $n: not the lines of these seeds" >> "$OUT/differs"
     if cmp -s "$a" "$b"; then
         rm "${a:?}" "${b:?}"
     else
         diff "$a" "$b" | sed -n 's/^< \([0-9]*\) .*/\1/p' > "$OUT/$s.bad"
-        [ -s "$OUT/$s.bad" ] || echo "seeds $s, $n: the tree prints more than the lines of the seeds" >> "$OUT/differs"
+        [ -s "$OUT/$s.bad" ] || echo "seeds $s, $n: the outputs differ, but not in the line of a seed of the base" >> "$OUT/differs"
         echo "seeds $s, $n: not the same" >> "$OUT/differs"
     fi
 }
@@ -130,6 +143,6 @@ if [ -n "$bad" ]; then
 fi
 echo "FAIL"
 # Such a failure says nothing about the 68060 of the tree
-! grep -q -e '^the base failed' -e 'did not start' "$OUT/differs" || exit 2
+! grep -q -e '^the base failed' -e '^the program of the tree did not run' "$OUT/differs" || exit 2
 compared=1
 exit 1

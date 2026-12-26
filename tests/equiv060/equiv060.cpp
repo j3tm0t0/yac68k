@@ -254,13 +254,16 @@ struct TestBus : m68k::Bus {
         }
         if (--ev.left <= 0) event(x);
     }
+    static void observed() { // what a callback can read, with -p and -g
+        if (withPc) mix(cpu->pc());
+        if (withRegisters) registers();
+    }
     void note(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc) {
         mix((uint64_t)a << 32 | v);
         mix(cpu->cycles());
         mix(kind << 8 | (uint32_t)fc);
-        if (withPc) mix(cpu->pc());
+        observed();
         if (withRegisters) {
-            registers();
             m68k::Translation t;
             const bool write = strstr(name, "rite") != nullptr;
             mix(cpu->translate(a, fc & 3 ? fc : 5, write, t));
@@ -325,13 +328,13 @@ struct TestBus : m68k::Bus {
     }
     void resetDevices() override { note("resetDevices", 10, 0, 0, 0); }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
-        before("cpuSpaceRead", 11, a, 0, 7, false);
+        before("cpuSpaceRead", 11 | (uint32_t)size << 8, a, 0, 7, false);
         v = br.next();
         note("cpuSpaceRead", 11, a, v, size);
         return !br.one(3);
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
-        before("cpuSpaceWrite", 12, a, v, 7, true);
+        before("cpuSpaceWrite", 12 | (uint32_t)size << 8, a, v, 7, true);
         note("cpuSpaceWrite", 12, a, v, size);
         return !br.one(3);
     }
@@ -350,7 +353,8 @@ struct TestBus : m68k::Bus {
         mix((uint64_t)a << 32 | v);
         mix(cpu->cycles());
         mix((uint32_t)fc);
-        if (tracing) printf("  peek32 %08x %x fc%d\n", a, v, fc);
+        observed(); // without translate(), which calls this
+        if (tracing) printf("  peek32 %08x %x fc%d @%llu\n", a, v, fc, (unsigned long long)cpu->cycles());
         return true;
     }
 };
