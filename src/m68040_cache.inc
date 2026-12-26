@@ -244,6 +244,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, 
 // is only in fill_, as far as it could be read; a dirty line i stays, a clean one is invalid (UM40 4-12, 7-37)
 template <int MODEL> bool Core<MODEL>::allocate040(int cache, int i, uint32_t pa, int fc, bool fast) {
     Unit& u = unit();
+    (cache ? u.codeGen_ : u.dataLines_)++;
     if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_DIRTY)) u.cacheTag_[cache][i] = 0;
     if (!readLine040(pa, fc, fast)) return false;
     if (cache == 0) takeLine040(i);
@@ -501,9 +502,10 @@ template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, 
                 const uint32_t tag = u.cacheTag_[cache][i];
                 const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
                 if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
-                if (pass > 0)
+                if (pass > 0) {
                     u.cacheTag_[cache][i] = 0;
-                else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
+                    if (cache) u.codeGen_++;
+                } else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
                     ok = snoopPush040(i) && ok;
             }
         }
@@ -544,6 +546,7 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
                     if (scope != 1 && u.pushDirty_) lines++;
                 } else {
                     u.cacheTag_[cache][i] = 0;
+                    if (cache) u.codeGen_++;
                 }
             }
         }

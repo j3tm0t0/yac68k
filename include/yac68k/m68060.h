@@ -174,6 +174,18 @@ public:
     void setRevision(uint8_t r) { revision_ = r; }
     uint8_t revision() const { return revision_; }
 
+    // Memory for decoded instructions, which make the 68060 many times as fast while its instruction cache is on
+    // (README, "Speed of the 68060"); what it does is the same with them, to the clock. size: at least MIN_BLOCK_MEMORY
+    // bytes, better 1 Mbyte or more; any address. The memory is the unit's until this is called again, with nullptr to
+    // go on without. Not from a Bus callback. False if size is too small: then it has none
+    static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
+    bool setBlockMemory(void* memory, size_t size) {
+        blockMemory_ = size >= MIN_BLOCK_MEMORY ? memory : nullptr;
+        blockSize_ = blockMemory_ ? size : 0;
+        blocks_ = nullptr;
+        return blockMemory_ != nullptr || memory == nullptr;
+    }
+
 private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
@@ -197,6 +209,8 @@ private:
     // The most clocks that an FP instruction goes on beside the integer unit: FSQRT.L with memory indirect addressing,
     // 70 + 2 + 3 (Table 10-25 and its notes) less the 1 in the OEP
     static constexpr uint64_t FPU_AHEAD = 74;
+    void *blockMemory_ = nullptr, *blocks_ = nullptr; // blocks_: Core<6>::Blocks in it, made by the next run()
+    size_t blockSize_ = 0;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 

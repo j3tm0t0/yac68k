@@ -192,6 +192,8 @@ bool selectModel(m68k::Cpu& cpu, m68k::Model model) {
     static m68k::M68040Fpu fpu;
     static m68k::M68060Unit unit060;
     static m68k::M68060Fpu fpu060;
+    static char blockMemory[2 << 20];
+    if (!getenv("NO_BLOCKS")) unit060.setBlockMemory(blockMemory, sizeof blockMemory);
     if (model == m68k::Model::M68040) (void)cpu.set68040(&unit, &fpu);
     if (model == m68k::Model::M68060) (void)cpu.set68060(&unit060, &fpu060);
     if (!cpu.setModel(model)) {
