@@ -13,9 +13,13 @@ template <int MODEL> uint16_t Core<MODEL>::index_[65536];
 template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::handlers_[Core<MODEL>::MAX_HANDLERS];
 template <int MODEL> int Core<MODEL>::handlerCount_ = 0;
 template <int MODEL> uint16_t Core<MODEL>::timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
-template <int MODEL> uint64_t Core<MODEL>::timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
+template <int MODEL> uint64_t Core<MODEL>::timeEntry_[MODEL >= 2 && MODEL != 6 ? MAX_HANDLERS : 1];
+template <int MODEL> uint16_t Core<MODEL>::factIndex060_[MODEL == 6 ? 65536 : 1];
+template <int MODEL> Fact060 Core<MODEL>::facts060_[Core<MODEL>::MAX_FACTS060];
+template <int MODEL> int Core<MODEL>::factCount060_ = 0;
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
+template <int MODEL> constexpr int Core<MODEL>::MAX_FACTS060;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
 template <int MODEL> constexpr bool Core<MODEL>::HAS_COP;
 #endif
@@ -958,10 +962,13 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) {
         beginTiming020();
         t020_.op = op;
-        if (MODEL == 6) beginInstr060(op); // src/m68060_timing.inc
     }
+    const Fact060* fact = MODEL == 6 ? &beginInstr060(op) : nullptr; // src/m68060_timing.inc
     handlers_[index_[op]](this, op);
-    if (MODEL >= 2) endInstr020();
+    if (MODEL == 6)
+        endInstr060(*fact);
+    else if (MODEL >= 2)
+        endInstr020();
     if (MODEL == 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
         finishWrites040(trace && traced020());
         return true;

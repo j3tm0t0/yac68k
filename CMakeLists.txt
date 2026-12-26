@@ -282,8 +282,11 @@ if(YAC68K_BUILD_TESTS)
     # interrupts; the instructions of vector 61, LPSTOP; the FP instructions; programs with software for vector 61,
     # against other models; the caches; the lock of BUSCR; saving and loading the state after every step; the timing
     foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test lock_test
-            saved_state_test saved_state_fields_test timing_test timing_rules_test)
+            saved_state_test saved_state_fields_test timing_test timing_rules_test facts_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
+      if(t STREQUAL "facts_test")
+        target_include_directories(yac68k_m68060_${t} PRIVATE src) # its table (src/m68k_core.h)
+      endif()
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)
         target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::fpu_040) # M68040Fpu, to compare with a 68040
@@ -714,11 +717,12 @@ if(YAC68K_BUILD_TESTS)
     # that the recorder replaces and executes invalid opcodes only. Not table_thread_test: the recorder constructs a
     # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests:
     # their random programs run into opcodes by chance, others after each change of the test.
+    # Not facts_test: it runs every opcode, but compares only the length and the record.
     get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(test ${targets})
       get_target_property(libraries ${test} LINK_LIBRARIES)
       if(test MATCHES "^yac68k_.*(_test|_runner)$"
-         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m680[346]0_fast_path)_test$"
+         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m68060_facts|m680[346]0_fast_path)_test$"
          AND "yac68k::yac68k" IN_LIST libraries)
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)
