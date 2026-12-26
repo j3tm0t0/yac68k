@@ -1527,23 +1527,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_ALWAYS_INLINE bool again(Core* c, const Way& w) {
         return w.next != &nowhere_ && current(c, *w.next) == YES && !more(c, *w.next);
     }
-    // The block at the end of a way that is not known, or was made at another gen_. Nothing has changed yet: then the
-    // branch is done again
-    template <int WAY> static YAC68K_NOINLINE void seek(B6_ARGS) {
-        Block* const k = b->cur_;
-        Way& w = wayOf(u, WAY);
-        if (!WAY && k->noFall) {
-            b->longer(c, *k);
-            B6_LEAVE;
-        }
-        if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
-        Block* const n = b->find(c, WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base), k->after[WAY]);
-        if (!n) B6_LEAVE;
-        w.next = n;
-        w.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
-        B6_TAIL u->fn(B6_PASS);
-    }
-    static YAC68K_ALWAYS_INLINE bool open(const Blocks* b, const Way& w) { return YAC68K_LIKELY(w.next->gen == b->gen_); }
     // On to the block of a way
 #define B6_GO(w, way, time)                                                                                            \
     do {                                                                                                               \
@@ -1555,6 +1538,140 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         u = n->uops();                                                                                                 \
         B6_TAIL u->fn(B6_PASS);                                                                                        \
     } while (0)
+
+    // ---- A branch or jump whose fetch of the next instruction is not in the cache. The line is read here if it is in
+    // a fast page, so that nothing can go wrong, and has the words of a block from before
+    struct Miss {
+        Block* next;
+        uint32_t from[2];        // the physical addresses of the lines to be read
+        const uint8_t* host[2];  // their memory
+        uint32_t waits[2];
+        int lines;
+    };
+    // The block for the instruction at `to` after past, if all of its lines that are not in the cache are fetched on the
+    // way there: all: both long words with its first two words, otherwise only the second
+    YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, bool all, Miss& s) {
+        if ((to & 1) || full_ || (c->cacr_ & CACR060_NAI)) return false;
+        const uint32_t x = hash(to, past, cfg_), second = (to & 15) == 14;
+        for (uint32_t link = table_[place(x)], next; link; link = next) {
+            Block* const k = at(link);
+            next = k->chain;
+            if ((link & ~(uint32_t)LINK) != tagOf(x) || k->pc != to || k->past != past || k->cfg != cfg_) continue;
+            if (k->xlat != gen_) {
+                uint32_t pa;
+                bool atc;
+                if (!codeAt(c, to & ~15u, pa, atc) || pa != k->pa || atc != k->atc) continue;
+            }
+            if (fits(c, *k, all ? 0 : second, second, s)) return s.next = k, true;
+        }
+        return false;
+    }
+    // Whether k has the words of its lines; those that are to be read (from line `first` to line `last` of it) from memory
+    static bool fits(Core* c, Block& k, unsigned first, unsigned last, Miss& s) {
+        const unsigned lines = k.lines(), before = (k.pc & 12) >> 1;
+        const uint16_t* const code = k.code();
+        s.lines = 0;
+        for (unsigned j = 0; j < lines; j++) {
+            if (k.uses()[j].line >= 0) continue;
+            const uint32_t pa = k.pa + 16 * j;
+            const int l = c->findLine040(1, pa);
+            const uint8_t* from = nullptr;
+            if (l < 0) {
+                if (j < first || j > last) return false;
+                CycleClass e;
+                from = c->cyclePage(pa, c->fcProg(), false, e);
+                if (!from || c->inhibited040(pa, c->fcProg(), true)) return false;
+                from += pa & 0xfff0;
+                s.from[s.lines] = pa;
+                s.host[s.lines] = from;
+                s.waits[s.lines++] = e.waits ? e.waits[2] : 0;
+            }
+            const unsigned end = 8 * j + 8 < before + k.words ? 8 * j + 8 : before + k.words;
+            for (unsigned i = j ? 8 * j : before; i < end; i += 2) {
+                const uint32_t v = from ? hostLong(from + 2 * (i & 7)) : c->unit060_->cacheData_[1][l][(i & 7) >> 1];
+                if (v != longAt(code + (i - before))) return false;
+            }
+        }
+        return s.lines != 0;
+    }
+    static uint32_t hostLong(const uint8_t* p) {
+        return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    }
+    // Reads the lines (fetchCached040(), readLongs040()). count: the steps of the instruction cache's counter until the
+    // fetch of the first one
+    void fetchLines(Core* c, const Miss& s, uint32_t count, uint64_t cyc, Late& t) {
+        Unit6& m = *c->unit060_;
+        for (int n = 0; n < s.lines; n++) {
+            const uint32_t pa = s.from[n], w = s.waits[n];
+            const uint8_t counter = m.cacheCounter_[1];
+            m.cacheCounter_[1] = (uint8_t)(counter + count + (uint32_t)n);
+            const int i = c->victim040(1, pa);
+            m.cacheCounter_[1] = counter;
+            m.dropCode(i);
+            for (int j = 0; j < 4; j++) m.cacheData_[1][i][j] = hostLong(s.host[n] + 4 * j);
+            m.cacheTag_[1][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
+            waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
+            t.data += 5 + 4 * w;
+            t.waits += 4 * w;
+        }
+        codeGen_ = m.codeGen_;
+        dropLines(c);
+        current(c, *s.next); // (it is)
+    }
+    // Whether u can take more clocks than those of its way. One of 0 leaves another past then
+    bool longer(const Uop* u, uint32_t clk, uint16_t& past) {
+        if (clk > 1) return true;
+        if (clk) return !pasts_[u->past].carry; // (or that 1 is instead of 0)
+        Past p = pasts_[past];
+        p.carry = 0;
+        past = number(p);
+        return true;
+    }
+    // For Bcc and DBcc
+    template <int WAY> static YAC68K_NOINLINE void branchMiss(B6_ARGS) {
+        Block* const k = b->cur_;
+        const Way& w = wayOf(u, WAY);
+        const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
+        uint16_t past = k->after[WAY];
+        uint32_t time = w.clk;
+        if (!b->longer(u, time, past)) B6_LEAVE;
+        Miss s;
+        Late t;
+        if (!b->missed(c, to, past, WAY != 0, s)) B6_LEAVE;
+        if (b->pasts_[past].pairable && ahead(c->unit060_->time_.busFree, cyc)) B6_LEAVE;
+        const uint32_t before = (uint32_t)(steps >> 32) + k->fetches[WAY];
+        b->fetchLines(c, s, WAY ? before + (s.from[0] != s.next->pa) : before - 1, cyc, t);
+        time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
+        if ((k->code()[u->w] >> 12) == 5) { // DBcc
+            uint32_t& d = c->d_[u->rd];
+            if (WAY) d--;
+            else if (!c->cond(u->rs)) d |= 0xffff;
+        }
+        Way now;
+        now.next = s.next;
+        now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? s.next->jumped : 0)) << 32;
+        B6_GO(now, WAY, time);
+    }
+    // The block at the end of a way that is not known, or was made at another gen_. Nothing has changed yet: then the
+    // branch is done again
+    template <int WAY> static YAC68K_NOINLINE void seek(B6_ARGS) {
+        Block* const k = b->cur_;
+        Way& w = wayOf(u, WAY);
+        const bool branch = WAY || u->fn != &stop;
+        if (!WAY && k->noFall) {
+            if (!more(c, *k)) B6_TAIL branchMiss<0>(B6_PASS);
+            k->gen = 0; // (find() is to make a longer one)
+            B6_LEAVE;
+        }
+        if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
+        Block* const n = b->find(c, WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base), k->after[WAY]);
+        if (!n && branch) B6_TAIL branchMiss<WAY>(B6_PASS);
+        if (!n) B6_LEAVE;
+        w.next = n;
+        w.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
+        B6_TAIL u->fn(B6_PASS);
+    }
+    static YAC68K_ALWAYS_INLINE bool open(const Blocks* b, const Way& w) { return YAC68K_LIKELY(w.next->gen == b->gen_); }
 
     template <int CC> static void bcc(B6_ARGS) {
         B6_ENTER;
@@ -1616,6 +1733,44 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // JMP, JSR, BSR and RTS. The time of a jump depends on its direction. It cannot be beside another instruction in
     // the pipelines, so no wait of an earlier one matters after it
     enum { JMP, JSR, RTS };
+    // JSR and BSR: the first word at the target is fetched before the push, or after it
+    template <int OP> static YAC68K_NOINLINE void jumpMiss(B6_ARGS) {
+        Block* const k = b->cur_;
+        const uint32_t sp = c->a_[7];
+        const bool bsr = OP == JSR && (k->code()[u->w] >> 12) == 6;
+        Late t;
+        Miss s;
+        uint32_t to;
+        const Place* p = nullptr;
+        uint64_t all = steps;
+        if (OP == RTS) {
+            if (!load<4, false>(c, u, b, sp, cyc, all, t, to)) B6_LEAVE;
+        } else {
+            to = addrOf<4>(c, u->ms, u->rs, u->imm, u->xs);
+            if (OP == JSR && !(p = canStore<4>(c, u, b, sp - 4, cyc, t))) B6_LEAVE;
+            if (OP == JSR && !bsr && (to & 15) == 14) B6_LEAVE; // (the push is between the two lines)
+        }
+        const Way& times = wayOf(u, 0);
+        uint32_t time = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.target : times.clk;
+        uint16_t past = k->after[1];
+        if (!b->longer(u, time, past) || !b->missed(c, to, past, true, s)) B6_LEAVE;
+        const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
+        if (!bsr) b->fetchLines(c, s, count, cyc, t);
+        if (OP == RTS) c->a_[7] = sp + 4;
+        if (OP == JSR) {
+            store<4>(c, b, p, sp - 4, u->imm2, cyc, all, t);
+            c->a_[7] = sp - 4;
+        }
+        if (bsr) b->fetchLines(c, s, count, cyc, t);
+        if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
+        if (YAC68K_UNLIKELY(t.began) && u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
+        time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
+        Way now;
+        now.next = s.next;
+        now.steps = (uint64_t)(k->fetches[1] + s.next->jumped) << 32;
+        steps = all;
+        B6_GO(now, 1, time);
+    }
     template <int OP, bool N> static void jumps(B6_ARGS) {
         B6_ENTER;
         Late t;
@@ -1641,7 +1796,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         const Way& w = wayOf(u, 1);
         if (YAC68K_UNLIKELY(w.target != to || !open(b, w)))
-            if (!seekJump(c, u, b, to)) B6_LEAVE;
+            if (!seekJump(c, u, b, to)) B6_TAIL jumpMiss<OP>(B6_PASS);
         steps = all;
         if (OP == RTS) c->a_[7] = sp + 4;
         if (OP == JSR) {
@@ -2345,10 +2500,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         return YES;
     }
     static bool more(const Core* c, const Block& k) { return k.cut && c->findLine040(1, k.cutAt) >= 0; }
-    // A block that ended where the words in the cache did: if there are more now, find() is to make a longer one
-    void longer(const Core* c, Block& k) {
-        if (more(c, k)) k.gen = 0;
-    }
     static bool codeAt(Core* c, uint32_t la, uint32_t& pa, bool& atc) {
         uint8_t mode;
         uint32_t s;
