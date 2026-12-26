@@ -7061,8 +7061,8 @@
 @ m68040/fast_path_test
 
 [68040 fast path: fetches pass the instruction cache]
-- if (translate040_ && !instCache040()) {
-+ if (translate040_) {
+- if (!instCache040()) {
++ {
 @ m68040/fast_path_test
 
 [68040 fast path: a fetch from host memory counts as a data cycle]

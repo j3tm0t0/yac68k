@@ -903,6 +903,7 @@ public:
     [[noreturn]] void atcFault040(uint8_t why);
     YAC68K_NOINLINE uint32_t readTranslated040(uint32_t addr, int size, int fc, bool fast, bool allocate = true);
     YAC68K_NOINLINE void writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    bool fetchFault040(uint32_t addr, int fc, bool atc);
     YAC68K_NOINLINE bool fetchSlow040(uint32_t addr, int fc);
     YAC68K_NOINLINE void writeRestartTranslated040();
     void checkFrame040(uint32_t addr, int n);

@@ -436,7 +436,13 @@ template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, i
 // For fetchLong040(), with slow040_
 template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     if (failedFetch_) return false;
-    if (translate040_ && !instCache040()) {
+    if (!translate040_) {
+        // Program space maps directly with write-through caching. translate060() also clears the fault status.
+        if (MODEL == 6) unit060_->fault_ = 0;
+        if (instCache040() ? fetchCached040(addr, fc) : fetchPhysical040(addr, fc)) return true;
+        return fetchFault040(addr, fc, false);
+    }
+    if (!instCache040()) {
         t020_.fetching = true; // as in fetchPhysical040()
         const uint8_t* p = hostOperand040(addr, 4, fc, M68040Unit::HOST_READ);
         t020_.fetching = false;
@@ -451,6 +457,10 @@ template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     const bool atc = !translate040(addr, fc, false, pa, mode);
     if (!atc && (instCache040() && mode < M68040Unit::NONCACHABLE ? fetchCached040(pa, fc) : fetchPhysical040(pa, fc)))
         return true;
+    return fetchFault040(addr, fc, atc);
+}
+
+template <int MODEL> bool Core<MODEL>::fetchFault040(uint32_t addr, int fc, bool atc) {
     if (inGroup0_ && !deferred060(addr)) group0(2, addr, false, fc);
     failFetch040(addr, fc, atc);
     return false;
