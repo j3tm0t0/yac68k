@@ -74,7 +74,7 @@
 // read or a write takes no fault and no search (xlatRead_, xlatWrite_), and the host memory of a fast page (hostRead_,
 // hostWrite_). A later access finds the entry with atcHint_ and one compare of its tag, instead of a search of the 22;
 // if two pages in use share a hint, it is searched for again.
-// - translateSlow() then takes the physical address from the entry; so do the accesses of both caches and those that
+// - translate() then takes the physical address from the entry; so do the accesses of both caches and those that
 //   reach the Bus.
 // - readCycles() and writeCycles() go straight to the host memory for an operand inside one page (hostOperand()),
 //   with the bus cycles of a 32-bit port counted as ever. A page whose class has a port of 8 or 16 bits goes the way
@@ -324,6 +324,15 @@ template <int MODEL> int Core<MODEL>::atcFind(uint32_t la, int fc) const {
 // belongs to a read-modify-write sequence. CPU space (FC 7) never comes here: it has its own Bus calls
 template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::translate(uint32_t la, int fc, bool write, bool rmw) {
     if (((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) == 0) return la;
+    if (!rmw) {
+        const int k = knownEntry(la, fc, write ? xlatWrite_ : xlatRead_);
+        if (k >= 0) {
+            atcUsed_ |= (uint32_t)1 << k;
+            const uint32_t d = atcData_[k], offset = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1;
+            xlatCi_ = (d & ATC_CI) != 0;
+            return (d & ~offset) | (la & offset);
+        }
+    }
     return translateSlow(la, fc, write, rmw);
 }
 
@@ -337,15 +346,6 @@ template <int MODEL> bool Core<MODEL>::ttMatch(uint32_t tt, uint32_t la, int fc,
 }
 
 template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bool write, bool rmw) {
-    if (!rmw) {
-        const int k = knownEntry(la, fc, write ? xlatWrite_ : xlatRead_);
-        if (k >= 0) {
-            atcUsed_ |= (uint32_t)1 << k;
-            const uint32_t d = atcData_[k], offset = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1;
-            xlatCi_ = (d & ATC_CI) != 0;
-            return (d & ~offset) | (la & offset);
-        }
-    }
     // TTx: CIOUT is the OR of the CI bits of the registers that match (UM30 9-16)
     const bool t0 = ttMatch(tt0_, la, fc, write, rmw), t1 = ttMatch(tt1_, la, fc, write, rmw);
     xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
@@ -439,7 +439,7 @@ template <int MODEL> bool Core<MODEL>::atcBlocks(uint32_t la, int fc) const {
     return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
 }
 
-// Cpu::translate(): what translateSlow() would do now for a read or a write, without the bus and without a change. The
+// Cpu::translate(): what translate() would do now for a read or a write, without the bus and without a change. The
 // table search is that of PTEST, with descriptors from peekLong(). Its U and M are not written: if tables overlap so
 // that a search reads a descriptor that it has changed itself, the result can differ
 template <int MODEL> void Core<MODEL>::translateOnly030(uint32_t la, int fc, bool write, Translation& t) const {

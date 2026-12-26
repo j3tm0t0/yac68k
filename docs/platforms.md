@@ -208,7 +208,8 @@ million instructions of the mixed loop, rounded here to two decimals. The other 
 Object sizes in bytes. The 64-bit host is macOS arm64. The 32-bit target is ARM Cortex-M3 with
 `arm-none-eabi-g++` and the `jmp_buf` of [the bare-metal test](../tests/baremetal/baremetal_setjmp.h).
 Alignment and the size of `jmp_buf` depend on the target. On i386, 64-bit integers require only 4-byte
-alignment and `sizeof(Cpu)` is 6,212 bytes. Library sizes are for the macOS Release builds above (1 KB = 1,000 bytes).
+alignment. With the macOS SDK's 72-byte `jmp_buf`, `sizeof(Cpu)` on i386 is 6,212 bytes. Library sizes are for
+the macOS Release builds above (1 KB = 1,000 bytes).
 
 | | 1.1.0 | now |
 | --- | ---: | ---: |

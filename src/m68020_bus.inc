@@ -164,7 +164,8 @@ YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
 
 // width: what the Bus has said for the first cycle, which is not in a fast page; 0: not asked. On the 68030 each bus
 // cycle is translated (src/m68030_mmu.inc): a cycle stays inside its long word, so inside one page, while the operand
-// may not
+// may not. When the first translated cycle covers the whole operand on the Bus, use its constant size S
+// directly. There is no partial transfer to record for a later fault.
 template <int MODEL>
 template <int S, bool FAST, bool XLATE>
 uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
@@ -179,6 +180,7 @@ uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
         width = 0;
         if (n > left) n = left;
         chargeCycle(c, n, false);
+        if (MODEL == 3 && XLATE && !p && n == S) return busReadCycle(a, S, fc);
         uint32_t part;
         if (p) {
             p += a & 0xffff; // a cycle stays inside its long word, so inside the page
@@ -243,6 +245,7 @@ void Core<MODEL>::writeLoop(uint32_t addr, uint32_t v, int fc, int width) {
         width = 0;
         if (n > left) n = left;
         chargeCycle(c, n, true);
+        if (MODEL == 3 && XLATE && !p && n == S) return busWriteCycle(a, S, v, fc);
         uint32_t part = v >> (8 * (left - n));
         if (n < 4) part &= (1u << (8 * n)) - 1;
         if (p) {
