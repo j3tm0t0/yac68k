@@ -14,7 +14,7 @@
 #   PC=1          Cpu::pc() inside the Bus calls too
 #   REGS=1        the registers and translate() inside the Bus calls too. The library does not promise when an instruction
 #                 changes them, so a difference that only this shows need not be an error
-#   LIMIT=600     seconds for one process (at most 50 seeds), then it counts as a difference
+#   LIMIT=600     seconds for one process (at most 50 seeds). If that of the tree takes longer, it counts as a difference
 #   STOP=1        no more seeds after a difference
 #
 # tests/equiv060/run.sh stats [SEEDS]: what the programs of so many seeds (200) do.
@@ -22,15 +22,25 @@ set -eu -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 [ $# -ge 1 ] || { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
+OUT= compared=
+# Every end but that of a comparison has the status 0 or 2
+finish() {
+    local status=$?
+    [ -z "$OUT" ] || rm -r "${OUT:?}"
+    [ "$status" = 0 ] || [ -n "$compared" ] || status=2
+    exit "$status"
+}
+trap finish EXIT
 seeds=${2:-2000}
 jobs=${3:-$(getconf _NPROCESSORS_ONLN)}
 first=${FIRST:-0}
-for n in "$seeds" "$jobs" "$first"; do
+limit=${LIMIT:-600}
+for n in "$seeds" "$jobs" "$first" "$limit"; do
     case $n in
-    *[!0-9]* | "" | 0?* | ??????????????*) echo "SEEDS, JOBS and FIRST have to be decimal numbers"; exit 2 ;;
+    *[!0-9]* | "" | 0?* | ??????????????*) echo "SEEDS, JOBS, FIRST and LIMIT have to be decimal numbers"; exit 2 ;;
     esac
 done
-[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] || { echo "SEEDS and JOBS have to be at least 1"; exit 2; }
+[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] && [ "$limit" -ge 1 ] || { echo "SEEDS, JOBS and LIMIT have to be at least 1"; exit 2; }
 base=${BASE:-v1.2.1}
 build=${BUILD:-$repo/build-equiv060}
 mkdir -p "$build"
@@ -67,10 +77,9 @@ A="$build/equiv060-$name" B="$build/equiv060-$other"
 STOP=${STOP:-} OPTIONS="${PC:+-p }${REGS:+-g}" END=$(( first + seeds )) CHUNK=$(( seeds / (jobs * 8) + 1 ))
 [ "$CHUNK" -le 50 ] || CHUNK=50
 OUT=$(mktemp -d "$build/out.XXXXXX")
-trap 'rm -r "${OUT:?}"' EXIT
-export A B STOP OPTIONS END CHUNK OUT LIMIT=${LIMIT:-600}
+export A B STOP OPTIONS END CHUNK OUT LIMIT=$limit
 # A command that ends after LIMIT seconds (there is no timeout(1) on macOS)
-limited() { perl -e 'alarm shift; exec @ARGV or die' "$LIMIT" "$@"; }
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "$LIMIT" "$@"; }
 export -f limited
 command -v perl > /dev/null || { echo "perl is missing"; exit 2; }
 start=$(date +%s)
@@ -79,16 +88,25 @@ one() {
     [ -z "$STOP" ] || [ ! -e "$OUT/differs" ] || return 0
     local s=$1 n=$CHUNK a b
     [ $(( s + n )) -le "$END" ] || n=$(( END - s ))
-    a=$(limited "$A" $OPTIONS "$s" "$n" 2>&1) || { echo "the base failed: seeds $s, $n" >> "$OUT/differs"; }
-    b=$(limited "$B" $OPTIONS "$s" "$n" 2>&1) || { echo "seeds $s, $n: exit status $? of the tree" >> "$OUT/differs"; }
+    a=$OUT/$s.a b=$OUT/$s.b
+    limited "$A" $OPTIONS "$s" "$n" > "$a" 2>&1 || echo "the base failed: seeds $s, $n: exit status $?" >> "$OUT/differs"
+    limited "$B" $OPTIONS "$s" "$n" > "$b" 2>&1 || {
+        local status=$?
+        case $status in
+        126 | 127) echo "the program of the tree did not start: seeds $s, $n" >> "$OUT/differs" ;;
+        *) echo "seeds $s, $n: exit status $status of the tree" >> "$OUT/differs" ;;
+        esac
+    }
     # The base has to give one line for every seed: two programs that both stop early would be the same
-    echo "$a" | awk -v s="$s" -v n="$n" '
-        $1 != s + NR - 1 || NF != 4 || length($2) != 16 || $2 ~ /[^0-9a-f]/ { bad = 1 }
-        { c += $4 } END { print NR, c; exit bad || NR != n }' > "$OUT/$s.ok" ||
+    awk -v s="$s" -v n="$n" '
+        $1 != s + NR - 1 || NF != 4 || length($2) != 16 || $2 ~ /[^0-9a-f]/ || $3 != 192 || $4 !~ /^[0-9]+$/ { bad = 1 }
+        { c += $4 } END { print NR, c; exit bad || NR != n }' "$a" > "$OUT/$s.ok" ||
         echo "the base failed: seeds $s, $n: not the lines of these seeds" >> "$OUT/differs"
-    if [ "$a" != "$b" ]; then
-        echo "$a" > "$OUT/$s.a"
-        echo "$b" | diff "$OUT/$s.a" - | sed -n 's/^< \([0-9]*\) .*/\1/p' > "$OUT/$s.bad"
+    if cmp -s "$a" "$b"; then
+        rm "${a:?}" "${b:?}"
+    else
+        diff "$a" "$b" | sed -n 's/^< \([0-9]*\) .*/\1/p' > "$OUT/$s.bad"
+        [ -s "$OUT/$s.bad" ] || echo "seeds $s, $n: the tree prints more than the lines of the seeds" >> "$OUT/differs"
         echo "seeds $s, $n: not the same" >> "$OUT/differs"
     fi
 }
@@ -111,5 +129,7 @@ if [ -n "$bad" ]; then
     "$here/first.sh" "$A" "$B" "$(echo "$bad" | head -1)" $OPTIONS || true
 fi
 echo "FAIL"
-! grep -q '^the base failed' "$OUT/differs" || exit 2 # that says nothing about the tree
+# Such a failure says nothing about the 68060 of the tree
+! grep -q -e '^the base failed' -e 'did not start' "$OUT/differs" || exit 2
+compared=1
 exit 1

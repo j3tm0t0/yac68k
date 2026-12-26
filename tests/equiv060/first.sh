@@ -3,16 +3,17 @@
 #
 #   first.sh PROGRAM_A PROGRAM_B SEED [OPTIONS]
 set -u
+failed=
 a=$1 b=$2 seed=$3
 shift 3
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/equiv060.XXXXXX") || exit 2
 trap 'rm -r "${tmp:?}"' EXIT
-limited() { perl -e 'alarm shift; exec @ARGV or die' "${LIMIT:-600}" "$@"; }
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "${LIMIT:-600}" "$@"; }
 limited "$a" "$@" -c "$seed" > "$tmp/a" || { echo "seed $seed: exit status $? with the base"; exit 2; }
-limited "$b" "$@" -c "$seed" > "$tmp/b" || echo "exit status $? with the tree under test"
+limited "$b" "$@" -c "$seed" > "$tmp/b" || { failed=$?; echo "exit status $failed with the tree under test"; }
 cmp -s "$tmp/a" "$tmp/b"
 case $? in
-0) echo "seed $seed: no difference"; exit 1 ;;
+0) echo "seed $seed: no difference${failed:+ but the exit status}"; exit 1 ;;
 1) ;;
 *) echo "seed $seed: cmp failed"; exit 2 ;;
 esac
@@ -22,9 +23,9 @@ slice=$(diff "$tmp/a" "$tmp/b" | sed -n 's/^[<>] [0-9]* \([0-9]*\) [0-9a-f]*$/\1
 # before too
 from=$(( slice > 16 ? slice - 16 : 0 ))
 limited "$a" "$@" -t "$from" "$slice" "$seed" > "$tmp/a" || { echo "seed $seed: exit status $? with the base"; exit 2; }
-limited "$b" "$@" -t "$from" "$slice" "$seed" > "$tmp/b"
-line=$(cmp "$tmp/a" "$tmp/b" | sed 's/.*line //')
-[ -n "$line" ] || { echo "seed $seed, slice $slice: the hash differs, the trace does not"; exit 1; }
+limited "$b" "$@" -t "$from" "$slice" "$seed" > "$tmp/b" || echo "exit status $? with the tree under test"
+line=$(cmp "$tmp/a" "$tmp/b" 2> /dev/null | sed 's/.*line //')
+[ -n "$line" ] || { echo "seed $seed, slice $slice: the hash differs, but the traces are the same, or one ends early"; exit 1; }
 echo "seed $seed, $(head -n "$line" "$tmp/a" | grep '^slice' | tail -1), line $line of equiv060 -t $from $slice $seed"
 echo "before it, in both:"
 head -n $(( line - 1 )) "$tmp/a" | grep -v '^    ' | tail -12

@@ -256,7 +256,8 @@ struct TestBus : m68k::Bus {
     }
     void note(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc) {
         mix((uint64_t)a << 32 | v);
-        mix(cpu->cycles() << 8 ^ (uint64_t)kind << 3 ^ (uint64_t)fc);
+        mix(cpu->cycles());
+        mix(kind << 8 | (uint32_t)fc);
         if (withPc) mix(cpu->pc());
         if (withRegisters) {
             registers();
@@ -346,8 +347,10 @@ struct TestBus : m68k::Bus {
     }
     bool peek32(uint32_t a, int fc, uint32_t& v) override {
         v = get32(at(a & ~3u));
-        mix((uint64_t)a << 32 | (uint32_t)fc);
-        if (tracing) printf("  peek32 %08x fc%d\n", a, fc);
+        mix((uint64_t)a << 32 | v);
+        mix(cpu->cycles());
+        mix((uint32_t)fc);
+        if (tracing) printf("  peek32 %08x %x fc%d\n", a, v, fc);
         return true;
     }
 };
@@ -420,8 +423,8 @@ static void states(int slice, bool last) {
         cpu->saveState(looked.c);
         visit(looked.c, m);
         if (all) {
-            cpu->saveMmu060State(looked.m);
-            cpu->saveCache060State(looked.k);
+            mix(cpu->saveMmu060State(looked.m));
+            mix(cpu->saveCache060State(looked.k));
             fpus[active].saveState(looked.f);
             visit(looked.m, m), visit(looked.k, m), visit(looked.f, m);
             mix(cpu->hasDirtyCacheLines());
@@ -920,9 +923,18 @@ struct Seed {
     uint64_t clocks = 0;
 };
 
+// A decimal number up to most. False: something else
+static bool number(const char* text, uint64_t most, uint64_t& value) {
+    value = 0;
+    const char* c = text;
+    for (; *c >= '0' && *c <= '9' && value <= most; c++) value = value * 10 + (uint64_t)(*c - '0');
+    return c != text && !*c && value <= most;
+}
+
 int main(int argc, char** argv) {
-    int first = 1, last = 0, percent = 100, i = 1;
-    bool each = false;
+    uint64_t first = 1, last = 0, percent = 100, seed = 0, count = 1;
+    int i = 1;
+    bool each = false, ok = true;
     const char* expected = nullptr;
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-c")) each = true;
@@ -930,19 +942,20 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "-p")) withPc = true;
         else if (!strcmp(argv[i], "-g")) withRegisters = true;
         else if (!strcmp(argv[i], "-x") && i + 1 < argc) expected = argv[++i];
-        else if (!strcmp(argv[i], "-e") && i + 1 < argc) percent = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "-t") && i + 2 < argc) first = atoi(argv[i + 1]), last = atoi(argv[i + 2]), i += 2;
+        else if (!strcmp(argv[i], "-e") && i + 1 < argc) ok = number(argv[++i], 10000, percent) && ok;
+        else if (!strcmp(argv[i], "-t") && i + 2 < argc) ok = number(argv[i + 1], 1000000, first) && number(argv[i + 2], 1000000, last) && ok, i += 2;
         else break;
     }
-    if (i >= argc || argv[i][0] == '-' || percent < 1 || percent > 10000) {
+    ok = ok && percent >= 1 && (argc - i == 1 || argc - i == 2) && number(argv[i], 1000000000000000ull, seed);
+    if (ok && argc - i == 2) ok = number(argv[i + 1], 1000000000000ull, count) && count >= 1;
+    if (!ok) {
         fprintf(stderr, "equiv060 [-c] [-s] [-p] [-g] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
         return 2;
     }
-    const uint64_t seed = strtoull(argv[i], nullptr, 0), count = i + 1 < argc ? strtoull(argv[i + 1], nullptr, 0) : 1;
     uint64_t all = 0;
     for (uint64_t s = seed; s < seed + count; s++) {
         Seed one(s);
-        one.run(s, percent, first, last, each);
+        one.run(s, (int)percent, (int)first, (int)last, each);
         all = (all ^ hash) * 0x9e3779b97f4a7c15ull;
         all ^= all >> 32;
     }

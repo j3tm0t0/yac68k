@@ -90,7 +90,7 @@ def main():
         lines = r.stdout.splitlines()
         first = [x[2:].strip() for x in lines if x[:2] in ("< ", "> ") and "the base, >" not in x]
         print(f"{name:<66} {n.group(1):>8} {n.group(2):>6}  {first[0][:60] if first else '(only the hash)'}", flush=True)
-    print("PASS" if not missed else f"FAIL: {missed} not found")
+    print("PASS" if not missed else f"FAIL: {missed} not found or not tested")
     return 1 if missed else 0
 
 
