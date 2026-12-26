@@ -92,8 +92,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum : uint8_t { LATE = 2 }; // Past::carry: the next instruction has waited (crossing()), so that it leaves no carry
     struct Uop;
     typedef void (*Fn)(B6_ARGS);
-    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4, FORCED = 8 }; // odd: a wait for the bus, or any clock more, changes what follows;
-    // SECOND: it is beside the one before; FORCED: 1 clock instead of 0 after one of 0 (for way 1 of a branch the next bit)
+    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4, FORCED = 8, OPCODE = 32 }; // odd: a wait for the bus, or any clock more, changes what follows;
+    // SECOND: it is beside the one before; FORCED: 1 clock instead of 0 after one of 0 (for way 1 of a branch the next bit);
+    // OPCODE: it leaves the word after it in curOp_
     struct Uop {
         Fn fn;
         uint32_t imm, imm2;    // a constant or displacement of the source and of the destination
@@ -104,10 +105,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t odd;
         uint8_t w;             // its first word in Block::words()
         uint8_t dispatch;      // the Uop of the last dispatch before it, NONE: in a block before
-        uint8_t fault, opcode; // what it leaves in faultPc_ (words from its start, 0: nothing), 1: the next word in curOp_
-        uint16_t past;         // before it
+        uint8_t fault;         // what it leaves in faultPc_ (words from its start, 0: nothing)
         uint8_t at;            // its place in the block
+        uint16_t past;         // before it
     };
+    static_assert(sizeof(void*) > 8 || sizeof(Uop) <= 32, "many Uops are read: they should take few lines of the host's cache");
     enum : uint8_t { NONE = 0xff, FAULT_TARGET = 0xff };
     struct Block;
     // Behind the last Uop of a block that ends with a branch or jump, two of these: [0] the way to the next instruction,
@@ -383,7 +385,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const Block& k = *blockOf(&e);
             const uint16_t* const code = k.code();
             const unsigned w = (&e)[1].w;
-            c->curOp_ = code[e.opcode ? w : e.w];
+            c->curOp_ = code[e.odd & OPCODE ? w : e.w];
             c->noTrace_ = c->flow_ = false;
             c->faultPcSet_ = e.fault != 0;
             if (e.fault) c->faultPc_ = k.pc + 2 * ((unsigned)e.w - k.base + e.fault);
@@ -1088,15 +1090,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->why_ = AGAIN;
     }
     // Whether the write of u, a MOVE, comes before the fetch of the last long word with the next two words: not if that is
-    // the first of the two, unless it writes from memory to an absolute long address, and not for -(An) (Uop::opcode)
+    // the first of the two, unless it writes from memory to an absolute long address, and not for -(An) (OPCODE)
     static bool fetchesAfter(const Blocks* b, const Uop* u) {
-        if (u[1].w & 1) return !u->opcode;
+        if (u[1].w & 1) return !(u->odd & OPCODE);
         return early(b->cur_->code()[u->w]);
     }
     // Whether the MOVE op writes before the fetches of its last two words: from memory to an absolute long address
     static bool early(uint16_t op) { return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c; }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
-    // of another long word: that comes now (Uop::opcode: that fetch was before the write). cyc: when it began
+    // of another long word: that comes now (OPCODE: that fetch was before the write). cyc: when it began
     static YAC68K_NOINLINE void fetchAfter(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, const Late& t) {
         const Block& k = *b->cur_;
         const uint16_t* const code = k.code();
@@ -2495,7 +2497,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         d.ahead = false;
         u.fn = nullptr;
         u.imm = u.imm2 = 0;
-        u.rs = u.rd = u.xs = u.xd = u.ms = u.md = u.fault = u.opcode = 0;
+        u.rs = u.rd = u.xs = u.xd = u.ms = u.md = u.fault = u.odd = 0;
         int n = 1;
         const bool valid = !(mode == 7 && reg > 4);
         switch (line) {
@@ -2543,7 +2545,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (f.m < 0) break;
             u.rd = f.r, u.xd = f.x, u.imm2 = f.k, u.md = (uint8_t)f.m;
             u.fault = (uint8_t)(to == 2 || to == 3 ? before + 1 : 0);
-            u.opcode = to == 4 && s != 4;
+            if (to == 4 && s != 4) u.odd = OPCODE;
             u.fn = s == 1 ? pickMove<1>(e.m, f.m) : s == 2 ? pickMove<2>(e.m, f.m) : pickMove<4>(e.m, f.m);
             break;
         }
@@ -2792,7 +2794,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         d.end = Decoded::ON;
         d.indexed = d.indexed2 = -1;
         d.words = wordsOf(w, pc, d);
-        u.fault = u.opcode = 0;
+        u.fault = u.odd = 0;
         u.fn = &other060;
     }
 
@@ -2985,7 +2987,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
             bool second = false;
-            unsigned ways = 0;
+            unsigned ways = u.odd; // (OPCODE)
             const int from = e.end == Decoded::ALWAYS ? 1 : 0, to = e.end == Decoded::ON ? 0 : 1;
             for (int way = from; way <= to; way++) {
                 c->beginTiming020();
