@@ -1318,24 +1318,32 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr060(const Fa
     const Timing020& t = t020_;
     if (t.special) return finishTiming060();
     if (!(f.varies | t.ixCount)) return charge060(dispatch060(f, 0, 0, f.clocks), f.row);
-    if (f.varies == Fact060::BRANCH) return endBranch060(f);
     endVaries060(f);
 }
 
-// The same for Bcc, BRA, BSR, DBcc and FBcc
-template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endBranch060(const Fact060& f) {
-    const bool backward = t020_.var != 0;
-    const int clocks = branchTime060(rows060[f.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
-    // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
-    const int allows = (f.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
-    charge060(dispatch060(f, 0, 0, clocks, allows), f.row);
+// The same if more than the opcode decides
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact060& known) {
+    Ended060 e;
+    const int clocks = decide060(known, e);
+    charge060(clocks, e.flags, e.rest);
 }
 
-// The same if the extension words or what the instruction did decide too. A brief index word adds only its register to
+// The dispatch of the instruction t020_.op with the facts known, after or as if after its execution: returns its
+// clocks. For Bcc, BRA, BSR, DBcc and FBcc whether it branched decides. A brief index word adds only its register to
 // what is known; with a full one, or if the first extension word decides, all is computed again
-template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact060& known) {
+template <int MODEL> int Core<MODEL>::decide060(const Fact060& known, Ended060& e) {
     const Timing020& t = t020_;
     const Timing060& m = unit060_->time_;
+    e.rest = 0;
+    e.flags = known.row;
+    if (known.varies == Fact060::BRANCH) {
+        const bool backward = t.var != 0;
+        e.clocks = branchTime060(rows060[known.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
+        e.uses = (unsigned)known.base << 8;
+        // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
+        return dispatch060(known, 0, 0, e.clocks,
+                           (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0);
+    }
     unsigned index = 0, slow = 0;
     bool again = (known.varies & Fact060::EXTENSION) != 0;
     for (int i = 0; i < t.ixCount; i++) {
@@ -1344,14 +1352,17 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact06
         index |= 1u << m.ixReg[i];
         if (m.ixSlow[i]) slow |= 1u << m.ixReg[i];
     }
-    if (!again && !(known.varies & Fact060::TIME))
-        return charge060(dispatch060(known, index, slow, known.clocks), known.row);
-    const Given060 g = given060();
-    const int code = timeRows_[index_[t.op]];
-    const Fact060 f = again ? fact060(t.op, code, g) : known;
-    int clocks = f.clocks, rest = 0;
-    if (f.varies & Fact060::TIME) clocks = rowTime060(rows060[code], t.op, g, rest);
-    charge060(dispatch060(f, index, slow, clocks), f.row, rest);
+    Fact060 f = known;
+    e.clocks = f.clocks;
+    if (again || (known.varies & Fact060::TIME)) {
+        const Given060 g = given060();
+        const int code = timeRows_[index_[t.op]];
+        if (again) f = fact060(t.op, code, g);
+        e.clocks = f.varies & Fact060::TIME ? rowTime060(rows060[code], t.op, g, e.rest) : f.clocks;
+        e.flags = f.row;
+    }
+    e.uses = (unsigned)f.base << 8 | index;
+    return dispatch060(f, index, slow, e.clocks);
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
