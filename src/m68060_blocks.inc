@@ -1522,6 +1522,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 
     // ------------------------------------------------ the end of a block
 
+    // Whether the block that a way led to can be used again: mostly only a line has gone and come back
+    YAC68K_ALWAYS_INLINE bool again(Core* c, const Way& w) {
+        return w.next != &nowhere_ && current(c, *w.next) == YES && !more(c, *w.next);
+    }
     // The block at the end of a way that is not known, or was made at another gen_. Nothing has changed yet: then the
     // branch is done again
     template <int WAY> static YAC68K_NOINLINE void seek(B6_ARGS) {
@@ -1531,6 +1535,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             b->longer(c, *k);
             B6_LEAVE;
         }
+        if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
         Block* const n = b->find(c, WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base), k->after[WAY]);
         if (!n) B6_LEAVE;
         w.next = n;
@@ -1597,6 +1602,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Block* const k = b->cur_;
         Way& w = wayOf(u, 1);
         if (to & 1) return false;
+        if (w.target == to && b->again(c, w)) return true;
         Block* const n = b->find(c, to, k->after[1]);
         if (!n) return false;
         const Way& times = wayOf(u, 0);
