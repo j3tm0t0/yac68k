@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The mixed loop in `yac68k_bench` uses fewer host instructions than in 1.2.0 on all models tested with Apple
+  Clang on arm64. The code size of `m68k.cpp.o` increased by about 6–7% with this compiler. Emulated cycles and
+  bus accesses are unchanged. See [Size and speed of the models](docs/platforms.md#size-and-speed-of-the-models).
+
 ## 1.2.0 (2026-12-26)
 
 The MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and MC68EC040, and the MC68060, MC68LC060

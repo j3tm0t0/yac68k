@@ -728,6 +728,30 @@ void testStaleCode() {
     }
 }
 
+// A short branch discards a failed prefetch. Even with that fault pending, CDIS must bypass the cached target.
+void testBranchPastFailedFetch() {
+    static m68k::Cpu cpu(&mem);
+    const char* name = "CDIS on a branch past a failed fetch";
+    if (!expect(name, "the 68020 refused", cpu.setModel(m68k::Model::M68020))) return;
+    fill();
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE + 12, 0x2700, 0);
+    steps(cpu, 1); // cache the NOP at CODE + 16
+    check(name, "target cached", (unsigned long)(cacheState(cpu).instValid >> 4 & 1), 1);
+    mem.put(CODE + 16, 2, 0x7207); // MOVEQ #7,D1
+    mem.put(CODE + 2, 2, 0x600c); // BRA.S to CODE + 16
+    cpu.setCacheDisabled(true);
+    mem.failAddr = CODE + 4;
+    start(cpu, CODE, 0x2700, 0);
+    steps(cpu, 3);
+    check(name, "prefetch failed", mem.failAddr, 0xffffffff);
+    expect(name, "target read from the Bus", readLong(CODE + 16));
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    check(name, "MOVEQ ran", r.d[1], 7);
+}
+
 // ---- A bus error while a long word is fetched for the cache marks the entry invalid (UM 5-56, 5.5.1) ----
 // With F = 1 or E = 0 the cache would not store the long word, and the entry stays as it was (README: a choice)
 
@@ -1292,6 +1316,7 @@ int main() {
     testFc2();
     testEc020Tags();
     testStaleCode();
+    testBranchPastFailedFetch();
     testBusErrorInFill();
     testState();
     testModelChange();
