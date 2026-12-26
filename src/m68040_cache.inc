@@ -246,12 +246,8 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, 
 // is only in fill_, as far as it could be read; a dirty line i stays, a clean one is invalid (UM40 4-12, 7-37)
 template <int MODEL> bool Core<MODEL>::allocate040(int cache, int i, uint32_t pa, int fc, bool fast) {
     Unit& u = unit();
-    if (cache) {
-        u.dropCode(i);
-    } else {
-        u.dataLines_++;
-        u.dropNear(i);
-    }
+    if (cache) u.dropCode(i);
+    else u.dropNear(i);
     if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_DIRTY)) u.cacheTag_[cache][i] = 0;
     if (!readLine040(pa, fc, fast)) return false;
     if (cache == 0) takeLine040(i);

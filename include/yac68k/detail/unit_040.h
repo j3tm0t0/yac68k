@@ -23,10 +23,11 @@ struct Unit040 {
     enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
     uint8_t* host_[2][64] = {};
     uint8_t known_[2][64] = {}, way_[2][16] = {};
-    // For src/m68060_blocks.inc: how often a line of the instruction cache, a translation, and a new line in the data
-    // cache have changed what was there
-    uint32_t codeGen_ = 1, atcGen_ = 1, dataLines_ = 1;
-    // Lines of the data cache that the blocks have found: by bits 9-4 of the address, for reads and then for writes.
+    // For src/m68060_blocks.inc: how often a line of the instruction cache, and a translation
+    // have changed what was there
+    uint32_t codeGen_ = 1, atcGen_ = 1;
+    // Lines of the data cache that the blocks have found: by bits 9-4 of the address, for reads and then for writes; then
+    // in steps how often this has changed there.
     // dropNear(): line i has another tag, or is dirty and was not, or the reverse
     struct Near {
         uint32_t key, steps;
@@ -36,7 +37,7 @@ struct Unit040 {
     // No address belongs to the key that is put there: its bits 9-4 are of another place
     void dropNear(int i) {
         const uint32_t n = (uint32_t)(i >> 2) & 63;
-        if (near_) near_[n].key = near_[64 + n].key = (n ^ 1) << 4;
+        if (near_) near_[n].key = near_[64 + n].key = (n ^ 1) << 4, near_[128 + n].steps++;
     }
     // Lines of the instruction cache that have changed since the blocks looked (then codeGen_ has too)
     // codeStales_ of them; more than STALE: too many to name
@@ -100,7 +101,6 @@ template <int SETS> struct CacheUnit040 : Unit040 {
     uint32_t cacheData_[2][4 * SETS][4]; // read only where a tag is valid, so not initialized
     void clearCaches() {
         for (int i = 0; i < 4 * SETS; i++) dropCode(i);
-        dataLines_++;
         for (int i = 0; i < 64; i++) dropNear(4 * i);
         for (int i = 0; i < 4 * SETS; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
         cacheCounter_[0] = cacheCounter_[1] = 0;

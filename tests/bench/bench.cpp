@@ -314,11 +314,11 @@ double cyclesPerInstruction(m68k::Cpu& cpu) {
 int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     const bool step = strcmp(mode, "step") == 0, shortRuns = strcmp(mode, "short") == 0;
     const bool slices = strcmp(mode, "slices") == 0;
-    const bool game = strcmp(mode, "game") == 0;
-    gCopyback = game;
+    const bool through = strcmp(mode, "through") == 0, game = through || strcmp(mode, "game") == 0;
+    gCopyback = game && !through;
     const bool fast = step || shortRuns || slices || game || strcmp(mode, "fast") == 0;
     if (!fast && strcmp(mode, "bus") != 0) {
-        fprintf(stderr, "fixed: mode is bus, fast, step, slices, short or game\n");
+        fprintf(stderr, "fixed: mode is bus, fast, step, slices, short, game or through\n");
         return 2;
     }
     if (!(mcycles > 0 && mcycles < 1e9)) {
@@ -337,6 +337,7 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     if (game) {
         put(0x1000, kGame, sizeof kGame / sizeof kGame[0]); // over the handler of the bus error
         put16(6, kGameStart);
+        if (through) put16(2, (uint16_t)(board.read16(2, 6) - 2)); // the stack at 4n + 2, as with much software
     }
     if (shortRuns) // the long words that it adds up
         for (uint32_t i = 0; i < 1024; i++) board.ram[0x2000 + i] = (uint8_t)(i * 7);
