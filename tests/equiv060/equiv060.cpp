@@ -95,6 +95,12 @@ template <class F> static void visit(const Fpu060State& s, F& f) {
 static uint8_t mem[MEM + 4], original[MEM + 4];
 static m68k::M68060Unit units[2];
 static m68k::M68060Fpu fpus[2];
+// Memory for decoded instructions, if the library has it (1.3): the size and place by the seed
+alignas(8) static char blockMemory[2][(1 << 20) + 64];
+template <class UNIT> static auto giveMemory(UNIT& u, int i, uint32_t seed, int) -> decltype(UNIT::MIN_BLOCK_MEMORY, void()) {
+    if (!u.setBlockMemory(blockMemory[i] + seed % 61, seed % 3 ? sizeof blockMemory[i] - 64 : UNIT::MIN_BLOCK_MEMORY)) abort();
+}
+template <class UNIT> static void giveMemory(UNIT&, int, uint32_t, long) {}
 alignas(void*) static unsigned char extensions[2][Cpu::extensionSize(2)];
 static Cpu* cpus[2];
 static Cpu* cpu; // the one that runs
@@ -724,6 +730,7 @@ struct Seed {
         const uint8_t revision = (uint8_t)r.below(3);
         for (int i = 0; i < 2; i++) {
             units[i].setRevision(revision);
+            giveMemory(units[i], i, (uint32_t)seed, 0);
             if (!cpus[i]->set68060(&units[i], &fpus[i]) || !cpus[i]->setModel(model)) {
                 fprintf(stderr, "no 68060 in this library\n");
                 exit(2);

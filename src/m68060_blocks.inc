@@ -114,6 +114,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum { MAXI = 32, MAXW = 80, PLACES = 64, TABLE = 2048, PASTS = 2048, SEEN = 4096, CHAIN = 16 };
 
     Block* cur_;        // the block that runs
+    const Uop* stepped_; // the one after the last instruction that went through execOne()
     const Uop* waited_; // the last one in it that waited for the bus, and its stall then (Timing060::lastStall)
     Block* last_;       // the one before it, or nullptr, and its way out
     uint32_t waitedFor_;
@@ -150,7 +151,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         free_ = arena_;
         full_ = false;
         cur_ = last_ = nullptr;
-        waited_ = nullptr;
+        waited_ = stepped_ = nullptr;
         waitedFor_ = iSteps_ = dSteps_ = 0;
         serial_ = 1;
         cfg_ = 0;
@@ -265,7 +266,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (b->waited_ && u->dispatch != NONE && b->waited_ == first + u->dispatch)
             m.time_.lastStall = (uint8_t)(b->waitedFor_ < 255 ? b->waitedFor_ : 255);
         // what the last instruction leaves that a saved state has
-        if (u != first) {
+        if (u == b->stepped_) { // execOne() has just left it
+        } else if (u != first) {
             const Uop& e = u[-1];
             c->curOp_ = code[e.opcode ? w : e.w];
             c->noTrace_ = c->flow_ = false;
@@ -280,8 +282,26 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 c->faultPc_ = e.fault == FAULT_TARGET ? k.pc : p->pc + 2 * ((unsigned)e.w - p->base + e.fault);
         }
     }
+#ifdef B6_DEBUG
+    static void dump(Core* c, const char* what) {
+        const Unit6& m = *c->unit060_;
+        const Timing060& t = m.time_;
+        fprintf(stderr, "@%llu:%x I%d D%d i%d d%d f%x cur%x hold%x busy%lld line%lld past %x %x %x %d %d %x %x %x %x %x %d %d %d %d ccr %d%d%d%d%d regs", (unsigned long long)c->cycles_, c->pc_,
+                m.cacheCounter_[1], m.cacheCounter_[0], m.atcCounter_[1], m.atcCounter_[0], c->faultPcSet_ ? c->faultPc_ : 0xffffffff, c->curOp_, c->holdKey_,
+                (long long)ahead(t.busFree, c->cycles_), (long long)ahead(t.lineFree, c->cycles_), t.changed, t.quick, t.loaded, t.pairable, c->t020_.carry & 1,
+                t.pairable ? t.prevChanged : 0, t.pairable ? t.prevQuick : 0, t.pairable ? t.prevLoaded : 0, t.pairable ? t.lastExec : 0, t.pairable ? t.lastAddr : 0,
+                t.pairable ? t.lastStall : 0, t.pairable ? t.lastMoveL : 0, t.pairable ? t.lastOpL : 0, t.pairable ? t.lastMem : 0,
+                (int)c->flagX_, (int)c->flagN_, (int)c->flagZ_, (int)c->flagV_, (int)c->flagC_);
+        for (int i = 0; i < 8; i++) fprintf(stderr, " %x", c->d_[i]);
+        for (int i = 0; i < 8; i++) fprintf(stderr, " %x", c->a_[i]);
+        fprintf(stderr, " op %04x %s\n", c->ird_, what);
+    }
+#endif
     static YAC68K_NOINLINE void leave(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint8_t why) {
         put(c, u, cyc, b);
+#ifdef B6_DEBUG
+        if (why != END) dump(c, "leave");
+#endif
         b->why_ = why;
     }
     static void atEnd(B6_ARGS) {
@@ -291,6 +311,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The instruction of u by execOne(). If all is then as the block expects, it goes on
     static YAC68K_NOINLINE void step(B6_ARGS) {
         put(c, u, cyc, b);
+#ifdef B6_DEBUG
+        dump(c, "step");
+#endif
         Block* const k = b->cur_;
         const uint32_t gen = b->gen_;
         if (!c->execOne()) {
@@ -308,8 +331,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             return;
         if (!pastOf(c).same(b->pasts_[n->past])) return;
         b->waited_ = nullptr;
+        b->stepped_ = n;
         b->iSteps_ = 0u - steps(l - ((k->base + 1u) >> 1), k->atc); // put() counts them from the start of the block
         return n->fn(c, n, c->cycles_, end, b);
+    }
+    static void other060(B6_ARGS) { // an instruction without a function here
+        B6_ENTER;
+        B6_SLOW;
     }
     // The Uop at the end of a block without a branch
     static void stop(B6_ARGS) {
@@ -437,8 +465,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_NOINLINE void again(B6_ARGS) { // cyc: after it
         (void)end;
         // the next instruction finds what this one left, but no zero clocks
-        leave(c, u + 1, cyc, b, AGAIN);
+        put(c, u + 1, cyc, b);
         c->t020_.carry = 0;
+#ifdef B6_DEBUG
+        dump(c, "again");
+#endif
+        b->why_ = AGAIN;
     }
 #define B6_FINISH(t)                                                                                                   \
     do {                                                                                                               \
@@ -811,7 +843,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->last_ = k;
         b->lastWay_ = (uint8_t)way;
         b->cur_ = n;
-        b->waited_ = nullptr;
+        b->waited_ = b->stepped_ = nullptr;
         const Uop* const u = n->uops();
         if (YAC68K_UNLIKELY(--b->left_ == 0)) return leave(c, u, cyc, b, AGAIN);
         return u->fn(c, u, cyc, end, b);
@@ -924,6 +956,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t target;
         int indexed; // the places of the brief or full extension words of its indexed modes (-1: none)
         int indexed2;
+        bool ahead; // JMP, JSR: it reads its extension words, and so the one after them
     };
     enum { W_MOVE = 16, W_TO_A, W_ADD_A, W_SUB_A, W_CMP_A };
     template <int S, int M> static Fn pickM(int what) {
@@ -1051,7 +1084,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             return e;
         case 5:
             e.k = sext16(w[n++]);
-            e.fault = (uint8_t)n;
+            e.fault = (uint8_t)(n - 1);
             return e;
         default: break;
         }
@@ -1068,7 +1101,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 n += more[(ext >> 4) & 3] + more[ext & 3];
                 e.m = -1;
             }
-            e.fault = (uint8_t)n;
+            e.fault = (uint8_t)(n - 1);
             return e;
         }
         e.m = ABS;
@@ -1082,7 +1115,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         case 2:
             e.k = pc + 2u * (unsigned)n + sext16(w[n]);
             n++;
-            e.fault = (uint8_t)n;
+            e.fault = (uint8_t)(n - 1);
             break;
         case 4:
             e.m = IMM;
@@ -1193,6 +1226,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         d.end = Decoded::ON;
         d.target = 0;
         d.indexed = d.indexed2 = -1;
+        d.ahead = false;
         u.fn = nullptr;
         u.imm = u.imm2 = 0;
         u.rs = u.rd = u.xs = u.xd = u.ms = u.md = u.fault = u.opcode = 0;
@@ -1271,6 +1305,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                     u.fn = &pea;
                 } else {
                     d.end = Decoded::JUMP;
+                    d.ahead = n > 1;
                     const bool jsr = !(op & 0x40);
                     u.fault = (uint8_t)(jsr || !e.fault ? n : e.fault);
                     u.imm2 = pc + 2u * (unsigned)n;
@@ -1419,7 +1454,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         d.indexed = d.indexed2 = -1;
         d.words = wordsOf(w, pc, d);
         u.fault = u.opcode = 0;
-        u.fn = &step;
+        u.fn = &other060;
     }
 
     // ------------------------------------------------ making and finding blocks
@@ -1536,7 +1571,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (!e.words) break;
             const unsigned next = w + (unsigned)e.words;
             // An instruction goes on to the one after it and one word more
-            if (next > words || (e.end == Decoded::ON && next + 2 > words)) {
+            if (next + e.ahead > words || (e.end == Decoded::ON && next + 2 > words)) {
                 k.cut = !page && words < MAXW;
                 break;
             }
@@ -1590,7 +1625,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 i++;
                 k.target = e.target;
                 used = u.w + 2;
-                if (used < next) used = next;
+                if (used < next + e.ahead) used = next + e.ahead;
                 if (e.end == Decoded::BRANCH && !k.noFall) used = next + 2;
                 break;
             }
@@ -1617,6 +1652,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const unsigned at = (k.base + 1u) >> 1;
         k.fetches[0] = steps(((w + 1) >> 1) - at, atc);
         k.fetches[1] = steps(((u_[i - 1].w + 1u) >> 1) - at, atc);
+        if (d.end == Decoded::JUMP && d.ahead) k.fetches[1] = steps((w >> 1) - at, atc);
         k.jumped = steps(k.base ? 2 : 1, atc);
         const size_t size = (sizeof(Block) + (i + 1) * sizeof(Uop) + k.words * sizeof(uint16_t) + 63) & ~(size_t)63;
         if ((size_t)(top_ - free_) < size) return full_ = true, nullptr;
@@ -1659,6 +1695,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static void start(Core* c, uint64_t end) {
         Unit6& m = *c->unit060_;
+#ifdef B6_DEBUG
+        if (getenv("NO_BLOCKS")) {
+            while (c->cycles_ < end) {
+                dump(c, "ref");
+                if (!c->execOne()) return;
+            }
+            return;
+        }
+#endif
         if (!m.blocks_) m.blocks_ = make(m.blockMemory_, m.blockSize_);
         if (!m.blocks_) return c->runUntil(end); // (MIN_BLOCK_MEMORY is enough)
         run(c, end, static_cast<Blocks*>(m.blocks_));
@@ -1675,7 +1720,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                     if (k && k->code()[k->base] == c->ird_ && k->code()[k->base + 1] == c->irc_) {
                         b->cur_ = k;
                         b->last_ = nullptr;
-                        b->waited_ = nullptr;
+                        b->waited_ = b->stepped_ = nullptr;
                         b->left_ = CHAIN;
                         const Uop* const u = k->uops();
                         u->fn(c, u, c->cycles_, end, b);
@@ -1686,6 +1731,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 }
             }
             slow = false;
+#ifdef B6_DEBUG
+            dump(c, "one");
+#endif
             if (!c->execOne()) return;
         }
     }
