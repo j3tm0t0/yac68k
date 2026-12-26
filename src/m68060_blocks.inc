@@ -1012,6 +1012,26 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         d = c->template logic<4>(SIGNED ? (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v) : (d & 0xffff) * (v & 0xffff));
         B6_DONE(N);
     }
+    template <int M, bool N> static void divL(B6_ARGS) { // a dividend of 32 bits; imm2: 1 signed, 2 * Dr
+        B6_ENTER;
+        const uint64_t before = steps;
+        const uint32_t an = c->a_[u->rs];
+        B6_SOURCE(4, M, N, v, divL<M, false>)
+        const uint32_t x = c->d_[u->rd];
+        const bool sgn = (u->imm2 & 1) != 0;
+        if (YAC68K_UNLIKELY(!v || (sgn && v == 0xffffffffu))) {
+            steps = before;
+            if (inMemory(M)) c->a_[u->rs] = an;
+            B6_SLOW;
+        }
+        const uint32_t q = sgn ? (uint32_t)((int32_t)x / (int32_t)v) : x / v;
+        c->d_[u->imm2 >> 1] = x - q * v;
+        c->d_[u->rd] = q;
+        c->flagN_ = q >> 31;
+        c->flagZ_ = q == 0;
+        c->flagV_ = c->flagC_ = 0;
+        B6_DONE(N);
+    }
     template <int M, bool N> static void mulL(B6_ARGS) { // a product of 32 bits; imm2: 1 signed
         B6_ENTER;
         B6_SOURCE(4, M, N, v, mulL<M, false>)
@@ -1449,6 +1469,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         default: return &mulL<PCX, true>;
         }
     }
+    static Fn pickDivL(int m) {
+        switch (m) {
+        case DN: return &divL<DN, false>;
+        case AI: return &divL<AI, true>;
+        case PI: return &divL<PI, true>;
+        case PD: return &divL<PD, true>;
+        case D16: return &divL<D16, true>;
+        case IX: return &divL<IX, true>;
+        case ABS: return &divL<ABS, true>;
+        case IMM: return &divL<IMM, false>;
+        default: return &divL<PCX, true>;
+        }
+    }
     template <bool SIGNED> static Fn pickDiv(int m) {
         switch (m) {
         case DN: return &divW<DN, SIGNED, false>;
@@ -1765,7 +1798,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 u.fn = &unlk<true>;
                 break;
             }
-            if ((op & 0xffc0) == 0x4c00) { // MULU.L, MULS.L
+            if ((op & 0xff80) == 0x4c00) { // MULU.L, MULS.L, DIVU.L, DIVS.L
                 if (!valid || mode == 1 || (w[1] & 0x0400)) break;
                 n = 2;
                 const Ea e = eaOf(w, pc, mode, reg, 4, n, d);
@@ -1773,7 +1806,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 u.rs = e.r, u.xs = e.x, u.imm = e.k, u.ms = (uint8_t)e.m, u.fault = e.fault;
                 u.rd = (uint8_t)((w[1] >> 12) & 7);
                 u.imm2 = (w[1] >> 11) & 1;
-                u.fn = pickMulL(e.m);
+                if (op & 0x40) u.imm2 |= (w[1] & 7u) << 1;
+                u.fn = op & 0x40 ? pickDivL(e.m) : pickMulL(e.m);
                 break;
             }
             if (mode == 0 && (op & 0xff00) == 0x4000 && sz != 3) { // NEGX
@@ -2111,6 +2145,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 setPast(c, before);
                 c->flow_ = e.end == Decoded::JUMP || way;
                 c->t020_.var = e.end != Decoded::ON && (int32_t)(e.target - at) <= 0;
+                if ((op & 0xffc0) == 0x4c40) c->t020_.var = (w_[w + 1] & 0x0800) != 0; // DIVU.L, DIVS.L
                 c->frameInstr_ = 0x1000; // for JMP and JSR: way 1 is forward
                 c->pc_ = way ? 0x2000 : 0x1000;
                 const Fact060& f = c->factOf060(op);
