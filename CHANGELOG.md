@@ -9,9 +9,14 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The mixed loop in `yac68k_bench` uses fewer host instructions than in 1.2.0 on all models tested with Apple
-  Clang on arm64. The code size of `m68k.cpp.o` increased by about 6–7% with this compiler. Emulated cycles and
-  bus accesses are unchanged. See [Size and speed of the models](docs/platforms.md#size-and-speed-of-the-models).
+## 1.2.1 (2026-12-26)
+
+Only the speed changes: the API, `sizeof(Cpu)`, the saved states and the emulated behaviour are those of 1.2.0.
+
+- `run()` takes fewer host instructions than in 1.2.0 for the mixed loop of `yac68k_bench` (Apple Clang, arm64): 5 to
+  9% fewer on the 68000 and 68010, 5 to 15% on the 68020 and 68030, 13 to 18% on the 68030 with its MMU on, 3 to 14% on
+  the 68040 and 68060. `step()` gains less. The code of `m68k.cpp.o` is 6 to 7% larger with this compiler, and about 1%
+  smaller with GCC on arm64 ([numbers](docs/platforms.md#size-and-speed-of-the-models), #310, #311).
 
 ## 1.2.0 (2026-12-26)
 
