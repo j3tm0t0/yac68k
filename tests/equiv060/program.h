@@ -11,13 +11,13 @@ namespace equiv060 {
 
 struct Rng {
     uint64_t s;
-    explicit Rng(uint64_t seed) : s(seed * 0x9e3779b97f4a7c15ull + 0x1234567) {}
-    uint32_t next() {
-        uint64_t z = s += 0x9e3779b97f4a7c15ull;
+    explicit Rng(uint64_t seed) : s(mixed(mixed(seed + 0x1234567) + 0x9e3779b97f4a7c15ull)) {} // seeds far apart
+    static uint64_t mixed(uint64_t z) {
         z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
         z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-        return (uint32_t)(z >> 32);
+        return z ^ (z >> 31);
     }
+    uint32_t next() { return (uint32_t)(mixed(s += 0x9e3779b97f4a7c15ull) >> 32); }
     uint32_t below(uint32_t n) { return (uint32_t)(((uint64_t)next() * n) >> 32); }
     bool one(uint32_t n) { return below(n) == 0; }           // one time in n
     bool pct(uint32_t p) { return below(100) < p; }
@@ -873,7 +873,13 @@ private:
             }
             break;
         }
-        case 22: { // tas
+        case 22: { // tas, eor to Dn
+            if (r.one(2)) {
+                const int d = dn(), from = dsrc(), size = size3();
+                w(0xb100 | (uint32_t)from << 9 | sizeBits(size) | (uint32_t)d);
+                touchD(d);
+                break;
+            }
             Ea e = ea(E_DATAALT);
             destD(e);
             op(0x4ac0, e, 1);
@@ -886,7 +892,7 @@ private:
                     const Ea e = ea(E_DATA);
                     op((k ? 0x4180u : 0x4100u) | (uint32_t)dsrc() << 9, e, k ? 2 : 4);
                 } else {
-                    w(0x7000 | r.below(100)); // moveq, chk #
+                    w(0x7000 | (r.one(3) ? 0 : r.below(100))); // moveq, chk #
                     dirtyD &= ~1u;
                     if (k) w(0x41bc), w(0x7f);
                     else w(0x413c), l(0x7f);
@@ -898,7 +904,8 @@ private:
                 if (form == 2) w(r.next() & 0xffff);
                 if (form == 3) l(r.next());
             } else {
-                w(0x023c), w(0x1d);
+                if (faulty(20)) w(0x003c), w(2); // V
+                else w(0x023c), w(0x1d);
                 w(0x4e76);
             }
             break;
@@ -1148,7 +1155,7 @@ private:
 
     void unimplemented() {
         const uint32_t x = r.below(8), y = r.below(8);
-        switch (r.below(22)) {
+        switch (r.below(28)) {
         case 0: w(0x0108 | x << 9 | y), w(r.below(64)); break;                                  // movep
         case 1: w(0x02d0 | (uint32_t)an()), w(r.below(16) << 12 | 0x800); break;                // chk2
         case 2: w(0x4c00 | r.below(8)), w(0x0400 | x << 12 | y); break;                         // mulu.l, 64 bits
@@ -1168,6 +1175,23 @@ private:
         case 16: w(0x80fc | (x & 3) << 9 | r.below(2) << 8), w(0); break;                       // divu, divs by 0
         case 17: w(0xf23c), w(0x4800 | x << 7 | 0x22), l(0x40000000), l(r.next()), l(0); break;  // fadd.x #
         case 18: w(0xf210 | (uint32_t)an()), w((r.one(2) ? 0xd800 : 0xf800) | (y & 3) << 4); break; // fmovem.x, a list in Dn
+        case 19: // divs.l, $80000000 / -1: too large
+            w(0x7000 | x << 9 | 0xff), w(0x203c | ((x + 1) & 7) << 9), l(0x80000000u);
+            w(0x4c40 | x), w(((x + 1) & 7) << 12 | 0x800 | ((x + 1) & 7));
+            break;
+        case 20: w(0xf2c0 | r.below(16)), l(r.one(2) ? 4 : 6), w(0x5280); break;                 // fbcc.l
+        case 21: w(0xf248 | y), w(r.below(32)), w(2); break;                                     // fdbcc
+        case 22: { // ftrapcc
+            const uint32_t form = 2 + r.below(3);
+            w(0xf278 | form), w(r.below(32));
+            if (form == 2) w(r.next() & 0xffff);
+            if (form == 3) l(r.next());
+            break;
+        }
+        case 23: // frestore of a frame that is none
+            w(0x42a7), w(0x42a7), w(0x2f3c), l(r.next()), w(0xf35f);
+            break;
+        case 24: w(0xf800), w(0x01c0), w(r.one(2) ? 0x2000 : 0x0000); break; // lpstop: privileged, or a wrong SR
         default: fpException(); break;
         }
     }
