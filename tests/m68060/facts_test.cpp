@@ -47,6 +47,10 @@ int main() {
         {0xe001, 0x0010}};
     int checked = 0, unseen = 0;
     for (int op = 0; op < 65536; op++) {
+        // The end of a branch looks only at whether it branched, and that of the others does not know its row
+        const unsigned varies = Facts68060::known((uint16_t)op).varies;
+        expect("branch", "depends on more than whether it branched",
+               !(varies & Fact060::BRANCH) || varies == Fact060::BRANCH);
         bool ran = false;
         for (const uint16_t* w : words) {
             const bool fpu = (op & 0xffc0) == 0xf200;
