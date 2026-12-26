@@ -652,8 +652,8 @@ static YAC68K_ALWAYS_INLINE int branchTime060(const Row060& r, bool taken, bool 
 }
 
 // The clocks of the instruction op with the row r in the OEP; rest: those that an FP instruction then goes on beside
-// the integer unit. Not for T60H_BRANCH (branchTime060()). Before T60H_VARIES they depend only on op and the kinds of its
-// indexed modes
+// the integer unit. Not for T60H_BRANCH (branchTime060()). Before T60H_VARIES they depend only on op and the kinds of
+// its indexed modes
 static int rowTime060(const Row060& r, uint16_t op, const Given060& g, int& rest) {
     rest = 0;
     const int f = op & 63, mode = (op >> 3) & 7, sz = (op >> 6) & 3;
@@ -1324,7 +1324,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr060(const Fa
 }
 
 // The dispatch of the instruction t020_.op with the facts known, after or as if after its execution: returns its
-// clocks. This one for Bcc, BRA, BSR, DBcc and FBcc (Fact060::BRANCH): whether it branched decides
+// clocks. This one for Bcc, BRA, BSR, DBcc and FBcc (Fact060::BRANCH): whether it branched, its direction and EBC
+// decide
 template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::decideBranch060(const Fact060& known, Ended060& e) {
     const bool backward = t020_.var != 0;
     e.clocks = branchTime060(rows060[known.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
