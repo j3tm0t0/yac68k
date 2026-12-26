@@ -5,12 +5,16 @@
 #
 # Exit status 0: shown; 1: there is none; 2: a program failed, or the difference cannot be shown.
 set -u
+limit=${LIMIT:-600}
+case $limit in
+*[!0-9]* | 0* | ????????*) echo "LIMIT has to be a number of seconds, less than 10000000"; exit 2 ;;
+esac
 failed=0
 a=$1 b=$2 seed=$3
 shift 3
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/equiv060.XXXXXX") || exit 2
 trap 'rm -r "${tmp:?}"' EXIT
-limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "${LIMIT:-600}" "$@"; }
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
 limited "$a" "$@" -c "$seed" > "$tmp/a" || { echo "seed $seed: exit status $? with the base"; exit 2; }
 limited "$b" "$@" -c "$seed" > "$tmp/b" || { failed=$?; echo "exit status $failed with the tree under test"; }
 cmp -s "$tmp/a" "$tmp/b"
@@ -20,7 +24,7 @@ case $? in
 *) echo "seed $seed: cmp failed"; exit 2 ;;
 esac
 slice=$(diff "$tmp/a" "$tmp/b" | sed -n 's/^[<>] [0-9]* \([0-9]*\) [0-9a-f]*$/\1/p' | sort -n | head -1)
-[ -n "$slice" ] || { echo "seed $seed: the outputs differ, but not in the hash of a slice"; exit 1; }
+[ -n "$slice" ] || { echo "seed $seed: the outputs differ, but not in the hash of a slice"; exit 2; }
 # All states are compared after every 8th slice and the memory after every 16th, but shown after each one: so the slices
 # before too
 from=$(( slice > 16 ? slice - 16 : 0 ))

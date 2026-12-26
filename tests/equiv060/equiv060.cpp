@@ -271,6 +271,7 @@ struct TestBus : m68k::Bus {
         }
         if (tracing) {
             printf("  %s %08x %x fc%d @%llu", name, a, v, fc, (unsigned long long)cpu->cycles());
+            if (kind >> 8) printf(" size %u", kind >> 8);
             if (withPc) printf(" pc %08x", cpu->pc());
             printf("\n");
         }
@@ -330,12 +331,12 @@ struct TestBus : m68k::Bus {
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
         before("cpuSpaceRead", 11 | (uint32_t)size << 8, a, 0, 7, false);
         v = br.next();
-        note("cpuSpaceRead", 11, a, v, size);
+        note("cpuSpaceRead", 11 | (uint32_t)size << 8, a, v, 7);
         return !br.one(3);
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
         before("cpuSpaceWrite", 12 | (uint32_t)size << 8, a, v, 7, true);
-        note("cpuSpaceWrite", 12, a, v, size);
+        note("cpuSpaceWrite", 12 | (uint32_t)size << 8, a, v, 7);
         return !br.one(3);
     }
     int portWidth(uint32_t a, int fc) override {
