@@ -31,6 +31,19 @@
 #define YAC68K_UNLIKELY(x) (x)
 #endif
 
+#ifdef B6_STATS
+#include <cstdio>
+#include <map>
+static std::map<uint32_t, uint64_t> gStat[8]; // step, one, leave by why, instrs
+static struct Report { ~Report() {
+    static const char* const n[] = {"step", "one", "why", "built", "miss"};
+    for (int i = 0; i < 5; i++) { uint64_t t = 0; for (auto& e : gStat[i]) t += e.second; fprintf(stderr, "%s %llu\n", n[i], (unsigned long long)t);
+        for (int k = 0; k < 14 && !gStat[i].empty(); k++) { auto b = gStat[i].begin(); for (auto j = b; j != gStat[i].end(); ++j) if (j->second > b->second) b = j; fprintf(stderr, "  %06x %llu\n", b->first, (unsigned long long)b->second); gStat[i].erase(b); } } } } gReport;
+#define STAT(i, k) gStat[i][k]++
+#else
+#define STAT(i, k) (void)0
+#endif
+
 namespace m68k {
 namespace detail {
 
@@ -349,6 +362,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (why != END) dump(c, "leave");
 #endif
         b->why_ = why;
+        STAT(2, why == SLOW ? 0x10000 + c->ird_ : why);
     }
     static YAC68K_NOINLINE void atEnd(B6_ARGS) {
         (void)end;
@@ -364,6 +378,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 #ifdef B6_DEBUG
         dump(c, "step");
 #endif
+        STAT(0, c->ird_);
         Block* const k = b->cur_;
         const uint32_t gen = b->gen_;
         if (!c->execOne()) {
@@ -1963,6 +1978,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         return full_ ? nullptr : build(c, pc, past);
     }
     Block* build(Core* c, uint32_t pc, uint16_t past) {
+        STAT(3, pc);
         uint32_t pa;
         bool atc;
         if (!codeAt(c, pc & ~15u, pa, atc)) return nullptr;
@@ -2201,6 +2217,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 }
             }
             slow = false;
+            STAT(1, c->ird_);
 #ifdef B6_DEBUG
             dump(c, "one");
 #endif

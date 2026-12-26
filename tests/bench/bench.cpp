@@ -33,7 +33,7 @@
 
 namespace {
 
-const uint32_t RAM_SIZE = 0x10000;
+const uint32_t RAM_SIZE = 0x40000;
 const uint32_t FAULT_ADDR = 0xf00000; // reads here give a bus error when faults are enabled
 
 int destructorCalls = 0;
@@ -136,7 +136,9 @@ uint16_t kFaultHandler[] = {
     0x4ef9, 0x0000, 0x1000, // $1104       jmp     $1000
 };
 
-bool gCache = false, gMmu = false;
+#include "game.inc"
+
+bool gCache = false, gMmu = false, gCopyback = false;
 
 const uint32_t ROOT = 0xe000, POINTERS = 0xe200, PAGES = 0xe400; // the 68040's and 68060's tables; the 68030's: ROOT
 
@@ -158,7 +160,8 @@ void load(const uint16_t* prog, size_t n) {
     }
     board.write32(ROOT, POINTERS | 0xa, 5);                                          // U, resident
     board.write32(POINTERS, PAGES | 0xa, 5);                                         // U, resident
-    for (uint32_t i = 0; i < 16; i++) board.write32(PAGES + 4 * i, i << 12 | 0x19, 5); // write-through, M, U, resident
+    for (uint32_t i = 0; i < 64; i++) // write-through or copyback, M, U, resident
+        board.write32(PAGES + 4 * i, i << 12 | (gCopyback ? 0x39 : 0x19), 5);
 }
 
 // The model of the last argument, if it names one; sets cache and mmu for the letters after it
@@ -310,9 +313,11 @@ double cyclesPerInstruction(m68k::Cpu& cpu) {
 int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     const bool step = strcmp(mode, "step") == 0, shortRuns = strcmp(mode, "short") == 0;
     const bool slices = strcmp(mode, "slices") == 0;
-    const bool fast = step || shortRuns || slices || strcmp(mode, "fast") == 0;
+    const bool game = strcmp(mode, "game") == 0;
+    gCopyback = game;
+    const bool fast = step || shortRuns || slices || game || strcmp(mode, "fast") == 0;
     if (!fast && strcmp(mode, "bus") != 0) {
-        fprintf(stderr, "fixed: mode is bus, fast, step, slices or short\n");
+        fprintf(stderr, "fixed: mode is bus, fast, step, slices, short or game\n");
         return 2;
     }
     if (!(mcycles > 0 && mcycles < 1e9)) {
@@ -322,15 +327,22 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     m68k::Cpu cpu(&board);
     board.cpu = &cpu;
     if (model != m68k::Model::M68000 && !selectModel(cpu, model)) return 2;
-    if (shortRuns)
+    if (game)
+        load(kGame, sizeof kGame / sizeof kGame[0]);
+    else if (shortRuns)
         load(kLongs, sizeof kLongs / sizeof kLongs[0]);
     else
         load(kWork, sizeof kWork / sizeof kWork[0]);
+    if (game) {
+        put(0x1000, kGame, sizeof kGame / sizeof kGame[0]); // over the handler of the bus error
+        put16(6, kGameStart);
+    }
     if (shortRuns) // the long words that it adds up
         for (uint32_t i = 0; i < 1024; i++) board.ram[0x2000 + i] = (uint8_t)(i * 7);
     if (fast) {
-        cpu.setFastPage(false, 0, board.ram, board.ram);
-        cpu.setFastPage(true, 0, board.ram, board.ram);
+        for (uint32_t i = 0; i < RAM_SIZE >> 16; i++)
+            for (int super = 0; super < 2; super++)
+                cpu.setFastPage(super != 0, i, board.ram + (i << 16), board.ram + (i << 16));
     }
     cpu.reset();
     startCacheAndMmu(cpu);
@@ -338,7 +350,7 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     if (step) {
         while (cpu.cycles() < total && !cpu.halted()) cpu.step();
     } else {
-        while (cpu.cycles() < total && !cpu.halted()) cpu.run(shortRuns ? 256 : slices ? 2560 : 100000);
+        while (cpu.cycles() < total && !cpu.halted()) cpu.run(shortRuns ? 256 : slices || game ? 2560 : 100000);
     }
     return halted(cpu) ? 1 : 0;
 }
