@@ -242,6 +242,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 
     // ------------------------------------------------ in and out
 
+    static uint32_t longAt(const uint16_t* w) { return (uint32_t)w[0] << 16 | w[1]; }
     static uint32_t steps(uint32_t longs, bool atc) { return longs * (atc ? CACHE_STEP | ATC_STEP : CACHE_STEP); }
     // The state of the CPU before the instruction of u, as execOne() would have left it
     static void put(Core* c, const Uop* u, uint64_t cyc, Blocks* b) {
@@ -254,7 +255,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->ird_ = code[w];
         c->irc_ = code[w + 1];
         c->holdKey_ = ((k.pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_;
-        c->holdData_ = (uint32_t)code[2 * l] << 16 | code[2 * l + 1];
+        c->holdData_ = longAt(code + 2 * l);
         const uint32_t i = b->iSteps_ + steps(l - ((k.base + 1u) >> 1), k.atc), d = b->dSteps_;
         m.cacheCounter_[1] = (uint8_t)(m.cacheCounter_[1] + i);
         m.atcCounter_[1] = (uint8_t)((m.atcCounter_[1] + (i >> 16)) & 3);
@@ -327,7 +328,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint16_t* const code = k->code();
         const unsigned l = (n->w + 1u) >> 1;
         if (b->gen_ != gen || c->ird_ != code[n->w] || c->irc_ != code[n->w + 1] ||
-            c->holdKey_ != (((k->pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_))
+            c->holdKey_ != (((k->pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_) ||
+            c->holdData_ != longAt(code + 2 * l))
             return;
         if (!pastOf(c).same(b->pasts_[n->past])) return;
         b->waited_ = nullptr;
@@ -1717,7 +1719,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (uint32_t)c->sflag_)) {
                     const uint16_t past = b->number(pastOf(c));
                     Block* const k = b->full_ ? nullptr : b->find(c, c->pc_, past);
-                    if (k && k->code()[k->base] == c->ird_ && k->code()[k->base + 1] == c->irc_) {
+                    if (k && k->code()[k->base] == c->ird_ && k->code()[k->base + 1] == c->irc_ &&
+                        longAt(k->code() + 2 * k->base) == c->holdData_) { // (words from before the cache was on differ)
                         b->cur_ = k;
                         b->last_ = nullptr;
                         b->waited_ = b->stepped_ = nullptr;
