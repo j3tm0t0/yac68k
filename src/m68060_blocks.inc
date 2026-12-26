@@ -984,6 +984,167 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         d = c->template logic<4>(SIGNED ? (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v) : (d & 0xffff) * (v & 0xffff));
         B6_DONE(N);
     }
+    template <int M, bool N> static void mulL(B6_ARGS) { // a product of 32 bits; imm2: 1 signed
+        B6_ENTER;
+        B6_SOURCE(4, M, N, v, mulL<M, false>)
+        uint32_t& d = c->d_[u->rd];
+        const bool sgn = u->imm2 != 0;
+        const uint64_t p = sgn ? (uint64_t)((int64_t)(int32_t)v * (int64_t)(int32_t)d) : (uint64_t)v * d;
+        const uint32_t lo = (uint32_t)p;
+        d = lo;
+        c->flagN_ = lo >> 31;
+        c->flagZ_ = lo == 0;
+        c->flagV_ = sgn ? (int64_t)p != (int64_t)(int32_t)lo : (p >> 32) != 0;
+        c->flagC_ = 0;
+        B6_DONE(N);
+    }
+    static YAC68K_ALWAYS_INLINE unsigned lowest(uint32_t mask) { // the place of its lowest 1
+#if defined(__GNUC__)
+        return (unsigned)__builtin_ctz(mask);
+#else
+        unsigned n = 0;
+        while (!(mask >> n & 1)) n++;
+        return n;
+#endif
+    }
+    // MOVEM. rd: the number of registers; the mask with D0 in bit 0, also for -(An): the order in memory is the same.
+    // First it looks whether all the lines are there
+    template <int S, bool N> static void movemToM(B6_ARGS) {
+        B6_ENTER;
+        const uint32_t size = (uint32_t)S * u->rd;
+        const uint32_t at = u->ms == PD ? c->a_[u->rs] - size : addrOf<S>(c, u->ms, u->rs, u->imm, u->xs);
+        for (uint32_t a = at; a - at < size; a = (a & ~15u) + 16) {
+            if (N) {
+                if (YAC68K_UNLIKELY(!nearLine<S>(b, a | (at & (S - 1))))) B6_TAIL movemToM<S, false>(B6_PASS);
+            } else {
+                const Place* const p = canStore<S>(c, b, a | (at & (S - 1)), cyc);
+                if (!p || !p->line || p->host) B6_SLOW;
+            }
+        }
+        const uint32_t own = c->a_[u->rs];
+        if (u->ms == PD) c->a_[u->rs] = own - S; // what is stored for An, if it is in the list
+        uint32_t a = at;
+        Late t;
+        for (uint32_t m = u->imm2; m; m &= m - 1, a += S) {
+            const unsigned i = lowest(m);
+            const uint32_t v = i < 8 ? c->d_[i] : c->a_[i - 8];
+            if (N) {
+                const Near& n = b->near_[PLACES + ((a >> 4) & (PLACES - 1))];
+                toLine<S>(n.line, a, v);
+                steps += n.steps;
+            } else {
+                store<S>(c, b, &b->write_[(a >> 4) & (PLACES - 1)], a, v, cyc, steps, t);
+            }
+        }
+        if (u->ms == PD) c->a_[u->rs] = at;
+        B6_NEXT(u->clk);
+    }
+    template <int S, bool N> static void movemToR(B6_ARGS) {
+        B6_ENTER;
+        const uint32_t size = (uint32_t)S * u->rd, at = addrOf<S>(c, u->ms, u->rs, u->imm, u->xs);
+        Late t;
+        for (uint32_t a = at; a - at < size; a = (a & ~15u) + 16) {
+            uint32_t v;
+            uint64_t none = 0;
+            if (N) {
+                if (YAC68K_UNLIKELY(!nearRead<S>(b, a | (at & (S - 1)), none, v))) B6_TAIL movemToR<S, false>(B6_PASS);
+            } else {
+                if (!load<S>(c, b, a | (at & (S - 1)), cyc, none, t, v) || t.data) B6_SLOW;
+            }
+        }
+        uint32_t a = at;
+        for (uint32_t m = u->imm2; m; m &= m - 1, a += S) {
+            const unsigned i = lowest(m);
+            const Near& n = b->near_[(a >> 4) & (PLACES - 1)];
+            const uint32_t v = S == 2 ? sext16(fromLine<S>(n.line, a)) : fromLine<S>(n.line, a);
+            steps += n.steps;
+            if (i < 8) c->d_[i] = v;
+            else c->a_[i - 8] = v;
+        }
+        if (u->ms == PI) c->a_[u->rs] = a;
+        B6_NEXT(u->clk);
+    }
+    template <bool N> static void link(B6_ARGS) { // imm: the displacement
+        B6_ENTER;
+        const uint32_t sp = c->a_[7] - 4, v = c->a_[u->rd];
+        Late t;
+        if (N) {
+            const Near* const n = nearLine<4>(b, sp);
+            if (YAC68K_UNLIKELY(!n)) B6_TAIL link<false>(B6_PASS);
+            toLine<4>(n->line, sp, v);
+            steps += n->steps;
+        } else {
+            const Place* const p = canStore<4>(c, b, sp, cyc);
+            if (!p) B6_SLOW;
+            store<4>(c, b, p, sp, v, cyc, steps, t);
+        }
+        c->a_[7] = sp;
+        c->a_[u->rd] = sp;
+        c->a_[7] += u->imm;
+        B6_DONE(N);
+    }
+    template <bool N> static void unlk(B6_ARGS) {
+        B6_ENTER;
+        const uint32_t a = c->a_[u->rd];
+        Late t;
+        uint32_t v;
+        if (!(N ? nearRead<4>(b, a, steps, v) : load<4>(c, b, a, cyc, steps, t, v))) {
+            if (N) B6_TAIL unlk<false>(B6_PASS);
+            B6_SLOW;
+        }
+        c->a_[7] = a + 4;
+        c->a_[u->rd] = v;
+        B6_DONE(N);
+    }
+    // DIV: by zero, and what overflows a register of the host, with execOne()
+    template <int M, bool SIGNED, bool N> static void divW(B6_ARGS) {
+        B6_ENTER;
+        const uint64_t before = steps;
+        const uint32_t an = c->a_[u->rs];
+        B6_SOURCE(2, M, N, v, divW<M, SIGNED, false>)
+        v &= 0xffff;
+        uint32_t& d = c->d_[u->rd];
+        if (YAC68K_UNLIKELY(!v || (SIGNED && v == 0xffff))) {
+            steps = before;
+            if (inMemory(M)) c->a_[u->rs] = an;
+            B6_SLOW;
+        }
+        uint32_t q, rest;
+        bool over;
+        if (SIGNED) {
+            const int32_t s = (int32_t)(int16_t)v, x = (int32_t)d / s;
+            over = x < -32768 || x > 32767;
+            q = (uint32_t)x & 0xffff;
+            rest = (uint32_t)((int32_t)d % s);
+        } else {
+            q = d / v;
+            over = q > 0xffff;
+            rest = d % v;
+        }
+        c->flagV_ = over;
+        c->flagC_ = 0;
+        c->flagN_ = over ? 1 : q >> 15;
+        c->flagZ_ = over ? 0 : q == 0;
+        if (!over) d = rest << 16 | q;
+        B6_DONE(N);
+    }
+    template <int S, bool SUBTRACT> static void addx(B6_ARGS) { // Dn,Dn
+        B6_ENTER;
+        const uint32_t v = c->d_[u->rs], d = c->d_[u->rd];
+        c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, d, c->flagX_, true) : c->template add<S>(v, d, c->flagX_, true));
+        B6_NEXT(u->clk);
+    }
+    template <int S> static void negx(B6_ARGS) { // Dn
+        B6_ENTER;
+        c->template setD<S>(u->rd, c->template sub<S>(c->d_[u->rd], 0, c->flagX_, true));
+        B6_NEXT(u->clk);
+    }
+    template <int S, bool LEFT, bool BY_REG> static void roxD(B6_ARGS) {
+        B6_ENTER;
+        const int n = BY_REG ? (int)(c->d_[u->rs] & 63) : u->rs;
+        c->template setD<S>(u->rd, c->template shift<S, SH_ROX, LEFT>(c->d_[u->rd], n));
+        B6_NEXT(u->clk);
+    }
     static void sccD(B6_ARGS) {
         B6_ENTER;
         c->template setD<1>(u->rd, c->cond(u->rs) ? 0xff : 0);
@@ -1246,6 +1407,35 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         case IMM: return &mulW<IMM, SIGNED, inMemory(IMM)>;
         default: return &mulW<PCX, SIGNED, inMemory(PCX)>;
         }
+    }
+    static Fn pickMulL(int m) {
+        switch (m) {
+        case DN: return &mulL<DN, false>;
+        case AI: return &mulL<AI, true>;
+        case PI: return &mulL<PI, true>;
+        case PD: return &mulL<PD, true>;
+        case D16: return &mulL<D16, true>;
+        case IX: return &mulL<IX, true>;
+        case ABS: return &mulL<ABS, true>;
+        case IMM: return &mulL<IMM, false>;
+        default: return &mulL<PCX, true>;
+        }
+    }
+    template <bool SIGNED> static Fn pickDiv(int m) {
+        switch (m) {
+        case DN: return &divW<DN, SIGNED, false>;
+        case AI: return &divW<AI, SIGNED, true>;
+        case PI: return &divW<PI, SIGNED, true>;
+        case PD: return &divW<PD, SIGNED, true>;
+        case D16: return &divW<D16, SIGNED, true>;
+        case IX: return &divW<IX, SIGNED, true>;
+        case ABS: return &divW<ABS, SIGNED, true>;
+        case IMM: return &divW<IMM, SIGNED, false>;
+        default: return &divW<PCX, SIGNED, true>;
+        }
+    }
+    template <int S> static Fn pickRox(bool by, bool left) {
+        return by ? (left ? &roxD<S, true, true> : &roxD<S, false, true>) : (left ? &roxD<S, true, false> : &roxD<S, false, false>);
     }
     static Fn pickLea(int m) {
         switch (m) {
@@ -1518,6 +1708,51 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 }
                 break;
             }
+            if ((op & 0xfb80) == 0x4880 && mode >= 2) { // MOVEM
+                const bool load = (op & 0x0400) != 0;
+                if (!valid || (mode == 7 && reg > (load ? 3 : 1)) || mode == (load ? 4 : 3) || !w[1]) break;
+                const int s = op & 0x40 ? 4 : 2;
+                n = 2;
+                const Ea e = eaOf(w, pc, mode, reg, s, n, d);
+                if (e.m < 0) break;
+                u.rs = e.r, u.xs = e.x, u.imm = e.k, u.ms = (uint8_t)e.m, u.fault = (uint8_t)(n + 1);
+                u.rd = (uint8_t)popcount16(w[1]);
+                u.imm2 = w[1];
+                if (mode == 4)
+                    for (int i = u.imm2 = 0; i < 16; i++) u.imm2 |= (uint32_t)((w[1] >> i) & 1) << (15 - i);
+                u.fn = load ? (s == 4 ? &movemToR<4, true> : &movemToR<2, true>) : (s == 4 ? &movemToM<4, true> : &movemToM<2, true>);
+                break;
+            }
+            if ((op & 0xfff8) == 0x4e50 || (op & 0xfff8) == 0x4808) { // LINK
+                const bool lng = (op & 0xfff8) == 0x4808;
+                u.rd = (uint8_t)reg;
+                u.imm = lng ? (uint32_t)w[1] << 16 | w[2] : sext16(w[1]);
+                n = lng ? 3 : 2;
+                u.fn = &link<true>;
+                break;
+            }
+            if ((op & 0xfff8) == 0x4e58) {
+                u.rd = (uint8_t)reg;
+                u.fault = 2;
+                u.fn = &unlk<true>;
+                break;
+            }
+            if ((op & 0xffc0) == 0x4c00) { // MULU.L, MULS.L
+                if (!valid || mode == 1 || (w[1] & 0x0400)) break;
+                n = 2;
+                const Ea e = eaOf(w, pc, mode, reg, 4, n, d);
+                if (e.m < 0) break;
+                u.rs = e.r, u.xs = e.x, u.imm = e.k, u.ms = (uint8_t)e.m, u.fault = e.fault;
+                u.rd = (uint8_t)((w[1] >> 12) & 7);
+                u.imm2 = (w[1] >> 11) & 1;
+                u.fn = pickMulL(e.m);
+                break;
+            }
+            if (mode == 0 && (op & 0xff00) == 0x4000 && sz != 3) { // NEGX
+                u.rd = (uint8_t)reg;
+                u.fn = sz == 0 ? &negx<1> : sz == 1 ? &negx<2> : &negx<4>;
+                break;
+            }
             if (mode == 0 && (op & 0xffc0) == 0x4880) u.rd = (uint8_t)reg, u.fn = &other<EXT_W>;
             if (mode == 0 && (op & 0xffc0) == 0x48c0) u.rd = (uint8_t)reg, u.fn = &other<EXT_L>;
             const int k = (op >> 8) & 15, what = k == 2 ? CLR : k == 4 ? NEG : k == 6 ? NOT : k == 10 ? TST : -1;
@@ -1596,13 +1831,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (!valid) break;
             if (sz == 3) {
                 const bool lng = (op & 0x100) != 0;
-                if (line == 8 || (line == 0xc && mode == 1)) break; // DIV
-                const int s = line != 0xc && lng ? 4 : 2;
+                if ((line == 8 || line == 0xc) && mode == 1) break;
+                const int s = line != 8 && line != 0xc && lng ? 4 : 2;
                 const Ea e = eaOf(w, pc, mode, reg, s, n, d);
                 if (e.m < 0) break;
                 u.rs = e.r, u.xs = e.x, u.imm = e.k, u.ms = (uint8_t)e.m, u.fault = e.fault;
                 u.rd = (uint8_t)r9;
                 u.fn = line == 0xc   ? (lng ? pickMul<true>(e.m) : pickMul<false>(e.m))
+                       : line == 0x8 ? (lng ? pickDiv<true>(e.m) : pickDiv<false>(e.m))
                        : line == 0x9 ? pick(s, e.m, W_SUB_A)
                        : line == 0xb ? pick(s, e.m, W_CMP_A)
                                      : pick(s, e.m, W_ADD_A);
@@ -1623,6 +1859,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                     u.rs = (uint8_t)r9;
                     u.rd = (uint8_t)reg;
                     u.fn = pick(s, DN, EOR);
+                } else if (mode == 0 && (line == 0x9 || line == 0xd)) { // SUBX, ADDX
+                    u.rs = (uint8_t)reg;
+                    u.rd = (uint8_t)r9;
+                    u.fn = line == 0x9 ? (s == 1 ? &addx<1, true> : s == 2 ? &addx<2, true> : &addx<4, true>)
+                                       : (s == 1 ? &addx<1, false> : s == 2 ? &addx<2, false> : &addx<4, false>);
                 } else if (line == 0xc && s != 1) {
                     u.rd = (uint8_t)r9;
                     u.rs = (uint8_t)reg;
@@ -1641,10 +1882,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         case 0xe: {
             const int type = (op >> 3) & 3;
-            if (sz == 3 || type == 2) break;
+            if (sz == 3) break;
             u.rd = (uint8_t)reg;
             const bool by = (op & 0x20) != 0, left = (op & 0x100) != 0;
             u.rs = (uint8_t)(by || r9 ? r9 : 8);
+            if (type == 2) {
+                u.fn = sz == 0 ? pickRox<1>(by, left) : sz == 1 ? pickRox<2>(by, left) : pickRox<4>(by, left);
+                break;
+            }
             u.fn = by ? (sz == 0 ? pickShift<1, true>(type, left) : sz == 1 ? pickShift<2, true>(type, left) : pickShift<4, true>(type, left))
                       : (sz == 0 ? pickShift<1, false>(type, left) : sz == 1 ? pickShift<2, false>(type, left) : pickShift<4, false>(type, left));
             break;
@@ -1786,6 +2031,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             for (int way = first; way <= last; way++) {
                 c->beginTiming020();
                 m.ext = w_[w + 1];
+                if ((op & 0xfb80) == 0x4880) c->t020_.n = (uint16_t)popcount16(w_[w + 1]); // MOVEM
                 c->t020_.op = op;
                 if (e.indexed >= 0) c->noteIndexed060(w_[w + (unsigned)e.indexed]);
                 if (e.indexed2 >= 0) c->noteIndexed060(w_[w + (unsigned)e.indexed2]);
