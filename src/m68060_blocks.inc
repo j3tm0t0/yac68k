@@ -89,10 +89,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                    lastOpL == o.lastOpL && lastMem == o.lastMem && pairable == o.pairable && carry == o.carry;
         }
     };
+    enum : uint8_t { LATE = 2 }; // Past::carry: the next instruction has waited (crossing()), so that it leaves no carry
     struct Uop;
     typedef void (*Fn)(B6_ARGS);
-    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4 }; // odd: a wait for the bus, or any clock more, changes what follows;
-    // SECOND: it is beside the one before
+    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4, FORCED = 8 }; // odd: a wait for the bus, or any clock more, changes what follows;
+    // SECOND: it is beside the one before; FORCED: 1 clock instead of 0 after one of 0 (for way 1 of a branch the next bit)
     struct Uop {
         Fn fn;
         uint32_t imm, imm2;    // a constant or displacement of the source and of the destination
@@ -1706,9 +1707,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         current(c, *s.next); // (it is)
     }
     // Whether u can take more clocks than those of its way. One of 0 leaves another past then
-    bool longer(const Uop* u, uint32_t clk, uint16_t& past) {
+    template <int WAY> bool longer(const Uop* u, uint32_t& clk, uint16_t& past) {
         if (clk > 1) return true;
-        if (clk) return !pasts_[u->past].carry; // (or that 1 is instead of 0)
+        if (clk) return clk = u->odd & (WAY ? FORCED << 1 : FORCED) ? 0 : 1, true; // (1 instead of 0: not then)
         Past p = pasts_[past];
         p.carry = 0;
         past = number(p);
@@ -1806,6 +1807,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const unsigned words = (16 - (pc & 15)) / 2; // of the first line
         Miss s;
         if (words < 2 || words > 6 || !missed(c, pc, past, 1, 1, s)) return nullptr;
+        if (s.next->uops()->odd & ODD_DATA) {
+            Past p = pasts_[past];
+            p.carry = LATE;
+            past = number(p);
+            if (!missed(c, pc, past, 1, 1, s)) return nullptr;
+        }
         const Block& k = *s.next;
         const Uop* const u = k.uops();
         const unsigned own = (unsigned)u[1].w - u->w; // it fetches one more
@@ -1817,7 +1824,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint64_t busy = ahead(c->unit060_->time_.busFree, cyc);
         if (cyc + busy + 5 + 4 * s.waits[0] + u->clk >= end) return nullptr;
         if (busy && (memory || (u->odd & ODD_WAIT))) return nullptr;
-        if ((u->odd & ODD_DATA) && (u->clk || memory || k.n < 2 || (u[1].odd & ODD_DATA))) return nullptr;
         fetchLines(c, s, count + ((16 - (pc & 12)) >> 2) - ((k.base + 1u) >> 1) - 1, cyc, t);
         cyc += t.data - (u->stall < t.slack ? u->stall : t.slack);
         return s.next;
@@ -1835,7 +1841,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
         uint16_t past = k->after[WAY];
         uint32_t time = w.clk;
-        if (!b->longer(u, time, past)) B6_LEAVE;
+        if (!b->template longer<WAY>(u, time, past)) B6_LEAVE;
         Miss s;
         Late t;
         // (after a branch that is not taken only the second of the two words is fetched)
@@ -1846,10 +1852,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                                          end, later, t);
             if (!n) B6_LEAVE;
             counted<WAY>(c, k, u);
-            Way& way = const_cast<Way&>(w);
-            way.next = n;
-            way.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
-            steps += way.steps;
+            Way now;
+            now.next = n;
+            now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
+            if (n->past == k->after[WAY]) const_cast<Way&>(w).next = n, const_cast<Way&>(w).steps = now.steps; // (or for LATE)
+            steps += now.steps;
             cyc = later;
             b->cur_ = n;
             b->last_ = reinterpret_cast<uintptr_t>(u) | (uintptr_t)WAY;
@@ -1890,9 +1897,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             Block* const x = b->crossing(c, to, k->after[0],
                                          (uint32_t)(steps >> 32) + k->fetches[0], end, cyc, t);
             if (!x) B6_LEAVE;
-            w.next = x; // as stop()
-            w.steps = (uint64_t)k->fetches[0] << 32;
-            steps += w.steps;
+            const uint64_t more = (uint64_t)k->fetches[0] << 32; // as stop()
+            if (x->past == k->after[0]) w.next = x, w.steps = more; // (or for LATE)
+            steps += more;
             b->cur_ = x;
             b->last_ = reinterpret_cast<uintptr_t>(u);
             u = x->uops();
@@ -1987,7 +1994,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t clk = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.target : times.clk;
         uint32_t time = clk;
         uint16_t past = k->after[1];
-        if (!b->longer(u, time, past) || !b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
+        if (!b->template longer<1>(u, time, past) || !b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
@@ -2878,6 +2885,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
             bool second = false;
+            unsigned ways = 0;
             const int from = e.end == Decoded::ALWAYS ? 1 : 0, to = e.end == Decoded::ON ? 0 : 1;
             for (int way = from; way <= to; way++) {
                 c->beginTiming020();
@@ -2899,17 +2907,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 int t = all;
                 const bool forced = t == 0 && (c->t020_.carry & 1);
                 if (forced) t = 1;
-                c->t020_.carry = t == 0;
+                c->t020_.carry = t == 0 && before.carry != LATE;
                 u.clk = (uint8_t)t;
                 u.row = (uint8_t)(second ? 0 : ended.clocks);
                 u.stall = (uint8_t)(all - u.row);
-                u.odd = t == 0 || forced ? ODD_DATA : 0;
+                u.odd = (t == 0 && before.carry != LATE) || forced ? ODD_DATA : 0;
                 if (second) u.odd |= SECOND;
+                if (forced) ways |= way ? FORCED << 1 : FORCED;
                 if (second && i && (ended.uses & before.prevChanged)) u_[i - 1].odd |= ODD_WAIT;
                 now = number(pastOf(c));
                 k.after[way] = now;
                 clk[way] = u.clk;
             }
+            u.odd = (uint8_t)(u.odd | ways);
             if (!second) dispatch = (uint8_t)i;
             if (full_) return restore(c, time, unit, oldPc, oldInstr, flow), nullptr;
             d = e;
