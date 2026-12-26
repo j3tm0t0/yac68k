@@ -7,7 +7,7 @@
 //   yac68k_bench fixed bus|fast|step|short [million cycles, default 300] [model]
 // model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030, 68040 or 68060, if the
 // build has it. The 68030, 68040 and 68060 can have c (both caches on), m (address translation on, with pages of 4 KB)
-// or cm after it.
+// or cm after it, and the 68060 then s: store buffer, branch cache and superscalar dispatch on, as operating systems set it
 // The pages of the 68040 and 68060 are write-through, as all of the memory is without translation, so that c and cm do
 // the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
@@ -161,8 +161,10 @@ void load(const uint16_t* prog, size_t n) {
 }
 
 // The model of the last argument, if it names one; sets cache and mmu for the letters after it
+bool gAll = false; // the 68060's s: store buffer, branch cache and superscalar dispatch
+
 bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
-    cache = mmu = false;
+    cache = mmu = gAll = false;
     if (strcmp(name, "68000") == 0) {
         model = m68k::Model::M68000;
     } else if (strcmp(name, "68010") == 0) {
@@ -174,6 +176,7 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
         const char* after = name + 5;
         if (*after == 'c') cache = true, after++;
         if (*after == 'm') mmu = true, after++;
+        if (name[3] == '6' && cache && *after == 's') gAll = true, after++;
         if (*after) return false;
         model = name[3] == '3' ? m68k::Model::M68030 : name[3] == '4' ? m68k::Model::M68040 : m68k::Model::M68060;
     } else {
@@ -221,7 +224,14 @@ void startCacheAndMmu(m68k::Cpu& cpu) {
     cpu.getControlRegisters(c);
     // DE and IE (68040), EDC and EIC (68060); ED and EI; the 68020's E
     c.cacr = cpu.model() == m68k::Model::M68040 || cpu.model() == m68k::Model::M68060 ? 0x80008000 : m68030 ? 0x101 : 1;
+    if (gAll) c.cacr |= 0x20800000; // ESB and EBC
     if (!cpu.setControlRegisters(c)) fprintf(stderr, "setControlRegisters() failed\n");
+    if (gAll) {
+        m68k::Control060Registers p;
+        cpu.getControl060Registers(p);
+        p.pcr |= 1; // ESS
+        if (!cpu.setControl060Registers(p)) fprintf(stderr, "setControl060Registers() failed\n");
+    }
 }
 
 // The program never halts: if it did, the numbers would mean nothing
