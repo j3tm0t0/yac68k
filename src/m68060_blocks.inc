@@ -132,7 +132,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t cfg, base; // base: words before the first one in its long word
         uint8_t words, fall; // of words(); the place of the instruction after it
         uint8_t n;         // Uops, without the one at its end that leaves it
-        bool noFall, cut;  // the words after the branch, or of the next instruction, were not in the cache
+        bool noFall, cut;  // the words after the branch were not in the cache; and are not in another page
         bool atc;          // the fetches go through the ATC
         Uop* uops() { return reinterpret_cast<Uop*>(this + 1); }
         const Uop* uops() const { return reinterpret_cast<const Uop*>(this + 1); }
@@ -310,6 +310,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static uint32_t longAt(const uint16_t* w) { return (uint32_t)w[0] << 16 | w[1]; }
     // How often the counters step: in bits 31-0 for operands, 63-32 for instructions (CACHE_STEP, ATC_STEP)
     static uint32_t fetched(uint32_t longs, bool atc) { return longs * (atc ? CACHE_STEP | ATC_STEP : CACHE_STEP); }
+    static bool atStop(uintptr_t last) {
+        const Uop* const u = reinterpret_cast<const Uop*>(last & ~(uintptr_t)7);
+        return u && u->fn == &stop;
+    }
     // The state of the CPU before the instruction of u, as execOne() would have left it
     static void put(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps) {
         const Block& k = *b->cur_;
@@ -334,8 +338,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             m.time_.lastStall = (uint8_t)(b->waitedFor_ < 255 ? b->waitedFor_ : 255);
         // what the last instruction leaves that a saved state has
         if ((b->last_ & STEPPED) && u == b->stepped_) { // execOne() has just left it
-        } else if (u != first) {
-            const Uop& e = u[-1];
+        } else if (u != first || atStop(b->last_)) {
+            // (the one before the end of a block that goes on in this one)
+            const Uop& e = u != first ? u[-1] : reinterpret_cast<const Uop*>(b->last_)[-1];
+            const Block& k = *blockOf(&e);
+            const uint16_t* const code = k.code();
+            const unsigned w = (&e)[1].w;
             c->curOp_ = code[e.opcode ? w : e.w];
             c->noTrace_ = c->flow_ = false;
             c->faultPcSet_ = e.fault != 0;
@@ -423,8 +431,23 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The Uop at the end of a block without a branch
     static void stop(B6_ARGS) {
         B6_ENTER;
-        b->longer(c, *b->cur_);
-        B6_LEAVE;
+        const Way& w = wayOf(u, 0);
+        const uintptr_t last = b->last_;
+        // (the last dispatch waited longer than the next block expects: run() looks for the one after this past)
+        if ((last & WAITED) && u->dispatch != NONE && b->waited_ == b->cur_->uops() + u->dispatch)
+            B6_TAIL atEnd(B6_PASS);
+        if (!open(b, w)) B6_TAIL seek<0>(B6_PASS);
+        Block* const n = w.next;
+        steps += w.steps;
+        b->cur_ = n;
+        if ((last & STEPPED) && b->stepped_ == u) {
+            b->last_ = STEPPED;
+            b->stepped_ = n->uops();
+        } else {
+            b->last_ = reinterpret_cast<uintptr_t>(u);
+        }
+        u = n->uops();
+        B6_TAIL u->fn(B6_PASS);
     }
 
     // ------------------------------------------------ operands
@@ -2151,7 +2174,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             d.end = Decoded::ON;
             used = w + 2;
             if (i == MAXI || w + 2 > words) {
-                k.cut = i < MAXI && !page && words < MAXW;
                 break;
             }
             const uint32_t at = pc + 2 * (w - k.base);
@@ -2161,10 +2183,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const unsigned next = w + (unsigned)e.words;
             // An instruction goes on to the one after it and one word more
             if (next + e.ahead > words || (e.end == Decoded::ON && next + 2 > words)) {
-                k.cut = !page && words < MAXW;
                 break;
             }
             k.noFall = e.end == Decoded::BRANCH && next + 2 > words;
+            if (k.noFall && i && words >= MAXW) { // the next block begins with it
+                k.noFall = false;
+                break;
+            }
             if (k.noFall) k.cut = !page && words < MAXW;
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
@@ -2227,6 +2252,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flow_ = flow;
         if (!i || full_) return nullptr;
         const bool open = d.end == Decoded::ON;
+        if (open) k.after[0] = now;
         if (open) u_[i].fn = &stop;
         k.pc = pc;
         k.pa = pa;
@@ -2247,7 +2273,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (d.end == Decoded::JUMP && d.ahead) k.fetches[1] = fetched((w >> 1) - at, atc);
         k.jumped = fetched(k.base ? 2 : 1, atc);
         const unsigned uops = i + open;
-        k.codeAt = (uint16_t)(sizeof(Block) + uops * sizeof(Uop) + (open ? 0 : 2 * sizeof(Way)));
+        k.codeAt = (uint16_t)(sizeof(Block) + uops * sizeof(Uop) + (open ? 1 : 2) * sizeof(Way));
         const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + k.lines() * sizeof(Use) + 63) & ~(size_t)63;
         if ((size_t)(top_ - free_) < size) return full_ = true, nullptr;
         Block* const b = reinterpret_cast<Block*>(free_);
@@ -2257,17 +2283,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             b->uops()[j] = u_[j];
             b->uops()[j].at = (uint8_t)j;
         }
-        if (!open) {
-            Way w[2];
-            for (int way = 0; way < 2; way++) {
-                w[way].next = &nowhere_;
-                w[way].steps = 0;
-                w[way].clk = clk[way];
-                w[way].target = target;
-            }
-            if (d.end == Decoded::JUMP) w[0].target = clk[1], w[1].target = 1; // (no target)
-            for (int way = 0; way < 2; way++) wayOf(b->uops() + i - 1, way) = w[way];
+        Way ways[2];
+        for (int way = 0; way < 2; way++) {
+            ways[way].next = &nowhere_;
+            ways[way].steps = 0;
+            ways[way].clk = clk[way];
+            ways[way].target = target;
         }
+        if (d.end == Decoded::JUMP) ways[0].target = clk[1], ways[1].target = 1; // (no target)
+        for (int way = 0; way < 2 - open; way++) wayOf(b->uops() + uops - 1, way) = ways[way];
         for (unsigned j = 0; j < k.words; j++) b->code()[j] = w_[j];
         for (unsigned j = 0; j < k.lines(); j++) {
             b->uses()[j].block = offset(b);
