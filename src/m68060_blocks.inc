@@ -892,6 +892,39 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!same) c->t020_.carry = 0;
         b->why_ = AGAIN;
     }
+    // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
+    // of another long word: that comes now. cyc: when it began
+    static YAC68K_NOINLINE void fetchAfter(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, const Late& t) {
+        const Block& k = *b->cur_;
+        const uint16_t* const code = k.code();
+        const unsigned l = (u[1].w + 1u) / 2 - 1;
+        Unit6& m = *c->unit060_;
+        put(c, u + 1, cyc + t.waits + t.waited, b, steps);
+        setPast(c, b->pasts_[u->past]);
+        if ((b->last_ & WAITED) && u->dispatch != NONE && b->waited_ == k.uops() + u->dispatch)
+            m.time_.lastStall = (uint8_t)(b->waitedFor_ < 255 ? b->waitedFor_ : 255);
+        c->holdKey_ = ((k.pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_;
+        c->holdData_ = longAt(code + 2 * l);
+        m.cacheCounter_[1]--;
+        if (k.atc) m.atcCounter_[1] = (m.atcCounter_[1] - 1) & 3;
+        c->beginTiming020();
+        c->t020_.op = code[u->w];
+        c->t020_.data = (uint16_t)(t.data - t.waits);
+        Timing060& time = m.time_;
+        time.own = time.ownWalk = false;
+        time.ext = code[u->w + 1];
+        time.lineWait = time.lineFree;
+        time.operand = time.synced = true;
+        time.passed = (uint16_t)t.passed;
+        time.slack = (uint16_t)t.slack;
+        time.busSlack = (uint16_t)t.busSlack;
+        c->pc_ -= 2;
+        c->irc_ = c->ird_;
+        c->prefetch();
+        c->endInstr060(c->factOf060(code[u->w]));
+        c->endStep020();
+        b->why_ = AGAIN;
+    }
 #define B6_BUS_STORE(S, before, after)                                                                                       \
     do {                                                                                                               \
         const BusStore done = busStore<S>(c, u, b, a, v, cyc, steps, t);                                               \
@@ -902,6 +935,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         after;                                                                                                         \
         c->template logic<S>(v);                                                                                       \
         if (done == DONE) B6_FINISH(t);                                                                                \
+        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1)) return fetchAfter(c, u, cyc, b, steps, t);           \
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
         cyc += time + t.waited;                                                                                        \
@@ -923,6 +957,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         Late t;
         const Place* const p = canStore<S>(c, b, a, cyc);
+        if (!p && D == IX) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
         moved<S, D>(c, u->rd, a);
@@ -954,6 +989,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint64_t none = steps;
             steps = both;
             t.passed = 1;
+            if (!p && (u->ms == IX || u->ms == PCX || u->md == IX)) {
+                c->a_[u->rs] = old;
+                steps = none;
+                B6_SLOW;
+            }
             if (!p) B6_BUS_STORE(S, (c->a_[u->rs] = old, steps = none), movedOf<S>(c, u->md, u->rd, a));
             store<S>(c, b, p, a, v, cyc, steps, t);
         }
