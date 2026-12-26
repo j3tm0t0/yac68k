@@ -11,13 +11,13 @@ namespace equiv060 {
 
 struct Rng {
     uint64_t s;
-    explicit Rng(uint64_t seed) : s(seed * 0x9e3779b97f4a7c15ull + 0x1234567) {}
-    uint32_t next() {
-        uint64_t z = s += 0x9e3779b97f4a7c15ull;
+    explicit Rng(uint64_t seed) : s(mixed(mixed(seed + 0x1234567) + 0x9e3779b97f4a7c15ull)) {} // seeds far apart
+    static uint64_t mixed(uint64_t z) {
         z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
         z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-        return (uint32_t)(z >> 32);
+        return z ^ (z >> 31);
     }
+    uint32_t next() { return (uint32_t)(mixed(s += 0x9e3779b97f4a7c15ull) >> 32); }
     uint32_t below(uint32_t n) { return (uint32_t)(((uint64_t)next() * n) >> 32); }
     bool one(uint32_t n) { return below(n) == 0; }           // one time in n
     bool pct(uint32_t p) { return below(100) < p; }
@@ -875,8 +875,8 @@ private:
         }
         case 22: { // tas, eor to Dn
             if (r.one(2)) {
-                const int d = dn();
-                w(0xb100 | (uint32_t)dsrc() << 9 | sizeBits(size3()) | (uint32_t)d);
+                const int d = dn(), from = dsrc(), size = size3();
+                w(0xb100 | (uint32_t)from << 9 | sizeBits(size) | (uint32_t)d);
                 touchD(d);
                 break;
             }

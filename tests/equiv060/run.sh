@@ -24,7 +24,7 @@ repo=$(cd "$here/../.." && pwd)
 [ $# -ge 1 ] || { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
 seeds=${2:-2000}
 jobs=${3:-$(getconf _NPROCESSORS_ONLN)}
-[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] || { echo "SEEDS and JOBS have to be numbers from 1 on"; exit 2; }
+[ "$seeds" -ge 1 ] 2> /dev/null && [ "$jobs" -ge 1 ] 2> /dev/null || { echo "SEEDS and JOBS have to be numbers from 1 on"; exit 2; }
 first=${FIRST:-0}
 base=${BASE:-v1.2.1}
 build=${BUILD:-$repo/build-equiv060}

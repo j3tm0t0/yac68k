@@ -132,6 +132,8 @@ struct Events {
     uint32_t total = 0;
     int waits = 0;        // fixed ones, by the address
     uint32_t inhibit = 0; // areas of 64 KB that Bus::cacheInhibit() keeps out of the caches
+    bool failMore = false; // then the next call ends with one too: the same instruction, if the write was a buffered one
+    bool failNow = false;
     int failWrite = 0;    // the write that ends with a bus error, counted from the next one; 0: none
 };
 static Events ev;
@@ -217,7 +219,14 @@ struct TestBus : m68k::Bus {
     }
     void before(uint32_t a, bool write, int fc) {
         if (ev.waits && !ev.depth && ev.on) cpu->addCycles((int)((a >> 17) & 3) * ev.waits);
-        if (write && ev.failWrite && !--ev.failWrite) cpu->busError(a, write, fc);
+        if (ev.failNow) {
+            ev.failNow = false;
+            cpu->busError(a, write, fc);
+        }
+        if (write && ev.failWrite && !--ev.failWrite) {
+            ev.failNow = ev.failMore;
+            cpu->busError(a, write, fc);
+        }
         if (--ev.left <= 0) event(a, write, fc);
     }
     void note(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc) {
@@ -471,7 +480,7 @@ struct Seed {
         } else {
             for (int i = 0; i < 4; i++)
                 if (r.one(2)) st.tc[i] |= r.next() & 0x03de;
-            if (r.one(16)) st.tc[1] |= 0x20; // no writes at all
+            if (r.one(3)) st.tc[1 + r.below(3)] |= 0x20; // no writes at all
         }
         for (int i = 0; i < 4; i++) st.itt[i] = ttr(false), st.dtt[i] = ttr(true);
         if (mmu && r.pct(60)) st.itt[0] = st.dtt[0] = st.itt[1] = st.dtt[1] = 0;
@@ -731,6 +740,7 @@ struct Seed {
             const bool write = r.one(3);
             const uint32_t at = r.one(2) ? 0 : (uint32_t)DATA, n = r.one(2) ? 0x100000 : 0x4000;
             ev.on = true;
+            ev.failMore = false;
             ev.failWrite = 1 + (int)r.below(6);
             mix(write ? cpu->cacheSnoopWrite(at, n) : cpu->cacheSnoopRead(at, n));
             ev.failWrite = 0;
@@ -738,7 +748,10 @@ struct Seed {
             break;
         }
         case 28: refused(); break;
-        case 30: ev.failWrite = 1 + (int)r.below(r.one(2) ? 4 : 60); break; // in what runs next, also in a push
+        case 30: // in what runs next, also in a push
+            ev.failMore = r.one(2);
+            ev.failWrite = 1 + (int)r.below(r.one(2) ? 4 : 60);
+            break;
         case 29: // an NMI that is gone before the CPU looks, and one that stays for a while
             cpu->setIPL(7);
             if (r.one(3)) returned(cpu->step());
@@ -747,7 +760,7 @@ struct Seed {
         default: enter((int)r.below(Program::BLOCKS)); break;
         }
     }
-    // States with a wrong value: the load functions say no, and change nothing (what follows shows that)
+    // States with a wrong value, for which a load function says no and changes nothing (what follows shows that)
     void refused() {
         save(now);
         switch (r.below(8)) {
@@ -756,9 +769,15 @@ struct Seed {
         case 2: now.c.ipl = 9; break;
         case 3: now.m.version ^= 1; break;
         case 4: now.m.data.counter = 4; break;
-        case 5: now.m.inst.tag[r.below(64)] ^= 0x4000; break; // mostly another set
+        case 5: // the entry of a page in the set of another one, if there is one
+            for (int i = 0; i < 64; i++)
+                if (now.m.inst.tag[i] & 1) {
+                    now.m.inst.tag[i] ^= 0x4000;
+                    break;
+                }
+            break;
         case 6: now.k.version ^= 1; break;
-        default: now.k.data.tag[r.below(512)] ^= 0x800; break;
+        default: now.k.data.tag[r.below(512)] ^= 2; break; // a part of a dirty line
         }
         load(now);
     }
