@@ -619,6 +619,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (n.line) toLine<S>(n.line, a, v);
         return true;
     }
+    // Whether through() can do it
+    template <int S> static YAC68K_ALWAYS_INLINE bool canThrough(const Core* c, const Blocks* b, uint32_t a, uint64_t cyc) {
+        const uint32_t i = (a >> 4) & (PLACES - 1);
+        return b->near_[PLACES + i].key == (keyOf<S>(a, b->nearBias_) ^ THROUGH) &&
+               ahead(c->unit060_->time_.busFree, cyc) <= 3 * (2u + b->write_[i].waits[S >> 1]);
+    }
     static YAC68K_ALWAYS_INLINE bool throughSplit(const Blocks* b, uint32_t a) {
         const Near *p, *q;
         return nearSplit(b->near_ + PLACES, a, b->nearBias_ ^ THROUGH, p, q) && (p->steps & CACHE_STEP); // as cached()
@@ -1294,13 +1300,18 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             else c->template logic<S>(d);
         } else if (N) {
             const Near* const n = nearLine<S>(b, a);
-            if (YAC68K_UNLIKELY(!n)) B6_TAIL toMem<S, REG_SOURCE, OP, false>(B6_PASS);
-            steps += n->steps;
-            if (OP != CLR) {
-                steps += n->steps; // read and written, in the same line
-                d = fromLine<S>(n->line, a);
+            if (n) {
+                steps += n->steps;
+                if (OP != CLR) {
+                    steps += n->steps; // read and written, in the same line
+                    d = fromLine<S>(n->line, a);
+                }
+                toLine<S>(n->line, a, alu<S, OP>(c, v, d));
+            } else {
+                const uint64_t then = cyc + (OP != CLR);
+                if (!canThrough<S>(c, b, a, then) || (OP != CLR && !nearRead<S>(b, a, steps, d))) B6_TAIL toMem<S, REG_SOURCE, OP, false>(B6_PASS);
+                through<S>(c, u, b, a, alu<S, OP>(c, v, d), then, steps);
             }
-            toLine<S>(n->line, a, alu<S, OP>(c, v, d));
         } else {
             uint64_t both = steps;
             if (OP != CLR) {
@@ -1431,10 +1442,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (YAC68K_UNLIKELY(!nearRead<1>(b, a, steps, v))) B6_TAIL bitMem<OP, BY_REG, false>(B6_PASS);
             } else {
                 const Near* const n = nearLine<1>(b, a);
-                if (YAC68K_UNLIKELY(!n)) B6_TAIL bitMem<OP, BY_REG, false>(B6_PASS);
-                steps += 2 * (uint64_t)n->steps;
-                v = fromLine<1>(n->line, a);
-                toLine<1>(n->line, a, bitOf(OP, v, bit));
+                if (n) {
+                    steps += 2 * (uint64_t)n->steps;
+                    v = fromLine<1>(n->line, a);
+                    toLine<1>(n->line, a, bitOf(OP, v, bit));
+                } else {
+                    if (!canThrough<1>(c, b, a, cyc + 1) || !nearRead<1>(b, a, steps, v)) B6_TAIL bitMem<OP, BY_REG, false>(B6_PASS);
+                    through<1>(c, u, b, a, bitOf(OP, v, bit), cyc + 1, steps);
+                }
             }
         } else {
             uint64_t both = steps;
