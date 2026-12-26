@@ -161,9 +161,9 @@ void load(const uint16_t* prog, size_t n) {
     for (uint32_t i = 0; i < 16; i++) board.write32(PAGES + 4 * i, i << 12 | 0x19, 5); // write-through, M, U, resident
 }
 
-// The model of the last argument, if it names one; sets cache and mmu for the letters after it
 bool gAll = false; // the 68060's s: store buffer, branch cache and superscalar dispatch
 
+// The model of the last argument, if it names one; sets cache, mmu and gAll for the letters after it
 bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
     cache = mmu = gAll = false;
     if (strcmp(name, "68000") == 0) {
