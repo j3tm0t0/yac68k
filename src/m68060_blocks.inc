@@ -1587,11 +1587,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t waits[2];
         int lines;
     };
-    // The block for the instruction at `to` after past, if all of its lines that are not in the cache are fetched on the
-    // way there: all: both long words with its first two words, otherwise only the second
-    YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, bool all, Miss& s) {
+    // The block for the instruction at `to` after past, if of its lines only those from first to last are not in the cache
+    YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, unsigned first, unsigned last, Miss& s) {
         if ((to & 1) || full_ || (c->cacr_ & CACR060_NAI)) return false;
-        const uint32_t x = hash(to, past, cfg_), second = (to & 15) == 14;
+        const uint32_t x = hash(to, past, cfg_);
         for (uint32_t link = table_[place(x)], next; link; link = next) {
             Block* const k = at(link);
             next = k->chain;
@@ -1601,7 +1600,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 bool atc;
                 if (!codeAt(c, to & ~15u, pa, atc) || pa != k->pa || atc != k->atc) continue;
             }
-            if (fits(c, *k, all ? 0 : second, second, s)) return s.next = k, true;
+            if (fits(c, *k, first, last, s)) return s.next = k, true;
         }
         return false;
     }
@@ -1666,6 +1665,118 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         past = number(p);
         return true;
     }
+    void waits(const Uop* u, const Late& t) { // as finish()
+        waited_ = u;
+        last_ |= WAITED;
+        waitedFor_ = u->stall > t.slack ? u->stall : t.slack;
+    }
+    // Whether the operand of size s of u with this mode is in the cache: then nothing waits for it, nor it for anything
+    template <int S> bool here(Core* c, int m, int r, uint32_t k, unsigned x, bool write, bool& bus) {
+        const uint32_t a = addrOf<S>(c, m, r, k, x);
+        if ((a & (S - 1)) || !place(c, a, write)) return false;
+        const Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
+        if (!write) return p.line != nullptr;
+        if (!p.host) return true;
+        bus = true; // the store buffer
+        return !p.precise;
+    }
+    bool here(Core* c, int s, int m, int r, uint32_t k, unsigned x, bool write, bool& bus) {
+        if (!inMemory(m)) return true;
+        return s == 1 ? here<1>(c, m, r, k, x, write, bus) : s == 2 ? here<2>(c, m, r, k, x, write, bus) : here<4>(c, m, r, k, x, write, bus);
+    }
+    // Whether the time of u is the same if a wait that comes in it is put before it: no operand waits for the bus.
+    // memory: it has operands there; bus: it writes one through the store buffer, but not to the Bus
+    bool alone(Core* c, const Uop* u, uint16_t op, bool& memory, bool& bus) {
+        const int mode = (op >> 3) & 7, sz = (op >> 6) & 3, line = op >> 12;
+        int s = 1 << sz;
+        bool reads = true, writes = false; // of md
+        bus = false;
+        memory = inMemory(u->ms) || inMemory(u->md);
+        if (u->fn == &other060) return false;
+        switch (line) {
+        case 0:
+            if (op & 0x0100) s = 1;
+            if (((op >> 9) & 7) == 4) s = 1;
+            writes = op & 0x0100 || ((op >> 9) & 7) == 4 ? sz != 0 : ((op >> 9) & 7) != 6;
+            break;
+        case 1:
+        case 2:
+        case 3:
+            s = line == 1 ? 1 : line == 2 ? 4 : 2;
+            reads = false;
+            writes = true;
+            if (inMemory(u->ms) && inMemory(u->md) && u->rs == u->rd && (u->ms == PI || u->ms == PD)) return false;
+            break;
+        case 4:
+            if ((op & 0xf1c0) == 0x41c0 && mode >= 2) return memory = false, true; // LEA
+            if ((op & 0xffc0) == 0x4c00) {
+                s = 4;
+                break;
+            }
+            if ((op & 0xf900) == 0x4000 && sz != 3) {
+                writes = true;
+                reads = (op & 0xff00) != 0x4200;
+                break;
+            }
+            if ((op & 0xff00) == 0x4a00) break;
+            return mode == 0 && ((op & 0xfe00) == 0x4800 || (op & 0xfff8) == 0x49c0);
+        case 5:
+            if (sz == 3) {
+                if (mode == 1) return false;
+                s = 1;
+                reads = false;
+            }
+            writes = true;
+            break;
+        case 7: return true;
+        case 8:
+        case 9:
+        case 0xb:
+        case 0xc:
+        case 0xd:
+            if (sz == 3) {
+                if (line == 8) return false;
+                s = line != 0xc && (op & 0x100) ? 4 : 2;
+            } else {
+                writes = (op & 0x100) != 0;
+            }
+            break;
+        case 0xe: return true;
+        default: return false;
+        }
+        if (!memory) return true;
+        if (nearBias_ != bias_) return false; // (a line is being read)
+        return here(c, s, u->ms, u->rs, u->imm, u->xs, false, bus) &&
+               (!reads || here(c, s, u->md, u->rd, u->imm2, u->xd, false, bus)) &&
+               (!writes || here(c, s, u->md, u->rd, u->imm2, u->xd, true, bus));
+    }
+    // A block at pc whose first instruction goes on into the next line, which is not in the cache: it is read here, and
+    // cyc is later by the time that this takes. count: as for fetchLines(), at the start of the instruction. Only if
+    // that is the same as to wait in the middle of the instruction. fresh: from run(). nullptr: nothing has changed
+    YAC68K_NOINLINE Block* crossing(Core* c, uint32_t pc, uint16_t past, uint32_t count, uint64_t end, uint64_t& cyc, Late& t, bool fresh = false) {
+        const unsigned words = (16 - (pc & 15)) / 2; // of the first line
+        Miss s;
+        if (words < 2 || words > 6 || !missed(c, pc, past, 1, 1, s)) return nullptr;
+        const Block& k = *s.next;
+        const Uop* const u = k.uops();
+        const unsigned own = (unsigned)u[1].w - u->w; // it fetches one more
+        if (k.lines() < 2 || words > own + 1 || (fresh && !held(c, k))) return nullptr;
+        bool memory, bus;
+        if (!alone(c, u, k.code()[u->w], memory, bus) || (bus && words > own)) return nullptr;
+        const uint64_t busy = ahead(c->unit060_->time_.busFree, cyc);
+        if (cyc + busy + 5 + 4 * s.waits[0] + u->clk >= end) return nullptr;
+        if (busy && (memory || (u->odd & ODD_WAIT))) return nullptr;
+        if ((u->odd & ODD_DATA) && (u->clk || memory || k.n < 2 || (u[1].odd & ODD_DATA))) return nullptr;
+        fetchLines(c, s, count + ((16 - (pc & 12)) >> 2) - ((k.base + 1u) >> 1) - 1, cyc, t);
+        cyc += t.data - (u->stall < t.slack ? u->stall : t.slack);
+        return s.next;
+    }
+    template <int WAY> static void counted(Core* c, const Block* k, const Uop* u) { // the register of DBcc
+        if ((k->code()[u->w] >> 12) != 5) return;
+        uint32_t& d = c->d_[u->rd];
+        if (WAY) d--;
+        else if (!c->cond(u->rs)) d |= 0xffff;
+    }
     // For Bcc and DBcc
     template <int WAY> static YAC68K_NOINLINE void branchMiss(B6_ARGS) {
         Block* const k = b->cur_;
@@ -1676,16 +1787,27 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!b->longer(u, time, past)) B6_LEAVE;
         Miss s;
         Late t;
-        if (!b->missed(c, to, past, WAY != 0, s)) B6_LEAVE;
+        // (after a branch that is not taken only the second of the two words is fetched)
+        const unsigned second = (to & 15) == 14;
+        if (!b->missed(c, to, past, WAY ? 0 : second, second, s)) {
+            uint64_t later = cyc + w.clk;
+            Block* const n = b->crossing(c, to, k->after[WAY], (uint32_t)(steps >> 32) + k->fetches[WAY] + (WAY ? 1 + ((to & 3) >> 1) : 0),
+                                         end, later, t);
+            if (!n) B6_LEAVE;
+            counted<WAY>(c, k, u);
+            steps += (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
+            cyc = later;
+            b->cur_ = n;
+            b->last_ = reinterpret_cast<uintptr_t>(u) | (uintptr_t)WAY;
+            u = n->uops();
+            if (t.slack) b->waits(u, t);
+            B6_TAIL u->fn(B6_PASS);
+        }
         if (b->pasts_[past].pairable && ahead(c->unit060_->time_.busFree, cyc)) B6_LEAVE;
         const uint32_t before = (uint32_t)(steps >> 32) + k->fetches[WAY];
         b->fetchLines(c, s, WAY ? before + (s.from[0] != s.next->pa) : before - 1, cyc, t);
         time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
-        if ((k->code()[u->w] >> 12) == 5) { // DBcc
-            uint32_t& d = c->d_[u->rd];
-            if (WAY) d--;
-            else if (!c->cond(u->rs)) d |= 0xffff;
-        }
+        counted<WAY>(c, k, u);
         Way now;
         now.next = s.next;
         now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? s.next->jumped : 0)) << 32;
@@ -1705,7 +1827,20 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
         Block* const n = b->find(c, WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base), k->after[WAY]);
         if (!n && branch) B6_TAIL branchMiss<WAY>(B6_PASS);
-        if (!n) B6_LEAVE;
+        if (!n) {
+            Late t;
+            Block* const x = b->crossing(c, k->pc + 2u * ((unsigned)k->fall - k->base), k->after[0],
+                                         (uint32_t)(steps >> 32) + k->fetches[0], end, cyc, t);
+            if (!x) B6_LEAVE;
+            w.next = x; // as stop()
+            w.steps = (uint64_t)k->fetches[0] << 32;
+            steps += w.steps;
+            b->cur_ = x;
+            b->last_ = reinterpret_cast<uintptr_t>(u);
+            u = x->uops();
+            if (t.slack) b->waits(u, t);
+            B6_TAIL u->fn(B6_PASS);
+        }
         w.next = n;
         w.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
         B6_TAIL u->fn(B6_PASS);
@@ -1792,7 +1927,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Way& times = wayOf(u, 0);
         uint32_t time = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.target : times.clk;
         uint16_t past = k->after[1];
-        if (!b->longer(u, time, past) || !b->missed(c, to, past, true, s)) B6_LEAVE;
+        if (!b->longer(u, time, past) || !b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
@@ -2813,6 +2948,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         run(c, end, static_cast<Blocks*>(m.blocks_));
     }
+    // Whether the core has the first words of k (words from before the cache was on differ)
+    static bool held(const Core* c, const Block& k) {
+        const uint16_t* const code = k.code();
+        return code[k.base] == c->ird_ && code[k.base + 1] == c->irc_ && longAt(code + 2 * k.base) == c->holdData_;
+    }
     static YAC68K_NOINLINE void run(Core* c, uint64_t end, Blocks* b) {
         bool slow = false;
         while (c->cycles_ < end) {
@@ -2821,14 +2961,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 b->look(c);
                 if (c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (uint32_t)c->sflag_)) {
                     const uint16_t past = b->number(pastOf(c));
-                    Block* const k = b->full_ ? nullptr : b->find(c, c->pc_, past);
-                    if (k && k->code()[k->base] == c->ird_ && k->code()[k->base + 1] == c->irc_ &&
-                        longAt(k->code() + 2 * k->base) == c->holdData_) { // (words from before the cache was on differ)
+                    Block* k = b->full_ ? nullptr : b->find(c, c->pc_, past);
+                    uint64_t cyc = c->cycles_;
+                    Late t;
+                    if (!k) k = b->crossing(c, c->pc_, past, 0, end - cyc > LONGEST ? cyc + LONGEST : end, cyc, t, true);
+                    if (k && held(c, *k)) {
                         b->cur_ = k;
                         b->last_ = 0;
                         const Uop* const u = k->uops();
-                        const uint64_t left = end - c->cycles_;
-                        u->fn(c, u, c->cycles_, left > LONGEST ? c->cycles_ + LONGEST : end, b, 0);
+                        const uint64_t left = end - cyc;
+                        if (t.slack) b->waits(u, t);
+                        u->fn(c, u, cyc, left > LONGEST ? cyc + LONGEST : end, b, 0);
                         if (b->why_ == STOPPED) return;
                         slow = b->why_ == SLOW;
                         continue;
