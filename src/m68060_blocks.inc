@@ -210,8 +210,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         int line;
     } undo_; // what fill() has changed last
     // Links to blocks: from bit 20 a part of the hash of the one that it leads to, so that most others are not looked at;
-    // below, its place from this object in units of 64 bytes. 0: none
-    enum : uint32_t { LINK = (1u << 20) - 1 };
+    // below, its place from this object in UNITs. 0: none
+    enum : uint32_t { LINK = (1u << 20) - 1, UNIT = 32 };
     // Behind this object: at least TABLE and PASTS, and more if there is more memory; the masks: their number - 1
     uint32_t* table_;
     Past* pasts_;
@@ -239,7 +239,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->pasts_ = reinterpret_cast<Past*>(behind + table * sizeof(uint32_t));
         b->pastMask_ = (uint32_t)pasts - 1;
         b->arena_ = reinterpret_cast<char*>((behind + table * sizeof(uint32_t) + pasts * sizeof(Past) + 63) & ~(uintptr_t)63);
-        const size_t reach = (size_t)LINK * 64; // more would have no link
+        const size_t reach = (size_t)LINK * UNIT; // more would have no link
         b->top_ = size - lost > reach ? reinterpret_cast<char*>(at + reach) : static_cast<char*>(memory) + size;
         b->drop();
         return b;
@@ -2862,7 +2862,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         *p = k->chain;
         k->gen = 0; // no link leads to it any more
     }
-    Block* at(uint32_t link) { return reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + (size_t)(link & LINK) * 64); }
+    Block* at(uint32_t link) { return reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + (size_t)(link & LINK) * UNIT); }
     uint32_t place(uint32_t hash) const { return hash >> 16 & tableMask_; }
     static uint32_t tagOf(uint32_t hash) { return hash << 16 & ~(uint32_t)LINK; }
     static uint32_t hash(uint32_t pc, uint32_t past, uint32_t cfg) {
@@ -3059,7 +3059,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.jumped = fetched(k.base ? 2 : 1, atc);
         const unsigned uops = i + open;
         k.codeAt = (uint16_t)(sizeof(Block) + uops * sizeof(Uop) + (open ? 1 : 2) * sizeof(Way));
-        const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + k.lines() * sizeof(Use) + 63) & ~(size_t)63;
+        const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + k.lines() * sizeof(Use) + UNIT - 1) & ~(size_t)(UNIT - 1);
         if ((size_t)(top_ - free_) < size) return full_ = true, nullptr;
         Block* const b = reinterpret_cast<Block*>(free_);
         free_ += size;
@@ -3086,7 +3086,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t x = hash(pc, past, cfg_);
         uint32_t& t = table_[place(x)];
         b->chain = t;
-        t = tagOf(x) | offset(b) / 64;
+        t = tagOf(x) | offset(b) / UNIT;
         return b;
     }
 
