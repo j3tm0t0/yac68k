@@ -45,6 +45,10 @@
 //   BKPT the illegal instruction, every interrupt that of Interrupt, every other vector 19 clocks.
 // - Outside an instruction (reset, a halted or stopped CPU), a bus cycle takes w clocks.
 //
+// What only the opcode decides is computed once for each opcode, when the opcode table is built: the time of its row,
+// its registers and the rest of Fact060 (src/m68k_core.h). The functions that find it (rowTime060(), resources060(),
+// fact060()) also run at the end of an instruction if more decides (endVaries060()).
+//
 // Timing020 (t020_) has the counts of the unit; data: the clocks that the bus cycles add (1. and 2.); carry: bit 0 set
 // if the last instruction took 0 clocks. M68060Unit::time_ has the rest.
 
@@ -62,12 +66,14 @@ enum : uint8_t {
     T60H_EA,     // the column of the effective address in bits 5-0 (Row060::ea)
     T60H_MOVE,   // MOVE: the row of the source, the column of the destination
     T60H_MP,     // ADDX, SUBX, ABCD, SBCD, CMPM: column a for registers, b for memory
-    T60H_BRANCH, // Bcc, BRA, BSR, DBcc: the columns of Table 10-17
+    T60H_CACHE,  // CINV, CPUSH: row by the scope in bits 4-3, a for CINV, b for CPUSH
+    // From here on what the instruction did or its extension word decides too
+    T60H_VARIES,
+    T60H_BRANCH = T60H_VARIES, // Bcc, BRA, BSR, DBcc: the columns of Table 10-17
     T60H_JUMP,   // JMP, JSR: Table 10-18, and the calculation
     T60H_MOVEM,  // column of the effective address, with n registers
     T60H_BF,     // bit fields: row a for less than 5 bytes, b for 5
     T60H_MOVE16, // 18, 11 if the line was read from the cache
-    T60H_CACHE,  // CINV, CPUSH: row by the scope in bits 4-3, a for CINV, b for CPUSH
     T60H_PLPA,   // the row of an ATC hit, or of a miss (row + 1)
     T60H_MOVEC,  // the row of SFC, DFC, USP, VBR, PCR, or of the others (row + 1): column a for Rn to the register
     T60H_DIVL,   // DIVU.L or DIVS.L by var
@@ -280,11 +286,6 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
     }
 }
 
-template <int MODEL> void Core<MODEL>::noteEntry060(int entry, uint16_t code) {
-    timeRows_[entry] = code;
-    timeEntry_[entry] = rows060[code].flags;
-}
-
 // ---------------------------------------------------------------- the counts during a unit
 
 // The kind of the indexed mode that indexed020() decoded: brief (d8,An,Xi), full without memory indirection, memory
@@ -484,21 +485,57 @@ template <int MODEL> void Core<MODEL>::timedCycle060(const CycleClass& c, int n,
 // The start of a unit (beginTiming020())
 template <int MODEL> void Core<MODEL>::beginUnit060() {
     Timing060& m = unit060_->time_;
+    // In the order of the members, so that it takes few stores
     m.kind = Timing060::NONE;
     m.own = m.ownWalk = m.ownFetch = false;
     m.ownReads = m.walks = 0;
     m.ownBase = 0;
-    m.operand = m.synced = m.fillWaited = false;
+    m.operand = m.synced = m.fillWaited = m.misReadSet = false;
     m.passed = m.slack = 0;
     m.busSlack = m.lineSlack = Timing060::NO_LIMIT;
-    m.misReadSet = false;
     m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
 }
 
 // ---------------------------------------------------------------- the end of a unit
 
+// What the time and the resources of an instruction depend on besides its opcode
+struct Given060 {
+    uint16_t ext = 0; // its first extension word
+    // Its indexed modes in their order (noteIndexed060(); not those that it did not come to): how many, their kinds,
+    // registers, whether these are .W or scaled by 2 or 8, whether the base register is suppressed
+    int ixCount = 0;
+    uint8_t ixKind[2] = {0, 0}, ixReg[2] = {0, 0};
+    bool ixSlow[2] = {false, false}, ixNoBase[2] = {false, false};
+    // What it did: Timing020::var and n; the reads of a unit whose row has them, the table searches; backward: JMP or
+    // JSR to a lower address. ebc: the branch cache is on
+    uint16_t n = 0;
+    uint8_t var = 0, ownReads = 0, walks = 0;
+    bool backward = false, ebc = false;
+};
+
+template <int MODEL> Given060 Core<MODEL>::given060() const {
+    const Timing020& t = t020_;
+    const Timing060& m = unit060_->time_;
+    Given060 g;
+    g.ext = m.ext;
+    g.ixCount = t.ixCount;
+    for (int i = 0; i < t.ixCount; i++) {
+        g.ixKind[i] = t.ixKind[i];
+        g.ixReg[i] = m.ixReg[i];
+        g.ixSlow[i] = m.ixSlow[i];
+        g.ixNoBase[i] = m.ixNoBase[i];
+    }
+    g.n = t.n;
+    g.var = t.var;
+    g.ownReads = m.ownReads;
+    g.walks = m.walks;
+    g.backward = (int32_t)(pc_ - frameInstr_) <= 0;
+    g.ebc = (cacr_ & CACR060_EBC) != 0;
+    return g;
+}
+
 // The kind of the effective address in bits 5-0 of f. slot: how many indexed modes come before it
-template <int MODEL> int Core<MODEL>::eaKind060(int f, int slot) const {
+static int eaKind060(int f, int slot, const Given060& g) {
     static const uint8_t kinds[64] = {
         EA060_DN,   EA060_DN,   EA060_DN,    EA060_DN,  EA060_DN,  EA060_DN,  EA060_DN,  EA060_DN,
         EA060_AN,   EA060_AN,   EA060_AN,    EA060_AN,  EA060_AN,  EA060_AN,  EA060_AN,  EA060_AN,
@@ -511,7 +548,7 @@ template <int MODEL> int Core<MODEL>::eaKind060(int f, int slot) const {
     int k = kinds[f & 63];
     if (k == EA060_D8X || k == EA060_D8PC) {
         // not decoded if an exception came first
-        const int ix = slot < t020_.ixCount ? t020_.ixKind[slot] : (int)EA060_D8X;
+        const int ix = slot < g.ixCount ? g.ixKind[slot] : (int)EA060_D8X;
         k = k == EA060_D8PC ? ix + (EA060_D8PC - EA060_D8X) : ix;
     }
     return k;
@@ -520,8 +557,8 @@ template <int MODEL> int Core<MODEL>::eaKind060(int f, int slot) const {
 static_assert(EA060_MI == EA060_BDX + 1 && EA060_MIPC == EA060_BDPC + 1, "the memory indirect kinds");
 
 // The time of Table 10-5 for the effective address in bits 5-0 of f
-template <int MODEL> int Core<MODEL>::eaTime060(int f, int slot) const {
-    return ea060[eaRowEa[eaKind060(f, slot)]][0];
+static int eaTime060(int f, int slot, const Given060& g) {
+    return ea060[eaRowEa[eaKind060(f, slot, g)]][0];
 }
 
 // The cell of the effective address in bits 5-0 of f, in a row whose columns are effective addresses. Memory indirect:
@@ -542,8 +579,8 @@ static int eaCell060(const uint16_t* cells, const int8_t* columns, int k) {
 // others take vector 11, 55 or 60 before their time): its clocks, and whether it goes on beside the integer unit after one clock in the OEP (10-8: those
 // that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended precision in memory,
 // note 1). FMOVE to memory or Dn takes its whole time in the OEP (a choice: its result goes to the integer side)
-template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const {
-    const uint16_t cmd = unit060_->time_.ext;
+static int fpTime060(uint16_t op, const Given060& g, bool& beside) {
+    const uint16_t cmd = g.ext;
     const int opclass = cmd >> 13, format = (cmd >> 10) & 7, f = op & 63;
     beside = false;
     if (opclass == 0 || opclass == 2) { // FPm or <ea> to FPn
@@ -571,7 +608,7 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
             beside = true;
             return fp060[row][T60_FP_C_FPN];
         }
-        const int k = eaKind060(f, 0);
+        const int k = eaKind060(f, 0, g);
         int time = eaCell060(fp060[row], fpColumnEa, k);
         if (format == 0 || format == 4 || format == 6) time += 3; // byte, word, long
         if (format == 2) time += 2;                               // extended
@@ -580,7 +617,7 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
         return time;
     }
     if (opclass == 3) { // FMOVE FPn,<ea>
-        int time = eaCell060(fp060[T60_FP_FMOVE_FPY_TO_EA], fpColumnEa, eaKind060(f, 0)); // not packed: vector 55
+        int time = eaCell060(fp060[T60_FP_FMOVE_FPY_TO_EA], fpColumnEa, eaKind060(f, 0, g)); // not packed: vector 55
         if (format == 0 || format == 4 || format == 6) time += 3;
         if (format == 2) time += 2;
         return time;
@@ -589,45 +626,57 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
         const int list = (cmd >> 10) & 7;
         if (list & (list - 1))
             return fp060[opclass == 4 ? T60_FP_FMOVEM_EA_TO_FPXR : T60_FP_FMOVEM_FPXR_TO_EA][T60_FP_C_I_AN];
-        const int k = eaKind060(f, 0); // FPIAR from or to An: the column Dn (a choice)
+        const int k = eaKind060(f, 0, g); // FPIAR from or to An: the column Dn (a choice)
         return eaCell060(fp060[opclass == 4 ? T60_FP_FMOVE_EA_TO_FPCR : T60_FP_FMOVE_FPCR_TO_EA], fpColumnEa,
                          k == EA060_AN ? EA060_DN : k);
     }
     // FMOVEM of FP registers (opclass 6, 7), with the list in the command word; opclass 1 is no instruction (vector 11)
     const int c = eaCell060(fp060[opclass == 6 ? T60_FP_FMOVEM_EA_TO_FPX : T60_FP_FMOVEM_FPY_TO_EA], fpColumnEa,
-                            eaKind060(f, 0));
+                            eaKind060(f, 0, g));
     int n = 0;
     for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
     return (c & 0x1fff) + (c >> 13) * n;
 }
 
-// The clocks of the instruction op, whatever it did, and the flags of its row
-template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
-    const Timing020& t = t020_;
-    const Timing060& m = unit060_->time_;
-    const Row060& r = rows060[timeRows_[index_[op]]];
-    flags = r.flags;
+// Bcc, BRA, BSR, DBcc, FBcc. The columns of Table 10-17: not predicted forward taken, not taken, backward taken, not
+// taken; predicted correctly taken, not taken; predicted incorrectly
+static YAC68K_ALWAYS_INLINE int branchTime060(const Row060& r, bool taken, bool backward, bool ebc) {
+    int c;
+    if (!ebc)
+        c = (backward ? 2 : 0) + !taken;
+    else if (r.a) // BRA, BSR
+        c = 4;
+    else
+        c = backward == taken ? (taken ? 4 : 5) : 6;
+    return r.cells[c];
+}
+
+// The clocks of the instruction op with the row r in the OEP; rest: those that an FP instruction then goes on beside
+// the integer unit. Not for T60H_BRANCH (branchTime060()). Before T60H_VARIES they depend only on op and the kinds of its
+// indexed modes
+static int rowTime060(const Row060& r, uint16_t op, const Given060& g, int& rest) {
+    rest = 0;
     const int f = op & 63, mode = (op >> 3) & 7, sz = (op >> 6) & 3;
     int clocks = -1;
     switch (r.how) {
     case T60H_ONE: clocks = r.cells[r.a]; break;
-    case T60H_ONE_EA: clocks = r.cells[r.a] + eaTime060(f, 0); break;
-    case T60H_SHIFT: clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0) : r.cells[r.a]; break;
+    case T60H_ONE_EA: clocks = r.cells[r.a] + eaTime060(f, 0, g); break;
+    case T60H_SHIFT: clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0, g) : r.cells[r.a]; break;
     case T60H_RM: // a row without "Register" (the dynamic BTST of an immediate) takes "Memory"
         if ((mode <= 1 || f == 0x3c) && r.cells[r.a] != NONE_060)
             clocks = r.cells[r.a];
         else
-            clocks = r.cells[r.b] + eaTime060(f, 0);
+            clocks = r.cells[r.b] + eaTime060(f, 0, g);
         break;
-    case T60H_EA: clocks = eaCell060(r.cells, r.ea, eaKind060(f, 0)); break;
+    case T60H_EA: clocks = eaCell060(r.cells, r.ea, eaKind060(f, 0, g)); break;
     case T60H_MOVEM: {
-        const int c = eaCell060(r.cells, r.ea, eaKind060(f, 0));
-        clocks = (c & 0x1fff) + (c >> 13) * t.n;
+        const int c = eaCell060(r.cells, r.ea, eaKind060(f, 0, g));
+        clocks = (c & 0x1fff) + (c >> 13) * g.n;
         break;
     }
     case T60H_MOVE: {
         const bool indexed = (f >= 0x30 && f < 0x38) || f == 0x3b; // the destination's is the second one
-        const int from = eaKind060(f, 0), to = eaKind060((op >> 9 & 7) | (op >> 3 & 0x38), indexed);
+        const int from = eaKind060(f, 0, g), to = eaKind060((op >> 9 & 7) | (op >> 3 & 0x38), indexed, g);
         int more = 0, row = from, column = to;
         if (row == EA060_MI || row == EA060_MIPC) row--, more += 2;
         if (column == EA060_MI) column--, more += 2;
@@ -636,38 +685,22 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
         break;
     }
     case T60H_MP: clocks = r.cells[mode ? r.b : r.a]; break;
-    case T60H_BRANCH: {
-        // The columns of Table 10-17: not predicted forward taken, not taken, backward taken, not taken; predicted
-        // correctly taken, not taken; predicted incorrectly. var: backward
-        const bool taken = flow_, backward = t.var != 0;
-        int c;
-        if (!(cacr_ & CACR060_EBC)) {
-            c = (backward ? 2 : 0) + !taken;
-        } else if (r.a) { // BRA, BSR
-            c = 4;
-        } else {
-            c = backward == taken ? (taken ? 4 : 5) : 6;
-        }
-        clocks = r.cells[c];
-        break;
-    }
     case T60H_JUMP: {
-        const int k = eaKind060(f, 0);
+        const int k = eaKind060(f, 0, g);
         const bool fixed = k == EA060_D16PC || k == EA060_ABSW || k == EA060_ABSL;
         const uint16_t* cells = jump060[r.b + (fixed ? (k == EA060_D16PC ? 0 : 1) : 2)];
-        const bool backward = (int32_t)(pc_ - frameInstr_) <= 0;
-        clocks = cells[(cacr_ & CACR060_EBC) ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
-                                             : backward ? T60_JUMP_C_NOT_PREDICTED_BACKWARD_TAKEN
-                                                        : T60_JUMP_C_NOT_PREDICTED_FORWARD_TAKEN] +
-                 eaTime060(f, 0);
+        clocks = cells[g.ebc ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
+                             : g.backward ? T60_JUMP_C_NOT_PREDICTED_BACKWARD_TAKEN
+                                          : T60_JUMP_C_NOT_PREDICTED_FORWARD_TAKEN] +
+                 eaTime060(f, 0, g);
         break;
     }
     case T60H_BF: {
-        const uint16_t* cells = bitField060[r.b + (t.var && mode != 0)]; // Dn: "< 5 Bytes"
-        clocks = eaCell060(cells, bitFieldColumnEa, eaKind060(f, 0));
+        const uint16_t* cells = bitField060[r.b + (g.var && mode != 0)]; // Dn: "< 5 Bytes"
+        clocks = eaCell060(cells, bitFieldColumnEa, eaKind060(f, 0, g));
         break;
     }
-    case T60H_MOVE16: clocks = m.ownReads ? 18 : 11; break;
+    case T60H_MOVE16: clocks = g.ownReads ? 18 : 11; break;
     case T60H_CACHE: {
         const int scope = (op >> 3) & 3; // 1 line, 2 page, 3 all
         static const uint8_t cinv[4] = {0, T60_MISC_CINVL, T60_MISC_CINVP, T60_MISC_CINVA};
@@ -675,28 +708,27 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
         clocks = misc060[r.a ? cpush[scope] : cinv[scope]][T60_MISC_C_MEMORY];
         break;
     }
-    case T60H_PLPA: clocks = misc060[r.b + (m.walks != 0)][0]; break;
-    case T60H_MOVEC: clocks = misc060[r.b + (t.var != 0)][r.a]; break;
+    case T60H_PLPA: clocks = misc060[r.b + (g.walks != 0)][0]; break;
+    case T60H_MOVEC: clocks = misc060[r.b + (g.var != 0)][r.a]; break;
     case T60H_DIVL:
-        clocks = standard060[t.var ? T60_STANDARD_DIVS_LONG : T60_STANDARD_DIVU_LONG][T60_STANDARD_C_OP_EA_DN] +
-                 eaTime060(f, 0);
+        clocks = standard060[g.var ? T60_STANDARD_DIVS_LONG : T60_STANDARD_DIVU_LONG][T60_STANDARD_C_OP_EA_DN] +
+                 eaTime060(f, 0, g);
         break;
     case T60H_MOVES:
-        clocks = eaCell060(moves060[r.b + (t.var ? 2 : 0) + (sz == 2)], r.ea, eaKind060(f, 0));
+        clocks = eaCell060(moves060[r.b + (g.var ? 2 : 0) + (sz == 2)], r.ea, eaKind060(f, 0, g));
         break;
     default: { // T60H_FP
         bool beside;
-        const int time = fpTime060(op, beside);
+        const int time = fpTime060(op, g, beside);
         clocks = beside ? 1 : time; // the rest beside the integer unit (charge060())
-        unit060_->time_.fpRest = (uint8_t)(time - clocks);
+        rest = time - clocks;
         return clocks;
     }
     }
-    if (r.flags & T60F_FP) unit060_->time_.fpRest = 0;
     clocks &= 0x1fff;
     if (r.flags & (T60F_AN_EA | T60F_LONG_EA | T60F_CAS)) {
         if (r.flags & T60F_AN_EA && (mode == 3 || mode == 4) && (op & 7) == ((op >> 9) & 7)) clocks++;
-        if (r.flags & T60F_CAS && mode > 5) clocks += eaTime060(f, 0);
+        if (r.flags & T60F_CAS && mode > 5) clocks += eaTime060(f, 0, g);
         if (r.flags & T60F_LONG_EA && mode > 5 && f != 0x3a) clocks++;
     }
     return clocks;
@@ -717,6 +749,7 @@ struct Res060 {
     bool quick = false;    // its exec register can be used for an address without a stall (10.2, 3.)
     bool loaded = false;   // MOVE.L <mem>,An
     uint8_t moveL = 0xff, opL = 0xff, moveDx = 0xff; // MOVE.L to Rx; <op>.L to Dx; MOVE.L Dx,<mem>
+    bool usesExt = false;  // the extension word decides about some of these
 };
 
 // Whether bits 5-0 of op are an effective address, by groups of opcodes (instructions that take an exception before
@@ -735,9 +768,8 @@ static bool hasEa060(uint16_t op) {
 }
 
 // The effective address in bits 5-0 of f. slot: the indexed modes before it
-template <int MODEL> void Core<MODEL>::eaRes060(int f, int slot, Res060& r) const {
+static void eaRes060(int f, int slot, const Given060& g, Res060& r) {
     const int mode = (f >> 3) & 7, reg = f & 7;
-    const Timing060& m = unit060_->time_;
     if (!slot) r.ea = true;
     if (mode <= 1 || f == 0x3c) return;
     r.mem = true;
@@ -745,13 +777,13 @@ template <int MODEL> void Core<MODEL>::eaRes060(int f, int slot, Res060& r) cons
     if (mode == 7) r.secondary = false; // the PC
     if (mode == 6 || f == 0x3b) {
         // The bound of ixKind[]: an indexed mode that indexed020() did not decode (tests/coverage/gaps.txt)
-        if (slot < t020_.ixCount) {
-            if (t020_.ixKind[slot] != EA060_D8X) r.secondary = false;
-            if (m.ixReg[slot] < 16) {
-                r.index |= (uint16_t)(1u << m.ixReg[slot]);
-                if (m.ixSlow[slot]) r.slow |= (uint16_t)(1u << m.ixReg[slot]);
+        if (slot < g.ixCount) {
+            if (g.ixKind[slot] != EA060_D8X) r.secondary = false;
+            if (g.ixReg[slot] < 16) {
+                r.index |= (uint16_t)(1u << g.ixReg[slot]);
+                if (g.ixSlow[slot]) r.slow |= (uint16_t)(1u << g.ixReg[slot]);
             }
-            if (m.ixNoBase[slot] || mode == 7) return;
+            if (g.ixNoBase[slot] || mode == 7) return;
         }
     }
     if (mode == 7) return;
@@ -759,7 +791,13 @@ template <int MODEL> void Core<MODEL>::eaRes060(int f, int slot, Res060& r) cons
     if (mode == 3 || mode == 4) r.addr |= (uint16_t)(0x100u << reg);
 }
 
-template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) const {
+// The first extension word, for the instructions whose resources depend on it
+static uint16_t ext060(const Given060& g, Res060& r) {
+    r.usesExt = true;
+    return g.ext;
+}
+
+static void resources060(uint16_t op, const Given060& g, Res060& r) {
     const int mode = (op >> 3) & 7, reg = op & 7, sz = (op >> 6) & 3, f = op & 63;
     const uint16_t rn = (uint16_t)(mode == 1 ? 0x100u << reg : 1u << reg); // Dn or An of the field
     const uint16_t dn = (uint16_t)(1u << ((op >> 9) & 7)), an = (uint16_t)(dn << 8);
@@ -769,7 +807,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         const int k = (op >> 9) & 7;
         if ((op & 0x0100) ? mode != 1 : k == 4) { // BTST, BCHG, BCLR, BSET with Dn or #<imm> (not MOVEP)
             if (!(op & 0x0100)) r.cls = Res060::UL;
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             if (op & 0x0100) r.ab = dn; // the number of the bit
             if (mode == 0) {
                 r.ab |= rn;
@@ -777,14 +815,13 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             }
             break;
         }
-        const uint16_t ext = unit060_->time_.ext;
         // (MOVEP, CHK2, CMP2 and CAS2 take vector 61, other words here are illegal: no dispatch)
         if (sz == 3) { // CAS: Dc, also when it compares equal (a choice)
-            r.exec = (uint16_t)(1u << (ext & 7));
+            r.exec = (uint16_t)(1u << (ext060(g, r) & 7));
             break;
         }
         if (k == 7) { // MOVES: Rn of the extension word when it is the destination
-            if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
+            if (!(ext060(g, r) & 0x0800)) r.exec = (uint16_t)(1u << (g.ext >> 12));
             break;
         }
         if ((op & 0xbf) == 0x3c) { // ORI, ANDI, EORI to CCR or to SR
@@ -793,7 +830,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         }
         // ORI, ANDI, SUBI, ADDI, EORI, CMPI
         r.cls = mode <= 4 ? Res060::PS : Res060::UL;
-        eaRes060(f, 0, r);
+        eaRes060(f, 0, g, r);
         if (mode == 0) {
             r.ab = rn;
             if (k != 6) r.exec = rn;
@@ -806,10 +843,10 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         const int to = (op >> 6) & 7, dreg = (op >> 9) & 7;
         const bool fromMem = mode >= 2, toMem = to >= 2, lng = (op >> 12) == 2;
         r.cls = !toMem || (mode <= 1) ? Res060::PS : Res060::UL;
-        eaRes060(f, 0, r);
+        eaRes060(f, 0, g, r);
         if (mode <= 1) r.ab = rn;
         if (toMem) {
-            eaRes060(dreg | to << 3, indexed, r);
+            eaRes060(dreg | to << 3, indexed, g, r);
             if (lng && mode == 0) r.moveDx = (uint8_t)reg;
         } else {
             const int x = to == 1 ? 8 + dreg : dreg;
@@ -823,17 +860,17 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
     case 0x4:
         if ((op & 0xf1c0) == 0x41c0 && mode >= 2) { // LEA (not EXTB.L)
             r.cls = Res060::PS;
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             r.mem = false;
             r.addr |= an;
             r.quick = true;
         } else if ((op & 0xff00) == 0x4200 && sz != 3) { // CLR
             r.cls = Res060::PS;
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             if (mode == 0) r.exec = rn, r.quick = sz == 2;
         } else if (((op & 0xff00) == 0x4400 || (op & 0xff00) == 0x4600 || (op & 0xff00) == 0x4a00) && sz != 3) {
             r.cls = Res060::PS; // NEG, NOT, TST
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             if (mode <= 1) {
                 r.ab = rn;
                 if ((op & 0xff00) != 0x4a00) r.exec = rn;
@@ -843,7 +880,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             r.ab = r.exec = rn;
         } else if ((op & 0xffc0) == 0x44c0) { // MOVE to CCR
             r.cls = Res060::PS;
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             if (mode == 0) r.ab = rn;
         } else if ((op & 0xfff8) == 0x4e50 || (op & 0xfff8) == 0x4808) { // LINK
             r.cls = Res060::UL;
@@ -852,15 +889,14 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             r.exec = r.ab;
         } else {
             // pOEP-only: the results that the extension word names, and the An of -(An) and (An)+ (10.2, 3.)
-            const uint16_t ext = unit060_->time_.ext;
             if ((op & 0xfb80) == 0x4880) { // MOVEM (EXT and EXTB above)
                 r.mem = true;
-                if (op & 0x0400) r.exec = ext;
+                if (op & 0x0400) r.exec = ext060(g, r);
                 if (mode == 3 || mode == 4) r.addr = (uint16_t)(0x100u << reg);
             } else if ((op & 0xffc0) == 0x4c00) { // MULU.L, MULS.L
-                r.exec = (uint16_t)(1u << ((ext >> 12) & 7)); // (a product of 64 bits: vector 61)
+                r.exec = (uint16_t)(1u << ((ext060(g, r) >> 12) & 7)); // (a product of 64 bits: vector 61)
             } else if ((op & 0xffc0) == 0x4c40) { // DIVU.L, DIVS.L: quotient and remainder
-                r.exec = (uint16_t)(1u << ((ext >> 12) & 7) | 1u << (ext & 7));
+                r.exec = (uint16_t)(1u << ((ext060(g, r) >> 12) & 7) | 1u << (g.ext & 7));
             } else if ((op & 0xfff8) == 0x4840) { // SWAP
                 r.exec = rn;
             } else if ((op & 0xff00) == 0x4000 && sz != 3 && mode == 0) { // NEGX Dn
@@ -877,7 +913,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             } else if (op == 0x4e74) { // RTD
                 r.exec = 0x8000;
             } else if (op == 0x4e7a) { // MOVEC to Rn
-                r.exec = (uint16_t)(1u << (ext >> 12));
+                r.exec = (uint16_t)(1u << (ext060(g, r) >> 12));
             }
         }
         break;
@@ -892,12 +928,12 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 break;
             }
             r.cls = Res060::AS; // Scc
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             if (mode == 0) r.exec = rn;
             break;
         }
         r.cls = Res060::PS; // ADDQ, SUBQ
-        eaRes060(f, 0, r);
+        eaRes060(f, 0, g, r);
         if (mode <= 1) r.ab = r.exec = rn;
         break;
     case 0x7: // MOVEQ
@@ -913,12 +949,12 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         const int line = op >> 12, opmode = (op >> 6) & 7;
         if (opmode == 3 || opmode == 7) {
             if (line == 0x8 || line == 0xc) { // DIVU, DIVS, MULU, MULS .W
-                eaRes060(f, 0, r);
+                eaRes060(f, 0, g, r);
                 r.exec = dn;
                 break;
             }
             r.cls = Res060::PS;                   // ADDA, SUBA, CMPA
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             r.ab = an | (mode <= 1 ? rn : 0);
             if (line != 0xb) r.exec = an;
             break;
@@ -940,7 +976,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             break; // pOEP-only
         }
         r.cls = Res060::PS;
-        eaRes060(f, 0, r);
+        eaRes060(f, 0, g, r);
         if (opmode >= 4) { // Dn,<ea>
             r.ab = dn;
             if (mode == 0) r.ab |= rn, r.exec = rn;
@@ -953,15 +989,15 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
     }
     case 0xe:
         if ((op & 0xf8c0) == 0xe8c0) { // bit fields: BFEXTU, BFEXTS, BFFFO write Dn of the extension word
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             const int k = (op >> 8) & 7; // 0 BFTST, 1 BFEXTU, 2 BFCHG, 3 BFEXTS, 4 BFCLR, 5 BFFFO, 6 BFSET, 7 BFINS
-            if (k == 1 || k == 3 || k == 5) r.exec = (uint16_t)(1u << ((unit060_->time_.ext >> 12) & 7));
+            if (k == 1 || k == 3 || k == 5) r.exec = (uint16_t)(1u << ((ext060(g, r) >> 12) & 7));
             if (mode == 0 && (k == 2 || k == 4 || k >= 6)) r.exec = rn;
             break;
         }
         if (sz == 3) {                      // memory, by 1
             if (((op >> 9) & 3) != 2) r.cls = Res060::PS;
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             break;
         }
         if (((op >> 3) & 3) == 2) { // ROXL, ROXR
@@ -974,14 +1010,14 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         break;
     case 0xf:
         if ((op & 0xffc0) == 0xf200) { // the general type: its command word decides (Table 10-4)
-            const uint16_t cmd = unit060_->time_.ext;
+            const uint16_t cmd = ext060(g, r);
             const int opclass = cmd >> 13;
             bool beside;
-            fpTime060(op, beside);
+            fpTime060(op, g, beside);
             if (beside || opclass == 3) r.cls = Res060::AS;
             r.ea = opclass == 0; // no operand in <ea> (an empty list of control registers is FPIAR)
             if (r.ea) break;
-            eaRes060(f, 0, r);
+            eaRes060(f, 0, g, r);
             if (mode <= 1) {
                 if (opclass == 3 || opclass == 5) r.exec = rn; // FMOVE to Dn (or An: FPIAR)
                 else r.ab = rn;
@@ -994,13 +1030,13 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             r.base = (uint16_t)(0x100u << reg);
             if (!(op & 0x10)) r.addr = r.base;
         } else if ((op & 0xfff8) == 0xf620) { // MOVE16 (Ax)+,(Ay)+, Ay in the extension word
-            r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
+            r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((ext060(g, r) >> 12) & 7));
         }
         break;
     default: break;
     }
     // Every other instruction whose bits 5-0 are an effective address (hasEa060()): the registers of its address
-    if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
+    if (!r.ea && hasEa060(op)) eaRes060(f, 0, g, r);
     // A7 of the stack is an address too (10.2, 3.): pushes and pulls as -(A7) and (A7)+ (PEA, JSR, BSR, RTS, RTR,
     // RTE), and LINK and RTD, which add to it; UNLK An uses An only
     if ((op >> 12) == 4 || (op >> 12) == 6) {
@@ -1021,17 +1057,149 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             if (r.exec == (1u << i)) r.opL = (uint8_t)i;
 }
 
+// ---------------------------------------------------------------- what an opcode says, once
+
+// The extension words of the effective address in bits 5-0 of f; immediate: those of #<data>. An index word counts as
+// the brief format (the full one has bit 8 set and says how many follow it)
+template <int MODEL> int Core<MODEL>::eaWords060(int f, int immediate) {
+    const int mode = f >> 3 & 7, reg = f & 7;
+    if (mode < 7) return mode >= 5;
+    return reg == 1 ? 2 : reg == 4 ? immediate : 1;
+}
+
+// The length in words of the instruction op, whose first extension word is ext, with index words as in eaWords060(),
+// for code that looks ahead of the execution. Not for those that the 68060 leaves to software (vector 61)
+template <int MODEL> int Core<MODEL>::words060(uint16_t op, uint16_t ext) {
+    const int f = op & 63, mode = f >> 3, reg = op & 7, sz = op >> 6 & 3, line = op >> 12;
+    const int ea = eaWords060(f, sz == 2 ? 2 : 1); // with an immediate of the size in bits 7-6
+    switch (line) {
+    case 0x0:
+        if (op & 0x0100) return 1 + ea;              // BTST, BCHG, BCLR, BSET with Dn
+        if (f == 0x3c) return 2;                     // to CCR, SR
+        return ((op >> 9 & 7) < 7 && (op >> 9 & 7) != 4 && sz == 2 ? 3 : 2) + ea;
+    case 0x1:
+    case 0x2:
+    case 0x3: return 1 + eaWords060(f, line == 2 ? 2 : 1) + eaWords060((op >> 9 & 7) | (op >> 3 & 0x38), 0);
+    case 0x4:
+        if ((op & 0xffc0) == 0x4e40) // $4E50 LINK.W, STOP, RTD, MOVEC
+            return 1 + ((op & 0xfff8) == 0x4e50 || op == 0x4e72 || op == 0x4e74 || (op & 0xfffe) == 0x4e7a);
+        if ((op & 0xfff8) == 0x4808) return 3;                     // LINK.L
+        if ((op & 0xfb80) == 0x4880 && mode >= 2) return 2 + ea;   // MOVEM
+        if ((op & 0xff80) == 0x4c00) return 2 + eaWords060(f, 2);  // MULU.L, MULS.L, DIVU.L, DIVS.L
+        if ((op & 0xf140) == 0x4100) return 1 + eaWords060(f, op & 0x80 ? 1 : 2); // CHK.W, CHK.L
+        return 1 + ea;
+    case 0x5:
+        if (sz == 3 && mode == 1) return 2;                              // DBcc
+        if (sz == 3 && mode == 7 && reg >= 2) return reg == 4 ? 1 : reg; // TRAPcc
+        return 1 + ea;
+    case 0x6: return (op & 0xff) == 0 ? 2 : (op & 0xff) == 0xff ? 3 : 1;
+    case 0x7: return 1;
+    case 0xe:
+        if (sz != 3) return 1;
+        return (op & 0x0800 ? 2 : 1) + ea;
+    case 0xf:
+        if (op == 0xf800) return 3; // LPSTOP
+        if ((op & 0xffc0) == 0xf200) {
+            // The immediates by format: long, single, extended, packed, word, double, byte
+            static const uint8_t format[8] = {2, 2, 6, 6, 1, 4, 1, 0};
+            const int opclass = ext >> 13, list = ext >> 10 & 7;
+            if (opclass == 0) return 2;
+            if (opclass == 4) return 2 + eaWords060(f, 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)));
+            return 2 + eaWords060(f, format[list]);
+        }
+        if ((op & 0xff80) == 0xf280) return sz == 3 ? 3 : 2;       // FBcc
+        if ((op & 0xff80) == 0xf300) return 1 + ea;                // FSAVE, FRESTORE
+        if ((op & 0xffc0) == 0xf600) return op & 0x20 ? 2 : 3;     // MOVE16
+        return 1;
+    default: { // $8, $9, $B, $C, $D (line A: always the exception)
+        const int opmode = op >> 6 & 7;
+        if (opmode >= 4 && opmode != 7 && mode <= 1) return line == 8 && opmode >= 5 ? 2 : 1; // PACK, UNPK
+        return 1 + (opmode == 7 && line != 8 && line != 0xc ? eaWords060(f, 2) : ea);
+    }
+    }
+}
+
+// All that the end of the instruction op with the row code uses of the above. With only the opcode known (g without
+// extension word and indexed modes) it is right but for what varies names and for indexed modes: a brief index word
+// adds only its register, for a full one everything is computed again
+template <int MODEL> Fact060 Core<MODEL>::fact060(uint16_t op, int code, const Given060& g) {
+    const Row060& row = rows060[code];
+    Res060 r;
+    resources060(op, g, r);
+    Fact060 f;
+    f.ab = r.ab;
+    f.exec = r.exec;
+    f.quick = (uint16_t)((r.quick ? r.exec : 0) | r.addr);
+    f.base = (uint8_t)(r.base >> 8);
+    f.addr = (uint8_t)(r.addr >> 8);
+    f.row = row.flags;
+    f.moveL = r.moveL;
+    f.opL = r.opL;
+    f.moveDx = r.moveDx;
+    int rest;
+    f.clocks = (uint16_t)(row.how < T60H_VARIES ? rowTime060(row, op, g, rest) : code);
+    f.flags = (uint8_t)((r.cls == Res060::PS && r.secondary ? Fact060::SECOND : 0) |
+                        (r.cls != Res060::PO ? Fact060::FIRST : 0) | (r.mem ? Fact060::MEMORY : 0) |
+                        (r.loaded ? Fact060::LOADED : 0) |
+                        ((op >> 12) == 6 && ((op >> 8) & 15) > 1 ? Fact060::BCC : 0));
+    f.varies = (uint8_t)((r.usesExt ? Fact060::EXTENSION : 0) |
+                         (row.how < T60H_VARIES ? 0 : row.how == T60H_BRANCH ? Fact060::BRANCH : Fact060::TIME));
+    return f;
+}
+
+// A record as four words: whether two are the same, and a hash
+struct Packed060 {
+    uint32_t w[4];
+    explicit Packed060(const Fact060& f)
+        : w{f.ab | (uint32_t)f.exec << 16, f.quick | (uint32_t)f.base << 16 | (uint32_t)f.addr << 24,
+            f.clocks | (uint32_t)f.row << 16 | (uint32_t)f.flags << 24,
+            f.varies | (uint32_t)f.moveL << 8 | (uint32_t)f.opL << 16 | (uint32_t)f.moveDx << 24} {}
+    bool same(const Packed060& o) const {
+        return !((w[0] ^ o.w[0]) | (w[1] ^ o.w[1]) | (w[2] ^ o.w[2]) | (w[3] ^ o.w[3]));
+    }
+    uint32_t hash() const {
+        const uint32_t h = (((w[0] * 0x01000193u ^ w[1]) * 0x01000193u ^ w[2]) * 0x01000193u ^ w[3]) * 0x9e3779b1u;
+        return h >> 16;
+    }
+};
+
+// Fills the table for the opcode op with the row code (buildTable()): each distinct record once, found by a hash.
+// instruction: op has a handler of its own, so its row has a time for its effective address
+template <int MODEL> void Core<MODEL>::noteFact060(uint16_t op, int code, bool instruction) {
+    static const int LISTS = MODEL == 6 ? 2048 : 1;
+    static uint16_t first[LISTS], next[MAX_FACTS060]; // lists of the records with the same hash; 0 ends one
+    Fact060 f = {};
+    if (instruction && rows060[code].how != T60H_NONE)
+        f = fact060(op, code, Given060());
+    else
+        f.row = rows060[code].flags; // always an exception (finishTiming060())
+    const Packed060 packed(f);
+    const uint32_t h = packed.hash() % LISTS;
+    int i = first[h];
+    while (i && !packed.same(Packed060(facts060_[i]))) i = next[i];
+    if (!i && factCount060_ < MAX_FACTS060 - 1) { // never more (facts_test): then record 0, which has no opcode
+        i = ++factCount060_;
+        facts060_[i] = f;
+        next[i] = first[h];
+        first[h] = (uint16_t)i;
+    }
+    factIndex060_[op] = (uint16_t)i;
+}
+
+template <int MODEL> YAC68K_ALWAYS_INLINE const Fact060& Core<MODEL>::factOf060(uint16_t op) {
+    return facts060_[factIndex060_[op]];
+}
+
 // The stall of an instruction that uses the registers uses for addresses (slow: those as an index .W, *2 or *8) after
 // a dispatch that changed those of changed (10.2, 3.): 2 for a base or another index, 3 for a slow index; none after
 // the instructions of 10.2 (quick) but for a slow index, and 1 after MOVE.L <mem>,An (loaded)
-static int stall060(uint16_t uses, uint16_t slow, uint16_t changed, uint16_t quick, uint16_t loaded) {
-    int stall = 0;
-    for (uint16_t u = uses & changed; u; u &= (uint16_t)(u - 1)) {
-        const uint16_t bit = (uint16_t)(u & -u);
-        const int s = (slow & bit) ? 3 : (quick & bit) ? 0 : (loaded & bit) ? 1 : 2;
-        if (s > stall) stall = s;
-    }
-    return stall;
+static YAC68K_ALWAYS_INLINE int stall060(unsigned uses, unsigned slow, unsigned changed, unsigned quick,
+                                         unsigned loaded) {
+    const unsigned u = uses & changed;
+    if (!u) return 0;
+    if (u & slow) return 3;
+    if (u & ~(quick | loaded)) return 2;
+    return (u & ~quick) != 0;
 }
 
 // The unit begins stall clocks later: how much later it ends, as its waits for what was there before it hold some or
@@ -1043,51 +1211,48 @@ template <int MODEL> int Core<MODEL>::stallUnit060(int stall) {
     return stall > m.slack ? stall - m.slack : 0;
 }
 
-// The dispatch of the instruction op that took clocks: 0 if it goes to the secondary pipeline beside the one before
-// (UM60 10.1, with PCR ESS set), else the stall of a register that the dispatch before changed and that it uses in an
-// address (10.2, 3.) is added
-template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
+// The dispatch of the instruction with the facts f that took clocks, with the index registers index (slow: those .W or
+// scaled by 2 or 8): 0 if it goes to the secondary pipeline beside the one before (UM60 10.1, with PCR ESS set), else
+// the stall of a register that the dispatch before changed and that it uses in an address (10.2, 3.) is added
+template <int MODEL>
+YAC68K_ALWAYS_INLINE int Core<MODEL>::dispatch060(const Fact060& f, unsigned index, unsigned slow, int clocks,
+                                                      int allows) {
     Timing060& m = unit060_->time_;
-    Res060 r;
-    resources060(op, r);
-    // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
-    if ((op >> 12) == 6 && ((op >> 8) & 15) > 1 && !flow_ && !t020_.var) r.cls = Res060::AS;
-    const uint16_t uses = (uint16_t)(r.base | r.index);
-    bool paired = false;
+    const unsigned uses = (unsigned)f.base << 8 | index;
+    const unsigned changed = (unsigned)f.exec | f.quick; // by its opcode and extension word, not by value
+    const unsigned loaded = f.flags & Fact060::LOADED ? f.exec : 0u;
     // One that waited for a fill (operand060()) is not beside the one before: it waits alone (10.3.4)
-    if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !m.fillWaited &&
-        !(uses & (m.lastExec | m.lastAddr))) {
+    if (m.pairable && (f.flags & Fact060::SECOND) && !(m.lastMem && (f.flags & Fact060::MEMORY)) && !m.fillWaited &&
+        !(uses & (m.lastExec | m.lastAddr)) &&
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
-        paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
-    }
-    // The registers changed: the results that the instruction names (by its opcode and extension word, not by value)
-    const uint16_t changed = (uint16_t)(r.exec | r.addr);
-    if (paired) {
+        (!(f.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && f.moveDx == m.lastOpL))) {
         // It waits with the first for a register that the dispatch before them changed (10.2, 3.)
-        clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
-        m.changed |= changed;
-        if (r.quick) m.quick |= r.exec;
-        if (r.loaded) m.loaded |= r.exec;
-        m.quick |= r.addr;
+        const int stall = stall060(uses, slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall;
+        m.changed |= (uint16_t)changed;
+        m.quick |= f.quick;
+        m.loaded |= (uint16_t)loaded;
         m.pairable = false;
-        return clocks;
+        return stall > 0 ? stallUnit060(stall) : 0;
     }
-    int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
-    clocks += stallUnit060(stall);
-    if (m.slack > stall) stall = m.slack;
-    m.lastStall = (uint8_t)(stall < 255 ? stall : 255);
-    m.prevChanged = m.changed;
-    m.prevQuick = m.quick;
-    m.prevLoaded = m.loaded;
-    m.changed = changed;
-    m.quick = (uint16_t)((r.quick ? r.exec : 0) | r.addr);
-    m.loaded = r.loaded ? r.exec : 0;
-    m.pairable = (unit060_->pcr_ & 1) && r.cls != Res060::PO; // ESS
-    m.lastExec = r.exec;
-    m.lastAddr = r.addr;
-    m.lastMem = r.mem;
-    m.lastMoveL = r.moveL;
-    m.lastOpL = r.opL;
+    int stall = stall060(uses, slow, m.changed, m.quick, m.loaded);
+    if (stall) clocks += stallUnit060(stall);
+    m.pairable = false;
+    if ((unit060_->pcr_ & 1) && ((f.flags | allows) & Fact060::FIRST)) { // ESS: the next one may go beside it
+        m.pairable = true;
+        if (m.slack > stall) stall = m.slack;
+        m.lastStall = (uint8_t)(stall < 255 ? stall : 255);
+        m.prevChanged = m.changed;
+        m.prevQuick = m.quick;
+        m.prevLoaded = m.loaded;
+        m.lastExec = f.exec;
+        m.lastAddr = (uint16_t)(f.addr << 8);
+        m.lastMem = (f.flags & Fact060::MEMORY) != 0;
+        m.lastMoveL = f.moveL;
+        m.lastOpL = f.opL;
+    }
+    m.changed = (uint16_t)changed;
+    m.quick = f.quick;
+    m.loaded = (uint16_t)loaded;
     return clocks;
 }
 
@@ -1097,8 +1262,8 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
     case 2: return exception060[T60_EXCEPTION_BUS_ERROR][0];
     case 3: return exception060[T60_EXCEPTION_ADDRESS_ERROR][0];
     case 4: return exception060[T60_EXCEPTION_ILLEGAL_INSTRUCTION][0];
-    case 5: return exception060[T60_EXCEPTION_INTEGER_DIVIDE_BY_ZERO][0] + eaTime060(op & 63, 0);
-    case 6: return exception060[T60_EXCEPTION_CHK_INSTRUCTION][0] + eaTime060(op & 63, 0);
+    case 5: return exception060[T60_EXCEPTION_INTEGER_DIVIDE_BY_ZERO][0] + eaTime060(op & 63, 0, given060());
+    case 6: return exception060[T60_EXCEPTION_CHK_INSTRUCTION][0] + eaTime060(op & 63, 0, given060());
     case 7: return exception060[T60_EXCEPTION_TRAPV_TRAPCC_INSTRUCTIONS][0];
     case 8: return exception060[T60_EXCEPTION_PRIVILEGE_VIOLATION][0];
     case 10: return exception060[T60_EXCEPTION_LINE_A_EMULATOR][0];
@@ -1113,8 +1278,8 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
     // 49 to 54, the FP exceptions; a trace and an interrupt have t020_.row instead (finishTiming060())
     int clocks = exception060[T60_EXCEPTION_FP_INEXACT_RESULT][0];
     if (unit060_->time_.fpPost) { // of FMOVE to memory or Dn itself: its time less 1 more (note 4 of 10-26)
-        unsigned flags;
-        clocks += rowTime060(op, flags) - 1;
+        int rest;
+        clocks += rowTime060(rows060[C60_FP], op, given060(), rest) - 1;
     }
     return clocks;
 }
@@ -1133,8 +1298,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::sync060(unsigned fla
     waitUntil060(end, Timing060::NO_LIMIT);
 }
 
-// The end of a unit of so many clocks
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks, unsigned flags) {
+// The end of a unit of so many clocks; rest: those that an FP instruction goes on beside the next ones (10-8)
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks, unsigned flags, int rest) {
     Timing020& t = t020_;
     Timing060& m = unit060_->time_;
     if (!m.synced) sync060(flags); // an exception: at its end
@@ -1145,15 +1310,48 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks
     t.data = 0; // counted: an access error after the unit (finishWrites060(), needOpcode040()) adds it no more
     t.counting = false;
     m.own = m.ownFetch = false;
-    if (flags & T60F_FP) m.fpFree = cycles_ + m.fpRest; // the FP instruction goes on beside the next ones
+    if (flags & T60F_FP) m.fpFree = cycles_ + (uint64_t)rest;
 }
 
-// The end of an instruction (execOne())
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr060() {
-    if (t020_.special) return finishTiming060();
-    unsigned flags;
-    const int clocks = rowTime060(t020_.op, flags);
-    charge060(dispatch060(t020_.op, clocks), flags);
+// The end of an instruction (execOne()) with the facts f
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr060(const Fact060& f) {
+    const Timing020& t = t020_;
+    if (t.special) return finishTiming060();
+    if (!(f.varies | t.ixCount)) return charge060(dispatch060(f, 0, 0, f.clocks), f.row);
+    if (f.varies == Fact060::BRANCH) return endBranch060(f);
+    endVaries060(f);
+}
+
+// The same for Bcc, BRA, BSR, DBcc and FBcc
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endBranch060(const Fact060& f) {
+    const bool backward = t020_.var != 0;
+    const int clocks = branchTime060(rows060[f.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
+    // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
+    const int allows = (f.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
+    charge060(dispatch060(f, 0, 0, clocks, allows), f.row);
+}
+
+// The same if the extension words or what the instruction did decide too. A brief index word adds only its register to
+// what is known; with a full one, or if the first extension word decides, all is computed again
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact060& known) {
+    const Timing020& t = t020_;
+    const Timing060& m = unit060_->time_;
+    unsigned index = 0, slow = 0;
+    bool again = (known.varies & Fact060::EXTENSION) != 0;
+    for (int i = 0; i < t.ixCount; i++) {
+        if (t.ixKind[i] != EA060_D8X) again = true;
+        if (m.ixReg[i] >= 16) continue;
+        index |= 1u << m.ixReg[i];
+        if (m.ixSlow[i]) slow |= 1u << m.ixReg[i];
+    }
+    if (!again && !(known.varies & Fact060::TIME))
+        return charge060(dispatch060(known, index, slow, known.clocks), known.row);
+    const Given060 g = given060();
+    const int code = timeRows_[index_[t.op]];
+    const Fact060 f = again ? fact060(t.op, code, g) : known;
+    int clocks = f.clocks, rest = 0;
+    if (f.varies & Fact060::TIME) clocks = rowTime060(rows060[code], t.op, g, rest);
+    charge060(dispatch060(f, index, slow, clocks), f.row, rest);
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
@@ -1178,14 +1376,16 @@ template <int MODEL> void Core<MODEL>::endHalted060() {
 }
 
 // Before the handler of op: whether its bus cycles are in its row (busCycle060())
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr060(uint16_t op) {
+template <int MODEL> YAC68K_ALWAYS_INLINE const Fact060& Core<MODEL>::beginInstr060(uint16_t op) {
     Timing060& m = unit060_->time_;
-    const unsigned flags = (unsigned)timeEntry_[index_[op]];
+    const Fact060& f = factOf060(op);
+    const unsigned flags = f.row;
     m.own = (flags & T60F_OWN) != 0;
     m.ownWalk = (flags & T60F_WALK) != 0;
     m.ext = irc_;
     m.lineWait = m.lineFree;
     sync060(flags);
+    return f;
 }
 
 } // namespace detail

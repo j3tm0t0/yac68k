@@ -537,6 +537,15 @@ YAC68K_TABLE_HOOK(Table68040, 4)
 #endif
 #ifdef YAC68K_WITH_68060
 YAC68K_TABLE_HOOK(Table68060, 6)
+int Facts68060::count() { return Core<6>::factCount060_; }
+int Facts68060::maxFacts() { return Core<6>::MAX_FACTS060; }
+const Fact060& Facts68060::known(uint16_t op) { return Core<6>::factOf060(op); }
+Fact060 Facts68060::of(uint16_t op, uint16_t ext) {
+    Given060 g;
+    g.ext = ext;
+    return Core<6>::fact060(op, Core<6>::classify060(op), g);
+}
+int Facts68060::words(uint16_t op, uint16_t ext) { return Core<6>::words060(op, ext); }
 #endif
 } // namespace detail
 

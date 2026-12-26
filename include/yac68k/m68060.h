@@ -30,23 +30,32 @@ template <int MODEL> class Core;
 struct Timing060 {
     enum : uint8_t { NONE, LINE_FIRST, LINE_REST, PUSH, BUFFERED, PRECISE }; // kind: the bus cycle to come
     uint64_t busFree = 0; // when the buffered writes, the pushes and the rest of a line of data are done
-    uint32_t misRead = 0; // the last misaligned read of the unit, if misReadSet
+    // Set by the start of a unit (beginUnit060()): together, so that it takes few stores
     uint8_t kind = NONE;
-    uint8_t walkReads = 0, walks = 0; // the reads of the table search in progress; the searches of the unit
+    // own: the unit's row has its bus cycles; ownWalk: its table search (PLPA); ownFetch: CINV, CPUSH: the row has the
+    // fetches after the caches changed too (opCache040())
+    bool own = false, ownWalk = false, ownFetch = false;
     uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
-    uint16_t ownBase = 0; // their clocks without the wait states, for an access error that stops the unit
+    uint8_t walks = 0;    // the table searches of the unit
+    uint16_t ownBase = 0; // the clocks of own cycles without the wait states, for an access error that stops the unit
     // The time line of the unit (now060()): the clocks of its row that have passed before the operand under way (1 for
-    // each operand before it), whether it has had an operand, and what it waited for the fill of a data line
+    // each operand before it: passed), whether it has had an operand, whether it has waited for the FPU and the bus
+    // (sync060()) and for the fill of a data line; misRead is set
+    bool operand = false, synced = false, fillWaited = false, misReadSet = false;
     uint16_t passed = 0;
-    bool operand = false, fillWaited = false;
     // How much later the unit could have begun and still be where it is on the time line, thanks to its waits for what
     // was there before it; and how much for the bus to be free, and the fill of a data line to end, when they are
     // (NO_LIMIT: the unit has not used the bus, or read no line)
     enum : uint16_t { NO_LIMIT = 0xffff };
     uint16_t slack = 0, busSlack = NO_LIMIT, lineSlack = NO_LIMIT;
-    bool synced = false; // it has waited for the FPU and the bus (sync060())
-    bool own = false, misReadSet = false, ownWalk = false; // own: the unit's row has its bus cycles
-    bool ownFetch = false; // CINV, CPUSH: the row has the fetches after the caches changed too (opCache040())
+    uint8_t walkReads = 0; // the reads of the table search in progress
+    uint8_t lastStall = 0; // with prevChanged
+    uint16_t ext = 0;      // the first extension word of the instruction
+    uint32_t misRead = 0;  // the last misaligned read of the unit, if misReadSet
+    // An operand of the FPU of 8 or 12 bytes in memory, while it is read or written: misaligned by its own size
+    uint32_t fpAddr = 0;
+    uint8_t fpLen = 0;
+    bool fpCounted = false;
     // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or
     // scaled by 2 or 8, whether its base register is suppressed
     uint8_t ixReg[2] = {0xff, 0xff};
@@ -54,25 +63,17 @@ struct Timing060 {
     // From the last dispatch (one instruction, or two at once), as masks of registers (bit 0-7 Dn, 8-15 An): those it
     // changed, of them those a next address calculation uses without a stall, and the An it loaded from memory
     uint16_t changed = 0, quick = 0, loaded = 0;
-    // The same of the dispatch before the last one, and the stall of the last: for a second instruction beside it
+    // The same of the dispatch before the last one, and the stall of the last (lastStall): for a second instruction
+    // beside it. Set only if pairable
     uint16_t prevChanged = 0, prevQuick = 0, prevLoaded = 0;
-    uint8_t lastStall = 0;
-    uint16_t ext = 0;                    // the first extension word of the instruction
-    uint64_t lineFree = 0, lineWait = 0; // the end of the fill of a data line; its value when the instruction began
     // The last instruction, if it went to the primary pipeline and a next one may go beside it: its results, whether
     // it had a memory operand, the Rx of MOVE.L to Rx and the Dx of <op>.L to Dx (0xff: none)
     uint16_t lastExec = 0, lastAddr = 0;
     uint8_t lastMoveL = 0xff, lastOpL = 0xff;
     bool pairable = false, lastMem = false;
-    // The FPU (10-8): when it has done the instruction that runs beside the integer unit; of the unit's FP instruction
-    // the clocks after its one in the OEP, and whether its exception is that of an FMOVE to memory or Dn (frame $3)
-    uint64_t fpFree = 0;
-    uint8_t fpRest = 0;
-    bool fpPost = false;
-    // An operand of the FPU of 8 or 12 bytes in memory, while it is read or written: misaligned by its own size
-    uint8_t fpLen = 0;
-    bool fpCounted = false;
-    uint32_t fpAddr = 0;
+    bool fpPost = false; // the exception of the unit is that of an FMOVE to memory or Dn itself (frame $3)
+    uint64_t fpFree = 0; // when the FPU has done the instruction that runs beside the integer unit (10-8)
+    uint64_t lineFree = 0, lineWait = 0; // the end of the fill of a data line; its value when the instruction began
 };
 } // namespace detail
 
