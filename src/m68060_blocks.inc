@@ -167,7 +167,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     };
     // A block begins in a line of the instruction cache and has no instruction that begins after the next line: MAXI and
     // MAXW (from its long word on) are enough
-    enum { MAXI = 16, MAXW = 32, PLACES = 64, TABLE = 8192, PASTS = 2048, SEEN = 4096 };
+    enum { MAXI = 16, MAXW = 32, PLACES = Unit040::NEARS, TABLE = 8192, PASTS = 2048, SEEN = 4096 };
     // Clocks until run() is seen again. At most so many that no field of steps overflows
 #ifdef B6_ALWAYS_TAIL
     enum { LONGEST = 8192 };
@@ -243,7 +243,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         esb_ = blocked_ = false;
         noTag_ = 0;
         nowhere_.gen = 0;
-        codeGen_ = atcGen_ = dataCfg_ = 0;
+        codeGen_ = atcGen_ = 0;
+        dataCfg_ = ~0u; // that of no CACR: look() forgets the places
         pastCount_ = 0;
         for (int i = 0; i < TABLE; i++) table_[i] = 0;
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
@@ -3036,6 +3037,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t data = (cacr & (CACR060_ESB | CACR060_FOC)) | blocked_;
         if (atcs || data != dataCfg_) {
             dataCfg_ = data;
+            c->unit060_->nearStep_ = cacr & CACR060_FOC ? 64 : 128;
             forgetPlaces();
         }
     }
