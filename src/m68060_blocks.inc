@@ -91,7 +91,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     };
     struct Uop;
     typedef void (*Fn)(B6_ARGS);
-    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2 }; // odd: a wait for the bus, or any clock more, changes what follows
+    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4 }; // odd: a wait for the bus, or any clock more, changes what follows;
+    // SECOND: it is beside the one before
     struct Uop {
         Fn fn;
         uint32_t imm, imm2;    // a constant or displacement of the source and of the destination
@@ -463,6 +464,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t data = 0, slack = 0, busSlack = NO_LIMIT, passed = 0;
         uint32_t waits = 0;  // of reads, which cycles() has at once
         uint64_t waited = 0; // Cpu::addCycles() in a callback
+        uint32_t lineSlack = NO_LIMIT; // of a line that this instruction reads
+        bool began = false;
         uint32_t misread = 1; // the address of a misaligned read (misaligned060())
         enum : uint32_t { NO_LIMIT = 0xffff };
     };
@@ -525,11 +528,18 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Near& n = b->near_[PLACES + ((a >> 4) & (PLACES - 1))];
         return YAC68K_LIKELY(n.key == keyOf<S>(a, b->nearBias_)) ? &n : nullptr;
     }
-    // For the general case: true if no line is being read. (It is asked when the instruction begins)
-    static YAC68K_ALWAYS_INLINE bool lineIdle(const Core* c, Blocks* b, uint64_t cyc) {
-        if (b->nearBias_ == b->bias_) return true;
-        if (ahead(c->unit060_->time_.lineFree, cyc)) return false;
-        b->nearBias_ = b->bias_;
+    // The first operand of an instruction in the general case: it waits for the rest of a line that is being read
+    // (operand060()). False: that also decides about the pairing
+    static YAC68K_ALWAYS_INLINE bool begin(const Core* c, const Uop* u, Blocks* b, uint64_t cyc, Late& t) {
+        if (YAC68K_LIKELY(b->nearBias_ == b->bias_) || t.began) return true;
+        const uint32_t left = (uint32_t)ahead(c->unit060_->time_.lineFree, cyc);
+        if (!left) {
+            b->nearBias_ = b->bias_;
+            return true;
+        }
+        if (u->odd & SECOND) return false;
+        t.began = true;
+        t.data = t.slack = left;
         return true;
     }
     // A long word at 4n + 2, in one or two lines that the cache has: whether readSplit() or writeSplit() can do it
@@ -540,10 +550,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             return false;
         return write ? (p->steps & CACHE_STEP) != 0 : p->line != nullptr;
     }
-    static YAC68K_NOINLINE bool canSplit(Core* c, Blocks* b, uint32_t a, uint64_t cyc, bool write) {
+    static YAC68K_NOINLINE bool canSplit(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, Late& t, bool write) {
         if ((a & 3) != 2 || (a & 0xffe) == 0xffe) return false; // (that may be in two pages)
         if (!cached(c, b, a, write) || ((a & 15) == 14 && !cached(c, b, a + 2, write))) return false;
-        return lineIdle(c, b, cyc);
+        return begin(c, u, b, cyc, t);
     }
     static YAC68K_ALWAYS_INLINE uint32_t readSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t) {
         const Place &p = b->read_[(a >> 4) & (PLACES - 1)], &q = b->read_[((a + 2) >> 4) & (PLACES - 1)];
@@ -570,20 +580,65 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         n.steps = p->steps;
         n.line = p->line;
     }
-    // Reads. False: not here, and nothing has changed
+    // The line of a for the data cache (readData040(), allocate040()), if nothing can go wrong: from a fast page, in place
+    // of a line that is not dirty. False: nothing has changed
+    static YAC68K_NOINLINE bool fill(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t) {
+        Unit6& m = *c->unit060_;
+        const int fc = c->fcData();
+        uint32_t pa, unused;
+        uint8_t mode;
+        if (b->blocked_ || (b->bias_ & UNCACHED) || (c->cacr_ & CACR060_NAD)) return false;
+        if (!where(c, a, fc, false, pa, mode, unused) || mode > Unit040::COPYBACK || c->findLine040(0, pa) >= 0) return false;
+        CycleClass k;
+        const uint8_t* from = c->cyclePage(pa, fc, false, k);
+        if (!from || c->inhibited040(pa & ~3u, fc, true)) return false;
+        const uint8_t counter = m.cacheCounter_[0];
+        m.cacheCounter_[0] = (uint8_t)(counter + (uint32_t)steps);
+        const int i = c->victim040(0, pa);
+        m.cacheCounter_[0] = counter;
+        if ((m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) || !begin(c, u, b, cyc, t)) return false;
+        const uint32_t w = k.waits ? k.waits[2] : 0;
+        const uint64_t busy = ahead(m.time_.busFree, cyc + t.passed + t.data);
+        waitFor(t, busy);
+        t.data += 4 + w;
+        t.waits += w;
+        // the rest of the line: three times busBeside060(1 + w)
+        const uint64_t now = cyc + t.passed + t.data, left = ahead(m.time_.busFree, now);
+        if (t.slack + left < t.busSlack) t.busSlack = t.slack + (uint32_t)left;
+        t.lineSlack = t.busSlack;
+        m.time_.busFree = m.time_.lineFree = now + left + 3 * (1 + w);
+        from += pa & 0xfff0;
+        for (int n = 0; n < 4; n++, from += 4)
+            m.cacheData_[0][i][n] = (uint32_t)from[0] << 24 | (uint32_t)from[1] << 16 | (uint32_t)from[2] << 8 | from[3];
+        m.dropNear(i);
+        m.cacheTag_[0][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
+        b->nearBias_ = b->bias_ | LINE_BUSY;
+        t.began = true;
+        return true;
+    }
+    // A read for an instruction that then writes to a: a line only if the write goes to memory, as nothing can stop it
     template <int S>
-    static YAC68K_ALWAYS_INLINE bool load(Core* c, Blocks* b, uint32_t a, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
+    static YAC68K_ALWAYS_INLINE bool loadFor(Core* c, const Uop* u, Blocks* b, uint32_t from, uint32_t a, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
+        if (YAC68K_LIKELY((load<S, false>(c, u, b, from, cyc, steps, t, v)))) return true;
+        const Place* const p = canStore<S>(c, u, b, a, cyc, t);
+        return p && p->host && load<S>(c, u, b, from, cyc, steps, t, v);
+    }
+    // Reads. False: not here, and nothing has changed
+    // FILL: also if the line has to be read
+    template <int S, bool FILL = true>
+    static YAC68K_ALWAYS_INLINE bool load(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
         const Place* p = &b->read_[(a >> 4) & (PLACES - 1)];
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
             if (S == 4 && (a & 3)) {
-                if (!canSplit(c, b, a, cyc, false)) return false;
+                if (!canSplit(c, u, b, a, cyc, t, false)) return false;
                 v = readSplit(b, a, steps, t);
                 return true;
             }
-            if ((a & (S - 1)) || !b->place(c, a, false)) return false;
+            if (a & (S - 1)) return false;
+            if (!b->place(c, a, false) && !(FILL && fill(c, u, b, a, cyc, steps, t) && b->place(c, a, false))) return false;
         }
-        if (!lineIdle(c, b, cyc)) return false;
+        if (!begin(c, u, b, cyc, t)) return false;
         steps += p->steps;
         if (!p->line) { // not cached: it waits for the bus, and 2 + w
             const uint8_t* h = p->host + (a & 15);
@@ -602,14 +657,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // Whether store() can do the write; then nothing can go wrong any more
     template <int S>
-    static YAC68K_ALWAYS_INLINE const Place* canStore(Core* c, Blocks* b, uint32_t a, uint64_t cyc) {
+    static YAC68K_ALWAYS_INLINE const Place* canStore(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, Late& t) {
         const Place* p = &b->write_[(a >> 4) & (PLACES - 1)];
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
-            if (S == 4 && (a & 3)) return canSplit(c, b, a, cyc, true) ? p : nullptr;
+            if (S == 4 && (a & 3)) return canSplit(c, u, b, a, cyc, t, true) ? p : nullptr;
             if ((a & (S - 1)) || !b->place(c, a, true)) return nullptr;
         }
-        return lineIdle(c, b, cyc) ? p : nullptr;
+        return begin(c, u, b, cyc, t) ? p : nullptr;
     }
     // A write through the store buffer with w wait states: bufferWait060(), busBeside060()
     static YAC68K_ALWAYS_INLINE void beside(Unit6& m, uint32_t w, uint64_t cyc, Late& t) {
@@ -660,13 +715,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE bool finish(Core* c, const Uop* u, Blocks* b, const Late& t, uint32_t& time) {
         time = u->clk;
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
+        if (u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         if (YAC68K_LIKELY(!t.data)) return false;
         time = u->row + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         if (t.slack) {
             b->waited_ = u;
             b->last_ |= WAITED;
             b->waitedFor_ = u->stall > t.slack ? u->stall : t.slack;
-            if (u->odd) return true;
+            if (u->odd & (ODD_WAIT | ODD_DATA)) return true;
         }
         return (u->odd & ODD_DATA) != 0;
     }
@@ -817,15 +873,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (m == PI) c->a_[r] = a + stepOf<S>(r);
         else if (m == PD) c->a_[r] = a;
     }
-    // The source operand. N: only the near ones
-    template <int S, int M, bool N>
+    // The source operand. N: only the near ones. FILL: as for load()
+    template <int S, int M, bool N, bool FILL>
     static YAC68K_ALWAYS_INLINE bool source(Core* c, const Uop* u, Blocks* b, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
         if (M == DN) v = c->d_[u->rs];
         else if (M == AN) v = c->a_[u->rs];
         else if (M == IMM) v = u->imm;
         else {
             const uint32_t a = addr<S, M>(c, u->rs, u->imm, u->xs);
-            if (!(N ? nearRead<S>(b, a, steps, v) : load<S>(c, b, a, cyc, steps, t, v))) return false;
+            if (!(N ? nearRead<S>(b, a, steps, v) : load<S, FILL>(c, u, b, a, cyc, steps, t, v))) return false;
             moved<S, M>(c, u->rs, a);
         }
         return true;
@@ -834,10 +890,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // ------------------------------------------------ the instructions
 
     // Those with operands in memory are there twice: N, for near ones only, which goes to the other if they are not
-#define B6_SOURCE(S, M, N, v, ...)                                                                                     \
+#define B6_SOURCE(S, M, N, v, ...) B6_SOURCE_OF(true, S, M, N, v, __VA_ARGS__)
+// FILL: false if the instruction can still go to step() after it
+#define B6_SOURCE_OF(FILL, S, M, N, v, ...)                                                                            \
     Late t;                                                                                                            \
     uint32_t v;                                                                                                        \
-    if (YAC68K_UNLIKELY(!(source<S, M, N>(c, u, b, cyc, steps, t, v)))) {                                              \
+    if (YAC68K_UNLIKELY(!(source<S, M, N, FILL>(c, u, b, cyc, steps, t, v)))) {                                        \
         if (N) B6_TAIL __VA_ARGS__(B6_PASS);                                                                           \
         B6_SLOW;                                                                                                       \
     }
@@ -880,7 +938,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Unit6& m = *c->unit060_;
         if (p->busKey != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want ||
             (!p->line && p->lines != b->linesAt(a))) return NOT_BUS;
-        if (!lineIdle(c, b, cyc)) return NOT_BUS;
+        if (!begin(c, u, b, cyc, t)) return NOT_BUS;
         const uint64_t before = cyc + t.waits;
         c->cycles_ = before;
         c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - 1 - b->cur_->base);
@@ -968,7 +1026,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             B6_NEXT(u->clk);
         }
         Late t;
-        const Place* const p = canStore<S>(c, b, a, cyc);
+        const Place* const p = canStore<S>(c, u, b, a, cyc, t);
         if (!p && D == IX) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
@@ -982,9 +1040,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t v;
         uint64_t both = steps;
         const uint32_t from = addrOf<S>(c, u->ms, u->rs, u->imm, u->xs), old = c->a_[u->rs];
-        if (!(N ? nearRead<S>(b, from, both, v) : load<S>(c, b, from, cyc, both, t, v))) {
+        if (!(N ? nearRead<S>(b, from, both, v) : load<S, false>(c, u, b, from, cyc, both, t, v))) {
             if (N) B6_TAIL moveMem<S, false>(B6_PASS);
-            B6_SLOW;
+            movedOf<S>(c, u->ms, u->rs, from);
+            const bool ok = loadFor<S>(c, u, b, from, addrOf<S>(c, u->md, u->rd, u->imm2, u->xd), cyc, both, t, v);
+            c->a_[u->rs] = old;
+            if (!ok) B6_SLOW;
         }
         movedOf<S>(c, u->ms, u->rs, from);
         const uint32_t a = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
@@ -997,7 +1058,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             toLine<S>(n->line, a, v);
             steps = both + n->steps;
         } else {
-            const Place* const p = canStore<S>(c, b, a, cyc);
+            const Place* const p = canStore<S>(c, u, b, a, cyc, t);
             const uint64_t none = steps;
             steps = both;
             t.passed = 1;
@@ -1041,7 +1102,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t d = 0;
         const uint32_t v = REG_SOURCE ? c->d_[u->rs] : u->imm, a = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
         if (OP == CMP || OP == TST) {
-            if (!(N ? nearRead<S>(b, a, steps, d) : load<S>(c, b, a, cyc, steps, t, d))) {
+            if (!(N ? nearRead<S>(b, a, steps, d) : load<S>(c, u, b, a, cyc, steps, t, d))) {
                 if (N) B6_TAIL toMem<S, REG_SOURCE, OP, false>(B6_PASS);
                 B6_SLOW;
             }
@@ -1059,10 +1120,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         } else {
             uint64_t both = steps;
             if (OP != CLR) {
-                if (!load<S>(c, b, a, cyc, both, t, d)) B6_SLOW;
+                if (!loadFor<S>(c, u, b, a, a, cyc, both, t, d)) B6_SLOW;
                 t.passed = 1;
             }
-            const Place* const p = canStore<S>(c, b, a, cyc);
+            const Place* const p = canStore<S>(c, u, b, a, cyc, t);
             if (!p) B6_SLOW;
             steps = both;
             store<S>(c, b, p, a, alu<S, OP>(c, v, d), cyc, steps, t);
@@ -1193,9 +1254,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
         } else {
             uint64_t both = steps;
-            if (!load<1>(c, b, a, cyc, both, t, v)) B6_SLOW;
+            if (!loadFor<1>(c, u, b, a, a, cyc, both, t, v)) B6_SLOW;
             if (OP != BTST) {
-                const Place* const p = canStore<1>(c, b, a, cyc);
+                const Place* const p = canStore<1>(c, u, b, a, cyc, t);
                 if (!p) B6_SLOW;
                 t.passed = 1;
                 store<1>(c, b, p, a, bitOf(OP, v, bit), cyc, both, t);
@@ -1217,7 +1278,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_ENTER;
         const uint64_t before = steps;
         const uint32_t an = c->a_[u->rs];
-        B6_SOURCE(4, M, N, v, divL<M, false>)
+        B6_SOURCE_OF(false, 4, M, N, v, divL<M, false>)
         const uint32_t x = c->d_[u->rd];
         const bool sgn = (u->imm2 & 1) != 0;
         if (YAC68K_UNLIKELY(!v || (sgn && v == 0xffffffffu))) {
@@ -1257,11 +1318,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 #endif
     }
     // For MOVEM.L at 4n + 2: whether all its lines are there, in one page
-    static YAC68K_NOINLINE bool allThere(Core* c, Blocks* b, uint32_t at, uint32_t size, uint64_t cyc, bool write) {
+    static YAC68K_NOINLINE bool allThere(Core* c, const Uop* u, Blocks* b, uint32_t at, uint32_t size, uint64_t cyc, Late& t, bool write) {
         if ((at & 3) != 2 || ((at ^ (at + size - 1)) & ~0xfffu)) return false;
         for (uint32_t a = at; a - at < size; a = (a & ~15u) + 16)
             if (!cached(c, b, a, write)) return false;
-        return lineIdle(c, b, cyc);
+        return begin(c, u, b, cyc, t);
     }
     // MOVEM. rd: the number of registers; the mask with D0 in bit 0, also for -(An): the order in memory is the same.
     // First it looks whether all the lines are there
@@ -1270,19 +1331,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t size = (uint32_t)S * u->rd;
         const uint32_t at = u->ms == PD ? c->a_[u->rs] - size : addrOf<S>(c, u->ms, u->rs, u->imm, u->xs);
         const bool split = S == 4 && !N && (at & 3);
-        if (split && !allThere(c, b, at, size, cyc, true)) B6_SLOW;
+        Late t;
+        if (split && !allThere(c, u, b, at, size, cyc, t, true)) B6_SLOW;
         for (uint32_t a = at; !split && a - at < size; a = (a & ~15u) + 16) {
             if (N) {
                 if (YAC68K_UNLIKELY(!nearLine<S>(b, a | (at & (S - 1))))) B6_TAIL movemToM<S, false>(B6_PASS);
             } else {
-                const Place* const p = canStore<S>(c, b, a | (at & (S - 1)), cyc);
+                const Place* const p = canStore<S>(c, u, b, a | (at & (S - 1)), cyc, t);
                 if (!p) B6_SLOW;
             }
         }
         const uint32_t own = c->a_[u->rs];
         if (u->ms == PD) c->a_[u->rs] = own - S; // what is stored for An, if it is in the list
         uint32_t a = at;
-        Late t;
         for (uint32_t m = u->imm2; m; m &= m - 1, a += S) {
             const unsigned i = lowest(m);
             const uint32_t v = i < 8 ? c->d_[i] : c->a_[i - 8];
@@ -1306,15 +1367,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_ENTER;
         const uint32_t size = (uint32_t)S * u->rd, at = addrOf<S>(c, u->ms, u->rs, u->imm, u->xs);
         const bool split = S == 4 && !N && (at & 3);
-        if (split && !allThere(c, b, at, size, cyc, false)) B6_SLOW;
         Late t;
+        if (split && !allThere(c, u, b, at, size, cyc, t, false)) B6_SLOW;
         for (uint32_t a = at; !split && a - at < size; a = (a & ~15u) + 16) {
             uint32_t v;
             uint64_t none = 0;
             if (N) {
                 if (YAC68K_UNLIKELY(!nearRead<S>(b, a | (at & (S - 1)), none, v))) B6_TAIL movemToR<S, false>(B6_PASS);
             } else {
-                if (!load<S>(c, b, a | (at & (S - 1)), cyc, none, t, v) || t.data) B6_SLOW;
+                if (!load<S, false>(c, u, b, a | (at & (S - 1)), cyc, none, t, v) || !b->read_[(a >> 4) & (PLACES - 1)].line) B6_SLOW;
             }
         }
         uint32_t a = at;
@@ -1332,7 +1393,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             else c->a_[i - 8] = v;
         }
         if (u->ms == PI) c->a_[u->rs] = a;
-        if (split) B6_FINISH(t);
+        if (!N) B6_FINISH(t);
         B6_NEXT(u->clk);
     }
     template <bool N> static void link(B6_ARGS) { // imm: the displacement
@@ -1345,7 +1406,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             toLine<4>(n->line, sp, v);
             steps += n->steps;
         } else {
-            const Place* const p = canStore<4>(c, b, sp, cyc);
+            const Place* const p = canStore<4>(c, u, b, sp, cyc, t);
             if (!p) B6_SLOW;
             store<4>(c, b, p, sp, v, cyc, steps, t);
         }
@@ -1359,7 +1420,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t a = c->a_[u->rd];
         Late t;
         uint32_t v;
-        if (!(N ? nearRead<4>(b, a, steps, v) : load<4>(c, b, a, cyc, steps, t, v))) {
+        if (!(N ? nearRead<4>(b, a, steps, v) : load<4>(c, u, b, a, cyc, steps, t, v))) {
             if (N) B6_TAIL unlk<false>(B6_PASS);
             B6_SLOW;
         }
@@ -1372,7 +1433,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_ENTER;
         const uint64_t before = steps;
         const uint32_t an = c->a_[u->rs];
-        B6_SOURCE(2, M, N, v, divW<M, SIGNED, false>)
+        B6_SOURCE_OF(false, 2, M, N, v, divW<M, SIGNED, false>)
         v &= 0xffff;
         uint32_t& d = c->d_[u->rd];
         if (YAC68K_UNLIKELY(!v || (SIGNED && v == 0xffff))) {
@@ -1430,7 +1491,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_ENTER;
         const uint32_t a = addrOf<1>(c, u->md, u->rd, u->imm2, u->xd), v = c->cond(u->rs) ? 0xff : 0;
         Late t;
-        const Place* const p = canStore<1>(c, b, a, cyc);
+        const Place* const p = canStore<1>(c, u, b, a, cyc, t);
         if (!p) B6_SLOW;
         store<1>(c, b, p, a, v, cyc, steps, t);
         movedOf<1>(c, u->md, u->rd, a);
@@ -1448,7 +1509,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             B6_NEXT(u->clk);
         }
         Late t;
-        const Place* const p = canStore<4>(c, b, a, cyc);
+        const Place* const p = canStore<4>(c, u, b, a, cyc, t);
         if (!p) B6_SLOW;
         store<4>(c, b, p, a, v, cyc, steps, t);
         c->a_[7] = a;
@@ -1553,7 +1614,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Place* p = nullptr;
         const Near* near = nullptr;
         if (OP == RTS) {
-            if (!(N ? nearRead<4>(b, sp, all, to) : load<4>(c, b, sp, cyc, all, t, to))) {
+            if (!(N ? nearRead<4>(b, sp, all, to) : load<4, false>(c, u, b, sp, cyc, all, t, to))) { // (no line is read, as it can still leave)
                 if (N) B6_TAIL jumps<OP, false>(B6_PASS);
                 B6_LEAVE;
             }
@@ -1563,7 +1624,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 near = nearLine<4>(b, sp - 4);
                 if (YAC68K_UNLIKELY(!near)) B6_TAIL jumps<OP, false>(B6_PASS);
             } else if (OP == JSR) {
-                p = canStore<4>(c, b, sp - 4, cyc);
+                p = canStore<4>(c, u, b, sp - 4, cyc, t);
                 if (!p) B6_LEAVE;
             }
         }
@@ -1584,6 +1645,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (N || OP == JMP) B6_GO(w, 1, w.clk);
         uint32_t time = w.clk;
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
+        if (u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         if (t.data) time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         B6_GO(w, 1, time);
     }
@@ -2421,6 +2483,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 u.row = (uint8_t)(second ? 0 : ended.clocks);
                 u.stall = (uint8_t)(all - u.row);
                 u.odd = t == 0 || forced ? ODD_DATA : 0;
+                if (second) u.odd |= SECOND;
                 if (second && i && (ended.uses & before.prevChanged)) u_[i - 1].odd |= ODD_WAIT;
                 now = number(pastOf(c));
                 k.after[way] = now;
@@ -2594,6 +2657,7 @@ template <int MODEL> void Core<MODEL>::runBlocks(uint64_t end) { RunBlocks<MODEL
 #undef B6_GO
 #undef B6_DONE
 #undef B6_SOURCE
+#undef B6_SOURCE_OF
 #undef B6_TAIL
 
 } // namespace detail
