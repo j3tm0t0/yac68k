@@ -28,7 +28,8 @@ struct Rng {
 //   000000 vectors, 001000 the stubs of the 256 vectors, 002000 the handlers, 003000 a second vector table, 003800 what
 //   the handlers use, to 006000 the supervisor stack; 006000 pointers that stay valid, 006400 pointers to the
 //   subroutines, 006800 data for (xxx).W, 007800 a subroutine for (xxx).W; 00f000 the user stack, down;
-//   010000 code, 020000 data; 090000 the code again with other instructions at the places that change; 0e0000 the
+//   010000 code, 020000 data, 07b000 FP numbers; 090000 the code again with other instructions at the places that
+//   change; 0a0000 a short subroutine in every 2 KB, all in the same sets of the instruction cache; 0e0000 the
 //   translation tables of the supervisor and, at 0e1000, of the user
 // The MMU maps 000000, 100000 and 1000000 to it, each with attributes of its own. Without it these are three physical
 // addresses of the same memory.
@@ -47,7 +48,11 @@ enum : uint32_t {
     CODE = 0x10000,
     CODE_SIZE = 0x10000,
     DATA = 0x20000,
-    DATA_SIZE = 0x60000,
+    DATA_SIZE = 0x5b000,
+    FP_EXTENDED = 0x7b000, // numbers of 12 bytes
+    FP_NUMBERS = 0x7c000,  // each long word is a single precision number, two are a double
+    LEAVES = 0xa0000,
+    LEAVES_END = 0xe0000,
     SHADOW = 0x80000, // from the code to its copy
     TABLES = 0xe0000,
     TABLES_USER = 0xe1000,
@@ -106,6 +111,7 @@ struct Style {
     uint32_t fp;         // percent of FP instructions
     uint32_t system;     // percent of supervisor instructions in a supervisor's block
     uint32_t selfModify; // percent of changes of the code
+    uint32_t walks;      // percent: a loop goes on in memory by a large step, for data or for subroutines
     uint32_t faulty;     // of 1000: instructions that take an exception
     uint32_t collide;    // percent of the blocks whose data are in the same sets of the caches or ATCs
     uint32_t misaligned; // percent of the data addresses
@@ -130,7 +136,7 @@ public:
         for (int i = 0; i < BLOCKS; i++) {
             blockAt[i] = CODE + 0x600 + (uint32_t)i * 0x800;
             blockAt[i] += r.below(0x1e0) * 2;
-            blockSr[i] = r.pct(60) ? 0x2000 : 0;
+            blockSr[i] = r.pct(45) ? 0x2000 : 0;
             if (st.traces && r.one(4)) blockSr[i] |= 0x8000;
             if (r.one(6)) blockSr[i] |= 0x1000;
             if (r.one(3)) blockSr[i] |= (uint16_t)(r.below(8) << 8);
@@ -138,6 +144,7 @@ public:
         data();
         kernel();
         subDepth = 0;
+        leaves();
         for (int i = SUBS - 1; i >= 0; i--) sub(i); // a subroutine calls only later ones
         for (int i = 0; i < BLOCKS; i++) block(i);
         shadow();
@@ -276,6 +283,31 @@ private:
                                      : (k & 3) == 2 ? k >> 24 : k * 2654435761u);
         }
         for (uint32_t a = LOW_DATA; a < CODE; a += 4) put32(m + a, r.next());
+        for (uint32_t a = FP_NUMBERS; a < FP_NUMBERS + 0x4000; a += 4) {
+            const uint32_t v = r.next();
+            put32(m + a, r.one(400) ? v : 0x3f800000u + (v & 0x80ffffff));
+        }
+        for (uint32_t a = FP_EXTENDED; a + 12 <= FP_NUMBERS; a += 12) {
+            put32(m + a, 0x3fff0000u + (r.below(8) << 16));
+            const uint32_t v = r.next();
+            put32(m + a + 4, r.one(400) ? v : v | 0x80000000u);
+            put32(m + a + 8, r.next());
+        }
+    }
+    uint32_t leafAt = 0; // where in its 2 KB
+    void leaves() {
+        super = false;
+        leafAt = r.below(0x7c) * 16;
+        for (uint32_t a = LEAVES; a < LEAVES_END; a += 0x800) {
+            p = a + leafAt;
+            const uint32_t n = 1 + r.below(4);
+            for (uint32_t i = 0; i < n; i++) {
+                const int before = patchCount;
+                quickie();
+                if (!r.one(4)) patchCount = before;
+            }
+            w(0x4e75);
+        }
     }
     void shadow() {
         memcpy(m + CODE + SHADOW, m + CODE, CODE_SIZE);
@@ -309,6 +341,7 @@ private:
     void touchD(int n) { dirtyD |= 1u << n; }
 
     uint32_t collideBase = 0;
+    int loopPatches = 0; // patches before the loop being written
     uint32_t pickData() {
         uint32_t a;
         if (collideBase && r.pct(80)) {
@@ -969,6 +1002,36 @@ private:
         touchD(d);
         if (r.one(3)) quickie();
     }
+    // The next place in memory, by a step that keeps to the same sets of a cache or an ATC. D3 has the distance. For
+    // subroutines, each at the same place of its 2 KB
+    void walk() {
+        static const uint32_t steps[8] = {0x800, 0x800, 0x810, 0x400, 0x1000, 0x10000, 0x10800, 0x2000};
+        const uint32_t by = steps[r.below(8)], view = r.below(6);
+        const uint32_t at = view == 0 ? 0x100000 : view == 1 ? 0x1000000 : 0;
+        const int a = adst(), d = (int)r.below(3);
+        const bool code = r.one(3);
+        w(0x0683), l(code && by & 0x7ff ? 0x800 : by);                    // addi.l #,d3
+        w(0x0283), l(code ? 0x3f800 : 0x3fffc);                           // andi.l #,d3
+        w(0x41f9 | a << 9), l(at + (code ? LEAVES + leafAt : (uint32_t)DATA)); // lea a.l,An
+        if (code) {
+            w(0x4eb0 | a), w(0x3800); // jsr (An,d3.l)
+            for (int i = 0; i < 4; i++) touchD(i);
+            return;
+        }
+        const uint32_t n = 1 + r.below(2);
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t x = 0x3800 | r.below(32) * 4;
+            switch (r.below(8)) {
+            case 0: case 1: w(0x2030 | d << 9 | a), w(x); break;           // move.l (d8,An,d3.l),Dn
+            case 2: case 3: w(0x2180 | (uint32_t)a << 9 | d), w(x); break; // move.l Dn,(...)
+            case 4: w(0xd1b0 | d << 9 | a), w(x); break;                   // add.l Dn,(...)
+            case 5: w(0x4230 | a), w(x | 1); break;                        // clr.b
+            case 6: w(0x48f0 | a), w(0x0307), w(x); break;                 // movem.l d0-d2/a0-a1,(...)
+            default: w(0x5270 | a), w(x | 2); break;                       // addq.w
+            }
+        }
+        touchD(d);
+    }
     // Two instructions on either side of a dispatch test
     void pair() {
         const int d = (int)r.below(4), e = (int)r.below(4), a = an(), b = an();
@@ -1001,14 +1064,28 @@ private:
             static const uint8_t formats[5] = {0, 1, 4, 5, 6};
             const uint32_t f = r.one(10) ? 2 : formats[r.below(5)];
             const int size = f == 6 ? 1 : f == 4 ? 2 : f == 5 ? 8 : f == 2 ? 12 : 4;
-            uint32_t kinds = E_DATA & ~(size > 4 ? E_DN : 0u);
-            if (size == 12) kinds &= ~E_IMM;
-            // numbers, not any long word (which would often be a denormalized one: vector 55)
-            Ea e = ea(kinds);
-            w(0xf200 | (uint32_t)e.field());
-            w(0x4000 | f << 10 | to | code);
-            if (e.kind == E_IMM && f == 1) l(0x3f800000u + (r.below(64) << 20));
-            else ext(e, size);
+            // Mostly numbers, not any long word: that would often be a denormalized one, vector 55
+            const bool real = f == 1 || f == 2 || f == 5;
+            Ea e;
+            if (real && !r.one(25)) {
+                const uint32_t at = f == 2 ? FP_EXTENDED + 12 * r.below(0x140) : FP_NUMBERS + 4 * r.below(0xf00);
+                static const uint32_t kinds[6] = {E_AI, E_PI, E_PD, E_D16, E_AL, E_IMM};
+                e.kind = kinds[r.below(f == 2 ? 5 : 6)], e.reg = adst();
+                if (e.kind != E_IMM && e.kind != E_AL) w(0x41f9 | e.reg << 9), l(at), dirtyA &= ~(1u << e.reg);
+                w(0xf200 | (uint32_t)e.field());
+                w(0x4000 | f << 10 | to | code);
+                if (e.kind == E_IMM && f == 1) l(0x3f800000u + (r.below(64) << 20));
+                else if (e.kind == E_AL) l(at);
+                else if (e.kind == E_D16) w(size * r.below(8));
+                else ext(e, size);
+            } else {
+                uint32_t kinds = E_DATA & ~(size > 4 ? E_DN : 0u);
+                if (size == 12) kinds &= ~E_IMM;
+                e = ea(kinds);
+                w(0xf200 | (uint32_t)e.field());
+                w(0x4000 | f << 10 | to | code);
+                ext(e, size);
+            }
         } else if (k < 13) { // to memory or Dn
             static const uint8_t formats[5] = {0, 1, 4, 5, 6};
             const uint32_t f = r.one(5) ? 2 : formats[r.below(5)];
@@ -1020,8 +1097,15 @@ private:
             ext(e, size);
         } else if (k == 13) { // fmovem of FP registers
             const bool store = r.one(2);
-            const Ea e = ea(store ? E_CTLALT | E_PD : E_CONTROL | E_PI);
             const uint32_t list = r.next() & r.next() & 0xff;
+            if (!store && !r.one(25)) { // numbers that no instruction leaves to software
+                const int a = adst();
+                w(0x41f9 | a << 9), l(FP_EXTENDED + 12 * r.below(0x140));
+                w(0xf210 | (r.one(2) ? 8 : 0) | (uint32_t)a), w(0xd000 | list);
+                dirtyA &= ~(1u << a);
+                return;
+            }
+            const Ea e = ea(store ? E_CTLALT | E_PD : E_CONTROL | E_PI);
             w(0xf200 | (uint32_t)e.field());
             w((store ? 0xe000 : 0xc000) | (e.kind == E_PD ? 0 : 0x1000u) | list);
             ext(e, 12);
@@ -1154,7 +1238,9 @@ private:
         }
         case 11: case 12: cacheOp(r.one(2) ? codeAddress() : pickData()); break;
         case 13: case 14: { // PFLUSH
+            static const uint8_t fcs[4] = {1, 2, 5, 6};
             const uint32_t k = r.below(4);
+            if (k < 2 && r.one(2)) movecTo(1, fcs[r.below(4)]); // (An) in the space of DFC
             const int a = adst();
             if (k < 2) w(0x41f9 | a << 9), l(r.one(2) ? codeAddress() : pickData()), dirtyA |= 1u << a;
             w(0xf500 | k << 3 | (uint32_t)a);
@@ -1214,12 +1300,14 @@ private:
     // ---- code that changes ----
 
     void selfModify() {
-        if (!patchCount) return quickie();
+        if (patchCount <= loopPatches) quickie(); // so that this loop has something that changes
+        if (!patchCount) return;
+        if (patchCount > MAX_PATCHES - 8) loopPatches = MAX_PATCHES - 12;
         const uint32_t n = r.one(4) ? 2 : 1;
         uint32_t last = 0;
         for (uint32_t i = 0; i < n; i++) {
-            // mostly a place of this block: what is near is soon run again
-            const uint32_t span = patchCount > 12 && !r.one(4) ? 12u : (uint32_t)patchCount;
+            // mostly a place of this loop: it is run again
+            const uint32_t span = (uint32_t)(r.one(4) ? patchCount : patchCount - loopPatches);
             const Patch& c = patches[(uint32_t)patchCount - 1 - r.below(span)];
             uint32_t at = c.addr;
             const uint32_t alias = r.below(16);
@@ -1327,6 +1415,7 @@ private:
         }
         if (super && r.pct(st.system)) return system();
         if (!super && r.one(400)) return system(); // privilege violations
+        if (r.pct(st.walks)) return walk();
         if (r.pct(st.idioms)) return idiom();
         if (r.pct(st.fp)) return fp();
         if (r.pct(st.pairs)) {
@@ -1351,6 +1440,7 @@ private:
         const bool longCount = depth && r.one(2);
         if (longCount) w(0x48c6);              // ext.l d6
         const uint32_t top = p;
+        if (!depth) loopPatches = patchCount;
         const uint32_t steps = 1 + r.below(r.one(3) ? 14 : 6);
         if (r.one(2)) fresh();
         const uint32_t inner = depth == 0 && r.one(3) ? r.below(steps) : 99;
@@ -1379,6 +1469,7 @@ private:
     }
     void begin() {
         narrow = r.one(2);
+        loopPatches = patchCount;
         dirtyA = 0xff, dirtyD = 0xff;
         collideBase = 0;
         if (r.pct(st.collide)) {

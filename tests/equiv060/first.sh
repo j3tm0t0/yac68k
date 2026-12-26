@@ -11,8 +11,9 @@ trap 'rm -r "${tmp:?}"' EXIT
 "$b" "$@" -c "$seed" > "$tmp/b" || echo "exit status $? with the tree under test"
 slice=$(diff "$tmp/a" "$tmp/b" | sed -n 's/^[<>] [0-9]* \([0-9]*\) [0-9a-f]*$/\1/p' | sort -n | head -1)
 [ -n "$slice" ] || { echo "seed $seed: no difference"; exit 1; }
-# All states are compared after every 8th slice, but shown after each one: so the slices before too
-from=$(( slice > 8 ? slice - 8 : 0 ))
+# All states are compared after every 8th slice and the memory after every 16th, but shown after each one: so the slices
+# before too
+from=$(( slice > 16 ? slice - 16 : 0 ))
 "$a" "$@" -t "$from" "$slice" "$seed" > "$tmp/a"
 "$b" "$@" -t "$from" "$slice" "$seed" > "$tmp/b"
 line=$(cmp "$tmp/a" "$tmp/b" | sed 's/.*line //')

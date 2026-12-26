@@ -414,7 +414,8 @@ struct Seed {
         st.idioms = r.one(3) ? 25 : 6;
         st.fp = !st.fpu ? r.below(2) : r.one(3) ? 30 : r.below(8);
         st.system = r.one(3) ? 0 : 1 + r.below(15);
-        st.selfModify = r.one(3) ? 0 : 1 + r.below(12);
+        st.selfModify = r.one(3) ? 0 : 1 + r.below(r.one(3) ? 40 : 12);
+        st.walks = r.one(3) ? 0 : 1 + r.below(20);
         st.faulty = r.one(3) ? 0 : 1 + r.below(12);
         st.collide = r.below(3) * 40;
         st.misaligned = r.one(3) ? 0 : r.below(30);
@@ -518,6 +519,9 @@ struct Seed {
         m68k::ControlRegisters c;
         cpu->getControlRegisters(c);
         c.cacr = v;
+        static const uint8_t fcs[4] = {1, 2, 5, 6};
+        c.sfc = fcs[r.below(4)];
+        c.dfc = fcs[r.below(4)];
         need(cpu->setControlRegisters(c), "setControlRegisters");
     }
     // From the outside: to the start of a block
