@@ -124,7 +124,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
     }
-    if (u.known_[unit][i] != known) u.atcGen_++;
+    if (u.known_[unit][i] != known && (u.known_[unit][i] || unit)) u.dropPage(unit, u.atcTag_[unit][i]); // (0: nobody has used it)
     u.known_[unit][i] = known;
 }
 

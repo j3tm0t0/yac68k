@@ -189,7 +189,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     uint8_t why_, cfg_;
     bool esb_, full_, blocked_;
     enum : uint8_t { END, SLOW, AGAIN, STOPPED };
-    uint32_t serial_, codeGen_, atcGen_, dataCfg_;
+    uint32_t serial_, codeGen_, atcGen_, atcCode_, dataCfg_;
     char *arena_, *free_, *top_;
     typedef Unit040::Near Near;
     Near near_[3 * PLACES]; // lines of the data cache: reads, then writes (copyback, dirty already)
@@ -264,7 +264,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         esb_ = blocked_ = false;
         noTag_ = 0;
         nowhere_.gen = 0;
-        codeGen_ = atcGen_ = 0;
+        codeGen_ = atcGen_ = atcCode_ = 0;
         dataCfg_ = ~0u; // that of no CACR: look() forgets the places
         pastCount_ = 0;
         for (uint32_t i = 0; i <= tableMask_; i++) table_[i] = 0;
@@ -287,6 +287,21 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             near_[2 * PLACES + i].steps = 0;
             write_[i].busKey = noKey((uint32_t)i);
             near_[i].key = near_[PLACES + i].key = noKey((uint32_t)i);
+        }
+    }
+
+    // The same for the addresses that are this one but for the bits that are not in mask, at least 4 KB
+    void forgetPage(uint32_t a, uint32_t mask) {
+        a &= mask;
+        for (int unit = 0; unit < 2; unit++)
+            for (uint32_t i = 0; i < PAGES; i++)
+                if ((pages_[unit][i].key & mask) == a) pages_[unit][i].key = NO_PAGE;
+        for (uint32_t i = 0; i < PLACES; i++) {
+            if ((read_[i].key & mask) == a) read_[i].key = noKey(i);
+            if ((write_[i].key & mask) == a) write_[i].key = noKey(i);
+            if ((write_[i].busKey & mask) == a) write_[i].busKey = noKey(i);
+            if ((near_[i].key & mask) == a) near_[i].key = noKey(i);
+            if ((near_[PLACES + i].key & mask) == a) near_[PLACES + i].key = noKey(i);
         }
     }
 
@@ -1125,7 +1140,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         // (if the callback has not taken the line away)
         if (p->line && (*p->tag & p->mask) == p->want) toLine<S>(p->line, a, v);
         t.waited = c->cycles_ - before;
-        return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ ? LEAVE : DONE;
+        return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || m.atcCode_ != b->atcCode_ || m.dataStales_ ? LEAVE : DONE;
     }
     // After LEAVE: run() goes on
     static YAC68K_NOINLINE void leaveStore(B6_ARGS) { // cyc: after it
@@ -3181,8 +3196,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             codeGen_ = m.codeGen_;
             dropLines(c);
         }
-        if (atcs) {
+        if (atcs || m.atcCode_ != atcCode_) {
             atcGen_ = m.atcGen_;
+            atcCode_ = m.atcCode_;
             if (++serial_ == 1u << 24) full_ = true, serial_ = 1; // (the numbers begin again: run() drops the blocks)
         }
         gen_ = serial_ << 8 | cfg_;
@@ -3191,11 +3207,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         esb_ = (cacr & CACR060_ESB) != 0;
         blocked_ = c->lock060_ || c->busLocked_ || (m.buscr_ & BUSCR_L);
         const uint32_t data = (cacr & (CACR060_ESB | CACR060_FOC)) | blocked_;
-        if (atcs || data != dataCfg_) {
+        if (atcs || data != dataCfg_ || m.dataStales_ > Unit040::STALE) {
             dataCfg_ = data;
             c->unit060_->nearStep_ = cacr & CACR060_FOC ? 64 : 128;
             forgetPlaces();
+        } else {
+            for (int i = 0; i < m.dataStales_; i++) forgetPage(m.dataStale_[i], 0u - c->pageSize040());
         }
+        c->unit060_->dataStales_ = 0;
     }
     static void start(Core* c, uint64_t end) {
         Unit6& m = *c->unit060_;

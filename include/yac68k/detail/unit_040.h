@@ -26,6 +26,7 @@ struct Unit040 {
     // For src/m68060_blocks.inc: how often a line of the instruction cache, and a translation
     // have changed what was there
     uint32_t codeGen_ = 1, atcGen_ = 1;
+    uint32_t atcCode_ = 1; // as atcGen_, if only translations of instruction fetches have changed
     // Lines of the data cache that the blocks have found: by bits 11-4 of the address, for reads and then for writes; then
     // in steps how often this has changed there.
     // dropNear(): line i has another tag, or is dirty and was not, or the reverse
@@ -50,6 +51,18 @@ struct Unit040 {
         codeGen_++;
         if (codeStales_ < STALE) codeStale_[codeStales_] = (uint16_t)i;
         if (codeStales_ <= STALE) codeStales_++;
+    }
+    // The same for the pages whose translation for data has changed, by the tag of their entry, without atcGen_
+    uint32_t dataStale_[STALE] = {};
+    uint16_t dataStales_ = 0;
+    // An entry with this tag is replaced or changed
+    void dropPage(int unit, uint32_t tag) {
+        if (unit) {
+            atcCode_++;
+            return;
+        }
+        if (dataStales_ < STALE) dataStale_[dataStales_] = tag;
+        if (dataStales_ <= STALE) dataStales_++;
     }
     bool anyHost_ = false; // HOST_READ was set for an entry: without fast pages no access looks for one
     uint8_t atcCounter_[2] = {}; // of the ATCs

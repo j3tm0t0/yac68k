@@ -76,9 +76,10 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
             return false;
         }
         if (hit || !(tc & (0x2000u >> unit))) { // NAD, NAI; a write still updates the entry that is there (4-4)
+            if (unit || u.known_[unit][i]) u.dropPage(unit, u.atcTag_[unit][i]);
             u.atcTag_[unit][i] = atcTag040(la, fc);
             u.atcData_[unit][i] = d;
-            u.atcGen_++;
+            u.known_[unit][i] = 0;
             hit = true;
         }
     }
