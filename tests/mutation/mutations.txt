@@ -19,6 +19,11 @@
 + a_[7] = a_[an] + 4;
 + a_[an] = v + 4;
 
+[Condition codes: F always true in the fast path]
+- if ((cc & 15) < 2) return (cc & 1) == 0;
++ if ((cc & 15) < 2) return true;
+@ cpu_test
+
 [DBcc: ends one iteration early]
 - if (cnt != 0xffff) {
 + if (cnt != 0) {
@@ -2153,11 +2158,11 @@
 @ m68020/cache_test
 
 [68030: a data cycle after a fill counts as a prefetch]
-- const uint32_t v = readCycles<4, true, true, false>(addr, fc);
+- const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
 - t020_.fetching = false;
 - t020_.fetchLongs++;
 - return v;
-+ const uint32_t v = readCycles<4, true, true, false>(addr, fc);
++ const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
 + return v;
 @ m68030/timing_test
@@ -2378,6 +2383,11 @@
 + DirectCache<16, 4>& c = cache_.c030.inst;
 + const uint32_t tag = addr & ~0xffu;
 @ m68030/icache_test
+
+[68020: the instruction cache ignores CDIS with a pending prefetch fault]
+- const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_;
++ const bool on = MODEL == 2 && (cacr_ & 1);
+@ m68020/cache_test
 
 [68030: the instruction cache ignores CDIS]
 - if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc);
@@ -7056,8 +7066,8 @@
 @ m68040/fast_path_test
 
 [68040 fast path: fetches pass the instruction cache]
-- if (translate040_ && !instCache040()) {
-+ if (translate040_) {
+- if (!instCache040()) {
++ {
 @ m68040/fast_path_test
 
 [68040 fast path: a fetch from host memory counts as a data cycle]

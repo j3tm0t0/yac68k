@@ -818,7 +818,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             r.quick = lng && f == 0x3c;
             r.loaded = lng && to == 1 && fromMem && f != 0x3c;
         }
-        break;
+        return; // both addresses accounted for, MOVE.L uses moveL rather than opL
     }
     case 0x4:
         if ((op & 0xf1c0) == 0x41c0 && mode >= 2) { // LEA (not EXTB.L)
@@ -885,7 +885,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         if (sz == 3) {
             if (mode == 1) { // DBcc: its counter is a Dn
                 r.exec = (uint16_t)(1u << reg);
-                break;
+                return;
             }
             if (mode == 7 && reg >= 2) {
                 if (((op >> 8) & 15) == 1) r.cls = Res060::PS; // TRAPF
@@ -1003,11 +1003,13 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
     if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
     // A7 of the stack is an address too (10.2, 3.): pushes and pulls as -(A7) and (A7)+ (PEA, JSR, BSR, RTS, RTR,
     // RTE), and LINK and RTD, which add to it; UNLK An uses An only
-    const bool push = ((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
-                      op == 0x4e75 || op == 0x4e77 || op == 0x4e73;
-    if (push) r.addr |= 0x8000;
-    if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
-    if ((op & 0xfff8) == 0x4e58) r.base |= (uint16_t)(0x100u << reg);
+    if ((op >> 12) == 4 || (op >> 12) == 6) {
+        const bool push = ((op & 0xffc0) == 0x4840 && mode >= 2) || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+                          op == 0x4e75 || op == 0x4e77 || op == 0x4e73;
+        if (push) r.addr |= 0x8000;
+        if (push || (op & 0xfff8) == 0x4808 || (op & 0xfff8) == 0x4e50 || op == 0x4e74) r.base |= 0x8000;
+        if ((op & 0xfff8) == 0x4e58) r.base |= (uint16_t)(0x100u << reg);
+    }
     // <op>.L to Dx, for the second exception of test 6 (10-9): an instruction of the size long whose one result is a Dn
     const int line = op >> 12, opm = (op >> 6) & 7;
     const bool lng = line == 7 || (line == 0x4 && ((op & 0xfff8) == 0x48c0 || (op & 0xfff8) == 0x49c0)) ||

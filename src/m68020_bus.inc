@@ -130,6 +130,13 @@ template <int MODEL>
 template <int S, bool FAST, bool XLATE, bool DATA>
 uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL >= 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
+    return readCycles020<S, FAST, XLATE, DATA>(addr, fc);
+}
+
+// Also called directly by busFetch020(), where the long word is known to be aligned.
+template <int MODEL>
+template <int S, bool FAST, bool XLATE, bool DATA>
+YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
     int width = 0;
     if ((S == 1 || (int)(addr & 3) + S <= 4) && plainBus()) {

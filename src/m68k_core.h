@@ -131,11 +131,12 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     YAC68K_NOINLINE uint16_t fetchMiss020(uint32_t addr, uint32_t key);
+    YAC68K_NOINLINE uint16_t fetchUncached020(uint32_t addr, uint32_t key);
     YAC68K_NOINLINE uint16_t fetchFill020(uint32_t addr, uint32_t key);
     YAC68K_NOINLINE uint16_t fetchHooked020(uint32_t addr, uint32_t key);
     YAC68K_HOT uint16_t hold020(uint32_t addr, uint32_t key, uint32_t v);
     YAC68K_HOT uint32_t fetchLong020(uint32_t addr, int fc);
-    uint32_t busFetch020(uint32_t addr, int fc);
+    YAC68K_HOT uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
@@ -172,6 +173,7 @@ public:
     // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
     // XLATE = false: a physical address, not translated by the 68030's MMU (its table searches)
     // DATA: a data access, which the 68030's data cache sees (not instruction fetches; XLATE = false: table searches)
+    template <int S, bool FAST, bool XLATE, bool DATA> YAC68K_HOT uint32_t readCycles020(uint32_t addr, int fc);
     template <int S, bool FAST = true, bool XLATE = true, bool DATA = true> uint32_t readCycles(uint32_t addr, int fc);
     template <int S, bool FAST = true, bool XLATE = true, bool DATA = true>
     void writeCycles(uint32_t addr, uint32_t v, int fc);
@@ -220,7 +222,7 @@ public:
     void beginInterrupt020();
     void beginTrace020();
     void finishTiming020();
-    void endInstr020();
+    YAC68K_ALWAYS_INLINE void endInstr020();
     void chargeUnit020(uint64_t v);
     void endHalted020();
     void faultTiming020(int vector, bool frameB = false);
@@ -242,8 +244,8 @@ public:
     int column040(int f, int slot) const;
     uint32_t groupTime040(int g, int column) const;
     uint32_t rowTime040(uint16_t op, unsigned& flags, unsigned& fpClocks) const;
-    void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
-    void endInstr040();
+    YAC68K_ALWAYS_INLINE void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
+    YAC68K_ALWAYS_INLINE void endInstr040();
     void finishTiming040();
     // The 68060's (src/m68060_timing.inc)
     static uint16_t classify060(uint16_t op);
@@ -270,7 +272,7 @@ public:
     int fpTime060(uint16_t op, bool& beside) const;
     void fpOperand060(uint32_t addr, int len);
     void charge060(int clocks, unsigned flags);
-    void endInstr060();
+    YAC68K_ALWAYS_INLINE void endInstr060();
     void finishTiming060();
     void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
@@ -297,12 +299,12 @@ public:
     YAC68K_HOT void chargeAlone030(uint64_t op);
     YAC68K_HOT int64_t prefetchTime030(int extra, int fetches) const;
     void chargeUnknown030();
-    void endInstr030();
+    YAC68K_ALWAYS_INLINE void endInstr030();
     void finishTiming030();
     Parts030 exceptionTime030(int vector, uint16_t op);
     int eaKind030(int f, int slot, bool immLong) const;
     Parts030 moveParts030(int src, int dst) const;
-    bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
+    YAC68K_ALWAYS_INLINE bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
     Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
     Parts030 rowTime030(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
@@ -434,8 +436,10 @@ public:
     uint32_t indexValue(uint16_t ext);
     uint32_t indexed020(uint32_t base, bool pc); // src/m68020_ea.inc
     [[noreturn]] void reservedEa();
+    uint32_t eaExtension(int mode, int reg, int idxIdle);
     template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
     uint32_t eaControlJump(int mode, int reg);
+    template <int S> uint32_t readNonRegister(int mode, int reg, uint32_t& addr);
     template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);
     template <int S> void writeOperand(int mode, int reg, uint32_t addr, uint32_t v);
     template <int S> uint32_t readImm();
@@ -899,6 +903,7 @@ public:
     [[noreturn]] void atcFault040(uint8_t why);
     YAC68K_NOINLINE uint32_t readTranslated040(uint32_t addr, int size, int fc, bool fast, bool allocate = true);
     YAC68K_NOINLINE void writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    bool fetchFault040(uint32_t addr, int fc, bool atc);
     YAC68K_NOINLINE bool fetchSlow040(uint32_t addr, int fc);
     YAC68K_NOINLINE void writeRestartTranslated040();
     void checkFrame040(uint32_t addr, int n);

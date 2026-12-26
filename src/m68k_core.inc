@@ -1049,6 +1049,14 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
         if (S != 4) setFaultPc(pc_ + 4); // byte / word -(An): PC advances while An decrements (bytes: bus errors only)
         return a_[reg];
+    default:
+        return eaExtension(mode, reg, idxIdle);
+    }
+}
+
+// Modes that consume extension words share the fetch and indexing code.
+template <int MODEL> uint32_t Core<MODEL>::eaExtension(int mode, int reg, int idxIdle) {
+    switch (mode) {
     case 5: {
         uint32_t base = a_[reg];
         uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
@@ -1126,9 +1134,14 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::readImm() {
     return readExtLong();
 }
 
-template <int MODEL> template <int S> uint32_t Core<MODEL>::readOperand(int mode, int reg, uint32_t& addr) {
+template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::readOperand(int mode, int reg, uint32_t& addr) {
     if (mode == 0) return d_[reg] & Mask<S>::v;
     if (mode == 1) return a_[reg] & Mask<S>::v;
+    return readNonRegister<S>(mode, reg, addr);
+}
+
+// Keep the register cases in the handler without duplicating the memory access in every instruction.
+template <int MODEL> template <int S> uint32_t Core<MODEL>::readNonRegister(int mode, int reg, uint32_t& addr) {
     if (mode == 7 && reg == 4) return readImm<S>();
     addr = ea<S>(mode, reg);
     return read<S>(addr, mode == 7 && (reg == 2 || reg == 3));
@@ -1149,6 +1162,8 @@ template <int MODEL> template <int S> void Core<MODEL>::setD(int r, uint32_t v) 
 
 // Whether condition cc holds. For each cc, a 16-bit table of which of the 16 NZVC combinations satisfy it
 template <int MODEL> bool Core<MODEL>::cond(int cc) const {
+    // Conditions T and F (0 and 1) need no flags, including BRA, DBRA, ST and SF.
+    if ((cc & 15) < 2) return (cc & 1) == 0;
     static const uint16_t kTable[16] = {
         0xffff, 0x0000, // T, F
         0x0505, 0xfafa, // HI (!C && !Z), LS (C || Z)
