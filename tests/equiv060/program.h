@@ -313,7 +313,7 @@ private:
         memcpy(m + CODE + SHADOW, m + CODE, CODE_SIZE);
         for (int i = 0; i < patchCount; i++) {
             const uint32_t a = patches[i].addr;
-            if (a < CODE || !r.one(2)) continue;
+            if (a - CODE >= CODE_SIZE || !r.one(2)) continue; // those of the leaves have no copy
             m[a + SHADOW] ^= (uint8_t)(patches[i].flip >> 8);
             m[a + SHADOW + 1] ^= (uint8_t)patches[i].flip;
         }
@@ -1135,7 +1135,7 @@ private:
 
     void unimplemented() {
         const uint32_t x = r.below(8), y = r.below(8);
-        switch (r.below(16)) {
+        switch (r.below(22)) {
         case 0: w(0x0108 | x << 9 | y), w(r.below(64)); break;                                  // movep
         case 1: w(0x02d0 | (uint32_t)an()), w(r.below(16) << 12 | 0x800); break;                // chk2
         case 2: w(0x4c00 | r.below(8)), w(0x0400 | x << 12 | y); break;                         // mulu.l, 64 bits
@@ -1151,8 +1151,33 @@ private:
         case 12: w(0x4ac8); break;                                                              // halt
         case 13: w(0x4ef9), l(CODE + 2 * r.below(0x4000) + 1); break;                           // an odd target
         case 14: w(r.next() & 0xffff); break;
-        default: w(0x4e7a), w(0x0003); break;                                                   // movec: privileged
+        case 15: w(0x4e7a), w(0x0003); break;                                                   // movec: privileged
+        case 16: w(0x80fc | (x & 3) << 9 | r.below(2) << 8), w(0); break;                       // divu, divs by 0
+        case 17: w(0xf23c), w(0x4800 | x << 7 | 0x22), l(0x40000000), l(r.next()), l(0); break;  // fadd.x #
+        case 18: w(0xf210 | (uint32_t)an()), w((r.one(2) ? 0xd800 : 0xf800) | (y & 3) << 4); break; // fmovem.x, a list in Dn
+        default: fpException(); break;
         }
+    }
+    // One of the exceptions of FP arithmetic is enabled and comes (vectors 48 to 54), mostly
+    void fpException() {
+        static const uint32_t enable[7] = {0x8000, 0x4000, 0x2000, 0x1000, 0x0800, 0x0400, 0x0200};
+        const uint32_t k = r.below(7), d = r.below(8) << 7;
+        w(0xf23c), w(0x9000), l(enable[k] | r.below(16) << 4); // fmove.l #,fpcr
+        if (r.one(3)) simple();
+        const auto load = [&](uint32_t v) { w(0xf23c), w(0x4400 | d), l(v); }; // fmove.s #,FPn
+        switch (k) {
+        case 0: load(0x7fc00000), w(0xf290 | r.below(16)), w(2), w(0x4e71); break; // BSUN: a NaN, FBcc
+        case 1: load(0x7f800001); break;                                           // SNAN
+        case 2: load(0x7f800000), w(0xf23c), w(0x4428 | d), l(0x7f800000); break;  // OPERR: infinity - infinity
+        case 3: load(0x7f000000), w(0xf239), w(0x6400 | d), l(DATA + 4 * r.below(0x100));
+            load(0x7f000000), w(0xf23c), w(0x4463 | d), l(0x7f000000); break; // OVFL: fsmul.s
+        case 4: load(0x00800000), w(0xf23c), w(0x4463 | d), l(0x00800000); break;  // UNFL
+        case 5: load(0x3f800000), w(0xf23c), w(0x4420 | d), l(0); break;           // DZ: fdiv.s
+        default: load(0x3f800000), w(0xf23c), w(0x4420 | d), l(0x40400000); break; // INEX2: 1 / 3
+        }
+        if (r.one(2)) simple();
+        w(r.one(3) ? 0xf280 : 0xf200), w(0); // FNOP or FMOVE: here it is taken at the latest
+        if (!r.one(4)) w(0xf23c), w(0x9000), l(0);
     }
 
     // ---- what a supervisor does ----
@@ -1307,7 +1332,8 @@ private:
         uint32_t last = 0;
         for (uint32_t i = 0; i < n; i++) {
             // mostly a place of this loop: it is run again
-            const uint32_t span = (uint32_t)(r.one(4) ? patchCount : patchCount - loopPatches);
+            const bool any = r.one(4) || patchCount <= loopPatches;
+            const uint32_t span = (uint32_t)(any ? patchCount : patchCount - loopPatches);
             const Patch& c = patches[(uint32_t)patchCount - 1 - r.below(span)];
             uint32_t at = c.addr;
             const uint32_t alias = r.below(16);
