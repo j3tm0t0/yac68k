@@ -4,8 +4,8 @@
 #   tests/equiv060/run.sh TREE [SEEDS] [JOBS]
 #
 # TREE: the source tree to test (its working files, committed or not). SEEDS: how many random programs (2000).
-# JOBS: processes at a time (the number of processors). Exit status 1 if the two differ; then the first difference is
-# shown: seed, slice, and what is not the same.
+# JOBS: processes at a time (the number of processors). Exit status 1 if the two differ; then the first
+# difference is shown: seed, slice, and what is not the same. 2 if something else failed, such as a build.
 #
 #   FIRST=N       the first seed (0): other seeds are other programs
 #   BASE=REV      compare with this tag or commit of the repository of this script instead of v1.2.1
@@ -24,8 +24,13 @@ repo=$(cd "$here/../.." && pwd)
 [ $# -ge 1 ] || { sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 2; }
 seeds=${2:-2000}
 jobs=${3:-$(getconf _NPROCESSORS_ONLN)}
-[ "$seeds" -ge 1 ] 2> /dev/null && [ "$jobs" -ge 1 ] 2> /dev/null || { echo "SEEDS and JOBS have to be numbers from 1 on"; exit 2; }
 first=${FIRST:-0}
+for n in "$seeds" "$jobs" "$first"; do
+    case $n in
+    *[!0-9]* | "" | 0?* | ??????????????*) echo "SEEDS, JOBS and FIRST have to be decimal numbers"; exit 2 ;;
+    esac
+done
+[ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] || { echo "SEEDS and JOBS have to be at least 1"; exit 2; }
 base=${BASE:-v1.2.1}
 build=${BUILD:-$repo/build-equiv060}
 mkdir -p "$build"
@@ -51,7 +56,8 @@ fi
 name=base-$(echo "$commit" | cut -c1-12)
 make_one "$name" "$build/src-$commit"
 if [ "$1" = stats ]; then
-    exec "$build/equiv060-$name" -s "$first" "${2:-200}"
+    [ $# -ge 2 ] || seeds=200
+    exec "$build/equiv060-$name" -s "$first" "$seeds"
 fi
 tree=$(cd "$1" && pwd)
 other=test-$(printf %s "$tree" | cksum | cut -d " " -f 1)
@@ -75,7 +81,11 @@ one() {
     [ $(( s + n )) -le "$END" ] || n=$(( END - s ))
     a=$(limited "$A" $OPTIONS "$s" "$n" 2>&1) || { echo "the base failed: seeds $s, $n" >> "$OUT/differs"; }
     b=$(limited "$B" $OPTIONS "$s" "$n" 2>&1) || { echo "seeds $s, $n: exit status $? of the tree" >> "$OUT/differs"; }
-    echo "$a" | awk '{ c += $4 } END { print NR, c }' > "$OUT/$s.ok"
+    # The base has to give one line for every seed: two programs that both stop early would be the same
+    echo "$a" | awk -v s="$s" -v n="$n" '
+        $1 != s + NR - 1 || NF != 4 || length($2) != 16 || $2 ~ /[^0-9a-f]/ { bad = 1 }
+        { c += $4 } END { print NR, c; exit bad || NR != n }' > "$OUT/$s.ok" ||
+        echo "the base failed: seeds $s, $n: not the lines of these seeds" >> "$OUT/differs"
     if [ "$a" != "$b" ]; then
         echo "$a" > "$OUT/$s.a"
         echo "$b" | diff "$OUT/$s.a" - | sed -n 's/^< \([0-9]*\) .*/\1/p' > "$OUT/$s.bad"
@@ -86,9 +96,14 @@ export -f one
 s=$first
 while [ "$s" -lt "$END" ]; do echo "$s"; s=$(( s + CHUNK )); done | xargs -P "$jobs" -n 1 bash -c 'one "$1"' _
 
+total=$(find "$OUT" -name '*.ok' -exec cat {} + | awk '{ n += $1 } END { print n + 0 }')
 find "$OUT" -name '*.ok' -exec cat {} + | awk -v t=$(( $(date +%s) - start )) \
     '{ n += $1; c += $2 } END { printf "%d seeds, %.0f million clocks, %d seconds\n", n, c / 1e6, t }'
-[ -e "$OUT/differs" ] || { echo "PASS"; exit 0; }
+if [ ! -e "$OUT/differs" ]; then
+    [ "$total" = "$seeds" ] || { echo "FAIL: only $total of $seeds seeds ran"; exit 2; }
+    echo "PASS"
+    exit 0
+fi
 grep -v 'not the same' "$OUT/differs" || true
 bad=$(find "$OUT" -name '*.bad' -exec cat {} + | sort -n)
 if [ -n "$bad" ]; then
@@ -96,4 +111,5 @@ if [ -n "$bad" ]; then
     "$here/first.sh" "$A" "$B" "$(echo "$bad" | head -1)" $OPTIONS || true
 fi
 echo "FAIL"
+! grep -q '^the base failed' "$OUT/differs" || exit 2 # that says nothing about the tree
 exit 1

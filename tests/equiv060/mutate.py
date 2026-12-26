@@ -82,7 +82,7 @@ def main():
         finally:
             path.write_text(text, encoding="utf-8")
         n = re.search(r"^(\d+) seeds differ: (\d+)", r.stdout, re.M)
-        if not n:
+        if r.returncode != 1 or not n:  # 2: the base or a build failed, which says nothing about the error
             why = "NOT FOUND" if r.returncode == 0 else "FAILED: " + " / ".join(r.stdout.splitlines()[-4:])
             print(f"{name:<66} {why}", flush=True)
             missed += 1

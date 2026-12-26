@@ -160,13 +160,35 @@ static void flipCode(Rng& r, bool known) { // known: to the caches
     if (!program->patchCount) return;
     const Patch& c = program->patches[r.below((uint32_t)program->patchCount)];
     const uint32_t addr = c.addr;
-    if (known) mix(cpu->cacheSnoopWrite(addr, 2));
+    if (known) {
+        const bool ok = cpu->cacheSnoopWrite(addr, 2);
+        mix(ok);
+        if (!ok) return;
+    }
     mem[addr] ^= (uint8_t)(c.flip >> 8);
     mem[addr + 1] ^= (uint8_t)c.flip;
 }
 
+static void mixTranslation(const m68k::Translation& t) {
+    mix((uint64_t)t.physical << 32 | (uint32_t)t.fault << 16 | (uint32_t)t.source << 8 | (uint32_t)t.cacheMode << 4 |
+        (uint32_t)t.writeProtected << 1 | (uint32_t)t.supervisorOnly);
+}
+
 struct TestBus : m68k::Bus {
-    void event(uint32_t a, bool write, int fc) {
+    // An access of the CPU, as note() has it
+    struct Access {
+        const char* name;
+        uint32_t kind, a, v; // v: 0 for a read
+        int fc;
+        bool write;
+    };
+    void fail(const Access& x) { // a call that ends with a bus error is compared too
+        note(x.name, x.kind + 16, x.a, x.v, x.fc);
+        if (tracing) printf("  ... ends with a bus error\n");
+        cpu->busError(x.a, x.write, x.fc);
+    }
+    void event(const Access& x) {
+        const uint32_t a = x.a;
         if (ev.depth || !ev.on || !ev.period) return;
         ev.left = 1 + br.below(2 * ev.period);
         uint32_t k = br.below(ev.total);
@@ -181,7 +203,8 @@ struct TestBus : m68k::Bus {
         case 3: {
             const uint32_t at = a & (MEM - 1);
             if ((at < POINTERS || at >= TABLES) && !br.one(12)) break; // mostly not in the handlers: that halts
-            cpu->busError(a, write, fc);
+            fail(x);
+            break;
         }
         case 4: {
             uint32_t at = br.below(MEM);
@@ -207,6 +230,7 @@ struct TestBus : m68k::Bus {
             const bool ok = cpu->cacheSnoopWrite(c.addr, 2);
             ev.depth--;
             mix(ok);
+            if (!ok) break;
             mem[c.addr] ^= (uint8_t)(c.flip >> 8);
             mem[c.addr + 1] ^= (uint8_t)c.flip;
             break;
@@ -217,17 +241,18 @@ struct TestBus : m68k::Bus {
     static bool overlaps(uint32_t at, uint32_t n, uint32_t a) {
         return (a & ~15u) < at + n && at < (a & ~15u) + 16;
     }
-    void before(uint32_t a, bool write, int fc) {
+    void before(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc, bool write) {
+        const Access x = {name, kind, a, v, fc, write};
         if (ev.waits && !ev.depth && ev.on) cpu->addCycles((int)((a >> 17) & 3) * ev.waits);
         if (ev.failNow) {
             ev.failNow = false;
-            cpu->busError(a, write, fc);
+            fail(x);
         }
         if (write && ev.failWrite && !--ev.failWrite) {
             ev.failNow = ev.failMore;
-            cpu->busError(a, write, fc);
+            fail(x);
         }
-        if (--ev.left <= 0) event(a, write, fc);
+        if (--ev.left <= 0) event(x);
     }
     void note(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc) {
         mix((uint64_t)a << 32 | v);
@@ -236,8 +261,9 @@ struct TestBus : m68k::Bus {
         if (withRegisters) {
             registers();
             m68k::Translation t;
-            mix(cpu->translate(a, fc & 3 ? fc : 5, (kind & 1) != 0, t));
-            mix((uint64_t)t.physical << 32 | (uint32_t)t.fault << 8 | (uint32_t)t.cacheMode);
+            const bool write = strstr(name, "rite") != nullptr;
+            mix(cpu->translate(a, fc & 3 ? fc : 5, write, t));
+            mixTranslation(t);
         }
         if (tracing) {
             printf("  %s %08x %x fc%d @%llu", name, a, v, fc, (unsigned long long)cpu->cycles());
@@ -247,50 +273,50 @@ struct TestBus : m68k::Bus {
     }
     static uint8_t* at(uint32_t a) { return mem + (a & (MEM - 1)); }
     uint8_t read8(uint32_t a, int fc) override {
-        before(a, false, fc);
+        before("read8", 1, a, 0, fc, false);
         note("read8", 1, a, *at(a), fc);
         return *at(a);
     }
     uint16_t read16(uint32_t a, int fc) override {
-        before(a, false, fc);
+        before("read16", 2, a, 0, fc, false);
         const uint16_t v = (uint16_t)(at(a)[0] << 8 | *at(a + 1));
         note("read16", 2, a, v, fc);
         return v;
     }
     uint32_t read32(uint32_t a, int fc) override {
-        before(a, false, fc);
+        before("read32", 3, a, 0, fc, false);
         const uint32_t v = get32(at(a & ~3u));
         note("read32", 3, a, v, fc);
         return v;
     }
     void write8(uint32_t a, uint8_t v, int fc) override {
-        before(a, true, fc);
+        before("write8", 4, a, v, fc, true);
         note("write8", 4, a, v, fc);
         *at(a) = v;
     }
     void write16(uint32_t a, uint16_t v, int fc) override {
-        before(a, true, fc);
+        before("write16", 5, a, v, fc, true);
         note("write16", 5, a, v, fc);
         put16(at(a & ~1u), v);
     }
     void write32(uint32_t a, uint32_t v, int fc) override {
-        before(a, true, fc);
+        before("write32", 6, a, v, fc, true);
         note("write32", 6, a, v, fc);
         put32(at(a & ~3u), v);
     }
     uint8_t tasRead(uint32_t a, int fc) override {
-        before(a, false, fc);
+        before("tasRead", 7, a, 0, fc, false);
         note("tasRead", 7, a, *at(a), fc);
         return *at(a);
     }
     void tasWrite(uint32_t a, uint8_t v, int fc) override {
-        before(a, true, fc);
+        before("tasWrite", 8, a, v, fc, true);
         note("tasWrite", 8, a, v, fc);
         *at(a) = v;
     }
     int interruptAck(int level) override {
         if (!br.one(8)) cpu->setIPL(br.one(3) ? (int)br.below(8) : 0);
-        before((uint32_t)level, false, 7);
+        before("interruptAck", 9, (uint32_t)level, 0, 7, false);
         const uint32_t k = br.below(8);
         const int v = k < 4 ? -1 : k == 4 ? -2 : 64 + (int)br.below(192);
         note("interruptAck", 9, (uint32_t)level, (uint32_t)v, 7);
@@ -298,13 +324,13 @@ struct TestBus : m68k::Bus {
     }
     void resetDevices() override { note("resetDevices", 10, 0, 0, 0); }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
-        before(a, false, 7);
+        before("cpuSpaceRead", 11, a, 0, 7, false);
         v = br.next();
         note("cpuSpaceRead", 11, a, v, size);
         return !br.one(3);
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
-        before(a, true, 7);
+        before("cpuSpaceWrite", 12, a, v, 7, true);
         note("cpuSpaceWrite", 12, a, v, size);
         return !br.one(3);
     }
@@ -319,8 +345,9 @@ struct TestBus : m68k::Bus {
         return v;
     }
     bool peek32(uint32_t a, int fc, uint32_t& v) override {
-        (void)fc;
         v = get32(at(a & ~3u));
+        mix((uint64_t)a << 32 | (uint32_t)fc);
+        if (tracing) printf("  peek32 %08x fc%d\n", a, fc);
         return true;
     }
 };
@@ -581,7 +608,12 @@ struct Seed {
         cpu->setRegisters(g);
         if (tracing) printf(" enter block %d\n", b);
     }
-    void deviceWrites(uint32_t at, uint32_t n) { mix(cpu->cacheSnoopWrite(at, n)); }
+    // Before the harness itself changes the memory, which has to work: without the bus error that waits for a write
+    void deviceWrites(uint32_t at, uint32_t n) {
+        ev.failWrite = 0;
+        ev.failNow = false;
+        need(cpu->cacheSnoopWrite(at, n), "cacheSnoopWrite");
+    }
 
     void returned(int64_t used) {
         mix((uint64_t)used);
@@ -696,8 +728,7 @@ struct Seed {
                 static const uint8_t fcs[4] = {1, 2, 5, 6};
                 const int fc = fcs[r.below(4)];
                 mix(cpu->translate(at, fc, r.one(2), t));
-                mix((uint64_t)t.physical << 32 | (uint32_t)t.fault << 16 | (uint32_t)t.source << 8 |
-                    (uint32_t)t.cacheMode << 4 | (uint32_t)t.writeProtected << 1 | (uint32_t)t.supervisorOnly);
+                mixTranslation(t);
                 if (tracing)
                     printf("  translate %08x fc%d: %08x %d %d %d\n", at, fc, t.physical, (int)t.fault, (int)t.source,
                            (int)t.cacheMode);
@@ -754,7 +785,10 @@ struct Seed {
             break;
         case 29: // an NMI that is gone before the CPU looks, and one that stays for a while
             cpu->setIPL(7);
-            if (r.one(3)) returned(cpu->step());
+            if (r.one(3)) {
+                returned(cpu->step());
+                registers();
+            }
             cpu->setIPL(0);
             break;
         default: enter((int)r.below(Program::BLOCKS)); break;
@@ -900,7 +934,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "-t") && i + 2 < argc) first = atoi(argv[i + 1]), last = atoi(argv[i + 2]), i += 2;
         else break;
     }
-    if (i >= argc || argv[i][0] == '-') {
+    if (i >= argc || argv[i][0] == '-' || percent < 1 || percent > 10000) {
         fprintf(stderr, "equiv060 [-c] [-s] [-p] [-g] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
         return 2;
     }
