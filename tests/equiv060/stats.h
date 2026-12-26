@@ -6,13 +6,17 @@
 
 static bool counting = false;
 
+enum { SETTINGS = 12 };
+static const char* const settingNames[SETTINGS] = {
+    "68060", "68LC060", "68EC060", "superscalar dispatch", "branch cache", "NAD", "NAI", "DPI", "FOC", "FIC",
+    "8 KB pages (MMU on)", "FOTC or FITC (MMU on)"};
 struct Stats {
     uint64_t steps = 0, clocks = 0, paired = 0, again = 0, changed = 0, halts = 0, user = 0, traced = 0;
     uint64_t vectors[256] = {}, ops[65536] = {};
     uint64_t sampled = 0, hits[4] = {}, misses[4] = {}, pushed = 0; // instructions, data; the two ATCs
     uint64_t stalls[8] = {}, stallSamples = 0, bus = 0, line = 0, fpu = 0;
     uint32_t seen[MEM / 2] = {}; // the word last executed at an address | 0x10000
-    uint64_t cacr[8] = {}, translated = 0;
+    uint64_t cacr[8] = {}, translated = 0, settings[SETTINGS] = {}, modes[4] = {}, translations = 0;
 };
 static Stats& stats() {
     static Stats* const s = new Stats;
@@ -125,7 +129,18 @@ static void countStep() {
     s.sampled++;
     const uint32_t c = before.c.cacr;
     s.cacr[(c >> 31) | (c >> 14 & 2) | (c >> 27 & 4)]++;
-    if (before.m.registers.tc & 0x8000) s.translated++;
+    const uint32_t tc = before.m.registers.tc;
+    const bool on = (tc & 0x8000) != 0;
+    if (on) s.translated++;
+    m68k::Control060Registers x;
+    cpu->getControl060Registers(x);
+    const bool is[SETTINGS] = {
+        before.c.model == Model::M68060, before.c.model == Model::M68LC060, before.c.model == Model::M68EC060,
+        (x.pcr & 1) != 0, (c & 0x00800000u) != 0, (c & 0x40000000u) != 0, (c & 0x4000) != 0, (c & 0x10000000u) != 0,
+        (c & 0x08000000u) != 0, (c & 0x2000) != 0, on && (tc & 0x4000), on && (tc & 0x0c00)};
+    for (int k = 0; k < SETTINGS; k++) s.settings[k] += is[k];
+    for (int k = 0; k < 64; k++) // the entries of the data ATC
+        if (on && (before.m.data.tag[k] & 1)) s.modes[before.m.data.data[k] >> 5 & 3]++, s.translations++;
     for (int k = 0; k < 4; k++) {
         int made = 0;
         bool moved;
@@ -194,6 +209,16 @@ static void printStats() {
            (double)s.line / m, (double)s.fpu / m);
     printf("  CACR (store buffer, instruction cache, data cache):");
     for (int k = 0; k < 8; k++) printf(" %d%d%d %.1f", k >> 2, k >> 1 & 1, k & 1, (double)s.cacr[k] / m);
+    printf("\n  settings:");
+    for (int k = 0; k < SETTINGS; k++) printf("%s %s %.1f", k ? "," : "", settingNames[k], (double)s.settings[k] / m);
+    const double t = (double)(s.translations ? s.translations : 1) / 100;
+    printf("\n  entries of the data ATC: write-through %.1f, copyback %.1f, not cached: precise %.1f, imprecise %.1f",
+           (double)s.modes[0] / t, (double)s.modes[1] / t, (double)s.modes[2] / t, (double)s.modes[3] / t);
+    printf("\n  in Bus calls, times: addCycles() %llu, setIPL() %llu, endRun() %llu, busError() at most %llu, snoop %llu,"
+           " fast page %llu, code changed %llu",
+           (unsigned long long)events[0], (unsigned long long)events[1], (unsigned long long)events[2],
+           (unsigned long long)events[3], (unsigned long long)events[4], (unsigned long long)events[5],
+           (unsigned long long)events[6]);
     printf("\n  stall of an instruction that another may join (%llu):", (unsigned long long)s.stallSamples);
     for (int k = 0; k < 8; k++)
         printf(" %d: %.1f", k, 100.0 * (double)s.stalls[k] / (double)(s.stallSamples ? s.stallSamples : 1));

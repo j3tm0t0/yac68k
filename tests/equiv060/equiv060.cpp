@@ -118,6 +118,7 @@ struct Events {
     uint32_t inhibit = 0; // areas of 64 KB that Bus::cacheInhibit() keeps out of the caches
 };
 static Events ev;
+static uint64_t events[7]; // how many of each: printStats()
 static Rng br(0); // the random numbers of the Bus
 
 static void setFast(uint32_t page, uint32_t how) { // bit 0: supervisor reads, 1: its writes, 2, 3: the user's
@@ -152,6 +153,7 @@ struct TestBus : m68k::Bus {
         int what = 0;
         while (k >= ev.weight[what]) k -= ev.weight[what], what++;
         if (tracing) printf("  event %d\n", what);
+        events[what]++;
         switch (what) {
         case 0: cpu->addCycles((int)br.below(br.one(8) ? 200 : 6)); break;
         case 1: cpu->setIPL((int)br.below(8)); break;
