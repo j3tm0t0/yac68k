@@ -299,12 +299,14 @@ public:
     void fpOperand060(uint32_t addr, int len);
     void charge060(int clocks, unsigned flags, int rest = 0);
     YAC68K_ALWAYS_INLINE void endInstr060(const Fact060& f);
+    void endBranch060(const Fact060& known);
     void endVaries060(const Fact060& known);
     struct Ended060 {
-        int clocks, rest; // of its row; those that an FP instruction goes on beside the next ones
+        int clocks, rest;     // of its row; those that an FP instruction goes on beside the next ones
         unsigned flags, uses; // Row060::flags; the registers used for addresses
     };
-    int decide060(const Fact060& known, Ended060& e);
+    YAC68K_ALWAYS_INLINE int decideBranch060(const Fact060& known, Ended060& e);
+    YAC68K_ALWAYS_INLINE int decideVaries060(const Fact060& known, Ended060& e);
     void finishTiming060();
     void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);

@@ -47,7 +47,7 @@
 //
 // What only the opcode decides is computed once for each opcode, when the opcode table is built: the time of its row,
 // its registers and the rest of Fact060 (src/m68k_core.h). The functions that find it (rowTime060(), resources060(),
-// fact060()) also run at the end of an instruction if more decides (endVaries060()).
+// fact060()) also run at the end of an instruction if more decides (decideVaries060()).
 //
 // Timing020 (t020_) has the counts of the unit; data: the clocks that the bus cycles add (1. and 2.); carry: bit 0 set
 // if the last instruction took 0 clocks. M68060Unit::time_ has the rest.
@@ -1318,32 +1318,28 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr060(const Fa
     const Timing020& t = t020_;
     if (t.special) return finishTiming060();
     if (!(f.varies | t.ixCount)) return charge060(dispatch060(f, 0, 0, f.clocks), f.row);
+    if (f.varies == Fact060::BRANCH) return endBranch060(f);
     endVaries060(f);
 }
 
-// The same if more than the opcode decides
-template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact060& known) {
-    Ended060 e;
-    const int clocks = decide060(known, e);
-    charge060(clocks, e.flags, e.rest);
-}
-
 // The dispatch of the instruction t020_.op with the facts known, after or as if after its execution: returns its
-// clocks. For Bcc, BRA, BSR, DBcc and FBcc whether it branched decides. A brief index word adds only its register to
-// what is known; with a full one, or if the first extension word decides, all is computed again
-template <int MODEL> int Core<MODEL>::decide060(const Fact060& known, Ended060& e) {
-    const Timing020& t = t020_;
-    const Timing060& m = unit060_->time_;
+// clocks. This one for Bcc, BRA, BSR, DBcc and FBcc (Fact060::BRANCH): whether it branched decides
+template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::decideBranch060(const Fact060& known, Ended060& e) {
+    const bool backward = t020_.var != 0;
+    e.clocks = branchTime060(rows060[known.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
     e.rest = 0;
     e.flags = known.row;
-    if (known.varies == Fact060::BRANCH) {
-        const bool backward = t.var != 0;
-        e.clocks = branchTime060(rows060[known.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
-        e.uses = (unsigned)known.base << 8;
-        // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
-        return dispatch060(known, 0, 0, e.clocks,
-                           (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0);
-    }
+    e.uses = (unsigned)known.base << 8;
+    // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
+    const int allows = (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
+    return dispatch060(known, 0, 0, e.clocks, allows);
+}
+
+// The same for the others. A brief index word adds only its register to what is known; with a full one, or if the first
+// extension word decides, all is computed again
+template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::decideVaries060(const Fact060& known, Ended060& e) {
+    const Timing020& t = t020_;
+    const Timing060& m = unit060_->time_;
     unsigned index = 0, slow = 0;
     bool again = (known.varies & Fact060::EXTENSION) != 0;
     for (int i = 0; i < t.ixCount; i++) {
@@ -1354,15 +1350,29 @@ template <int MODEL> int Core<MODEL>::decide060(const Fact060& known, Ended060& 
     }
     Fact060 f = known;
     e.clocks = f.clocks;
+    e.rest = 0;
     if (again || (known.varies & Fact060::TIME)) {
         const Given060 g = given060();
         const int code = timeRows_[index_[t.op]];
         if (again) f = fact060(t.op, code, g);
         e.clocks = f.varies & Fact060::TIME ? rowTime060(rows060[code], t.op, g, e.rest) : f.clocks;
-        e.flags = f.row;
     }
+    e.flags = f.row;
     e.uses = (unsigned)f.base << 8 | index;
     return dispatch060(f, index, slow, e.clocks);
+}
+
+// The end of a branch, and of another instruction if more than the opcode decides
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endBranch060(const Fact060& known) {
+    Ended060 e;
+    const int clocks = decideBranch060(known, e);
+    charge060(clocks, e.flags, e.rest);
+}
+
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact060& known) {
+    Ended060 e;
+    const int clocks = decideVaries060(known, e);
+    charge060(clocks, e.flags, e.rest);
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
