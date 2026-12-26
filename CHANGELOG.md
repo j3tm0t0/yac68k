@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- Faster register operands, simple addressing modes and tests of the T and F conditions. Instruction fetches
+  and timing also take fewer host instructions on the 68020 and later. Emulated cycles and bus accesses are
+  unchanged. See [Size and speed of the models](docs/platforms.md#size-and-speed-of-the-models) for measurements.
+
 ## 1.2.0 (2026-12-26)
 
 The MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and MC68EC040, and the MC68060, MC68LC060

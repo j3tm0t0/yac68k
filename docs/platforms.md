@@ -105,86 +105,111 @@ for each platform in the job summary. In one run (CI machines, so only a rough c
 
 ## Size and speed of the models
 
-Each model that a build has costs memory, and a little speed for the others. The numbers below are host instructions
-retired, from `yac68k_bench fixed bus|fast|step 300 MODEL` under `/usr/bin/time -l` (Apple Clang, arm64, Release),
-which a busy machine disturbs far less than the time: runs of the same build differ by less than 0.05%. `bus` is
-`run()` through the `Bus`, `fast` `run()` with fast pages, `step` `step()` with fast pages ([Tests](testing.md)).
-`fixed` runs a number of emulated cycles, so two builds can be compared by it only if the model has the same cycles per
-instruction in both; where they differ, the numbers are per emulated instruction. A plus is more host instructions,
-that is slower. They are of the sources of 2042d2b3, a commit of #294 (the speed of the 68020 and 68030); later changes
-of a model's code change its numbers.
+The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, at commit `66551a5b`. For each model
+and mode we counted the host instructions retired for 100 million emulated cycles with
+`/usr/bin/time -l ./yac68k_bench fixed MODE 100 MODEL`. This includes startup. Small differences of a few tenths
+of a percent can depend on the build and the run. Elapsed time also depends on the host and its load.
 
-### The 68060 in a build
+`bus` uses `run()` through the `Bus`, `fast` uses `run()` with fast pages, and `step` uses `step()` with fast pages
+([Tests](testing.md)). A negative percentage means fewer host instructions for the same work. Compare fixed
+cycle counts only when the emulated cycles per instruction (cpi) agree. The suffix `c` enables caches, `m` enables
+the MMU with 4 KB pages and `cm` enables both.
 
-What adding `YAC68K_WITH_68060` costs the other models, against the same build without it:
+### Against 1.2.0
 
-| Build | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
-| --- | --- | ---: | ---: | ---: |
-| 68000 only | 68000 | +0.1% | +0.1% | +2.7% |
-| 68010 to 68040 | 68000, 68010 | 0.0 to +0.1% | 0.0 to +0.1% | 0.0 to +0.1% |
-| 68010 to 68040 | 68020, 68030 (each form) | 0.0 to +0.1% | 0.0 to +0.2% | 0.0 to +0.1% |
-| 68010 to 68040 | 68040 (each form) | -0.1% | +0.1 to +0.2% | +0.6 to +0.8% |
-
-`run()` checks the model once per call, `step()` once per instruction; so `step()` pays for each model in the build,
-2 to 3% on the 68000 in a build of the 68000 alone ([README](../README.md#cpu-model)).
-
-### Against 1.1.0
-
-A build with the 68010 and the 68020, as 1.1.0 had them, against 1.1.0 with the same options. The cycles per
-instruction of the bench's program are the same in both (68000 8.28, 68010 8.00, 68020 5.86).
+Both builds include all models. The benchmark runs the same mixed loop in each. Register operands, simple
+addressing modes and conditions T and F take shorter paths. The 68020 and later also have changes to instruction
+timing and fetches. On the 68040 and 68060 a cached fetch with translation off skips the MMU lookup.
 
 | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
 | --- | ---: | ---: | ---: |
-| 68000 | -4.2% | -7.0% | -3.5% |
-| 68010 | -2.9% | -2.8% | -0.1% |
-| 68020 | -25.6% | -24.3% | -20.1% |
+| 68000 | -7.8% | -9.0% | -5.9% |
+| 68010 | -5.4% | -6.3% | -4.2% |
+| 68020 | -9.8% | -11.5% | -7.1% |
+| 68020c | -5.5% | -5.7% | -2.2% |
+| 68030 | -13.4% | -15.2% | -11.5% |
+| 68030c | -10.6% | -10.9% | -7.9% |
+| 68030m | -8.8% | -13.5% | -10.5% |
+| 68040 | -4.2% | -5.4% | -0.9% |
+| 68040c | -13.1% | -13.2% | -8.7% |
+| 68040m | -3.3% | -4.4% | -1.1% |
+| 68040cm | -3.6% | -3.6% | -1.0% |
+| 68060 | -8.5% | -9.6% | -7.9% |
+| 68060c | -13.7% | -13.8% | -11.9% |
+| 68060m | -6.5% | -8.0% | -6.8% |
+| 68060cm | -7.2% | -7.2% | -6.1% |
 
-The 68030 and the 68040 run more host instructions per emulated instruction than before the 68060 work began: the
-68030 3 to 28% more, for its clocks (#276) and its bus error frames (#140), the 68040 5 to 28% more, for its clocks
-(#261). Both follow the overlap of the chip's stages and the writes and fetches beside them ([Time of the
-68030](../README.md#time-of-the-68030), [Time of the 68040](../README.md#time-of-the-68040)).
+### The 68060 in a build
+
+Adding `YAC68K_WITH_68060` to the same sources, with the other options unchanged:
+
+| Build before adding the 68060 | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | --- | ---: | ---: | ---: |
+| 68000 only | 68000 | +0.3% | +0.3% | +3.0% |
+| 68010 to 68040 | 68000, 68010 | +0.2% | +0.2 to +0.3% | +0.2% |
+| 68010 to 68040 | 68020, 68030 (each form) | 0.0 to +0.1% | 0.0 to +0.1% | 0.0 to +0.1% |
+| 68010 to 68040 | 68040 (each form) | 0.0% | 0.0% | +0.5 to +0.8% |
+
+`run()` checks the model once per call, `step()` once per instruction ([CPU model](../README.md#cpu-model)).
+
+### Against 1.1.0
+
+Both builds enable just the 68010 and 68020 in addition to the 68000.
+
+| Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | ---: | ---: | ---: |
+| 68000 | -11.6% | -15.2% | -9.1% |
+| 68010 | -8.0% | -8.9% | -4.4% |
+| 68020 | -32.7% | -33.0% | -25.7% |
 
 ### The models side by side
 
-Host instructions per emulated instruction, in a build with every model. `c` has the caches on, `m` the MMU with pages
-of 4 KB. The forms of one model run the same program with other cycles per instruction (cpi), so compare them by this
-table, not by `fixed`.
+Host instructions per emulated instruction in the all-model build. The cpi column is the mean over the first
+million instructions of the mixed loop, rounded here to two decimals. The other columns use the unrounded mean.
 
 | Model | cpi | `run()`, through the Bus | `run()`, fast pages | `step()` |
 | --- | ---: | ---: | ---: | ---: |
-| 68000 | 8.28 | 125 | 102 | 156 |
-| 68010 | 8.00 | 166 | 145 | 215 |
-| 68020 | 5.86 | 309 | 270 | 346 |
-| 68020c | 4.71 | 225 | 215 | 291 |
-| 68030 | 5.71 | 368 | 331 | 410 |
-| 68030c | 4.07 | 328 | 321 | 400 |
-| 68030m | 5.71 | 534 | 371 | 449 |
-| 68040 | 2.86 | 362 | 286 | 370 |
-| 68040c | 1.86 | 420 | 416 | 500 |
-| 68040m | 2.86 | 539 | 387 | 472 |
-| 68040cm | 1.86 | 490 | 487 | 571 |
-| 68060 | 6.29 | 643 | 571 | 657 |
-| 68060c | 2.29 | 687 | 683 | 771 |
-| 68060m | 6.29 | 852 | 693 | 780 |
-| 68060cm | 2.29 | 775 | 771 | 858 |
+| 68000 | 8.28 | 117 | 94 | 148 |
+| 68010 | 8.00 | 159 | 138 | 208 |
+| 68020 | 5.85 | 280 | 240 | 322 |
+| 68020c | 4.71 | 213 | 203 | 285 |
+| 68030 | 5.71 | 320 | 282 | 364 |
+| 68030c | 4.07 | 294 | 286 | 369 |
+| 68030m | 5.71 | 488 | 321 | 403 |
+| 68040 | 2.86 | 347 | 271 | 367 |
+| 68040c | 1.86 | 365 | 361 | 456 |
+| 68040m | 2.86 | 522 | 370 | 467 |
+| 68040cm | 1.86 | 473 | 469 | 565 |
+| 68060 | 6.29 | 590 | 517 | 606 |
+| 68060c | 2.29 | 594 | 590 | 679 |
+| 68060m | 6.29 | 798 | 639 | 728 |
+| 68060cm | 2.29 | 720 | 717 | 806 |
 
 ### Memory
 
-Sizes in bytes; 32-bit host is armv7 (on i386 `sizeof(Cpu)` is 6,212, as a 64-bit integer there needs only 4-byte
-alignment). The libraries are those of the release build above (1 KB = 1,000 bytes).
+Object sizes in bytes. The 64-bit host is macOS arm64. The 32-bit target is ARM Cortex-M3 with
+`arm-none-eabi-g++` and the `jmp_buf` of [the bare-metal test](../tests/baremetal/baremetal_setjmp.h).
+Alignment and the size of `jmp_buf` depend on the target. Library sizes are for the macOS Release builds
+above (1 KB = 1,000 bytes).
 
 | | 1.1.0 | now |
 | --- | ---: | ---: |
 | `sizeof(Cpu)`, 64-bit host | 9,656 | 10,672 |
-| `sizeof(Cpu)`, 32-bit host | 5,376 | 6,292 |
+| `sizeof(Cpu)`, 32-bit host | 5,240 | 6,160 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,688 / 344 |
-| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,172 / 264 |
+| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,176 / 336 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 22,984 / 192 |
-| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,464 / 148 |
-| `libyac68k.a`, 68000 only | 331 KB | 343 KB |
-| `libyac68k.a`, 68000 only with the 68060 | - | 797 KB |
-| `libyac68k.a`, every model | 1,122 KB | 2,715 KB |
-| `libyac68k.a`, every model but the 68060 | - | 2,260 KB |
+| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,472 / 184 |
+| `libyac68k.a`, 68000 only | 331 KB | 350 KB |
+| `libyac68k.a`, 68000 only with the 68060 | - | 815 KB |
+| `libyac68k.a`, every model | 1,122 KB | 2,784 KB |
+| `libyac68k.a`, every model but the 68060 | - | 2,319 KB |
+
+With Apple Clang the `__text` section of `m68k.cpp.o` grew from 110,840 to 118,452 bytes (+6.9%) for the 68000 alone and
+from 1,191,888 to 1,261,568 bytes (+5.8%) for all models, compared with 1.2.0. On Linux arm64 with
+GCC 14.2 (`-std=c++11 -O3 -DNDEBUG -fno-exceptions -fno-rtti`), the `text` size reported by GNU `size` for
+the same object fell from 145,842 to 144,538 bytes (-0.9%) and from 1,474,927 to 1,449,227 bytes (-1.7%)
+respectively. The two tools count different sections, so compare builds within each toolchain.
 
 The FPUs of the 68040 and 68060 are libraries of their own, `libyac68k_fpu_040.a` (45 KB) and `libyac68k_fpu_060.a`
 (42 KB). The `M68040Unit` and `M68060Unit` hold the ATCs and the caches; a program that has no 68040 or 68060 does not
