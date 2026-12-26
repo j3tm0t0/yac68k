@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Compares the 68060 of a source tree with that of yac68k 1.2.1: see equiv060.cpp.
+#
+#   tests/equiv060/run.sh TREE [SEEDS] [JOBS]
+#
+# TREE: the source tree to test (its working files, committed or not). SEEDS: how many random programs (2000).
+# JOBS: processes at a time (the number of processors). Exit status 1 if the two differ; then the first difference is
+# shown: seed, slice, and what is not the same.
+#
+#   FIRST=N       the first seed (0): other seeds are other programs
+#   BASE=REV      compare with this tag or commit of the repository of this script instead of v1.2.1
+#   BUILD=DIR     where to build (build-equiv060 in the repository of this script)
+#   CXX=...       the compiler of both; CMAKE_ARGS: more options for both, such as -DCMAKE_CXX_FLAGS=-mcpu=cortex-a76
+#   PC=1          Cpu::pc() inside the Bus calls too
+#   STOP=1        no more seeds after a difference
+#
+# tests/equiv060/run.sh stats [SEEDS]: what the programs of so many seeds (200) do.
+set -eu -o pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+[ $# -ge 1 ] || { sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2; }
+seeds=${2:-2000}
+jobs=${3:-$(getconf _NPROCESSORS_ONLN)}
+first=${FIRST:-0}
+base=${BASE:-v1.2.1}
+build=${BUILD:-$repo/build-equiv060}
+mkdir -p "$build"
+build=$(cd "$build" && pwd)
+
+# $1: name, $2: source tree. The library and this program with it
+make_one() {
+    # shellcheck disable=SC2086
+    { cmake -S "$2" -B "$build/$1" -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68060=ON -DYAC68K_BUILD_TESTS=OFF \
+        -DYAC68K_BUILD_EXAMPLES=OFF ${CXX:+-DCMAKE_CXX_COMPILER="$CXX"} ${CMAKE_ARGS:-} &&
+      cmake --build "$build/$1" --parallel "$jobs" --target yac68k yac68k_fpu_060 &&
+      "${CXX:-c++}" -std=c++11 -O2 -Wall -Wextra -DYAC68K_WITH_68060 -I "$2/include" -I "$here" \
+        "$here/equiv060.cpp" "$build/$1/libyac68k.a" "$build/$1/libyac68k_fpu_060.a" -o "$build/equiv060-$1.new"
+    } > "$build/$1.log" 2>&1 || { cat "$build/$1.log"; echo "the build with $2 failed"; exit 2; }
+    mv "$build/equiv060-$1.new" "$build/equiv060-$1"
+}
+
+commit=$(git -C "$repo" rev-parse "$base^{commit}")
+if [ ! -e "$build/src-$commit/CMakeLists.txt" ]; then
+    mkdir -p "$build/src-$commit"
+    git -C "$repo" archive "$commit" | tar -x -C "$build/src-$commit"
+fi
+name=base-$(echo "$commit" | cut -c1-12)
+make_one "$name" "$build/src-$commit"
+if [ "$1" = stats ]; then
+    exec "$build/equiv060-$name" -s "$first" "${2:-200}"
+fi
+tree=$(cd "$1" && pwd)
+other=test-$(printf %s "$tree" | cksum | cut -d " " -f 1)
+make_one "$other" "$tree"
+
+A="$build/equiv060-$name" B="$build/equiv060-$other"
+STOP=${STOP:-} OPTIONS=${PC:+-p} END=$(( first + seeds )) CHUNK=$(( seeds / (jobs * 8) + 1 ))
+[ "$CHUNK" -le 50 ] || CHUNK=50
+OUT=$(mktemp -d "$build/out.XXXXXX")
+trap 'rm -r "${OUT:?}"' EXIT
+export A B STOP OPTIONS END CHUNK OUT
+start=$(date +%s)
+# Both programs for a chunk of seeds from $1 on
+one() {
+    [ -z "$STOP" ] || [ ! -e "$OUT/differs" ] || return 0
+    local s=$1 n=$CHUNK a b
+    [ $(( s + n )) -le "$END" ] || n=$(( END - s ))
+    a=$("$A" $OPTIONS "$s" "$n" 2>&1) || { echo "the base failed: seeds $s, $n" >> "$OUT/differs"; }
+    b=$("$B" $OPTIONS "$s" "$n" 2>&1) || { echo "seeds $s, $n: exit status $? of the tree" >> "$OUT/differs"; }
+    echo "$a" | awk '{ c += $4 } END { print NR, c }' > "$OUT/$s.ok"
+    if [ "$a" != "$b" ]; then
+        echo "$a" > "$OUT/$s.a"
+        echo "$b" | diff "$OUT/$s.a" - | sed -n 's/^< \([0-9]*\) .*/\1/p' > "$OUT/$s.bad"
+        echo "seeds $s, $n: not the same" >> "$OUT/differs"
+    fi
+}
+export -f one
+s=$first
+while [ "$s" -lt "$END" ]; do echo "$s"; s=$(( s + CHUNK )); done | xargs -P "$jobs" -n 1 bash -c 'one "$1"' _
+
+find "$OUT" -name '*.ok' -exec cat {} + | awk -v t=$(( $(date +%s) - start )) \
+    '{ n += $1; c += $2 } END { printf "%d seeds, %.0f million clocks, %d seconds\n", n, c / 1e6, t }'
+[ -e "$OUT/differs" ] || { echo "PASS"; exit 0; }
+grep -v 'not the same' "$OUT/differs" || true
+bad=$(find "$OUT" -name '*.bad' -exec cat {} + | sort -n)
+echo "$(echo "$bad" | wc -l | tr -d ' ') seeds differ: $(echo "$bad" | head -20 | tr '\n' ' ')"
+[ -z "$bad" ] || "$here/first.sh" "$A" "$B" "$(echo "$bad" | head -1)" $OPTIONS || true
+echo "FAIL"
+exit 1
