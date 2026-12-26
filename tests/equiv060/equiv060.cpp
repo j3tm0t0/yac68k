@@ -100,10 +100,13 @@ template <class F> static void visit(const Fpu060State& s, F& f) {
 static uint8_t mem[MEM + 4], original[MEM + 4];
 static m68k::M68060Unit units[2];
 static m68k::M68060Fpu fpus[2];
-// Memory for decoded instructions, if the library has it (1.3): the size and place by the seed
+// Memory for decoded instructions, if the library takes it (M68060Unit::setBlockMemory()): its size and place by the
+// seed. It must not change anything that can be seen
 alignas(8) static char blockMemory[2][(1 << 20) + 64];
-template <class UNIT> static auto giveMemory(UNIT& u, int i, uint32_t seed, int) -> decltype(UNIT::MIN_BLOCK_MEMORY, void()) {
-    if (!u.setBlockMemory(blockMemory[i] + seed % 61, seed % 3 ? sizeof blockMemory[i] - 64 : UNIT::MIN_BLOCK_MEMORY)) abort();
+template <class UNIT>
+static auto giveMemory(UNIT& u, int i, uint32_t seed, int) -> decltype(UNIT::MIN_BLOCK_MEMORY, void()) {
+    if (!u.setBlockMemory(blockMemory[i] + seed % 61, seed % 3 ? sizeof blockMemory[i] - 64 : UNIT::MIN_BLOCK_MEMORY))
+        abort();
 }
 template <class UNIT> static void giveMemory(UNIT&, int, uint32_t, long) {}
 alignas(void*) static unsigned char extensions[2][Cpu::extensionSize(2)];

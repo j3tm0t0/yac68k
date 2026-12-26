@@ -7,7 +7,8 @@
 //   yac68k_bench fixed bus|fast|step|slices|short [million cycles, default 300] [model]
 // model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030, 68040 or 68060, if the
 // build has it. The 68030, 68040 and 68060 can have c (both caches on), m (address translation on, with pages of 4 KB)
-// or cm after it, and the 68060 then s: store buffer, branch cache and superscalar dispatch on, as operating systems set it
+// or cm after it, and the 68060 then s: store buffer, branch cache and superscalar dispatch on, as
+// operating systems set it
 // The pages of the 68040 and 68060 are write-through, as all of the memory is without translation, so that c and cm do
 // the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
@@ -164,9 +165,9 @@ void load(const uint16_t* prog, size_t n) {
         board.write32(PAGES + 4 * i, i << 12 | (gCopyback ? 0x39 : 0x19), 5);
 }
 
-// The model of the last argument, if it names one; sets cache and mmu for the letters after it
 bool gAll = false; // the 68060's s: store buffer, branch cache and superscalar dispatch
 
+// The model of the last argument, if it names one; sets cache, mmu and gAll for the letters after it
 bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
     cache = mmu = gAll = false;
     if (strcmp(name, "68000") == 0) {
