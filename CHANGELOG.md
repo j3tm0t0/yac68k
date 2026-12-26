@@ -12,8 +12,8 @@ the changes listed under "Unreleased".
 Only the speed changes: the API, `sizeof(Cpu)`, `sizeof(M68060Unit)`, the saved states and the emulated behaviour stay.
 
 - 68060: what an opcode says about the time and the registers of its instruction is computed once, when the opcode table
-  is built, and no longer at the end of every instruction. On a Cortex-A76 the mixed loop of `yac68k_bench` takes 25 to
-  33% fewer host cycles with the caches on. A build with `YAC68K_WITH_68060` takes 209 KB more RAM (`.bss`) for these
+  is built, and no longer at the end of every instruction. On a Cortex-A76 the mixed loop of `yac68k_bench` takes 24 to
+  36% fewer host cycles with the caches on. A build with `YAC68K_WITH_68060` takes 209 KB more RAM (`.bss`) for these
   tables, and the first 68060 of a program takes longer to construct: 4.3 ms instead of 1.2 ms there
   ([Platforms](docs/platforms.md#bare-metal), #313).
 

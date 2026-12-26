@@ -1075,7 +1075,7 @@ template <int MODEL> int Core<MODEL>::words060(uint16_t op, uint16_t ext) {
     switch (line) {
     case 0x0:
         if (op & 0x0100) return 1 + ea;              // BTST, BCHG, BCLR, BSET with Dn
-        if (f == 0x3c) return sz == 2 ? 3 : 2;       // to CCR, SR
+        if (f == 0x3c) return 2;                     // to CCR, SR
         return ((op >> 9 & 7) < 7 && (op >> 9 & 7) != 4 && sz == 2 ? 3 : 2) + ea;
     case 0x1:
     case 0x2:
