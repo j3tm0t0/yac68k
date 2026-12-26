@@ -600,11 +600,42 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!cached(c, b, a, write) || ((a & 15) == 14 && !cached(c, b, a + 2, write))) return false;
         return begin(c, u, b, cyc, t);
     }
+    // The same with lines that are near (nearRead(), nearLine()), one page: false: not both
+    static YAC68K_ALWAYS_INLINE bool nearSplit(const Near* from, uint32_t a, uint32_t bias, const Near*& p, const Near*& q) {
+        p = &from[(a >> 4) & (PLACES - 1)], q = &from[((a + 2) >> 4) & (PLACES - 1)];
+        return (a & 3) == 2 && p->key == ((a & ~15u) | bias) && q->key == (((a + 2) & ~15u) | bias) && (a & 0xffe) != 0xffe;
+    }
+    static YAC68K_ALWAYS_INLINE bool nearReadSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t, uint32_t& v) {
+        const Near *p, *q;
+        if (!nearSplit(b->near_, a, b->nearBias_, p, q)) return false;
+        steps += p->steps + ((a & 7) == 6 ? CACHE_STEP : 0); // as readSplit()
+        t.data++;
+        t.misread = a;
+        v = fromLine<2>(p->line, a) << 16 | fromLine<2>(q->line, a + 2);
+        return true;
+    }
+    static YAC68K_ALWAYS_INLINE bool nearWriteSplit(Blocks* b, uint32_t a, uint32_t v, uint64_t& steps, Late& t) {
+        const Near *p, *q;
+        if (!nearSplit(b->near_ + PLACES, a, b->nearBias_, p, q)) return false;
+        steps += p->steps + ((a & 15) == 14 ? CACHE_STEP : 0); // as writeSplit()
+        t.data += t.misread == a ? 1 : 2;
+        toLine<2>(p->line, a, v >> 16);
+        toLine<2>(q->line, a + 2, v & 0xffff);
+        return true;
+    }
+    static YAC68K_ALWAYS_INLINE void nowNear(Blocks* b, const Place& p, uint32_t a) {
+        Near& n = b->near_[(a >> 4) & (PLACES - 1)];
+        n.key = p.key;
+        n.steps = p.steps;
+        n.line = p.line;
+    }
     static YAC68K_ALWAYS_INLINE uint32_t readSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t) {
         const Place &p = b->read_[(a >> 4) & (PLACES - 1)], &q = b->read_[((a + 2) >> 4) & (PLACES - 1)];
         steps += p.steps + ((a & 7) == 6 ? CACHE_STEP : 0); // by half-lines
         t.data++;
         t.misread = a;
+        nowNear(b, p, a);
+        nowNear(b, q, a + 2);
         return fromLine<2>(p.line, a) << 16 | fromLine<2>(q.line, a + 2);
     }
     static YAC68K_ALWAYS_INLINE void writeSplit(Core* c, Blocks* b, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps, Late& t) {
@@ -704,6 +735,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
             if (S == 4 && (a & 3)) {
+                if (YAC68K_LIKELY(nearReadSplit(b, a, steps, t, v))) return true;
                 if (!canSplit(c, u, b, a, cyc, t, false) && !(FILL && fillSplit(c, u, b, a, cyc, steps, t))) return false;
                 v = readSplit(b, a, steps, t);
                 return true;
@@ -1110,6 +1142,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             B6_NEXT(u->clk);
         }
         Late t;
+        if (S == 4 && (a & 3) && nearWriteSplit(b, a, v, steps, t)) {
+            moved<S, D>(c, u->rd, a);
+            c->template logic<S>(v);
+            B6_FINISH(t);
+        }
         const Place* const p = canStore<S>(c, u, b, a, cyc, t);
         if (!p && (D == IX || D == PCX)) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
@@ -1143,6 +1180,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             toLine<S>(n->line, a, v);
             steps = both + n->steps;
+        } else if (S == 4 && (a & 3) && nearWriteSplit(b, a, v, both, t)) {
+            steps = both;
         } else {
             const Place* const p = canStore<S>(c, u, b, a, cyc, t);
             const uint64_t none = steps;
