@@ -998,9 +998,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // the first of the two, unless it writes from memory to an absolute long address, and not for -(An) (Uop::opcode)
     static bool fetchesAfter(const Blocks* b, const Uop* u) {
         if (u[1].w & 1) return !u->opcode;
-        const uint16_t op = b->cur_->code()[u->w];
-        return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c;
+        return early(b->cur_->code()[u->w]);
     }
+    // Whether the MOVE op writes before the fetches of its last two words: from memory to an absolute long address
+    static bool early(uint16_t op) { return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c; }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
     // of another long word: that comes now (Uop::opcode: that fetch was before the write). cyc: when it began
     static YAC68K_NOINLINE void fetchAfter(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, const Late& t) {
@@ -1762,7 +1763,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const unsigned own = (unsigned)u[1].w - u->w; // it fetches one more
         if (k.lines() < 2 || words > own + 1 || (fresh && !held(c, k))) return nullptr;
         bool memory, bus;
-        if (!alone(c, u, k.code()[u->w], memory, bus) || (bus && words > own)) return nullptr;
+        const uint16_t op = k.code()[u->w];
+        if (!alone(c, u, op, memory, bus)) return nullptr;
+        if (bus && words + ((op >> 12) - 1u < 3 && early(op)) > own) return nullptr; // (the write comes before the fetch)
         const uint64_t busy = ahead(c->unit060_->time_.busFree, cyc);
         if (cyc + busy + 5 + 4 * s.waits[0] + u->clk >= end) return nullptr;
         if (busy && (memory || (u->odd & ODD_WAIT))) return nullptr;
