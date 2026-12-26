@@ -923,6 +923,31 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         B6_NEXT(u->clk);
     }
+    // The bit fields of Dn whose offset and width are in the extension word. KIND as in opBitField(); imm: the offset,
+    // 32 - the width in bits 15-8
+    template <int KIND> static void fieldD(B6_ARGS) {
+        B6_ENTER;
+        const unsigned off = u->imm & 31, rest = u->imm >> 8;
+        uint32_t &d = c->d_[u->rd], &n = c->d_[u->rs];
+        const uint32_t ones = 0xffffffffu >> rest, rot = off ? d << off | d >> (32 - off) : d;
+        const uint32_t field = rot >> rest, from = KIND == 7 ? n & ones : field;
+        c->flagN_ = (from >> (31 - rest)) & 1;
+        c->flagZ_ = from == 0;
+        c->flagV_ = c->flagC_ = 0;
+        if (KIND == 1) n = field;
+        if (KIND == 3) n = (uint32_t)((int32_t)rot >> rest);
+        if (KIND == 5) {
+            uint32_t at = 0;
+            for (uint32_t bit = 0x80000000u >> rest; bit && !(field & bit); bit >>= 1) at++;
+            n = off + at;
+        }
+        if (KIND == 2 || KIND == 4 || KIND >= 6) {
+            const uint32_t v = KIND == 2 ? ~field & ones : KIND == 4 ? 0 : KIND == 6 ? ones : from;
+            const uint32_t x = (rot & ~(ones << rest)) | v << rest;
+            d = off ? x >> off | x << (32 - off) : x;
+        }
+        B6_NEXT(u->clk);
+    }
     // Shifts and rotates of Dn. TYPE: 0 AS, 1 LS, 3 RO (ROX: execOne()); BY_REG: the count in Dn
     template <int S, int TYPE, bool LEFT, bool BY_REG> static void shiftD(B6_ARGS) {
         B6_ENTER;
@@ -1944,7 +1969,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         case 0xe: {
             const int type = (op >> 3) & 3;
-            if (sz == 3) break;
+            if (sz == 3) {
+                if (!(op & 0x0800) || mode != 0 || (w[1] & 0x0820)) break;
+                static const Fn fields[8] = {&fieldD<0>, &fieldD<1>, &fieldD<2>, &fieldD<3>,
+                                             &fieldD<4>, &fieldD<5>, &fieldD<6>, &fieldD<7>};
+                n = 2;
+                u.rd = (uint8_t)reg;
+                u.rs = (uint8_t)((w[1] >> 12) & 7);
+                u.imm = ((w[1] >> 6) & 31u) | ((32u - w[1]) & 31) << 8;
+                u.fn = fields[(op >> 8) & 7];
+                break;
+            }
             u.rd = (uint8_t)reg;
             const bool by = (op & 0x20) != 0, left = (op & 0x100) != 0;
             u.rs = (uint8_t)(by || r9 ? r9 : 8);
