@@ -9570,3 +9570,8 @@
 - return 1 + eaWords060(f, op & 0x80 ? 1 : 2);
 + return 1 + eaWords060(f, 2);
 @ m68060/facts_test
+
+[MC68060 facts: the empty list of FPU control registers has no immediate]
+- return 2 + eaWords060(f, list ? 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)) : 2);
++ return 2 + eaWords060(f, 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)));
+@ m68060/facts_test

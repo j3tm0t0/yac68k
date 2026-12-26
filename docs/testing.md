@@ -131,9 +131,9 @@ cd build && ctest
   first one.
 - `m68060_facts_test` (with `YAC68K_WITH_68060`): what the core keeps about each opcode of the 68060 for the time of its
   instruction (`Fact060` in `src/m68k_core.h`). The table against the function that fills it, for every opcode that runs
-  here to the next instruction (45,126), with room left in the table; that the end of a branch depends on nothing but
-  whether it branched; and the length of an instruction from its opcode and first extension word against the PC after
-  it.
+  here to the next instruction (45,126), with room left in the table; that no branch has a flag of the other
+  instructions whose time varies; and the length of an instruction from its opcode and first extension word against the
+  PC after it.
 - `m68060_timing_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 by its author: rows and footnotes of the
   tables with hits, the misses of 10.3, misaligned operands, pairs and stalls, the bus and the FPU beside the
   instructions, branches with EBC off and on, exceptions, reset, and that nothing an instruction leaves for the next

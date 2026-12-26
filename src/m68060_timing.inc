@@ -1104,7 +1104,8 @@ template <int MODEL> int Core<MODEL>::words060(uint16_t op, uint16_t ext) {
             static const uint8_t format[8] = {2, 2, 6, 6, 1, 4, 1, 0};
             const int opclass = ext >> 13, list = ext >> 10 & 7;
             if (opclass == 0) return 2;
-            if (opclass == 4) return 2 + eaWords060(f, 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)));
+            if (opclass == 4) // to the control registers of list; an empty one is FPIAR
+                return 2 + eaWords060(f, list ? 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)) : 2);
             return 2 + eaWords060(f, format[list]);
         }
         if ((op & 0xff80) == 0xf280) return sz == 3 ? 3 : 2;       // FBcc
