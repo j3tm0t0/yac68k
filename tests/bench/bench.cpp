@@ -7,7 +7,8 @@
 //   yac68k_bench fixed bus|fast|step|slices|short [million cycles, default 300] [model]
 // model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030, 68040 or 68060, if the
 // build has it. The 68030, 68040 and 68060 can have c (both caches on), m (address translation on, with pages of 4 KB)
-// or cm after it, and the 68060 then s: store buffer, branch cache and superscalar dispatch on, as operating systems set it
+// or cm after it, and the 68060 then s: store buffer, branch cache and superscalar dispatch on, as
+// operating systems set it
 // The pages of the 68040 and 68060 are write-through, as all of the memory is without translation, so that c and cm do
 // the same work.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
