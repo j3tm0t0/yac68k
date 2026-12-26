@@ -218,7 +218,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endUnit020(int64_t t
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
     if (MODEL == 3) return endInstr030(); // src/m68030_timing.inc
     if (MODEL == 4) return endInstr040();
-    if (MODEL == 6) return endInstr060();
+    if (MODEL == 6) return endInstr060(factOf060(t020_.op));
     uint64_t v;
     if (t020_.special || !quickTime020(t020_.op, v))
         finishTiming020();
@@ -579,8 +579,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
 template <int MODEL> void Core<MODEL>::noteEntry020(int entry, uint16_t code) {
     if (MODEL == 3) return noteEntry030(entry, code);
     if (MODEL == 4) return noteEntry040(entry, code);
-    if (MODEL == 6) return noteEntry060(entry, code);
     timeRows_[entry] = code;
+    if (MODEL == 6) return; // it has noteFact060()
     const int row = code & 0xff;
     int sel = SEL_SLOW;
     if (row < R_COUNT) {
