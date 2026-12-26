@@ -36,5 +36,7 @@ echo "seed $seed, $(head -n "$line" "$tmp/a" | grep '^slice' | tail -1), line $l
 echo "before it, in both:"
 head -n $(( line - 1 )) "$tmp/a" | grep -v '^    ' | tail -12
 echo "< the base, > the tree under test:"
-diff "$tmp/a" "$tmp/b" | head -12
+diff "$tmp/a" "$tmp/b" > "$tmp/diff"
+[ $? = 1 ] || { echo "diff failed"; exit 2; }
+head -12 "$tmp/diff"
 exit $(( failed ? 2 : 0 ))

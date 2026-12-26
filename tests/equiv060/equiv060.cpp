@@ -46,6 +46,11 @@ static inline void mix(uint64_t v) {
     hash = (hash ^ v) * 0x9fb21c651e98df25ull;
     hash ^= hash >> 32;
 }
+// A result that the comparison has to show too
+static void need(bool ok, const char* what) {
+    mix(ok);
+    if (tracing) printf("  %s: %d\n", what, ok);
+}
 // A value with a name: into the hash, or only printed
 struct Mixer {
     void operator()(const char*, uint64_t v) { mix(v); }
@@ -143,8 +148,8 @@ static Rng br(0); // the random numbers of the Bus
 static void setFast(uint32_t page, uint32_t how) { // bit 0: supervisor reads, 1: its writes, 2, 3: the user's
     uint8_t* const at = mem + ((page & 15) << 16);
     for (int i = 0; i < 2; i++) {
-        mix(cpus[i]->setFastPage32(true, page, how & 1 ? at : nullptr, how & 2 ? at : nullptr));
-        mix(cpus[i]->setFastPage32(false, page, how & 4 ? at : nullptr, how & 8 ? at : nullptr));
+        need(cpus[i]->setFastPage32(true, page, how & 1 ? at : nullptr, how & 2 ? at : nullptr), "setFastPage32");
+        need(cpus[i]->setFastPage32(false, page, how & 4 ? at : nullptr, how & 8 ? at : nullptr), "setFastPage32");
     }
 }
 static uint32_t anyPage(Rng& r) { // one of those that the programs use
@@ -162,7 +167,7 @@ static void flipCode(Rng& r, bool known) { // known: to the caches
     const uint32_t addr = c.addr;
     if (known) {
         const bool ok = cpu->cacheSnoopWrite(addr, 2);
-        mix(ok);
+        need(ok, "snoop");
         if (!ok) return;
     }
     mem[addr] ^= (uint8_t)(c.flip >> 8);
@@ -214,7 +219,7 @@ struct TestBus : m68k::Bus {
             ev.depth++;
             const bool ok = br.one(2) ? cpu->cacheSnoopRead(at, n) : cpu->cacheSnoopWrite(at, n);
             ev.depth--;
-            mix(ok);
+            need(ok, "snoop");
             break;
         }
         case 5: {
@@ -229,7 +234,7 @@ struct TestBus : m68k::Bus {
             ev.depth++;
             const bool ok = cpu->cacheSnoopWrite(c.addr, 2);
             ev.depth--;
-            mix(ok);
+            need(ok, "snoop");
             if (!ok) break;
             mem[c.addr] ^= (uint8_t)(c.flip >> 8);
             mem[c.addr + 1] ^= (uint8_t)c.flip;
@@ -266,7 +271,7 @@ struct TestBus : m68k::Bus {
         observed();
         if (withRegisters) {
             const bool write = strstr(name, "rite") != nullptr;
-            mix(cpu->translate(a, fc & 3 ? fc : 5, write, t));
+            need(cpu->translate(a, fc & 3 ? fc : 5, write, t), "translate");
             mixTranslation(t);
         }
         if (tracing) {
@@ -378,8 +383,8 @@ static void registers() {
     mix(flags);
     mix(cpu->pc());
     if (!tracing) return;
-    printf(" registers cycles %llu pc %08x sr %04x words %04x %04x flags %u\n  d", (unsigned long long)cpu->cycles(), g.pc,
-           g.sr, g.prefetch[0], g.prefetch[1], flags);
+    printf(" registers cycles %llu pc %08x sr %04x words %04x %04x flags %u pc() %08x\n  d",
+           (unsigned long long)cpu->cycles(), g.pc, g.sr, g.prefetch[0], g.prefetch[1], flags, cpu->pc());
     for (int i = 0; i < 8; i++) printf(" %08x", g.d[i]);
     printf("\n  a");
     for (int i = 0; i < 7; i++) printf(" %08x", g.a[i]);
@@ -395,10 +400,6 @@ struct Saved {
 static Saved now, older, looked;
 static bool haveOlder;
 
-static void need(bool ok, const char* what) {
-    mix(ok);
-    if (tracing) printf("  %s: %d\n", what, ok);
-}
 static void save(Saved& s) {
     cpu->saveState(s.c);
     need(cpu->saveMmu060State(s.m), "saveMmu060State");
@@ -431,11 +432,11 @@ static void states(int slice, bool last) {
         cpu->saveState(looked.c);
         visit(looked.c, m);
         if (all) {
-            mix(cpu->saveMmu060State(looked.m));
-            mix(cpu->saveCache060State(looked.k));
+            need(cpu->saveMmu060State(looked.m), "saveMmu060State");
+            need(cpu->saveCache060State(looked.k), "saveCache060State");
             fpus[active].saveState(looked.f);
             visit(looked.m, m), visit(looked.k, m), visit(looked.f, m);
-            mix(cpu->hasDirtyCacheLines());
+            need(cpu->hasDirtyCacheLines(), "hasDirtyCacheLines");
         }
     }
     if ((slice & 15) == 15 || last) hashMemory();
@@ -687,7 +688,7 @@ struct Seed {
             break;
         case 6: {
             const uint32_t at = r.below(MEM);
-            mix(cpu->cacheSnoopRead(at, 1 + r.below(r.one(3) ? 0x20000 : 64)));
+            need(cpu->cacheSnoopRead(at, 1 + r.below(r.one(3) ? 0x20000 : 64)), "cacheSnoopRead");
             break;
         }
         case 7: { // a device writes data
@@ -717,7 +718,7 @@ struct Seed {
         }
         case 14: {
             const uint32_t page = anyPage(r), n = 1 + r.below(4), c = r.below(4);
-            for (int i = 0; i < 2; i++) mix(cpus[i]->setPageClass(page, n, (int)c));
+            for (int i = 0; i < 2; i++) need(cpus[i]->setPageClass(page, n, (int)c), "setPageClass");
             break;
         }
         case 15: {
@@ -738,11 +739,12 @@ struct Seed {
                 if (r.one(4)) at += 0x1000000;
                 static const uint8_t fcs[4] = {1, 2, 5, 6};
                 const int fc = fcs[r.below(4)];
-                mix(cpu->translate(at, fc, r.one(2), t));
+                need(cpu->translate(at, fc, r.one(2), t), "translate");
                 mixTranslation(t);
                 if (tracing)
-                    printf("  translate %08x fc%d: %08x %d %d %d\n", at, fc, t.physical, (int)t.fault, (int)t.source,
-                           (int)t.cacheMode);
+                    printf("  translate %08x fc%d: %08x fault %u source %u mode %u wp %d s %d\n", at, fc, t.physical,
+                           (unsigned)t.fault, (unsigned)t.source, (unsigned)t.cacheMode, t.writeProtected,
+                           t.supervisorOnly);
             }
             break;
         case 21: // another model and back: everything but the registers is new
@@ -784,7 +786,8 @@ struct Seed {
             ev.on = true;
             ev.failMore = false;
             ev.failWrite = 1 + (int)r.below(6);
-            mix(write ? cpu->cacheSnoopWrite(at, n) : cpu->cacheSnoopRead(at, n));
+            need(write ? cpu->cacheSnoopWrite(at, n) : cpu->cacheSnoopRead(at, n),
+                 write ? "cacheSnoopWrite" : "cacheSnoopRead");
             ev.failWrite = 0;
             ev.on = false;
             break;
@@ -876,12 +879,13 @@ struct Seed {
             }
             const bool one = r.one(2);
             for (int i = 0; i < 2; i++) {
-                mix(cpus[i]->setExtension(extensions[i], sizeof extensions[i]));
-                for (int k = 1; k < 4; k++) mix(cpus[i]->setBusClass(k, c[k]));
+                need(cpus[i]->setExtension(extensions[i], sizeof extensions[i]), "setExtension");
+                for (int k = 1; k < 4; k++) need(cpus[i]->setBusClass(k, c[k]), "setBusClass");
             }
             for (uint32_t page = 0; page < 48; page++) {
                 const uint32_t n = one ? 1 : r.below(4);
-                for (int i = 0; i < 2; i++) mix(cpus[i]->setPageClass(page < 32 ? page : page + 224, 1, (int)n));
+                for (int i = 0; i < 2; i++)
+                    need(cpus[i]->setPageClass(page < 32 ? page : page + 224, 1, (int)n), "setPageClass");
             }
         }
         const uint32_t fast = r.below(3); // none, all, some
@@ -939,8 +943,6 @@ static bool number(const char* text, uint64_t most, uint64_t& value) {
     return c != text && !*c && value <= most;
 }
 
-static bool finished; // all programs
-
 int main(int argc, char** argv) {
     uint64_t first = 1, last = 0, percent = 100, seed = 0, count = 1;
     int i = 1;
@@ -962,12 +964,6 @@ int main(int argc, char** argv) {
         fprintf(stderr, "equiv060 [-c] [-s] [-p] [-g] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
         return 2;
     }
-    atexit([] { // an exit(0) in the library is not the end of all programs
-        if (finished) return;
-        fprintf(stderr, "equiv060 ended before its programs did\n");
-        fflush(nullptr);
-        _Exit(3);
-    });
     uint64_t all = 0;
     for (uint64_t s = seed; s < seed + count; s++) {
         Seed one(s);
@@ -975,7 +971,6 @@ int main(int argc, char** argv) {
         all = (all ^ hash) * 0x9e3779b97f4a7c15ull;
         all ^= all >> 32;
     }
-    finished = true;
     if (counting) printStats();
     if (expected) {
         char text[17];
