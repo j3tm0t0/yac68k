@@ -455,6 +455,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The clocks of an instruction besides its row: as t020_.data, slack and busSlack of Timing060
     struct Late {
         uint32_t data = 0, slack = 0, busSlack = NO_LIMIT, passed = 0;
+        uint32_t misread = 1; // the address of a misaligned read (misaligned060())
         enum : uint32_t { NO_LIMIT = 0xffff };
     };
     // Whether end lies ahead of now, and by how much (waitUntil060())
@@ -523,12 +524,54 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->nearBias_ = b->bias_;
         return true;
     }
+    // A long word at 4n + 2, in one or two lines that the cache has: whether readSplit() or writeSplit() can do it
+    static YAC68K_ALWAYS_INLINE bool cached(Core* c, Blocks* b, uint32_t a, bool write) {
+        const Place* const p = &(write ? b->write_ : b->read_)[(a >> 4) & (PLACES - 1)];
+        if ((p->key != ((a & ~15u) | b->bias_) || (*p->tag & p->mask) != p->want) && !b->place(c, a & ~15u, write)) return false;
+        return p->line && !p->host;
+    }
+    static YAC68K_NOINLINE bool canSplit(Core* c, Blocks* b, uint32_t a, uint64_t cyc, bool write) {
+        if ((a & 3) != 2 || (a & 0xffe) == 0xffe) return false; // (that may be in two pages)
+        if (!cached(c, b, a, write) || ((a & 15) == 14 && !cached(c, b, a + 2, write))) return false;
+        return lineIdle(c, b, cyc);
+    }
+    static YAC68K_ALWAYS_INLINE uint32_t readSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t) {
+        const Place &p = b->read_[(a >> 4) & (PLACES - 1)], &q = b->read_[((a + 2) >> 4) & (PLACES - 1)];
+        steps += p.steps + ((a & 7) == 6 ? CACHE_STEP : 0); // by half-lines
+        t.data++;
+        t.misread = a;
+        return fromLine<2>(p.line, a) << 16 | fromLine<2>(q.line, a + 2);
+    }
+    static YAC68K_ALWAYS_INLINE void writeSplit(Blocks* b, uint32_t a, uint32_t v, uint64_t& steps, Late& t) {
+        const Place &p = b->write_[(a >> 4) & (PLACES - 1)], &q = b->write_[((a + 2) >> 4) & (PLACES - 1)];
+        steps += p.steps + ((a & 15) == 14 ? CACHE_STEP : 0); // by lines
+        t.data += t.misread == a ? 1 : 2;
+        toLine<2>(p.line, a, v >> 16);
+        written(b, &p, a);
+        toLine<2>(q.line, a + 2, v);
+        written(b, &q, a + 2);
+    }
+    // After a write to a line of a copyback page
+    static YAC68K_ALWAYS_INLINE void written(Blocks* b, const Place* p, uint32_t a) {
+        Near* const r = &b->near_[(a >> 4) & (PLACES - 1)];
+        if (!(*p->tag & M68040Unit::LINE_DIRTY)) r->key = noKey((a >> 4) & (PLACES - 1)); // a read may push it (write-through)
+        *p->tag |= M68040Unit::LINE_DIRTY;
+        Near& n = r[PLACES];
+        n.key = p->key;
+        n.steps = p->steps;
+        n.line = p->line;
+    }
     // Reads. False: not here, and nothing has changed
     template <int S>
     static YAC68K_ALWAYS_INLINE bool load(Core* c, Blocks* b, uint32_t a, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
         const Place* p = &b->read_[(a >> 4) & (PLACES - 1)];
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != m.dataLines_)) {
+            if (S == 4 && (a & 3)) {
+                if (!canSplit(c, b, a, cyc, false)) return false;
+                v = readSplit(b, a, steps, t);
+                return true;
+            }
             if ((a & (S - 1)) || !b->place(c, a, false)) return false;
         }
         if (!lineIdle(c, b, cyc)) return false;
@@ -553,12 +596,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Place* p = &b->write_[(a >> 4) & (PLACES - 1)];
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != m.dataLines_)) {
+            if (S == 4 && (a & 3)) return canSplit(c, b, a, cyc, true) ? p : nullptr;
             if ((a & (S - 1)) || !b->place(c, a, true)) return nullptr;
         }
         return lineIdle(c, b, cyc) ? p : nullptr;
     }
     template <int S>
     static YAC68K_ALWAYS_INLINE void store(Core* c, Blocks* b, const Place* p, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps, Late& t) {
+        if (S == 4 && (a & 3)) return writeSplit(b, a, v, steps, t);
         Unit6& m = *c->unit060_;
         steps += p->steps;
         if (uint8_t* h = p->host) {
@@ -595,15 +640,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         if (p->line) {
             toLine<S>(p->line, a, v);
-            if (!p->host) {
-                Near* const r = &b->near_[(a >> 4) & (PLACES - 1)];
-                if (!(*p->tag & M68040Unit::LINE_DIRTY)) r->key = noKey((a >> 4) & (PLACES - 1)); // a read may push it (write-through)
-                *p->tag |= M68040Unit::LINE_DIRTY;
-                Near& n = r[PLACES];
-                n.key = p->key;
-                n.steps = p->steps;
-                n.line = p->line;
-            }
+            if (!p->host) written(b, p, a);
         }
     }
     // The time of an instruction with operands. True: other than expected, and the next one has another past
@@ -1103,13 +1140,22 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         return n;
 #endif
     }
+    // For MOVEM.L at 4n + 2: whether all its lines are there, in one page
+    static YAC68K_NOINLINE bool allThere(Core* c, Blocks* b, uint32_t at, uint32_t size, uint64_t cyc, bool write) {
+        if ((at & 3) != 2 || ((at ^ (at + size - 1)) & ~0xfffu)) return false;
+        for (uint32_t a = at; a - at < size; a = (a & ~15u) + 16)
+            if (!cached(c, b, a, write)) return false;
+        return lineIdle(c, b, cyc);
+    }
     // MOVEM. rd: the number of registers; the mask with D0 in bit 0, also for -(An): the order in memory is the same.
     // First it looks whether all the lines are there
     template <int S, bool N> static void movemToM(B6_ARGS) {
         B6_ENTER;
         const uint32_t size = (uint32_t)S * u->rd;
         const uint32_t at = u->ms == PD ? c->a_[u->rs] - size : addrOf<S>(c, u->ms, u->rs, u->imm, u->xs);
-        for (uint32_t a = at; a - at < size; a = (a & ~15u) + 16) {
+        const bool split = S == 4 && !N && (at & 3);
+        if (split && !allThere(c, b, at, size, cyc, true)) B6_SLOW;
+        for (uint32_t a = at; !split && a - at < size; a = (a & ~15u) + 16) {
             if (N) {
                 if (YAC68K_UNLIKELY(!nearLine<S>(b, a | (at & (S - 1))))) B6_TAIL movemToM<S, false>(B6_PASS);
             } else {
@@ -1128,18 +1174,23 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 const Near& n = b->near_[PLACES + ((a >> 4) & (PLACES - 1))];
                 toLine<S>(n.line, a, v);
                 steps += n.steps;
+            } else if (split) {
+                writeSplit(b, a, v, steps, t);
             } else {
                 store<S>(c, b, &b->write_[(a >> 4) & (PLACES - 1)], a, v, cyc, steps, t);
             }
         }
         if (u->ms == PD) c->a_[u->rs] = at;
+        if (split) B6_FINISH(t);
         B6_NEXT(u->clk);
     }
     template <int S, bool N> static void movemToR(B6_ARGS) {
         B6_ENTER;
         const uint32_t size = (uint32_t)S * u->rd, at = addrOf<S>(c, u->ms, u->rs, u->imm, u->xs);
+        const bool split = S == 4 && !N && (at & 3);
+        if (split && !allThere(c, b, at, size, cyc, false)) B6_SLOW;
         Late t;
-        for (uint32_t a = at; a - at < size; a = (a & ~15u) + 16) {
+        for (uint32_t a = at; !split && a - at < size; a = (a & ~15u) + 16) {
             uint32_t v;
             uint64_t none = 0;
             if (N) {
@@ -1152,12 +1203,18 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (uint32_t m = u->imm2; m; m &= m - 1, a += S) {
             const unsigned i = lowest(m);
             const Near& n = b->near_[(a >> 4) & (PLACES - 1)];
-            const uint32_t v = S == 2 ? sext16(fromLine<S>(n.line, a)) : fromLine<S>(n.line, a);
-            steps += n.steps;
+            uint32_t v;
+            if (split) {
+                v = readSplit(b, a, steps, t);
+            } else {
+                v = S == 2 ? sext16(fromLine<S>(n.line, a)) : fromLine<S>(n.line, a);
+                steps += n.steps;
+            }
             if (i < 8) c->d_[i] = v;
             else c->a_[i - 8] = v;
         }
         if (u->ms == PI) c->a_[u->rs] = a;
+        if (split) B6_FINISH(t);
         B6_NEXT(u->clk);
     }
     template <bool N> static void link(B6_ARGS) { // imm: the displacement
