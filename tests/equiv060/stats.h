@@ -200,7 +200,7 @@ static void printStats() {
     printf("  64-255 %7llu\n", (unsigned long long)others);
     const double m = (double)(s.sampled ? s.sampled : 1) / 100;
     static const char* const names[4] = {"instruction cache", "data cache", "instruction ATC", "data ATC"};
-    printf("\nof one step in 64 (%llu): percent with an access that only hits, percent that make an entry\n",
+    printf("\nof one step in 64 (%llu): percent that only hit, as far as the counter shows it, percent that make an entry\n",
            (unsigned long long)s.sampled);
     for (int k = 0; k < 4; k++)
         printf("  %-18s %6.1f %6.1f\n", names[k], (double)s.hits[k] / m, (double)s.misses[k] / m);

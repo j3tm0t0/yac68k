@@ -259,12 +259,12 @@ struct TestBus : m68k::Bus {
         if (withRegisters) registers();
     }
     void note(const char* name, uint32_t kind, uint32_t a, uint32_t v, int fc) {
+        m68k::Translation t;
         mix((uint64_t)a << 32 | v);
         mix(cpu->cycles());
         mix(kind << 8 | (uint32_t)fc);
         observed();
         if (withRegisters) {
-            m68k::Translation t;
             const bool write = strstr(name, "rite") != nullptr;
             mix(cpu->translate(a, fc & 3 ? fc : 5, write, t));
             mixTranslation(t);
@@ -273,6 +273,9 @@ struct TestBus : m68k::Bus {
             printf("  %s %08x %x fc%d @%llu", name, a, v, fc, (unsigned long long)cpu->cycles());
             if (kind >> 8) printf(" size %u", kind >> 8);
             if (withPc) printf(" pc %08x", cpu->pc());
+            if (withRegisters)
+                printf(" translate %08x fault %u source %u mode %u wp %d s %d", t.physical, (unsigned)t.fault,
+                       (unsigned)t.source, (unsigned)t.cacheMode, t.writeProtected, t.supervisorOnly);
             printf("\n");
         }
     }
@@ -936,6 +939,8 @@ static bool number(const char* text, uint64_t most, uint64_t& value) {
     return c != text && !*c && value <= most;
 }
 
+static bool finished; // all programs
+
 int main(int argc, char** argv) {
     uint64_t first = 1, last = 0, percent = 100, seed = 0, count = 1;
     int i = 1;
@@ -957,6 +962,12 @@ int main(int argc, char** argv) {
         fprintf(stderr, "equiv060 [-c] [-s] [-p] [-g] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
         return 2;
     }
+    atexit([] { // an exit(0) in the library is not the end of all programs
+        if (finished) return;
+        fprintf(stderr, "equiv060 ended before its programs did\n");
+        fflush(nullptr);
+        _Exit(3);
+    });
     uint64_t all = 0;
     for (uint64_t s = seed; s < seed + count; s++) {
         Seed one(s);
@@ -964,6 +975,7 @@ int main(int argc, char** argv) {
         all = (all ^ hash) * 0x9e3779b97f4a7c15ull;
         all ^= all >> 32;
     }
+    finished = true;
     if (counting) printStats();
     if (expected) {
         char text[17];

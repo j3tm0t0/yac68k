@@ -49,7 +49,6 @@ def main():
     entries = [e for e in read(HERE / "mutations.txt") if a.only in e[0]]
     if not entries:
         sys.exit(f"no error has \"{a.only}\" in its name")
-    # New times for all files: the build directory can have objects of the last error of an earlier run
     copy.mkdir(parents=True, exist_ok=True)
     for name in ("CMakeLists.txt", "yac68k.cmake", "yac68k.mk"):
         shutil.copyfile(tree / name, copy / name)

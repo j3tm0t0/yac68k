@@ -102,13 +102,13 @@ one() {
     local s=$1 n=$CHUNK a b
     [ $(( s + n )) -le "$END" ] || n=$(( END - s ))
     a=$OUT/$s.a b=$OUT/$s.b
-    limited "$A" $OPTIONS "$s" "$n" > "$a" 2>&1 || echo "the base failed: seeds $s, $n: exit status $?" >> "$OUT/differs"
+    limited "$A" $OPTIONS "$s" "$n" > "$a" 2>&1 || failed "the base failed: seeds $s, $n: exit status $?"
     limited "$B" $OPTIONS "$s" "$n" > "$b" 2>&1 || {
         local status=$?
         case $status in
         2 | 126 | 127) # equiv060 has 2 when it cannot begin, so it compared nothing
-            echo "the program of the tree did not run: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" >> "$OUT/differs" ;;
-        *) echo "seeds $s, $n: exit status $status of the tree" >> "$OUT/differs" ;;
+            failed "the program of the tree did not run: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" ;;
+        *) differs "seeds $s, $n: exit status $status of the tree" ;;
         esac
     }
     # The base has to give one line for every seed: two programs that both stop early would be the same
@@ -116,15 +116,21 @@ one() {
         $1 !~ /^[0-9]+$/ || $1 != s + NR - 1 || $3 !~ /^192$/ || $4 !~ /^[0-9]+$/ || NF != 4 { bad = 1 }
         length($2) != 16 || $2 ~ /[^0-9a-f]/ { bad = 1 }
         { c += $4 } END { print NR, c; exit bad || NR != n }' "$a" > "$OUT/$s.ok" ||
-        echo "the base failed: seeds $s, $n: not the lines of these seeds" >> "$OUT/differs"
-    if cmp -s "$a" "$b"; then
-        rm "${a:?}" "${b:?}"
-    else
+        failed "the base failed: seeds $s, $n: not the lines of these seeds"
+    cmp -s "$a" "$b"
+    case $? in
+    0) rm "${a:?}" "${b:?}" ;;
+    1)
+        : >> "$OUT/differs" || exit 255
         diff "$a" "$b" | sed -n 's/^< \([0-9]*\) .*/\1/p' > "$OUT/$s.bad"
-        [ -s "$OUT/$s.bad" ] || echo "seeds $s, $n: the outputs differ, but not in the line of a seed of the base" >> "$OUT/differs"
-        echo "seeds $s, $n: not the same" >> "$OUT/differs"
-    fi
+        [ -s "$OUT/$s.bad" ] || differs "seeds $s, $n: the outputs differ, but not in the line of a seed of the base" ;;
+    *) failed "seeds $s, $n: cmp failed" ;;
+    esac
 }
+# A failure says nothing about the 68060 of the tree. If the file cannot be written, xargs stops, and so does this script
+failed() { echo "$1" >> "$OUT/failed" || exit 255; }
+differs() { echo "$1" >> "$OUT/differs" || exit 255; }
+export -f failed differs
 export -f one
 s=$first
 while [ "$s" -lt "$END" ]; do echo "$s"; s=$(( s + CHUNK )); done | xargs -P "$jobs" -n 1 bash -c 'one "$1"' _
@@ -132,19 +138,18 @@ while [ "$s" -lt "$END" ]; do echo "$s"; s=$(( s + CHUNK )); done | xargs -P "$j
 total=$(find "$OUT" -name '*.ok' -exec cat {} + | awk '{ n += $1 } END { print n + 0 }')
 find "$OUT" -name '*.ok' -exec cat {} + | awk -v t=$(( $(date +%s) - start )) \
     '{ n += $1; c += $2 } END { printf "%d seeds, %.0f million clocks, %d seconds\n", n, c / 1e6, t }'
-if [ ! -e "$OUT/differs" ]; then
+if [ ! -e "$OUT/differs" ] && [ ! -e "$OUT/failed" ]; then
     [ "$total" = "$seeds" ] || { echo "FAIL: only $total of $seeds seeds ran"; exit 2; }
     echo "PASS"
     exit 0
 fi
-grep -v 'not the same' "$OUT/differs" || true
+for f in failed differs; do [ ! -e "$OUT/$f" ] || cat "$OUT/$f"; done
 bad=$(find "$OUT" -name '*.bad' -exec cat {} + | sort -n)
 if [ -n "$bad" ]; then
     echo "$(echo "$bad" | wc -l | tr -d ' ') seeds differ: $(echo "$bad" | head -20 | tr '\n' ' ')"
     "$here/first.sh" "$A" "$B" "$(echo "$bad" | head -1)" $OPTIONS || true
 fi
 echo "FAIL"
-# Such a failure says nothing about the 68060 of the tree
-! grep -q -e '^the base failed' -e '^the program of the tree did not run' "$OUT/differs" || exit 2
+[ ! -e "$OUT/failed" ] || exit 2
 compared=1
 exit 1
