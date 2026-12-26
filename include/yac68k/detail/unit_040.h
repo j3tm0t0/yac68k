@@ -38,6 +38,15 @@ struct Unit040 {
         const uint32_t n = (uint32_t)(i >> 2) & 63;
         if (near_) near_[n].key = near_[64 + n].key = (n ^ 1) << 4;
     }
+    // Lines of the instruction cache that have changed since the blocks looked (then codeGen_ has too)
+    // codeStales_ of them; more than STALE: too many to name
+    enum { STALE = 8 };
+    uint16_t codeStale_[STALE] = {}, codeStales_ = 0;
+    void dropCode(int i) {
+        codeGen_++;
+        if (codeStales_ < STALE) codeStale_[codeStales_] = (uint16_t)i;
+        if (codeStales_ <= STALE) codeStales_++;
+    }
     bool anyHost_ = false; // HOST_READ was set for an entry: without fast pages no access looks for one
     uint8_t atcCounter_[2] = {}; // of the ATCs
     void forgetXlat() {
@@ -90,7 +99,7 @@ template <int SETS> struct CacheUnit040 : Unit040 {
     uint32_t cacheTag_[2][4 * SETS] = {};
     uint32_t cacheData_[2][4 * SETS][4]; // read only where a tag is valid, so not initialized
     void clearCaches() {
-        codeGen_++;
+        for (int i = 0; i < 4 * SETS; i++) dropCode(i);
         dataLines_++;
         for (int i = 0; i < 64; i++) dropNear(4 * i);
         for (int i = 0; i < 4 * SETS; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;

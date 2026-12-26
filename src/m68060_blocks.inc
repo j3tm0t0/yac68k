@@ -115,10 +115,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint64_t steps; // the fetches of the block, and of the jump
         uint32_t clk, target;
     };
+    // A block in the list of a line of the instruction cache (users_), as offsets from this object; 0: none
+    struct Use {
+        uint32_t next, block;
+        int32_t line; // -1: in no list, as the line has changed
+    };
     struct Block {
         Block* chain;      // in the same place of table_
         uint32_t gen;      // gen_ when it was made or checked last
+        uint32_t xlat;     // the gen_ at which its fetches were last known to go to pa
         uint32_t pc, pa;   // its first word; pa: of its line of 16 bytes
+        uint32_t cutAt;    // cut: the address of the first word that was not in the cache
         uint32_t fetches[2], jumped; // steps of the fetches: to its end (see Way), and those of a jump to it
         uint16_t past, after[2];
         uint16_t codeAt;   // the bytes from here to its words
@@ -130,6 +137,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Uop* uops() { return reinterpret_cast<Uop*>(this + 1); }
         const Uop* uops() const { return reinterpret_cast<const Uop*>(this + 1); }
         uint16_t* code() { return reinterpret_cast<uint16_t*>(reinterpret_cast<char*>(this) + codeAt); }
+        // Behind the words: the lines of the cache with them
+        unsigned lines() const { return ((pc & 12) + 2u * words + 15) >> 4; }
+        Use* uses() { return reinterpret_cast<Use*>(code() + words); }
         const uint16_t* code() const { return reinterpret_cast<const uint16_t*>(reinterpret_cast<const char*>(this) + codeAt); }
     };
     static Block* blockOf(const Uop* u) { return reinterpret_cast<Block*>(const_cast<Uop*>(u - u->at)) - 1; }
@@ -180,6 +190,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     Past pasts_[PASTS];
     uint32_t pastCount_;
     uint16_t seen_[SEEN];
+    uint32_t users_[Unit6::LINES];
     // While a block is made
     uint16_t w_[MAXW];
     Uop u_[MAXI + 1];
@@ -215,6 +226,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         pastCount_ = 0;
         for (int i = 0; i < TABLE; i++) table_[i] = nullptr;
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
+        for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (int i = 0; i < PASTS; i++) pasts_[i].used = 0;
         forgetPlaces();
     }
@@ -389,6 +401,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Uop* const n = u + 1;
         if (!usable(c) || c->pc_ != k->pc + 2 * ((unsigned)n->w - k->base)) return;
         b->look(c);
+        if (k->gen != gen) return;
         const uint16_t* const code = k->code();
         const unsigned l = (n->w + 1u) >> 1;
         if (b->gen_ != gen || c->ird_ != code[n->w] || c->irc_ != code[n->w + 1] ||
@@ -410,7 +423,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The Uop at the end of a block without a branch
     static void stop(B6_ARGS) {
         B6_ENTER;
-        if (b->cur_->cut) b->forget(b->cur_);
+        b->longer(c, *b->cur_);
         B6_LEAVE;
     }
 
@@ -1192,7 +1205,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Block* const k = b->cur_;
         Way& w = wayOf(u, WAY);
         if (!WAY && k->noFall) {
-            b->forget(k);
+            b->longer(c, *k);
             B6_LEAVE;
         }
         Block* const n = b->find(c, WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base), k->after[WAY]);
@@ -1924,25 +1937,58 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 
     // ------------------------------------------------ making and finding blocks
 
-    // Whether the words of k are in the instruction cache still, and the fetches translated as then
-    bool current(Core* c, Block& k) {
-        uint32_t pa;
-        bool atc;
-        if (!codeAt(c, k.pc & ~15u, pa, atc) || pa != k.pa || atc != k.atc) return false;
-        const uint16_t* code = k.code();
-        const uint32_t from = k.pa + (k.pc & 12);
-        const uint32_t* line = nullptr;
-        for (unsigned i = 0; i < k.words; i += 2) {
-            const uint32_t a = from + 2 * i;
-            if (!line || !(a & 15)) {
-                const int l = c->findLine040(1, a);
-                if (l < 0) return false;
-                line = c->unit060_->cacheData_[1][l];
-            }
-            if (line[(a >> 2) & 3] != ((uint32_t)code[i] << 16 | code[i + 1])) return false;
+    // The blocks with words in lines that have changed are not to be used until current() has seen the words again
+    void dropLines(Core* c) {
+        Unit6& m = *c->unit060_;
+        if (m.codeStales_ <= Unit040::STALE)
+            for (int n = 0; n < m.codeStales_; n++) dropLine(m.codeStale_[n]);
+        else
+            for (int n = 0; n < Unit6::LINES; n++) dropLine(n);
+        m.codeStales_ = 0;
+    }
+    void dropLine(int n) {
+        for (uint32_t at = users_[n]; at;) {
+            Use& e = *reinterpret_cast<Use*>(reinterpret_cast<char*>(this) + at);
+            reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + e.block)->gen = 0;
+            e.line = -1;
+            at = e.next;
+        }
+        users_[n] = 0;
+    }
+    uint32_t offset(const void* p) const {
+        return (uint32_t)(static_cast<const char*>(p) - reinterpret_cast<const char*>(this));
+    }
+    // Whether the words of k are in the instruction cache, and the fetches translated as when it was made
+    enum Current { YES, NOT_NOW, NEVER }; // NEVER: the lines are there with other words
+    Current current(Core* c, Block& k) {
+        if (k.xlat != gen_) {
+            uint32_t pa;
+            bool atc;
+            if (!codeAt(c, k.pc & ~15u, pa, atc) || pa != k.pa || atc != k.atc) return NOT_NOW;
+            k.xlat = gen_;
+        }
+        const uint16_t* const code = k.code();
+        Use* const uses = k.uses();
+        const unsigned lines = k.lines(), before = (k.pc & 12) >> 1; // words of the first line before the block
+        for (unsigned j = 0; j < lines; j++) {
+            if (uses[j].line >= 0) continue;
+            const int l = c->findLine040(1, k.pa + 16 * j);
+            if (l < 0) return NOT_NOW;
+            const uint32_t* const line = c->unit060_->cacheData_[1][l];
+            const unsigned end = 8 * j + 8 < before + k.words ? 8 * j + 8 : before + k.words;
+            for (unsigned i = j ? 8 * j : before; i < end; i += 2)
+                if (line[(i & 7) >> 1] != longAt(code + (i - before))) return NEVER;
+            uses[j].line = l;
+            uses[j].next = users_[l];
+            users_[l] = offset(&uses[j]);
         }
         k.gen = gen_;
-        return true;
+        return YES;
+    }
+    static bool more(const Core* c, const Block& k) { return k.cut && c->findLine040(1, k.cutAt) >= 0; }
+    // A block that ended where the words in the cache did: if there are more now, find() is to make a longer one
+    void longer(const Core* c, Block& k) {
+        if (more(c, k)) k.gen = 0;
     }
     static bool codeAt(Core* c, uint32_t la, uint32_t& pa, bool& atc) {
         uint8_t mode;
@@ -1965,11 +2011,20 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // The block for the instruction at pc after past; nullptr: none (yet)
     YAC68K_NOINLINE Block* find(Core* c, uint32_t pc, uint16_t past) {
-        for (Block* k = table_[place(pc, past, cfg_)]; k; k = k->chain) {
-            if (k->pc != pc || k->past != past || k->cfg != cfg_) continue;
-            if (k->gen == gen_ || current(c, *k)) return k;
-            forget(k);
-            break;
+        Block* best = nullptr; // the longest
+        for (Block *k = table_[place(pc, past, cfg_)], *next; k; k = next) {
+            next = k->chain;
+            if (k->pc != pc || k->past != past || k->cfg != cfg_ || (best && best->words >= k->words)) continue;
+            const Current now = k->gen == gen_ ? YES : current(c, *k);
+            if (now == YES) best = k;
+            if (now == NEVER) forget(k);
+        }
+        if (best) {
+            if (!more(c, *best) || full_) return best;
+            Block* const k = build(c, pc, past);
+            if (!k) return full_ ? nullptr : best;
+            if (k->fall <= best->fall) forget(best); // it needs still more
+            return k;
         }
         // At the first time an instruction goes through execOne(), which also brings it into the cache
         uint16_t& s = seen_[(pc >> 1) & (SEEN - 1)];
@@ -1978,7 +2033,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         return full_ ? nullptr : build(c, pc, past);
     }
     Block* build(Core* c, uint32_t pc, uint16_t past) {
-        STAT(3, pc);
         uint32_t pa;
         bool atc;
         if (!codeAt(c, pc & ~15u, pa, atc)) return nullptr;
@@ -1999,6 +2053,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             w_[words++] = (uint16_t)(v >> 16);
             w_[words++] = (uint16_t)v;
         }
+        if (words < ((pc & 2) >> 1) + 2) return nullptr;
+        STAT(3, pc);
         for (unsigned i = words; i < MAXW; i++) w_[i] = 0;
         Timing060& m = c->unit060_->time_;
         if (pasts_[past].pairable && !(c->unit060_->pcr_ & 1)) return nullptr; // ESS has just been cleared
@@ -2040,6 +2096,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 break;
             }
             k.noFall = e.end == Decoded::BRANCH && next + 2 > words;
+            if (k.noFall) k.cut = !page && words < MAXW;
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
             bool second = false;
@@ -2105,7 +2162,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.pa = pa;
         k.past = past;
         k.cfg = cfg_;
-        k.gen = gen_;
+        k.gen = 0;
+        k.xlat = gen_;
+        k.cutAt = pa + (from - (pc & ~15u)) + 2 * words;
         k.atc = atc;
         k.n = (uint8_t)i;
         k.fall = (uint8_t)w;
@@ -2119,7 +2178,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.jumped = fetched(k.base ? 2 : 1, atc);
         const unsigned uops = i + open;
         k.codeAt = (uint16_t)(sizeof(Block) + uops * sizeof(Uop) + (open ? 0 : 2 * sizeof(Way)));
-        const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + 63) & ~(size_t)63;
+        const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + k.lines() * sizeof(Use) + 63) & ~(size_t)63;
         if ((size_t)(top_ - free_) < size) return full_ = true, nullptr;
         Block* const b = reinterpret_cast<Block*>(free_);
         free_ += size;
@@ -2140,6 +2199,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             for (int way = 0; way < 2; way++) wayOf(b->uops() + i - 1, way) = w[way];
         }
         for (unsigned j = 0; j < k.words; j++) b->code()[j] = w_[j];
+        for (unsigned j = 0; j < k.lines(); j++) {
+            b->uses()[j].block = offset(b);
+            b->uses()[j].line = -1;
+        }
+        current(c, *b); // (it is)
         Block*& t = table_[place(pc, past, cfg_)];
         b->chain = t;
         t = b;
@@ -2157,8 +2221,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t cacr = c->cacr_;
         cfg_ = (uint8_t)((cacr & CACR060_EBC ? 1 : 0) | (m.pcr_ & 1) << 1 | (c->sflag_ ? 4 : 0) | (cacr & CACR060_FIC ? 8 : 0));
         const bool atcs = m.atcGen_ != atcGen_;
-        if (atcs || m.codeGen_ != codeGen_) {
+        if (m.codeGen_ != codeGen_) {
             codeGen_ = m.codeGen_;
+            dropLines(c);
+        }
+        if (atcs) {
             atcGen_ = m.atcGen_;
             if (++serial_ == 1u << 24) full_ = true, serial_ = 1; // (the numbers begin again: run() drops the blocks)
         }
