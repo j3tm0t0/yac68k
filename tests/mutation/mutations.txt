@@ -9096,13 +9096,12 @@
 @ m68060/timing_test
 
 [MC68060 timing: an access error in an interrupt takes the interrupt's row]
-- if (MODEL == 6) {
-- t.row = -1;
-+ if (MODEL == 6) {
-= equivalent: t.row is set again below, for every vector (the $B frame is of the 68020 and 68030 only)
+- t.row = frameB ? (int16_t)R_BUS_CYCLE_FAULT_LONG : (int16_t)-1;
++ if (frameB) t.row = (int16_t)R_BUS_CYCLE_FAULT_LONG;
+@ m68060/timing_test
 
 [MC68060 timing: an access error of CAS loses its failed cycle]
-- if (unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase);
+- if (MODEL == 6 && unit060_->time_.own) t.data = (uint16_t)(t.data + unit060_->time_.ownBase);
 @ m68060/timing_test
 
 # The third review of #200
