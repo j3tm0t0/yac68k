@@ -1598,9 +1598,35 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t waits[2];
         int lines;
     };
+    Miss hint_;          // next: from waiting(), or nullptr
+    unsigned hintFirst_;
+    // Whether k, to which a way leads, only waits for lines from memory with its first words: there is no other block then,
+    // and find() is not needed. first, last: as for missed(), which gets k from here then
+    YAC68K_NOINLINE bool waiting(Core* c, Block& k, unsigned first, unsigned last) {
+        hint_.next = nullptr;
+        if (&k == &nowhere_ || k.xlat != gen_ || k.cfg != cfg_ || full_ || (c->cacr_ & CACR060_NAI)) return false;
+        if (first <= last && fits(c, k, first, last, hint_)) {
+            hintFirst_ = first;
+        } else {
+            const Uop* const u = k.uops();
+            if (last || k.lines() < 2 || (16 - (k.pc & 15)) / 2 > (unsigned)u[1].w - u->w + 1 || !fits(c, k, 1, 1, hint_)) return false;
+            hintFirst_ = 1;
+        }
+        hint_.next = &k;
+        return true;
+    }
     // The block for the instruction at `to` after past, if of its lines only those from first to last are not in the cache
     YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, unsigned first, unsigned last, Miss& s) {
         if ((to & 1) || full_ || (c->cacr_ & CACR060_NAI)) return false;
+        if (Block* const k = hint_.next) {
+            if (k->pc == to && k->past == past) {
+                if (first != hintFirst_) return false; // (then crossing() asks)
+                s = hint_;
+                hint_.next = nullptr;
+                return true;
+            }
+            hint_.next = nullptr;
+        }
         const uint32_t x = hash(to, past, cfg_);
         for (uint32_t link = table_[place(x)], next; link; link = next) {
             Block* const k = at(link);
@@ -1815,7 +1841,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                                          end, later, t);
             if (!n) B6_LEAVE;
             counted<WAY>(c, k, u);
-            steps += (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
+            Way& way = const_cast<Way&>(w);
+            way.next = n;
+            way.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
+            steps += way.steps;
             cyc = later;
             b->cur_ = n;
             b->last_ = reinterpret_cast<uintptr_t>(u) | (uintptr_t)WAY;
@@ -1831,6 +1860,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Way now;
         now.next = s.next;
         now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? s.next->jumped : 0)) << 32;
+        if (past == k->after[WAY]) const_cast<Way&>(w).next = now.next, const_cast<Way&>(w).steps = now.steps;
         B6_GO(now, WAY, time);
     }
     // The block at the end of a way that is not known, or was made at another gen_. Nothing has changed yet: then the
@@ -1839,17 +1869,20 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Block* const k = b->cur_;
         Way& w = wayOf(u, WAY);
         const bool branch = WAY || u->fn != &stop;
+        b->hint_.next = nullptr;
         if (!WAY && k->noFall) {
             if (!more(c, *k)) B6_TAIL branchMiss<0>(B6_PASS);
             k->gen = 0; // (find() is to make a longer one)
             B6_LEAVE;
         }
         if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
-        Block* const n = b->find(c, WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base), k->after[WAY]);
+        const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
+        const unsigned second = (to & 15) == 14;
+        Block* const n = b->waiting(c, *w.next, branch ? (WAY ? 0 : second) : 1, branch ? second : 0) ? nullptr : b->find(c, to, k->after[WAY]);
         if (!n && branch) B6_TAIL branchMiss<WAY>(B6_PASS);
         if (!n) {
             Late t;
-            Block* const x = b->crossing(c, k->pc + 2u * ((unsigned)k->fall - k->base), k->after[0],
+            Block* const x = b->crossing(c, to, k->after[0],
                                          (uint32_t)(steps >> 32) + k->fetches[0], end, cyc, t);
             if (!x) B6_LEAVE;
             w.next = x; // as stop()
@@ -1913,8 +1946,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_NOINLINE bool seekJump(Core* c, const Uop* u, Blocks* b, uint32_t to) {
         Block* const k = b->cur_;
         Way& w = wayOf(u, 1);
+        b->hint_.next = nullptr;
         if (to & 1) return false;
-        if (w.target == to && b->again(c, w)) return true;
+        if (w.target == to && (b->again(c, w) || b->waiting(c, *w.next, 0, (to & 15) == 14))) return !b->hint_.next;
         Block* const n = b->find(c, to, k->after[1]);
         if (!n) return false;
         const Way& times = wayOf(u, 0);
@@ -1945,7 +1979,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (OP == JSR && !bsr && (to & 15) == 14) B6_LEAVE; // (the push is between the two lines)
         }
         const Way& times = wayOf(u, 0);
-        uint32_t time = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.target : times.clk;
+        const uint32_t clk = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.target : times.clk;
+        uint32_t time = clk;
         uint16_t past = k->after[1];
         if (!b->longer(u, time, past) || !b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
@@ -1962,6 +1997,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Way now;
         now.next = s.next;
         now.steps = (uint64_t)(k->fetches[1] + s.next->jumped) << 32;
+        if (past == k->after[1]) { // as seekJump()
+            Way& w = wayOf(u, 1);
+            w.next = now.next;
+            w.steps = now.steps;
+            w.target = to;
+            w.clk = clk;
+        }
         steps = all;
         B6_GO(now, 1, time);
     }
@@ -2993,6 +3035,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 b->look(c);
                 if (c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (uint32_t)c->sflag_)) {
                     const uint16_t past = b->number(pastOf(c));
+                    b->hint_.next = nullptr;
                     Block* k = b->full_ ? nullptr : b->find(c, c->pc_, past);
                     uint64_t cyc = c->cycles_;
                     Late t;
