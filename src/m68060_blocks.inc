@@ -122,8 +122,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t next, block;
         int32_t line; // -1: in no list, as the line has changed
     };
-    struct Block {
-        Block* chain;      // in the same place of table_
+    struct alignas(8) Block { // (as the Uops behind it: last_ has flags in the lowest bits)
         uint32_t gen;      // gen_ when it was made or checked last
         uint32_t xlat;     // the gen_ at which its fetches were last known to go to pa
         uint32_t pc, pa;   // its first word; pa: of its line of 16 bytes
@@ -136,6 +135,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t n;         // Uops, without the one at its end that leaves it
         bool noFall, cut;  // the words after the branch were not in the cache; and are not in another page
         bool atc;          // the fetches go through the ATC
+        uint32_t chain;    // the link to the next one in the same place of table_
         Uop* uops() { return reinterpret_cast<Uop*>(this + 1); }
         const Uop* uops() const { return reinterpret_cast<const Uop*>(this + 1); }
         uint16_t* code() { return reinterpret_cast<uint16_t*>(reinterpret_cast<char*>(this) + codeAt); }
@@ -166,7 +166,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     };
     // A block begins in a line of the instruction cache and has no instruction that begins after the next line: MAXI and
     // MAXW (from its long word on) are enough
-    enum { MAXI = 16, MAXW = 32, PLACES = 64, TABLE = 2048, PASTS = 2048, SEEN = 4096 };
+    enum { MAXI = 16, MAXW = 32, PLACES = 64, TABLE = 8192, PASTS = 2048, SEEN = 4096 };
     // Clocks until run() is seen again. At most so many that no field of steps overflows
 #ifdef B6_ALWAYS_TAIL
     enum { LONGEST = 8192 };
@@ -191,7 +191,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     Near near_[3 * PLACES]; // lines of the data cache: reads, then writes (copyback, dirty already)
     Place read_[PLACES], write_[PLACES];
     Block nowhere_;
-    Block* table_[TABLE];
+    // Links to blocks: from bit 20 a part of the hash of the one that it leads to, so that most others are not looked at;
+    // below, its place from this object in units of 64 bytes. 0: none
+    enum : uint32_t { LINK = (1u << 20) - 1 };
+    uint32_t table_[TABLE];
     Past pasts_[PASTS];
     uint32_t pastCount_;
     uint16_t seen_[SEEN];
@@ -208,7 +211,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (size < lost + sizeof(Blocks) + LEAST) return nullptr;
         Blocks* b = reinterpret_cast<Blocks*>(at);
         b->arena_ = reinterpret_cast<char*>(at + ((sizeof(Blocks) + 63) & ~(size_t)63));
-        b->top_ = static_cast<char*>(memory) + size;
+        const size_t reach = (size_t)LINK * 64; // more would have no link
+        b->top_ = size - lost > reach ? reinterpret_cast<char*>(at + reach) : static_cast<char*>(memory) + size;
         b->drop();
         return b;
     }
@@ -229,7 +233,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         nowhere_.gen = 0;
         codeGen_ = atcGen_ = dataCfg_ = 0;
         pastCount_ = 0;
-        for (int i = 0; i < TABLE; i++) table_[i] = nullptr;
+        for (int i = 0; i < TABLE; i++) table_[i] = 0;
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (int i = 0; i < PASTS; i++) pasts_[i].used = 0;
@@ -2346,22 +2350,25 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         return mode <= Unit040::COPYBACK;
     }
     void forget(Block* k) {
-        for (Block** p = &table_[place(k->pc, k->past, k->cfg)]; *p; p = &(*p)->chain)
-            if (*p == k) {
-                *p = k->chain;
-                break;
-            }
+        uint32_t* p = &table_[place(hash(k->pc, k->past, k->cfg))];
+        while (at(*p) != k) p = &at(*p)->chain;
+        *p = k->chain;
         k->gen = 0; // no link leads to it any more
     }
-    static uint32_t place(uint32_t pc, uint32_t past, uint32_t cfg) {
-        const uint32_t x = ((pc >> 1) + cfg * 0x101u) * 0x9e3779b1u ^ past * 0x85ebca6bu;
-        return (x >> 16) & (TABLE - 1);
+    Block* at(uint32_t link) { return reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + (size_t)(link & LINK) * 64); }
+    static uint32_t place(uint32_t hash) { return hash >> 16 & (TABLE - 1); }
+    static uint32_t tagOf(uint32_t hash) { return hash << 16 & ~(uint32_t)LINK; }
+    static uint32_t hash(uint32_t pc, uint32_t past, uint32_t cfg) {
+        return ((pc >> 1) + cfg * 0x101u) * 0x9e3779b1u ^ past * 0x85ebca6bu;
     }
     // The block for the instruction at pc after past; nullptr: none (yet)
     YAC68K_NOINLINE Block* find(Core* c, uint32_t pc, uint16_t past) {
         Block* best = nullptr; // the longest
-        for (Block *k = table_[place(pc, past, cfg_)], *next; k; k = next) {
+        const uint32_t x = hash(pc, past, cfg_);
+        for (uint32_t link = table_[place(x)], next; link; link = next) {
+            Block* const k = at(link);
             next = k->chain;
+            if ((link & ~(uint32_t)LINK) != tagOf(x)) continue;
             if (k->pc != pc || k->past != past || k->cfg != cfg_ || (best && best->words >= k->words)) continue;
             const Current now = k->gen == gen_ ? YES : current(c, *k);
             if (now == YES) best = k;
@@ -2549,9 +2556,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             b->uses()[j].line = -1;
         }
         current(c, *b); // (it is)
-        Block*& t = table_[place(pc, past, cfg_)];
+        const uint32_t x = hash(pc, past, cfg_);
+        uint32_t& t = table_[place(x)];
         b->chain = t;
-        t = b;
+        t = tagOf(x) | offset(b) / 64;
         return b;
     }
 
