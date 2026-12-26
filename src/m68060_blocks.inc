@@ -268,6 +268,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
         forgetPlaces();
     }
+    // In the key of a place of near_ for writes: they go through the store buffer to memory that has a pointer, that of
+    // write_, and into the line if there is one. (Like noKey() it is in the bits 11-4, so no line has this key)
+    enum : uint32_t { THROUGH = 0x800 };
     static uint32_t noKey(uint32_t i) { return (i ^ 1) << 4; } // as Unit040::dropNear()
     void forgetPlaces() {
         for (uint32_t i = 0; i < PAGES; i++) pages_[0][i].key = pages_[1][i].key = NO_PAGE;
@@ -580,6 +583,46 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         v = fromLine<S>(n.line, a);
         return true;
     }
+    template <int S> static YAC68K_ALWAYS_INLINE void toHost(uint8_t* h, uint32_t v) {
+        if (S == 4) {
+            h[0] = (uint8_t)(v >> 24);
+            h[1] = (uint8_t)(v >> 16);
+            h[2] = (uint8_t)(v >> 8);
+            h[3] = (uint8_t)v;
+        } else if (S == 2) {
+            h[0] = (uint8_t)(v >> 8);
+            h[1] = (uint8_t)v;
+        } else {
+            h[0] = (uint8_t)v;
+        }
+    }
+    static YAC68K_ALWAYS_INLINE void nowThrough(Blocks* b, const Place& p, uint32_t a) {
+        Near& n = b->near_[PLACES + ((a >> 4) & (PLACES - 1))];
+        n.key = p.key ^ THROUGH;
+        n.steps = p.steps;
+        n.line = p.line;
+    }
+    // The whole write of an instruction that has not waited for anything, as canStore(), store() and finish(). False:
+    // it goes another way, or waits for the store buffer; then nothing has changed
+    template <int S> static YAC68K_ALWAYS_INLINE bool through(Core* c, const Uop* u, Blocks* b, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps) {
+        const uint32_t i = (a >> 4) & (PLACES - 1);
+        const Near& n = b->near_[PLACES + i];
+        if (n.key != (keyOf<S>(a, b->nearBias_) ^ THROUGH)) return false;
+        const Place& p = b->write_[i];
+        const uint32_t q = 2u + p.waits[S >> 1];
+        uint64_t& free = c->unit060_->time_.busFree;
+        const uint64_t left = ahead(free, cyc);
+        if (YAC68K_UNLIKELY(left > 3 * q)) return false;
+        free = cyc + (left > u->stall ? left : u->stall) + q;
+        steps += n.steps;
+        toHost<S>(p.host + (a & 15), v);
+        if (n.line) toLine<S>(n.line, a, v);
+        return true;
+    }
+    static YAC68K_ALWAYS_INLINE bool throughSplit(const Blocks* b, uint32_t a) {
+        const Near *p, *q;
+        return nearSplit(b->near_ + PLACES, a, b->nearBias_ ^ THROUGH, p, q) && (p->steps & CACHE_STEP); // as cached()
+    }
     template <int S> static YAC68K_ALWAYS_INLINE const Near* nearLine(const Blocks* b, uint32_t a) {
         const Near& n = b->near_[PLACES + ((a >> 4) & (PLACES - 1))];
         return YAC68K_LIKELY(n.key == keyOf<S>(a, b->nearBias_)) ? &n : nullptr;
@@ -615,7 +658,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The same with lines that are near (nearRead(), nearLine()), one page: false: not both
     static YAC68K_ALWAYS_INLINE bool nearSplit(const Near* from, uint32_t a, uint32_t bias, const Near*& p, const Near*& q) {
         p = &from[(a >> 4) & (PLACES - 1)], q = &from[((a + 2) >> 4) & (PLACES - 1)];
-        return (a & 3) == 2 && p->key == ((a & ~15u) | bias) && q->key == (((a + 2) & ~15u) | bias) && (a & 0xffe) != 0xffe;
+        return (a & 3) == 2 && p->key == ((a & ~15u) ^ bias) && q->key == (((a + 2) & ~15u) ^ bias) && (a & 0xffe) != 0xffe;
     }
     static YAC68K_ALWAYS_INLINE bool nearReadSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t, uint32_t& v) {
         const Near *p, *q;
@@ -778,7 +821,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Place* p = &b->write_[(a >> 4) & (PLACES - 1)];
         const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
-            if (S == 4 && (a & 3)) return canSplit(c, u, b, a, cyc, t, true) ? p : nullptr;
+            if (S == 4 && (a & 3)) return throughSplit(b, a) || canSplit(c, u, b, a, cyc, t, true) ? p : nullptr;
             if ((a & (S - 1)) || onBus<S>(b, p, a) || !b->place(c, a, true)) return nullptr;
         }
         return begin(c, u, b, cyc, t) ? p : nullptr;
@@ -807,24 +850,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Unit6& m = *c->unit060_;
         steps += p->steps;
         if (uint8_t* h = p->host) {
-            h += a & 15;
-            if (S == 4) {
-                h[0] = (uint8_t)(v >> 24);
-                h[1] = (uint8_t)(v >> 16);
-                h[2] = (uint8_t)(v >> 8);
-                h[3] = (uint8_t)v;
-            } else if (S == 2) {
-                h[0] = (uint8_t)(v >> 8);
-                h[1] = (uint8_t)v;
-            } else {
-                h[0] = (uint8_t)v;
-            }
+            toHost<S>(h + (a & 15), v);
             const uint32_t w = p->waits[S >> 1];
             if (YAC68K_UNLIKELY(p->precise)) { // busWait060(), and 3 + w
                 waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
                 t.data += 5 + w;
             } else {
                 beside(m, w, cyc, t);
+                nowThrough(b, *p, a);
             }
         }
         if (p->line) {
@@ -886,6 +919,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         p.want = 1;
         p.mask = 0;
         p.key = p.busKey = noKey((a >> 4) & (PLACES - 1));
+        if (write) near_[PLACES + ((a >> 4) & (PLACES - 1))].key = p.key; // (THROUGH: it is of the old one)
         if (blocked_) return false;
         const bool cached = !(bias_ & UNCACHED);
         Page& g = pages_[write][(a >> 12) & (PAGES - 1)];
@@ -1154,9 +1188,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t a = addr<S, D>(c, u->rd, u->imm2, u->xd);
         if (N) {
             const Near* const n = nearLine<S>(b, a);
-            if (YAC68K_UNLIKELY(!n)) B6_TAIL moveToM<S, M, D, false>(B6_PASS);
-            toLine<S>(n->line, a, v);
-            steps += n->steps;
+            if (n) {
+                toLine<S>(n->line, a, v);
+                steps += n->steps;
+            } else if (YAC68K_UNLIKELY(!through<S>(c, u, b, a, v, cyc, steps))) {
+                B6_TAIL moveToM<S, M, D, false>(B6_PASS);
+            }
             moved<S, D>(c, u->rd, a);
             c->template logic<S>(v);
             B6_NEXT(u->clk);
@@ -1194,12 +1231,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t a = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
         if (N) {
             const Near* const n = nearLine<S>(b, a);
-            if (YAC68K_UNLIKELY(!n)) {
+            if (n) {
+                toLine<S>(n->line, a, v);
+                both += n->steps;
+            } else if (YAC68K_UNLIKELY(!through<S>(c, u, b, a, v, cyc + 1, both))) {
                 c->a_[u->rs] = old;
                 B6_TAIL moveMem<S, false>(B6_PASS);
             }
-            toLine<S>(n->line, a, v);
-            steps = both + n->steps;
+            steps = both;
         } else if (S == 4 && (a & 3) && nearWriteSplit(b, a, v, both, t)) {
             steps = both;
         } else {
@@ -1549,9 +1588,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Late t;
         if (N) {
             const Near* const n = nearLine<4>(b, sp);
-            if (YAC68K_UNLIKELY(!n)) B6_TAIL link<false>(B6_PASS);
-            toLine<4>(n->line, sp, v);
-            steps += n->steps;
+            if (n) {
+                toLine<4>(n->line, sp, v);
+                steps += n->steps;
+            } else if (YAC68K_UNLIKELY(!through<4>(c, u, b, sp, v, cyc, steps))) {
+                B6_TAIL link<false>(B6_PASS);
+            }
         } else {
             const Place* const p = canStore<4>(c, u, b, sp, cyc, t);
             if (!p) B6_SLOW;
@@ -1649,9 +1691,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t v = addrOf<4>(c, u->ms, u->rs, u->imm, u->xs), a = c->a_[7] - 4;
         if (N) {
             const Near* const n = nearLine<4>(b, a);
-            if (YAC68K_UNLIKELY(!n)) B6_TAIL pea<false>(B6_PASS);
-            toLine<4>(n->line, a, v);
-            steps += n->steps;
+            if (n) {
+                toLine<4>(n->line, a, v);
+                steps += n->steps;
+            } else if (YAC68K_UNLIKELY(!through<4>(c, u, b, a, v, cyc, steps))) {
+                B6_TAIL pea<false>(B6_PASS);
+            }
             c->a_[7] = a;
             B6_NEXT(u->clk);
         }
