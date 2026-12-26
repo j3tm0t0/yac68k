@@ -2145,7 +2145,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             w_[words++] = (uint16_t)(v >> 16);
             w_[words++] = (uint16_t)v;
         }
-        if (words < ((pc & 2) >> 1) + 2) return nullptr;
+        // (that the first instruction needs more is known without decode())
+        const unsigned first = (pc & 2) >> 1;
+        if (words < first + 2) return nullptr;
+        const unsigned least = first + (unsigned)Core::words060(w_[first], w_[first + 1]);
+        const int line = w_[first] >> 12;
+        if (least > words || (least + 2 > words && (line < 4 || line > 6))) return nullptr;
         STAT(3, pc);
         for (unsigned i = words; i < MAXW; i++) w_[i] = 0;
         Timing060& m = c->unit060_->time_;
@@ -2155,6 +2160,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t oldPc = c->pc_, oldInstr = c->frameInstr_;
         const bool flow = c->flow_;
 
+        const unsigned at0 = pc & 12; // of w_ in the line
         Block k;
         uint32_t clk[2] = {0, 0}, target = 0;
         k.after[0] = k.after[1] = 0;
@@ -2173,7 +2179,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             u.clk = u.row = u.stall = u.odd = 0;
             d.end = Decoded::ON;
             used = w + 2;
-            if (i == MAXI || w + 2 > words) {
+            // Blocks end with the second line of the cache: then few depend on whether later ones are there
+            if (i == MAXI || w + 2 > words || (i && at0 + 2 * w >= 32)) {
                 break;
             }
             const uint32_t at = pc + 2 * (w - k.base);
