@@ -1,7 +1,7 @@
 // What the core of the MC68060 keeps about each opcode (Fact060 in src/m68k_core.h, through the hook Facts68060): the
 // table against the function that fills it, and the length of an instruction from its opcode and first extension word
-// against the PC after it has run. Also that the end of a branch depends on nothing but whether it branched. The times
-// themselves are checked by timing_test and timing_rules_test.
+// against the PC after it has run. Also that no branch has a flag that would need endVaries060(). The times themselves
+// are checked by timing_test and timing_rules_test.
 #include <stdio.h>
 #include <string.h>
 
@@ -41,16 +41,17 @@ int main() {
     // The first extension word and the next ones. The formats of the FPU's operands in memory; FMOVE and FMOVEM of its
     // control registers; its registers; STOP and LPSTOP with S set
     static const uint16_t words[][2] = {
-        {0x0010, 0x0010}, {0x0000, 0x0010}, {0x2700, 0x2700}, {0x01c0, 0x2700}, {0x4000, 0x4000}, {0x4400, 0x4000},
-        {0x4800, 0x4000}, {0x5000, 0x4000}, {0x5400, 0x4000}, {0x5800, 0x4000}, {0x6000, 0x0010}, {0x6400, 0x0010},
-        {0x6800, 0x0010}, {0x7000, 0x0010}, {0x7400, 0x0010}, {0x7800, 0x0010}, {0x8400, 0x0010}, {0x8800, 0x0000},
-        {0x9000, 0x0000}, {0x9800, 0x0000}, {0xa400, 0x0010}, {0xb000, 0x0010}, {0xd001, 0x0010}, {0xf001, 0x0010},
+        {0x0010, 0x0010}, {0x0000, 0x0010}, {0x2700, 0x2700}, {0x01c0, 0x2700}, {0x4000, 0x4000},
+        {0x4400, 0x4000}, {0x4800, 0x4000}, {0x5000, 0x4000}, {0x5400, 0x4000}, {0x5800, 0x4000},
+        {0x6000, 0x0010}, {0x6400, 0x0010}, {0x6800, 0x0010}, {0x7000, 0x0010}, {0x7400, 0x0010},
+        {0x7800, 0x0010}, {0x8000, 0x0010}, {0x8400, 0x0010}, {0x8800, 0x0000}, {0x9000, 0x0000},
+        {0x9800, 0x0000}, {0xa400, 0x0010}, {0xb000, 0x0010}, {0xd001, 0x0010}, {0xf001, 0x0010},
         {0xe001, 0x0010}};
     int checked = 0, unseen = 0;
     for (int op = 0; op < 65536; op++) {
-        // The end of a branch looks only at whether it branched, and that of the others does not know its row
+        // endBranch060() looks at neither the extension word nor TIME, and endVaries060() does not know branches
         const unsigned varies = Facts68060::known((uint16_t)op).varies;
-        expect("branch", "depends on more than whether it branched",
+        expect("branch", "has another flag in varies",
                !(varies & Fact060::BRANCH) || varies == Fact060::BRANCH);
         bool ran = false;
         for (const uint16_t* w : words) {
@@ -77,7 +78,14 @@ int main() {
                 char name[40];
                 snprintf(name, sizeof name, "%04x %04x", op, w[0]);
                 const uint32_t length = 2 * (uint32_t)Facts68060::words((uint16_t)op, w[0]);
-                if (branch && r.pc != CODE + length) continue; // it branched; it falls through with other flags
+                if (branch) {
+                    const bool fbcc = (op & 0xf000) == 0xf000;
+                    const int size = fbcc ? (op & 0x40 ? 4 : 2) : (op & 0xff) == 0 ? 2 : (op & 0xff) == 0xff ? 4 : 1;
+                    const uint32_t to = size == 1   ? (uint32_t)(int8_t)op
+                                        : size == 2 ? (uint32_t)(int16_t)w[0]
+                                                    : (uint32_t)w[0] << 16 | w[1];
+                    if (r.pc == CODE + 2 + to) continue; // it branched; it falls through with other flags
+                }
                 check(name, "length", r.pc - CODE, length);
                 ran = true;
                 break;
