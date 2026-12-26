@@ -342,6 +342,28 @@ void testCdis() {
     check(name, "saveCacheState(): not for the 68030 yet", m.cpu.saveCacheState(c), false);
 }
 
+// A short branch discards a failed prefetch. CDIS still bypasses a cached target while the fault is pending.
+void testBranchPastFailedFetch() {
+    const char* name = "CDIS on a branch past a failed fetch";
+    Machine m;
+    setCacr(m.cpu, EI);
+    start(m.cpu, CODE + 12);
+    steps(m.cpu, 1); // cache the NOP at CODE + 16
+    start(m.cpu, CODE + 12);
+    steps(m.cpu, 1);
+    check(name, "target cached", readLong(CODE + 16), false);
+
+    mem.put(CODE + 16, 2, 0x7207); // MOVEQ #7,D1
+    mem.put(CODE + 2, 2, 0x600c); // BRA.S to CODE + 16
+    m.cpu.setCacheDisabled(true);
+    mem.failAddr = CODE + 4;
+    start(m.cpu, CODE);
+    steps(m.cpu, 3);
+    check(name, "prefetch failed", mem.failAddr, 0xffffffff);
+    check(name, "target read from the Bus", readLong(CODE + 16), true);
+    check(name, "MOVEQ ran", regs(m.cpu).d[1], 7);
+}
+
 // Reset clears all entries and CACR (UM30 6-20)
 void testReset() {
     const char* name = "reset";
@@ -707,6 +729,7 @@ int main() {
     testClear();
     testCeiIndex();
     testCdis();
+    testBranchPastFailedFetch();
     testReset();
     testStale();
     testBusError();

@@ -9,9 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- Faster register operands, simple addressing modes and tests of the T and F conditions. Instruction fetches
-  and timing also take fewer host instructions on the 68020 and later. Emulated cycles and bus accesses are
-  unchanged. See [Size and speed of the models](docs/platforms.md#size-and-speed-of-the-models) for measurements.
+- The mixed loop in `yac68k_bench` uses fewer host instructions than in 1.2.0 on all models tested with Apple
+  Clang on arm64. The code size of `m68k.cpp.o` increased by about 6–7% with this compiler. Emulated cycles and
+  bus accesses are unchanged. See [Size and speed of the models](docs/platforms.md#size-and-speed-of-the-models).
 
 ## 1.2.0 (2026-12-26)
 

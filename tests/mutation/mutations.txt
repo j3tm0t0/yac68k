@@ -2384,6 +2384,11 @@
 + const uint32_t tag = addr & ~0xffu;
 @ m68030/icache_test
 
+[68020: the instruction cache ignores CDIS with a pending prefetch fault]
+- const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_;
++ const bool on = MODEL == 2 && (cacr_ & 1);
+@ m68020/cache_test
+
 [68030: the instruction cache ignores CDIS]
 - if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc);
 + if (MODEL == 3 && (cacr_ & 1)) return fetchLong030(addr, fc);

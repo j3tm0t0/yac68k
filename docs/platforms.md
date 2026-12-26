@@ -105,7 +105,7 @@ for each platform in the job summary. In one run (CI machines, so only a rough c
 
 ## Size and speed of the models
 
-The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, at commit `66551a5b`. For each model
+The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, with PR #310. For each model
 and mode we counted the host instructions retired for 100 million emulated cycles with
 `/usr/bin/time -l ./yac68k_bench fixed MODE 100 MODEL`. This includes startup. Small differences of a few tenths
 of a percent can depend on the build and the run. Elapsed time also depends on the host and its load.
@@ -115,7 +115,7 @@ of a percent can depend on the build and the run. Elapsed time also depends on t
 cycle counts only when the emulated cycles per instruction (cpi) agree. The suffix `c` enables caches, `m` enables
 the MMU with 4 KB pages and `cm` enables both.
 
-### Against 1.2.0
+### PR #310 against 1.2.0
 
 Both builds include all models. The benchmark runs the same mixed loop in each. Register operands, simple
 addressing modes and conditions T and F take shorter paths. The 68020 and later also have changes to instruction
@@ -154,7 +154,25 @@ Adding `YAC68K_WITH_68060` to the same sources, with the other options unchanged
 
 ### Against 1.1.0
 
-Both builds enable just the 68010 and 68020 in addition to the 68000.
+All three builds enable just the 68010 and 68020 in addition to the 68000. The mixed loop takes the same
+number of emulated cycles per instruction in each build, so the fixed-cycle runs do the same work.
+
+#### 1.2.0 against 1.1.0
+
+The measurements published with 1.2.0 used 300 million emulated cycles per run.
+
+| Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | ---: | ---: | ---: |
+| 68000 | -4.2% | -7.0% | -3.5% |
+| 68010 | -2.9% | -2.8% | -0.1% |
+| 68020 | -25.6% | -24.3% | -20.1% |
+
+Compared with the code before work on the 68060 began, the 1.2.0 measurements showed 3 to 28% more host
+instructions per emulated instruction on the 68030 for its timing (#276) and bus error frames (#140), and
+5 to 28% more on the 68040 for its timing (#261). Both models track overlapping stages, writes and fetches.
+See [Time of the 68030](../README.md#time-of-the-68030) and [Time of the 68040](../README.md#time-of-the-68040).
+
+#### PR #310 against 1.1.0
 
 | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
 | --- | ---: | ---: | ---: |
@@ -189,8 +207,8 @@ million instructions of the mixed loop, rounded here to two decimals. The other 
 
 Object sizes in bytes. The 64-bit host is macOS arm64. The 32-bit target is ARM Cortex-M3 with
 `arm-none-eabi-g++` and the `jmp_buf` of [the bare-metal test](../tests/baremetal/baremetal_setjmp.h).
-Alignment and the size of `jmp_buf` depend on the target. Library sizes are for the macOS Release builds
-above (1 KB = 1,000 bytes).
+Alignment and the size of `jmp_buf` depend on the target. On i386, 64-bit integers require only 4-byte
+alignment and `sizeof(Cpu)` is 6,212 bytes. Library sizes are for the macOS Release builds above (1 KB = 1,000 bytes).
 
 | | 1.1.0 | now |
 | --- | ---: | ---: |
