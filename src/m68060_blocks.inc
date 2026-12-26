@@ -995,7 +995,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->why_ = AGAIN;
     }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
-    // of another long word: that comes now. cyc: when it began
+    // of another long word: that comes now (Uop::opcode: that fetch was before the write). cyc: when it began
     static YAC68K_NOINLINE void fetchAfter(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, const Late& t) {
         const Block& k = *b->cur_;
         const uint16_t* const code = k.code();
@@ -1038,7 +1038,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->template logic<S>(v);                                                                                       \
         cyc += t.waited;                                                                                               \
         if (done == DONE) B6_FINISH(t);                                                                                \
-        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1)) return fetchAfter(c, u, cyc - t.waited, b, steps, t);           \
+        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1) && !u->opcode) return fetchAfter(c, u, cyc - t.waited, b, steps, t);           \
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
         cyc += time;                                                                                                   \
@@ -1060,7 +1060,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         Late t;
         const Place* const p = canStore<S>(c, u, b, a, cyc, t);
-        if (!p && D == IX) B6_SLOW;
+        if (!p && (D == IX || D == PCX)) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
         moved<S, D>(c, u->rd, a);
@@ -1077,7 +1077,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (N) B6_TAIL moveMem<S, false>(B6_PASS);
             movedOf<S>(c, u->ms, u->rs, from);
             const uint32_t to = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
-            const bool ok = u->ms == IX || u->ms == PCX || u->md == IX ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
+            const bool ok = u->ms == IX || u->ms == PCX || u->md == IX || u->md == PCX ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
                                                                        : loadFor<S, true>(c, u, b, from, to, cyc, both, t, v);
             c->a_[u->rs] = old;
             if (!ok) B6_SLOW;
@@ -1097,7 +1097,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint64_t none = steps;
             steps = both;
             t.passed = 1;
-            if (!p && (u->ms == IX || u->ms == PCX || u->md == IX)) {
+            if (!p && (u->ms == IX || u->ms == PCX || u->md == IX || u->md == PCX)) {
                 c->a_[u->rs] = old;
                 steps = none;
                 B6_SLOW;
@@ -1898,6 +1898,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         case PD: return &moveToM<S, M, PD, true>;
         case D16: return &moveToM<S, M, D16, true>;
         case IX: return &moveToM<S, M, IX, true>;
+        case PCX: return &moveToM<S, M, PCX, true>;
         default: return &moveToM<S, M, ABS, true>;
         }
     }
@@ -2050,8 +2051,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (ext & 0x0100) { // the full format
                 static const uint8_t more[4] = {0, 0, 1, 2};
                 const int bd = more[(ext >> 4) & 3];
-                if ((ext & 0xcf) || !(ext & 0x30)) e.m = -1; // an indirect one, without a register, or not legal
-                e.k = base + (bd == 2 ? (uint32_t)w[n] << 16 | w[n + 1] : bd ? sext16(w[n]) : 0);
+                if (ext & 0x80) e.m = PCX;                   // without the base register
+                if ((ext & 0x4f) || !(ext & 0x30)) e.m = -1; // an indirect one, without the index register, or not legal
+                e.k = (ext & 0x80 ? 0 : base) + (bd == 2 ? (uint32_t)w[n] << 16 | w[n + 1] : bd ? sext16(w[n]) : 0);
                 n += bd + more[ext & 3];
             }
             e.fault = (uint8_t)(n - 1);
