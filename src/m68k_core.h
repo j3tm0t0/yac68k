@@ -29,7 +29,26 @@ namespace mmu060 { // the bits of the fault status long word that a translation 
 static constexpr uint32_t PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, WP = 0x80, TWE = 0x40, TTR = 8;
 } // namespace mmu060
 
-struct Res060; // src/m68060_timing.inc
+struct Given060; // src/m68060_timing.inc
+
+// What an opcode of the 68060 says about its instruction's time and resources (Core::fact060()), as masks of registers
+// (bit 0-7 Dn, 8-15 An; see Res060 in src/m68060_timing.inc)
+struct Fact060 {
+    // flags: it may go to the secondary pipeline (but for its registers); it may have one beside it; it has an operand
+    // in memory; exec is an An loaded from memory; it is a Bcc, which may have one beside it if it falls through
+    enum : uint8_t { SECOND = 1, FIRST = 2, MEMORY = 4, LOADED = 8, BCC = 16 };
+    // varies: what decides besides the opcode. BRANCH: about the time whether it branched; TIME: about the time what
+    // it did; EXTENSION: about all its first extension word
+    enum : uint8_t { BRANCH = 1, TIME = 2, EXTENSION = 4 };
+    uint16_t ab, exec;  // used in the integer unit; changed there
+    uint16_t quick;     // changed registers that an address can use without a stall
+    uint8_t base, addr; // the An used for addresses, and changed by them
+    uint16_t clocks;    // the time of its row; BRANCH, TIME: the number of the row
+    uint8_t row;        // Row060::flags
+    uint8_t flags, varies;
+    uint8_t moveL, opL, moveDx; // as in Res060
+};
+static_assert(sizeof(Fact060) == 16, "no padding");
 
 // The object with the units of the 68040 or the 68060. Not std::conditional: bare metal builds have no <type_traits>
 template <int MODEL> struct UnitOf {
@@ -96,7 +115,13 @@ public:
     static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
     // 68020: what the end of an instruction needs of an entry without looking at the row (quickTime020()): the time of
     // its row, and in bits 63-56 which effective address table it adds, or how its time is found
-    static uint64_t timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
+    static uint64_t timeEntry_[MODEL >= 2 && MODEL != 6 ? MAX_HANDLERS : 1];
+    // 68060: for each opcode the number of its record, each distinct record once (src/m68060_timing.inc): with 16
+    // bytes for each opcode it would take 1 MB, for a gain of 1%
+    static constexpr int MAX_FACTS060 = MODEL == 6 ? 4352 : 1;
+    static uint16_t factIndex060_[MODEL == 6 ? 65536 : 1];
+    static Fact060 facts060_[MAX_FACTS060];
+    static int factCount060_;
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -249,7 +274,12 @@ public:
     void finishTiming040();
     // The 68060's (src/m68060_timing.inc)
     static uint16_t classify060(uint16_t op);
-    static void noteEntry060(int entry, uint16_t code);
+    static Fact060 fact060(uint16_t op, int code, const Given060& g);
+    static int eaWords060(int f, int immediate);
+    static int words060(uint16_t op, uint16_t ext);
+    static void noteFact060(uint16_t op, int code, bool instruction);
+    static const Fact060& factOf060(uint16_t op);
+    Given060 given060() const;
     void noteIndexed060(uint16_t ext);
     uint64_t now060() const;
     bool waitUntil060(uint64_t end, unsigned limit);
@@ -264,21 +294,17 @@ public:
     void walk060(int unit);
     void misaligned060(uint32_t addr, int size, uint8_t mode, bool write);
     void beginUnit060();
-    void beginInstr060(uint16_t op);
-    int eaKind060(int f, int slot) const;
-    int eaTime060(int f, int slot) const;
-    int rowTime060(uint16_t op, unsigned& flags);
+    const Fact060& beginInstr060(uint16_t op);
     int exceptionTime060(int vector, uint16_t op);
-    int fpTime060(uint16_t op, bool& beside) const;
     void fpOperand060(uint32_t addr, int len);
-    void charge060(int clocks, unsigned flags);
-    YAC68K_ALWAYS_INLINE void endInstr060();
+    void charge060(int clocks, unsigned flags, int rest = 0);
+    YAC68K_ALWAYS_INLINE void endInstr060(const Fact060& f);
+    void endVaries060(const Fact060& known);
+    void endBranch060(const Fact060& f);
     void finishTiming060();
     void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
-    void eaRes060(int f, int slot, Res060& r) const;
-    void resources060(uint16_t op, Res060& r) const;
-    int dispatch060(uint16_t op, int clocks);
+    int dispatch060(const Fact060& f, unsigned index, unsigned slow, int clocks, int allows = 0);
     // The 68030's (src/m68030_timing.inc). Parts030: the rows of a unit (see charge030()), op 0 for none
     struct Parts030 {
         uint64_t ea = 0, op = 0;
@@ -1054,6 +1080,16 @@ YAC68K_TABLE_STRUCT(Table68030, 3);
 YAC68K_TABLE_STRUCT(Table68040, 4);
 YAC68K_TABLE_STRUCT(Table68060, 6);
 #undef YAC68K_TABLE_STRUCT
+
+// For the tests, in builds with YAC68K_WITH_68060: the records of the opcodes, and the function that they come from
+struct Facts68060 {
+    static int count();
+    static int maxFacts();
+    static const Fact060& known(uint16_t op);
+    // op has to be an instruction with a time (not vector 61)
+    static Fact060 of(uint16_t op, uint16_t ext);
+    static int words(uint16_t op, uint16_t ext); // the length
+};
 
 } // namespace detail
 } // namespace m68k
