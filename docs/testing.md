@@ -602,6 +602,27 @@ The check fails, with status 1, for each of these:
 It also stops if the unchanged core does not pass the tests, if two copies of it compile to different code (then
 `NOT COMPILED` could not be found), or if a test includes a file of `src/` or `include/` by an absolute path.
 
+## Two versions of the 68060
+
+`tests/equiv060/run.sh` shows whether the 68060 of a source tree does exactly what that of 1.2.1 does, or of another
+version (`BASE=...`): for a change that has to leave the behaviour as it is, such as one for speed. It builds the same
+program with each library and runs random programs in both: with the caches, the MMU and the FPU in many settings,
+exceptions, bus errors, interrupts, code that changes, `run()` with slices of all lengths, and saved states that go on in
+another `Cpu`. It compares every Bus call with its `Cpu::cycles()`, what `step()` and `run()` return, the registers, all
+saved states and the memory. After a difference it shows the first one.
+
+```sh
+tests/equiv060/run.sh .                    # this tree, 2000 programs; some seconds
+FIRST=2000 tests/equiv060/run.sh . 100000  # others, and more of them
+PC=1 tests/equiv060/run.sh .               # Cpu::pc() inside the Bus calls too
+tests/equiv060/run.sh stats                # what the programs do: instructions, vectors, hits, pairs, stalls
+tests/equiv060/mutate.py                   # does it find errors? Makes those of mutations.txt, one at a time
+```
+
+`m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 100 of the programs and compares one hash of everything with that of
+1.2.1, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
+there, after `run.sh` has shown that only what was meant is different.
+
 ## SingleStepTests/m68000
 
 The test data is not part of this repository. `tests/sst/fetch.sh` fetches it with git at the pinned commit

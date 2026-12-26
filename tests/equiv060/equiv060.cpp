@@ -9,6 +9,9 @@
 //     -s               no hashes: what the programs do (instructions, vectors, hits, pairs, stalls), counted with step()
 //     -e PERCENT       the length of a seed: percent of the normal number of slices
 //     -p               Cpu::pc() in the Bus calls too
+//     -x HASH          exit status 1 if the hash of all seeds together is not this one: the test m68060_equiv_test, with
+//                      the hash of 1.2.1. A change that is meant to change the 68060 (or program.h) puts the new one in
+//                      CMakeLists.txt, after run.sh has shown that nothing else changed
 //
 // Compared: every Bus call with its address, size, value, function code and Cpu::cycles() at that moment; what step()
 // and run() return; the registers and cycles() after each of them; and regularly CpuState, Mmu060State, Cache060State,
@@ -418,7 +421,7 @@ struct Seed {
         st.system = r.one(3) ? 0 : 1 + r.below(15);
         st.selfModify = r.one(3) ? 0 : 1 + r.below(r.one(3) ? 40 : 12);
         st.walks = r.one(3) ? 0 : 1 + r.below(20);
-        st.faulty = r.one(3) ? 0 : 1 + r.below(12);
+        st.faulty = r.one(4) ? 0 : 2 + r.below(r.one(4) ? 60 : 20);
         st.collide = r.below(3) * 40;
         st.misaligned = r.one(3) ? 0 : r.below(30);
         const uint32_t profile = r.below(10);
@@ -803,23 +806,36 @@ struct Seed {
 int main(int argc, char** argv) {
     int first = 1, last = 0, percent = 100, i = 1;
     bool each = false;
+    const char* expected = nullptr;
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-c")) each = true;
         else if (!strcmp(argv[i], "-s")) counting = true;
         else if (!strcmp(argv[i], "-p")) withPc = true;
+        else if (!strcmp(argv[i], "-x") && i + 1 < argc) expected = argv[++i];
         else if (!strcmp(argv[i], "-e") && i + 1 < argc) percent = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-t") && i + 2 < argc) first = atoi(argv[i + 1]), last = atoi(argv[i + 2]), i += 2;
         else break;
     }
     if (i >= argc || argv[i][0] == '-') {
-        fprintf(stderr, "equiv060 [-c] [-s] [-p] [-e PERCENT] [-t FIRST LAST] SEED [COUNT]\n");
+        fprintf(stderr, "equiv060 [-c] [-s] [-p] [-e PERCENT] [-x HASH] [-t FIRST LAST] SEED [COUNT]\n");
         return 2;
     }
     const uint64_t seed = strtoull(argv[i], nullptr, 0), count = i + 1 < argc ? strtoull(argv[i + 1], nullptr, 0) : 1;
+    uint64_t all = 0;
     for (uint64_t s = seed; s < seed + count; s++) {
         Seed one(s);
         one.run(s, percent, first, last, each);
+        all = (all ^ hash) * 0x9e3779b97f4a7c15ull;
+        all ^= all >> 32;
     }
     if (counting) printStats();
+    if (expected) {
+        char text[17];
+        snprintf(text, sizeof text, "%016llx", (unsigned long long)all);
+        const bool same = !strcmp(text, expected);
+        printf("all: %s, %s\n", text,
+               same ? "PASS" : "FAIL: the 68060 does not do what it did (tests/equiv060/run.sh shows where)");
+        return same ? 0 : 1;
+    }
     return 0;
 }
