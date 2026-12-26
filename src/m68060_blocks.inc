@@ -202,6 +202,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t mode, waits[3];
     };
     enum : uint32_t { PAGES = 32, NO_PAGE = ~0u };
+    struct None { // build() has made nothing. pc: odd, if there is none
+        uint32_t pc, what, code, gen;
+    };
+    enum { NONES = 256 };
+    None none_[NONES];
     Page pages_[2][PAGES]; // for reads, for writes
     Block nowhere_;
     struct Undo {
@@ -266,6 +271,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
+        for (int i = 0; i < NONES; i++) none_[i].pc = 1;
         forgetPlaces();
     }
     // In the key of a place of near_ for writes: they go through the store buffer to memory that has a pointer, that of
@@ -2969,7 +2975,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // first, last: these lines of it may be in memory only, and then it is not to be used before they are read. nullptr if
     // it has none of them
+    // (There are places in loops where no block can begin: that is known until a line of the instruction cache changes.
+    // If it is not true any more, only time is lost)
     Block* build(Core* c, uint32_t pc, uint16_t past, unsigned first = 1, unsigned last = 0) {
+        None& n = none_[((pc >> 1) ^ past * 5u) & (NONES - 1)];
+        const uint32_t code = c->unit060_->codeGen_, what = (uint32_t)past << 16 | first << 8 | last;
+        if (n.pc == pc && n.what == what && n.code == code && n.gen == gen_) return nullptr;
+        Block* const k = make(c, pc, past, first, last);
+        if (!k && !full_) n.pc = pc, n.what = what, n.code = code, n.gen = gen_;
+        return k;
+    }
+    YAC68K_NOINLINE Block* make(Core* c, uint32_t pc, uint16_t past, unsigned first, unsigned last) {
         uint32_t pa;
         bool atc;
         if (!codeAt(c, pc & ~15u, pa, atc)) return nullptr;
