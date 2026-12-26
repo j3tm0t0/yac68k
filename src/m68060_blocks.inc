@@ -468,8 +468,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t data = 0, slack = 0, busSlack = NO_LIMIT, passed = 0;
         uint32_t waits = 0;  // of reads, which cycles() has at once
         uint64_t waited = 0; // Cpu::addCycles() in a callback
-        uint32_t lineSlack = NO_LIMIT; // of a line that this instruction reads
-        bool began = false;
+        bool began = false;  // it found a line being read, or has read one itself. Then:
+        uint32_t lineSlack;  // as busSlack, for the rest of that line
         uint32_t misread = 1; // the address of a misaligned read (misaligned060())
         enum : uint32_t { NO_LIMIT = 0xffff };
     };
@@ -543,6 +543,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         if (u->odd & SECOND) return false;
         t.began = true;
+        t.lineSlack = Late::NO_LIMIT;
         t.data = t.slack = left;
         return true;
     }
@@ -719,7 +720,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE bool finish(Core* c, const Uop* u, Blocks* b, const Late& t, uint32_t& time) {
         time = u->clk;
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
-        if (u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
+        if (YAC68K_UNLIKELY(t.began) && u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         if (YAC68K_LIKELY(!t.data)) return false;
         time = u->row + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         if (t.slack) {
@@ -1655,7 +1656,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (N || OP == JMP) B6_GO(w, 1, w.clk);
         uint32_t time = w.clk;
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
-        if (u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
+        if (YAC68K_UNLIKELY(t.began) && u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         if (t.data) time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         B6_GO(w, 1, time);
     }
