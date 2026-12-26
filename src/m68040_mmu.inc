@@ -125,6 +125,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
         }
     }
     u.known_[unit][i] = known;
+    if (unit) u.codeGen_++;
 }
 
 // The host memory of an operand of size bytes (1, 2 or 4) with function code 1, 2, 5 or 6, in a page known to be a fast
@@ -519,7 +520,7 @@ template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
         for (int unit = 0; unit < 2; unit++)
             for (int i = 0; i < 64; i++)
                 if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
-                    u.atcTag_[unit][i] = 0;
+                    u.atcTag_[unit][i] = 0, u.codeGen_++;
     }
     refetch();
 }
@@ -543,7 +544,7 @@ template <int MODEL> void Core<MODEL>::opPtest040(uint16_t op) {
             bool hit;
             int i = slot040(la, fc, hit);
             if (hit) {
-                u.atcTag_[unit][i] = 0;
+                u.atcTag_[unit][i] = 0, u.codeGen_++;
                 i = slot040(la, fc, hit);
             }
             u.mmu_.mmusr = transparent ? mmu040::T | mmu040::R : loadAtc040(i, la, fc, !(op & 0x20));

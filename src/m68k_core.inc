@@ -1009,6 +1009,9 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
 // The instruction loop of run(). Kept apart from the setjmp: in the same function, `this` and other values cannot stay
 // in registers and are read from memory each time
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::runUntil(uint64_t end) {
+#ifdef YAC68K_BLOCKS
+    if (MODEL == 6) return Blocks::run(this, end);
+#endif
     while (cycles_ < end && execOne()) {
     }
 }
@@ -1293,5 +1296,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68060_core.inc"
 #include "m68060_fault.inc"
 #include "m68060_mmu.inc"
+#include "m68060_blocks.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

@@ -105,6 +105,7 @@ public:
 #ifdef YAC68K_CHECK_ATTENTION
     static void attentionMismatch();
 #endif
+    struct Blocks; // src/m68060_blocks.inc
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end

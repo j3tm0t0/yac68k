@@ -23,13 +23,16 @@ struct Unit040 {
     enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
     uint8_t* host_[2][64] = {};
     uint8_t known_[2][64] = {}, way_[2][16] = {};
+    uint32_t codeGen_ = 1; // counts the changes of the instruction cache and the ATCs
     bool anyHost_ = false; // HOST_READ was set for an entry: without fast pages no access looks for one
     uint8_t atcCounter_[2] = {}; // of the ATCs
     void forgetXlat() {
+        codeGen_++;
         for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
         anyHost_ = false;
     }
     void flushAtcs() {
+        codeGen_++;
         for (int i = 0; i < 64; i++) atcTag_[0][i] = atcTag_[1][i] = 0;
     }
     uint32_t physical_[2] = {}; // of the operand in progress, on its first and second page
@@ -73,6 +76,7 @@ template <int SETS> struct CacheUnit040 : Unit040 {
     uint32_t cacheTag_[2][4 * SETS] = {};
     uint32_t cacheData_[2][4 * SETS][4]; // read only where a tag is valid, so not initialized
     void clearCaches() {
+        codeGen_++;
         for (int i = 0; i < 4 * SETS; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
         cacheCounter_[0] = cacheCounter_[1] = 0;
     }

@@ -1046,6 +1046,7 @@ template <int MODEL> int Core<MODEL>::stallUnit060(int stall) {
 // The dispatch of the instruction op that took clocks: 0 if it goes to the secondary pipeline beside the one before
 // (UM60 10.1, with PCR ESS set), else the stall of a register that the dispatch before changed and that it uses in an
 // address (10.2, 3.) is added
+static bool pairedNow060;
 template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
     Timing060& m = unit060_->time_;
     Res060 r;
@@ -1060,6 +1061,7 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         // Test 6, and its two exceptions: the pOEP is MOVE.L to Rx; or <op>.L to Dx and this is MOVE.L Dx,<mem>
         paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
     }
+    pairedNow060 = paired;
     // The registers changed: the results that the instruction names (by its opcode and extension word, not by value)
     const uint16_t changed = (uint16_t)(r.exec | r.addr);
     if (paired) {
