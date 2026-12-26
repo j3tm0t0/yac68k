@@ -204,9 +204,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum : uint32_t { PAGES = 32, NO_PAGE = ~0u };
     struct None { // build() has made nothing. pc: odd, if there is none
         uint32_t pc, what, code, gen;
+        uint32_t op; // its first word if that is why, for any past; or NO_OP
     };
-    enum { NONES = 256 };
+    enum : uint32_t { NONES = 256, NO_OP = 0x10000 };
     None none_[NONES];
+    uint32_t noOp_; // make(): as None::op
     Page pages_[2][PAGES]; // for reads, for writes
     uint32_t pagesUsed_[2], used_[2][PLACES / 32]; // bits: those of pages_, read_ and write_ that may have a key
     Block nowhere_;
@@ -272,7 +274,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
-        for (int i = 0; i < NONES; i++) none_[i].pc = 1;
+        for (uint32_t i = 0; i < NONES; i++) none_[i].pc = 1;
         for (int unit = 0; unit < 2; unit++) {
             pagesUsed_[unit] = ~0u;
             for (uint32_t n = 0; n < PLACES / 32; n++) used_[unit][n] = ~0u;
@@ -3008,12 +3010,31 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // (There are places in loops where no block can begin: that is known until a line of the instruction cache changes.
     // If it is not true any more, only time is lost)
     Block* build(Core* c, uint32_t pc, uint16_t past, unsigned first = 1, unsigned last = 0) {
-        None& n = none_[((pc >> 1) ^ past * 5u) & (NONES - 1)];
+        None& n = none_[(pc >> 1) & (NONES - 1)];
         const uint32_t code = c->unit060_->codeGen_, what = (uint32_t)past << 16 | first << 8 | last;
-        if (n.pc == pc && n.what == what && n.code == code && n.gen == gen_) return nullptr;
+        if (n.pc == pc && n.gen == gen_) {
+            if (n.code == code && (n.what == what || n.op != NO_OP)) return nullptr;
+            if (n.op != NO_OP && firstWord(c, pc) == n.op) return n.code = code, nullptr;
+        }
+        noOp_ = NO_OP;
         Block* const k = make(c, pc, past, first, last);
-        if (!k && !full_) n.pc = pc, n.what = what, n.code = code, n.gen = gen_;
+        if (!k && !full_) {
+            n.pc = pc;
+            n.what = what;
+            n.code = code;
+            n.gen = gen_;
+            n.op = noOp_;
+        }
         return k;
+    }
+    // The word at pc in the instruction cache, or NO_OP
+    static uint32_t firstWord(Core* c, uint32_t pc) {
+        uint32_t pa;
+        bool atc;
+        if (!codeAt(c, pc & ~15u, pa, atc)) return NO_OP;
+        const int l = c->findLine040(1, pa);
+        if (l < 0) return NO_OP;
+        return c->unit060_->cacheData_[1][l][(pc >> 2) & 3] >> (pc & 2 ? 0 : 16) & 0xffff;
     }
     YAC68K_NOINLINE Block* make(Core* c, uint32_t pc, uint16_t past, unsigned first, unsigned last) {
         uint32_t pa;
@@ -3084,7 +3105,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint32_t at = pc + 2 * (w - k.base);
             Decoded e;
             decode(&w_[w], at, u, e);
-            if (!e.words) break;
+            if (!e.words) {
+                if (!i) noOp_ = w_[w];
+                break;
+            }
             const unsigned next = w + (unsigned)e.words;
             // An instruction goes on to the one after it and one word more
             if (next + e.ahead > words || (e.end == Decoded::ON && next + 2 > words)) break;
