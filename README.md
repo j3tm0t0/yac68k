@@ -2,7 +2,7 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.2: the MC68000; in builds with their CMake options (off by default, [CPU model](#cpu-model)) the MC68010
+Status: 1.3: the MC68000; in builds with their CMake options (off by default, [CPU model](#cpu-model)) the MC68010
 ([docs/m68010.md](docs/m68010.md)), the MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and
 MC68EC040, and the MC68060, MC68LC060 and MC68EC060 ([MC68020](#mc68020) to [MC68060](#mc68060)); the MC68881 and
 MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The API follows the rules in
@@ -121,7 +121,7 @@ cmake --install build-yac68k --prefix /path/to/prefix
 ```
 
 ```cmake
-find_package(yac68k 1.2 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+find_package(yac68k 1.3 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
@@ -1701,7 +1701,8 @@ Approximate or missing:
 #### The caches of the 68060 and the store buffer
 
 - CACR has EDC (bit 31), NAD (30), ESB (29), DPI (28), FOC (27), EBC (23), EIC (15), NAI (14) and FIC (13); CABC and
-  CUBC read 0; a write of 1 clears the branch cache, CUBC only its entries of user mode.
+  CUBC read 0; a MOVEC that writes 1 clears the branch cache, CUBC only its entries of user mode.
+  `setControlRegisters()` does not clear it.
 - Caches (UM60 section 5) as on the 68040, but 8 Kbytes each, with these differences:
   - One dirty bit for a line.
   - A write-through access, a read too, that hits a dirty line pushes it first; the line stays valid (UM60 5-10).

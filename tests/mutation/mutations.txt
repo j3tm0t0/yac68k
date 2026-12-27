@@ -9681,9 +9681,9 @@
 + g.rest = k.waits ? k.waits[write ? 5 : 2] : 0;
 @ m68060/blocks_test
 
-[run(): a stopped CPU passes less than its time]
+[run(): a stopped CPU passes more than its time]
 - cycles_ += (uint64_t)(left + 3) & ~(uint64_t)3;
-+ cycles_ += (uint64_t)left & ~(uint64_t)3;
++ cycles_ += (uint64_t)(left + 4) & ~(uint64_t)3;
 @ run_control_test
 
 [run(): a stopped CPU ends run()]

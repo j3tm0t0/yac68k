@@ -9,6 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+## 1.3.0 (2026-12-28)
+
 The 68060 gets faster, most of all with memory that the program gives it, and its branches take other clocks.
 `sizeof(Cpu)` stays. On a 64-bit host `sizeof(M68060Unit)` grows from 22,984 to 24,136 bytes and `sizeof(M68040Unit)` from
 12,688 to 12,776, so compile a program that uses the 68040 or the 68060 with this library again.
@@ -39,7 +41,7 @@ Emulated behaviour:
   [README](README.md#time-of-the-68060) (#320).
 - 68060 clocks: a branch of 0 clocks goes with one or two instructions before it (UM60 10-8). Until now it took 1 clock
   after an instruction that had taken 0. A loop of ADDQ, TST and BNE takes 1 clock per pass, as measured on a 68060, not
-  2 (#320).
+  2. A 68060 state that 1.2 saved with `CpuState::overlap` 1 can take one clock more, once, after it is loaded (#320).
 
 ## 1.2.1 (2026-12-26)
 
