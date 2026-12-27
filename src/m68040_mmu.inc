@@ -352,6 +352,7 @@ template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, in
             p += pa & 0xffff;
             for (int i = 0; i < n; i++) part = part << 8 | p[i];
         } else {
+            if (MODEL == 6 && unit060_->failed_) readAgain060(pa, fc); // src/m68060_fault.inc
             part = busReadCycle(pa, n, fc);
         }
         v = n == 4 ? part : v << (8 * n) | part;

@@ -1227,7 +1227,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 
     template <int S, int M, bool N> static void moveToD(B6_ARGS) {
         B6_ENTER;
-        B6_SOURCE(S, M, N, v, moveToD<S, M, false>)
+        Late t;
+        uint32_t v;
+        if (YAC68K_UNLIKELY(!(source<S, M, N, true>(c, u, b, cyc, steps, t, v)))) {
+            if (N) B6_TAIL moveToD<S, M, false>(B6_PASS);
+            B6_TAIL busToD<S, M>(B6_PASS);
+        }
         c->template setD<S>(u->rd, v);
         c->template logic<S>(v);
         B6_DONE(N);
@@ -1275,6 +1280,50 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         t.waited = c->cycles_ - before;
         return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || m.atcCode_ != b->atcCode_ || m.dataStales_ ? LEAVE : DONE;
     }
+    // The same for a read from memory of the Bus that is not cached; it is the only operand of u in memory
+    template <int S>
+    static YAC68K_NOINLINE BusStore busLoad(Core* c, const Uop* u, Blocks* b, uint32_t a, uint32_t& v, uint64_t cyc, uint64_t& steps, Late& t) {
+        const Page& g = b->pages_[0][(a >> 12) & (PAGES - 1)];
+        Unit6& m = *c->unit060_;
+        if ((a & (S - 1)) || g.key != ((a & ~4095u) | b->bias_) || g.host || b->blocked_) return NOT_BUS;
+        const uint32_t pa = g.pa | (a & 0xfff);
+        if (!(b->bias_ & UNCACHED) && (g.mode <= Unit040::COPYBACK || c->findLine040(0, pa) >= 0)) return NOT_BUS;
+        if (!begin(c, u, b, cyc, t)) return NOT_BUS;
+        const uint32_t w = g.waits[S >> 1];
+        waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
+        t.data += 4 + w;
+        t.waits += w;
+        const uint64_t before = cyc + t.waits;
+        c->cycles_ = before;
+        c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - b->cur_->base);
+        if (!c->busLoad060(pa, v, S)) {
+            m.failedWaits_ = c->cycles_ - before;
+            m.failed_ = true;
+            return FAILED;
+        }
+        steps += g.steps;
+        t.waited = c->cycles_ - before;
+        return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || m.atcCode_ != b->atcCode_ || m.dataStales_ ? LEAVE : DONE;
+    }
+    // MOVE from there to a data register
+    template <int S, int M> static YAC68K_NOINLINE void busToD(B6_ARGS) {
+        const uint32_t a = addr<S, M>(c, u->rs, u->imm, u->xs);
+        Late t;
+        uint32_t v = 0;
+        const BusStore done = busLoad<S>(c, u, b, a, v, cyc, steps, t);
+        if (done == NOT_BUS || done == FAILED) B6_SLOW;
+        moved<S, M>(c, u->rs, a);
+        c->template setD<S>(u->rd, v);
+        c->template logic<S>(v);
+        cyc += t.waited;
+        if (done == DONE) B6_FINISH(t);
+        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1)) return fetchAfter(c, u, cyc - t.waited, b, steps, t);
+        uint32_t time;
+        finish(c, u, b, t, time);
+        cyc += time;
+        b->why_ = t.data ? LEAVE : DONE;
+        B6_TAIL leaveStore(B6_PASS);
+    }
     // After LEAVE: run() goes on
     static YAC68K_NOINLINE void leaveStore(B6_ARGS) { // cyc: after it
         (void)end;
@@ -1312,6 +1361,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Timing060& time = m.time_;
         time.own = time.ownWalk = false;
         time.ext = code[u->w + 1];
+        if (u->odd & INDEXED) c->noteIndexed060(code[u->w + 1]); // (a read: busToD())
         time.lineWait = time.lineFree;
         time.operand = time.synced = true;
         time.passed = (uint16_t)t.passed;
@@ -2765,6 +2815,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (e.m < 0) break;
             u.rs = e.r, u.xs = e.x, u.imm = e.k, u.ms = (uint8_t)e.m, u.fault = e.fault;
             u.rd = (uint8_t)r9;
+            if (d.indexed >= 0) u.odd = INDEXED;
             if (to <= 1) {
                 u.fn = pick(s, e.m, to ? W_TO_A : W_MOVE);
                 break;
@@ -2773,8 +2824,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (f.m < 0) break;
             u.rd = f.r, u.xd = f.x, u.imm2 = f.k, u.md = (uint8_t)f.m;
             u.fault = (uint8_t)(to == 2 || to == 3 ? before + 1 : 0);
-            if (to == 4 && s != 4) u.odd = OPCODE;
-            if (d.indexed >= 0) u.odd |= INDEXED;
+            if (d.indexed >= 0) u.odd = INDEXED;
+            if (to == 4 && s != 4) u.odd |= OPCODE;
             u.fn = s == 1 ? pickMove<1>(e.m, f.m) : s == 2 ? pickMove<2>(e.m, f.m) : pickMove<4>(e.m, f.m);
             break;
         }

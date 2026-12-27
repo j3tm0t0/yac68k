@@ -153,6 +153,23 @@ template <int MODEL> bool Core<MODEL>::busStore060(uint32_t pa, uint32_t v, int 
         return true;
     }
 }
+// The same for a read, and readAgain060()
+template <int MODEL> bool Core<MODEL>::busLoad060(uint32_t pa, uint32_t& v, int size) {
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+        return false;
+    } else {
+        inIack_ = true;
+        v = busReadCycle(pa, size, fcData());
+        inIack_ = false;
+        return true;
+    }
+}
+template <int MODEL> void Core<MODEL>::readAgain060(uint32_t pa, int fc) {
+    unit060_->failed_ = false;
+    cycles_ += unit060_->failedWaits_;
+    busError(pa, false, fc);
+}
 template <int MODEL> void Core<MODEL>::failAgain060() {
     unit060_->failed_ = false;
     cycles_ += unit060_->failedWaits_;
