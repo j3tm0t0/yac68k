@@ -266,8 +266,8 @@
 + && g.mode <= Unit040::COPYBACK) return NOT_BUS;
 
 [blocks: the wait states of a read that fails]
-- m.failedWaits_ = c->cycles_ - before; m.failed_ = true; return FAILED;
-+ m.failedWaits_ = 0; m.failed_ = true; return FAILED;
+- m.failedWaits_ = c->cycles_ - before; m.failed_ = Unit6::FAILED_READ; return FAILED;
++ m.failedWaits_ = 0; m.failed_ = Unit6::FAILED_READ; return FAILED;
 
 [blocks: the fetches of Bcc.L as those of Bcc.W]
 - if (d.end != Decoded::ON && !d.ahead && w - u_[i - 1].w == 3) k.fetches[1]

@@ -2032,10 +2032,10 @@ What the program and the Bus see stays the same, to the clock, with two differen
 
 - `getRegisters()` and `pc()` may give some registers as they are before or after the instruction where it gives the other without
   this memory.
-- After `busError()` the instruction is done again up to that access, which is not made a second time. So do not take a
-  cache line away (`cacheSnoopWrite()`) that this instruction has read (also with its own words), unmap its fast page or change its memory in the
-  same callback that calls `busError()`: without this memory the instruction has read the old data by then, with it the
-  new.
+- After `busError()` the instruction is done again up to that access, which is not made a second time. So, in the same
+  callback that calls `busError()`, do not take a line that this instruction uses out of a cache (`cacheSnoopWrite()`;
+  its own words too), unmap a fast page that it has read or change that memory: without the memory for decoded
+  instructions it has read the old data by then, with it the new.
 
 `step()` does not use it, nor does `run()` with a trace bit set.
 
