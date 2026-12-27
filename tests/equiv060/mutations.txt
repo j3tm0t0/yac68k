@@ -282,5 +282,5 @@
 + if (false) k.fetches[1]
 
 [blocks: a branch of 0 clocks that has waited leaves a carry]
-- (1 instead of 0: not then) Past p = pasts_[past]; p.carry = 0;
-+ (1 instead of 0: not then) Past p = pasts_[past];
+- p.carry = 0; past = number(p); return true;
++ past = number(p); return true;
