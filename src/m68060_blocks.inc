@@ -32,18 +32,6 @@
 #define YAC68K_UNLIKELY(x) (x)
 #endif
 
-#ifdef B6_STATS
-#include <cstdio>
-#include <map>
-static std::map<uint32_t, uint64_t> gStat[8]; // step, one, leave by why, instrs
-static struct Report { ~Report() {
-    static const char* const n[] = {"step", "one", "why", "built", "miss"};
-    for (int i = 0; i < 5; i++) { uint64_t t = 0; for (auto& e : gStat[i]) t += e.second; fprintf(stderr, "%s %llu\n", n[i], (unsigned long long)t);
-        for (int k = 0; k < 14 && !gStat[i].empty(); k++) { auto b = gStat[i].begin(); for (auto j = b; j != gStat[i].end(); ++j) if (j->second > b->second) b = j; fprintf(stderr, "  %06x %llu\n", b->first, (unsigned long long)b->second); gStat[i].erase(b); } } } } gReport;
-#define STAT(i, k) gStat[i][k]++
-#else
-#define STAT(i, k) (void)0
-#endif
 
 namespace m68k {
 namespace detail {
@@ -479,31 +467,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (taken) c->faultPc_ = e.fault == FAULT_TARGET ? k.pc : p->pc + 2 * ((unsigned)e.w - p->base + e.fault);
         }
     }
-#ifdef B6_DEBUG
-    static void dump(Core* c, const char* what) {
-        const Unit6& m = *c->unit060_;
-        const Timing060& t = m.time_;
-        fprintf(stderr, "@%llu:%x I%d D%d i%d d%d f%x cur%x hold%x busy%lld line%lld past %x %x %x %d %d %x %x %x %x %x %d %d %d %d ccr %d%d%d%d%d regs", (unsigned long long)c->cycles_, c->pc_,
-                m.cacheCounter_[1], m.cacheCounter_[0], m.atcCounter_[1], m.atcCounter_[0], c->faultPcSet_ ? c->faultPc_ : 0xffffffff, c->curOp_, c->holdKey_,
-                (long long)ahead(t.busFree, c->cycles_), (long long)ahead(t.lineFree, c->cycles_), t.changed, t.quick, t.loaded, t.pairable, c->t020_.carry & 1,
-                t.pairable ? t.prevChanged : 0, t.pairable ? t.prevQuick : 0, t.pairable ? t.prevLoaded : 0, t.pairable ? t.lastExec : 0, t.pairable ? t.lastAddr : 0,
-                t.pairable ? t.lastStall : 0, t.pairable ? t.lastMoveL : 0, t.pairable ? t.lastOpL : 0, t.pairable ? t.lastMem : 0,
-                (int)c->flagX_, (int)c->flagN_, (int)c->flagZ_, (int)c->flagV_, (int)c->flagC_);
-        for (int i = 0; i < 8; i++) fprintf(stderr, " %x", c->d_[i]);
-        for (int i = 0; i < 8; i++) fprintf(stderr, " %x", c->a_[i]);
-        uint32_t h = 0;
-        for (int i = 0; i < 512; i++) h = h * 31 + m.cacheTag_[0][i];
-        fprintf(stderr, " tags %x", h);
-        fprintf(stderr, " op %04x %s\n", c->ird_, what);
-    }
-#endif
     static void leave(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, uint8_t why) {
         put(c, u, cyc, b, steps);
-#ifdef B6_DEBUG
-        if (why != END) dump(c, "leave");
-#endif
         b->why_ = why;
-        STAT(2, why == SLOW ? 0x10000 + c->ird_ : why);
     }
     static YAC68K_NOINLINE void atEnd(B6_ARGS) {
         (void)end;
@@ -517,10 +483,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // The instruction of u by execOne(). If all is then as the block expects, it goes on
     static YAC68K_NOINLINE void step(B6_ARGS) {
         put(c, u, cyc, b, steps);
-#ifdef B6_DEBUG
-        dump(c, "step");
-#endif
-        STAT(0, c->ird_);
         Block* const k = b->cur_;
         const uint32_t gen = b->gen_;
         if (!c->execOne()) {
@@ -1041,9 +1003,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         put(c, v, cyc, b, steps);
         c->t020_.carry = 0;
-#ifdef B6_DEBUG
-        dump(c, "again");
-#endif
         B6_TAIL onward(B6_PASS);
     }
 #define B6_FINISH(t)                                                                                                   \
@@ -3312,7 +3271,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const unsigned least = odd + (unsigned)Core::words060(w_[odd], w_[odd + 1]);
         const int line = w_[odd] >> 12;
         if (least > words || (least + 2 > words && (line < 4 || line > 6))) return nullptr;
-        STAT(3, pc);
         for (unsigned i = words; i < MAXW; i++) w_[i] = 0;
         Timing060& m = c->unit060_->time_;
         if (pasts_[past].pairable && !(c->unit060_->pcr_ & 1)) return nullptr; // ESS has just been cleared
@@ -3498,15 +3456,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static void start(Core* c, uint64_t end) {
         Unit6& m = *c->unit060_;
-#ifdef B6_DEBUG
-        if (getenv("NO_BLOCKS")) {
-            while (c->cycles_ < end) {
-                dump(c, "ref");
-                if (!c->execOne()) return;
-            }
-            return;
-        }
-#endif
         if (!m.blocks_) {
             Blocks* const b = make(m.blockMemory_, m.blockSize_);
             if (!b) return c->runUntil(end); // (MIN_BLOCK_MEMORY is enough)
@@ -3558,10 +3507,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             slow = false;
             b->rest_ = nullptr;
-            STAT(1, c->ird_);
-#ifdef B6_DEBUG
-            dump(c, "one");
-#endif
             if (!c->execOne()) return;
         }
     }
