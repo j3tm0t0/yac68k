@@ -59,9 +59,9 @@ also for the 68LC040 and 68EC040, with `YAC68K_WITH_68040`; the 68060's, also fo
 it takes RAM (`.bss`): a 16-bit index per opcode (128 KB) into an array of the distinct handlers (512 entries: 2 KB with
 32-bit pointers, 4 KB with 64-bit pointers), and a 2 KB hash used only while it is built (also static, so it stays
 allocated). The tables of the 68020 and later models also keep the timing of each entry (10 bytes: 5 KB; the 68060's
-2 bytes). The 68060 has a second table, of what each opcode says about the time and the registers of its instruction:
-another 16-bit index per opcode (128 KB) into 4,352 records of 16 bytes (70 KB), and 13 KB used only while it is
-built.
+2 bytes: 1 KB). The 68060 has a second table, of what each opcode says about the time and the registers of its
+instruction: another 16-bit index per opcode (128 KB) into 4,352 records of 16 bytes (68 KB), and 12.5 KB used only while
+it is built.
 `Cpu::setModel()` and a `loadState()` that changes the model copy the CPU's state on the stack (about 4 KB with 32-bit
 pointers, mostly the fast page tables).
 
@@ -237,4 +237,4 @@ respectively. The two tools count different sections, so compare builds within e
 The FPUs of the 68040 and 68060 are libraries of their own, `libyac68k_fpu_040.a` (45 KB) and `libyac68k_fpu_060.a`
 (42 KB). The `M68040Unit` and `M68060Unit` hold the ATCs and the caches; a program that has no 68040 or 68060 does not
 need them, and `sizeof(Cpu)` is the same in every build. Each model adds its opcode table in `.bss`, 128 KB and a few
-KB more, the 68060 another 209 KB (above).
+KB more, the 68060 another 205 KB (above).

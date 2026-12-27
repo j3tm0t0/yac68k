@@ -117,7 +117,7 @@ public:
     // its row, and in bits 63-56 which effective address table it adds, or how its time is found
     static uint64_t timeEntry_[MODEL >= 2 && MODEL != 6 ? MAX_HANDLERS : 1];
     // 68060: for each opcode the number of its record, each distinct record once (src/m68060_timing.inc): with 16
-    // bytes for each opcode it would take 1 MB, for a gain of 1%
+    // bytes for each opcode it would take 1 MB, for a gain of 1 to 2%
     static constexpr int MAX_FACTS060 = MODEL == 6 ? 4352 : 1;
     static uint16_t factIndex060_[MODEL == 6 ? 65536 : 1];
     static Fact060 facts060_[MAX_FACTS060];
@@ -301,12 +301,15 @@ public:
     void fpOperand060(uint32_t addr, int len);
     void charge060(int clocks, unsigned flags, int rest = 0);
     YAC68K_ALWAYS_INLINE void endInstr060(const Fact060& f);
+    void endBranch060(const Fact060& known);
     void endVaries060(const Fact060& known);
     struct Ended060 {
-        int clocks, rest; // of its row; those that an FP instruction goes on beside the next ones
+        int clocks, rest;     // of its row; those that an FP instruction goes on beside the next ones
         unsigned flags, uses; // Row060::flags; the registers used for addresses
     };
-    int decide060(const Fact060& known, Ended060& e);
+    YAC68K_ALWAYS_INLINE int decideBranch060(const Fact060& known, Ended060& e);
+    YAC68K_ALWAYS_INLINE int decideVaries060(const Fact060& known, Ended060& e);
+    int decide060(const Fact060& f, Ended060& e) { return f.varies == Fact060::BRANCH ? decideBranch060(f, e) : decideVaries060(f, e); }
     void finishTiming060();
     void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
