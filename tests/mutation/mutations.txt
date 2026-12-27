@@ -5171,12 +5171,13 @@
 @ m68060/cache_test
 
 [MC68060 caches: loadState() leaves the caches]
-- if (is060(model_)) unit060_->clearCaches();
+- if (is060(model_)) unit060_->clearCaches(), unit060_
++ if (is060(model_)) unit060_
 @ m68060/cache_test
 
 [MC68LC060, MC68EC060 caches: loadState() leaves the caches]
-- if (is060(model_)) unit060_->clearCaches();
-+ if (model_ == Model::M68060) unit060_->clearCaches();
+- if (is060(model_)) unit060_->clearCaches(), unit060_
++ if (model_ == Model::M68060) unit060_->clearCaches(), unit060_
 @ m68060/cache_test
 
 [MC68LC060, MC68EC060 caches: hasDirtyCacheLines() is false]
@@ -8261,8 +8262,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: the fetch again after CINV and CPUSH costs]
-- if (MODEL == 6) unit060_->time_.ownFetch = true;
-+ if (MODEL == 6) unit060_->time_.ownFetch = false;
+- unit060_->time_.ownFetch = true;
++ unit060_->time_.ownFetch = false;
 @ m68060/timing_rules_test
 
 [MC68060 timing: a pair while a data line fills]
@@ -9567,7 +9568,7 @@
 @ m68060/timing_rules_test
 
 [MC68060 facts: a Bcc that falls through has none beside it]
-- const int allows = (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
+- const int allows = (known.flags & Fact060::BCC) && !flow_ && expected ? Fact060::FIRST : 0;
 + const int allows = 0;
 @ m68060/timing_rules_test
 
