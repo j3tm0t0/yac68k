@@ -2050,9 +2050,9 @@ What the program and the Bus see stays the same, to the clock, with two differen
 - So what makes it fast is what makes a real 68060 fast: both caches, the store buffer, the branch cache and superscalar
   dispatch on, and the program's memory cachable. RAM and ROM should be fast pages, as the lines of the caches are
   filled from them.
-- The compiler should turn a call at the end of a function into a jump. Clang is told to; GCC does so with `-O2` and
-  `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs more stack: about 1 MB
-  with GCC `-O0`, 2 MB with a Clang that cannot do it at `-O0`.
+- The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
+  does so with `-O2` and `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs
+  more stack: about 1 MB with GCC `-O0`, 2 MB with Clang `-O0` on other processors.
 
 #### Choices of the 68060
 
