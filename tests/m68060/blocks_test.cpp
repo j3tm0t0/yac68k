@@ -257,7 +257,7 @@ struct Writer {
         return a;
     }
     void one() {
-        const uint32_t x = r.below(4), y = r.below(4), a = r.below(4), b = r.below(4), what = r.below(37);
+        const uint32_t x = r.below(4), y = r.below(4), a = r.below(4), b = r.below(4), what = r.below(39);
         switch (what) {
         case 0: case 1: case 2: w(0x207c | a << 9), l(address()); break; // movea.l #,An
         case 3: w(0x2010 | x << 9 | a); break;                          // move.l (An),Dn
@@ -292,6 +292,8 @@ struct Writer {
         case 32: w(0xe388 | x | r.below(4) << 3); break;                // a shift
         case 33: w(0x4a90 | a); break;                                  // tst.l (An)
         case 34: w(0x0c90 | a), l(r.below(4)); break;                   // cmpi.l
+        case 36: w(0x2030 | x << 9 | a), w(0x4000 | r.below(8) << 9 | 4 * r.below(8)); break; // move.l d8(An,d4.x*n),Dn
+        case 37: w(0x2180 | b << 9 | x), w(0x4000 | r.below(8) << 9 | 4 * r.below(8)); break; // move.l Dn,d8(Am,d4.x*n)
         case 35: w(0x23d0 | a), l(address()); break;                    // move.l (An),(xxx).L
         default: w(0x2068 | b << 9 | a), w(4), w(0x207c | b << 9), l(address()); break; // movea.l 4(An),Am, the same
         }
@@ -546,6 +548,29 @@ void stackWaits(Machine& m, uint32_t arg) {
     for (int i = 0; i < 4; i++) m.cpu.run(9000 + arg);
 }
 
+// Copies from lines that are not in the data cache, which push out dirty ones, to the Bus, where some writes fail: then
+// the line is as if it had not been read
+void failingCopies(Machine& m, uint32_t arg) {
+    if (!begin(m, CACR_ALL, 0, TT_ALL | 0x20)) return;
+    m.failEvery = 1 + arg % 7;
+    Code c = {m, CODE};
+    const uint32_t top = c.p;
+    c.w(0x41f9), c.l(DATA);              // lea DATA,a0
+    c.w(0x43f9), c.l(0x1030000);         // lea $1030000,a1: not cached
+    c.w(0x3e3c), c.w(100);               // move.w #100,d7
+    const uint32_t loop = c.p;
+    if (arg & 8) c.w(0x2087);            // move.l d7,(a0)
+    c.w(arg & 16 ? 0x22a8 : 0x3368);     // move.l $1000(a0),(a1), or move.w $1000(a0),8(a1)
+    c.w(0x1000);
+    if (!(arg & 16)) c.w(8);
+    c.w(0x2147), c.w(0x2000);            // move.l d7,$2000(a0)
+    c.w(0x41e8), c.w(arg & 32 ? 0x810 : 0x800); // lea x(a0),a0
+    c.w(0x51cf), c.w(loop - c.p);        // dbf d7,loop
+    c.w(0x4ef9), c.l(top);
+    m.enter(entry(CODE, true));
+    for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(5000 + arg));
+}
+
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
@@ -554,6 +579,7 @@ void cases() {
     for (size_t size : sizes) compare("many loops, memory", manyLoops, size == 700 * 1024 ? 60 : 4, size);
     compare("halting", halting, 80, sizeof memory);
     compare("two pages", twoPages, 256, sizeof memory);
+    compare("failing copies", failingCopies, 64, sizeof memory);
     compare("the stack waits", stackWaits, 256, sizeof memory);
 }
 

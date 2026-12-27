@@ -226,7 +226,7 @@
 + return true || (
 
 [blocks: a second page may be anywhere in memory]
-- next == pa + (a - (pc & ~15u)) && same == atc;
+- !((next ^ (pa + (a - (pc & ~15u)))) | (uint32_t)(same ^ atc));
 + same == atc;
 
 [blocks: the places of operands stay after a change of the translation]
@@ -240,10 +240,6 @@
 [blocks: a change of ESB is not seen]
 - const uint32_t data = (cacr & (CACR060_ESB | CACR060_FOC)) | blocked_;
 + const uint32_t data = (cacr & CACR060_FOC) | blocked_;
-
-[blocks: a line read for an instruction that then does not end stays]
-- if (YAC68K_UNLIKELY(t.filled)) unfill(c, b), t.filled = false;
-+ (void)c, (void)b, t.filled = false;
 
 [blocks: a dirty line pushed takes 1 clock less]
 - m.time_.busFree += 5 + 4 * pushWaits;
@@ -273,14 +269,10 @@
 - m.failedWaits_ = c->cycles_ - before; m.failed_ = true; return FAILED;
 + m.failedWaits_ = 0; m.failed_ = true; return FAILED;
 
-[blocks: an indexed source without its word when the code changes in the read]
-- if (u->odd & INDEXED) c->noteIndexed060(code[u->w + 1]);
-+ (void)0;
-
 [blocks: the fetches of Bcc.L as those of Bcc.W]
 - if (d.end != Decoded::ON && !d.ahead && w - u_[i - 1].w == 3) k.fetches[1]
 + if (false) k.fetches[1]
 
 [blocks: a branch of 0 clocks that has waited leaves a carry]
-- p.carry = 0; past = number(p); return true;
-+ past = number(p); return true;
+- p.carry = 0; past = number(p);
++ past = number(p);
