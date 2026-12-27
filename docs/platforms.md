@@ -61,7 +61,9 @@ it takes RAM (`.bss`): a 16-bit index per opcode (128 KB) into an array of the d
 allocated). The tables of the 68020 and later models also keep the timing of each entry (10 bytes: 5 KB; the 68060's
 2 bytes: 1 KB). The 68060 has a second table, of what each opcode says about the time and the registers of its
 instruction: another 16-bit index per opcode (128 KB) into 4,352 records of 16 bytes (68 KB), and 12.5 KB used only while
-it is built.
+it is built. The memory for decoded instructions of the 68060 (`M68060Unit::setBlockMemory()`, 256 KB or more) is the
+program's; without it the 68060 works as before, more slowly
+([README](../README.md#speed-of-the-68060)).
 `Cpu::setModel()` and a `loadState()` that changes the model copy the CPU's state on the stack (about 4 KB with 32-bit
 pointers, mostly the fast page tables).
 
@@ -221,8 +223,8 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 | `sizeof(Cpu)`, 32-bit host | 5,240 | 6,160 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,688 / 344 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,176 / 336 |
-| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 22,984 / 192 |
-| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,472 / 184 |
+| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 23,112 / 192 |
+| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,568 / 184 |
 | `libyac68k.a`, 68000 only | 331 KB | 350 KB |
 | `libyac68k.a`, 68000 only with the 68060 | - | 815 KB |
 | `libyac68k.a`, every model | 1,122 KB | 2,786 KB |
