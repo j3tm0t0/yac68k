@@ -2006,11 +2006,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             Block* const k = at(link);
             next = k->chain;
             if ((link & ~(uint32_t)LINK) != tagOf(x) || k->pc != to || k->past != past || k->cfg != cfg_) continue;
-            if (k->xlat != gen_) {
-                uint32_t pa;
-                bool atc;
-                if (!codeAt(c, to & ~15u, pa, atc) || pa != k->pa || atc != k->atc) continue;
-            }
+            if (k->xlat != gen_ && !translated(c, *k)) continue;
             if (fits(c, *k, first, last, s)) return s.next = k, true;
             for (unsigned j = last + 1; j < k->lines(); j++)
                 if (c->findLine040(1, k->pa + 16 * j) < 0) {
@@ -3105,9 +3101,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum Current { YES, NOT_NOW, NEVER }; // NEVER: the lines are there with other words
     Current current(Core* c, Block& k) {
         if (k.xlat != gen_) {
-            uint32_t pa;
-            bool atc;
-            if (!codeAt(c, k.pc & ~15u, pa, atc) || pa != k.pa || atc != k.atc) return NOT_NOW;
+            if (!translated(c, k)) return NOT_NOW;
             k.xlat = gen_;
         }
         const uint16_t* const code = k.code();
@@ -3127,6 +3121,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         k.gen = gen_;
         return YES;
+    }
+    // Whether the fetches of k go to the same place as when it was made: it can be in two pages
+    static bool translated(Core* c, const Block& k) {
+        const uint32_t first = k.pc & ~15u, last = first + 16 * (k.lines() - 1);
+        uint32_t pa;
+        bool atc;
+        if (!codeAt(c, first, pa, atc) || pa != k.pa || atc != k.atc) return false;
+        return !((first ^ last) & ~4095u) || (codeAt(c, last, pa, atc) && pa == k.pa + (last - first) && atc == k.atc);
     }
     static bool more(const Core* c, const Block& k) { return k.cut && c->findLine040(1, k.cutAt) >= 0; }
     static bool codeAt(Core* c, uint32_t la, uint32_t& pa, bool& atc) {
@@ -3229,16 +3231,21 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t pa;
         bool atc;
         if (!codeAt(c, pc & ~15u, pa, atc)) return nullptr;
-        // The words that are in the cache, in this page
+        // The words that are in the cache, in this page or also in the next one, if that follows it in memory too
         const uint32_t from = pc & ~3u;
         unsigned words = 0;
         unsigned absent = MAXW; // the first line that is not there
-        bool page = false;
+        bool page = false, both = false;
         while (words < MAXW) {
             const uint32_t a = from + 2 * words;
-            if ((a ^ pc) & (0u - c->pageSize040())) {
-                page = true;
-                break;
+            if (((a ^ pc) & ~4095u) && !both) {
+                uint32_t next;
+                bool same;
+                both = codeAt(c, a, next, same) && next == pa + (a - (pc & ~15u)) && same == atc;
+                if (!both) {
+                    page = true;
+                    break;
+                }
             }
             const uint32_t at = pa + (a - (pc & ~15u));
             const int l = c->findLine040(1, at);
