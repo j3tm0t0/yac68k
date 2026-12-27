@@ -9700,3 +9700,8 @@
 - if ((k->gen == gen_ || (k->cfg == cfg_ && current(c, *k) == YES)) && !more(c, *k)) return k;
 + if (k->cfg == cfg_ && !more(c, *k)) return k;
 @ m68060/blocks_test
+
+[run(): a stopped CPU passes all of its time though an interrupt has been held back]
+- if (halted_ || !otherAttention()) cycles_
++ if (halted_ || stopped_) cycles_
+@ m68060/run_idle_test

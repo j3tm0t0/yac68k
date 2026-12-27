@@ -2151,10 +2151,10 @@ too, for what the 68060 has in common with them. The sections above and the comm
 - `halted()` is true after a double fault (a bus or address error during the processing of another one, or during
   the reset). A halted CPU executes nothing; each `step()` takes 4 cycles. `reset()` and `setRegisters()` end the
   halted state; `loadState()` sets it as saved.
-- `stopped()` is true while the CPU waits in STOP. STOP fetches nothing. While no interrupt wakes the CPU, each `step()`
-  takes 4 cycles, and `run()` goes on in steps of 4 cycles. `waitingInStop()` is true while stopped and the current
-  interrupt level would not wake the CPU. The host can then skip ahead to its next device event with `setCycles()` (see
-  [A host loop](#a-host-loop)).
+- `stopped()` is true while the CPU waits in STOP. STOP fetches nothing. While no interrupt wakes the CPU, each
+  `step()` takes 4 cycles, and `run()` goes on in steps of 4 cycles, all at once. `waitingInStop()` is true while
+  stopped and the current interrupt level would not wake the CPU. The host can then skip ahead to its next device
+  event with `setCycles()` (see [A host loop](#a-host-loop)).
 - The RESET instruction calls `resetDevices()` at its start and takes 132 cycles on the 68000, 521 on the 68040.
 - Cycle counts in this README are without wait states. Instruction cycle counts in the
   [tables](#differences-from-the-manual) are without the effective address time, as in the manual, unless a row says

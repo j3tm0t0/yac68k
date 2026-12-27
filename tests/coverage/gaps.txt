@@ -42,6 +42,10 @@ all src/m68060_blocks.inc never-true@017 1 if (++serial_ == 1u << 24) full_ = tr
 # other half of the condition is covered.
 all src/m68060_blocks.inc never-true@013 1 if (b->full_ || cyc >= end) return;
 
+# Blocks::find(): the place in found_ comes from a hash with cfg in it, so a block of another cfg for the same pc and past
+# is at another place, but for a rare collision. The rest of the condition is covered.
+all src/m68060_blocks.inc never-false@037 1 if ((k->gen == gen_ || (k->cfg == cfg_ && current(c, *k) == YES)) && !more(c, *k)) return k;
+
 # The other models have no blocks, and run() does not call this for them.
 all src/m68060_blocks.inc line 1 static void run(Core<MODEL>* c, uint64_t end) { c->runUntil(end); }
 

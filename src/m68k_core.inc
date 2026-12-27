@@ -1018,7 +1018,7 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
 // with nothing to attend to, passes the rest at once, in steps of 4: nothing changes that before run() returns
 template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::runsOn(int64_t left) {
     if (left <= 0 || endRequest_) return false;
-    if (halted_ || (stopped_ && !otherAttention())) cycles_ += (uint64_t)(left + 3) & ~(uint64_t)3;
+    if (halted_ || !otherAttention()) cycles_ += (uint64_t)(left + 3) & ~(uint64_t)3;
     return true;
 }
 
