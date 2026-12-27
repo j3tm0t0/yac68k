@@ -6837,7 +6837,7 @@
 - bool result = false;
 + t020_.var = 0;
 + bool result = false;
-@ m68060/timing_rules_test
+= equivalent: Table 10-17 has the same clocks for FBcc forward and backward, the branch cache decides what is predicted, and the rule that asks for the direction of a branch not taken is for Bcc only
 
 [MC68060 timing: FMOVEM without the registers]
 - for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
