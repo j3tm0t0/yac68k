@@ -615,7 +615,7 @@ template <int MODEL> void Core<MODEL>::busCycle040(int waits, bool write, int cl
 
 // The cycle of long word n of a line, a burst
 template <int MODEL> void Core<MODEL>::lineCycle040(const CycleClass& c, bool write, bool first) {
-    busCycle040(c.waits ? c.waits[write ? 5 : 2] : 0, write, first ? 2 : 1, !first);
+    busCycle040(c.waits ? c.waits[first ? (write ? 5 : 2) : (write ? 7 : 6)] : 0, write, first ? 2 : 1, !first);
 }
 
 // ---------------------------------------------------------------- the end of a unit

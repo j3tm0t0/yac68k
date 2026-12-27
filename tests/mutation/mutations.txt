@@ -9655,3 +9655,28 @@
 - if (e && !((b.entry[k] ^ e) & ~3u)) return false;
 +
 @ m68060/branch_cache_test
+
+[BusClass::burstRead: the 68030 does not use it]
+- cycles_ += 1 + (uint64_t)c.waits[6];
++ cycles_ += 1 + (uint64_t)c.waits[2];
+@ m68030/dcache_test
+
+[BusClass::burstRead and burstWrite: the 68040 does not use them]
+- c.waits[first ? (write ? 5 : 2) : (write ? 7 : 6)]
++ c.waits[write ? 5 : 2]
+@ m68060/burst_waits_test
+
+[BusClass::burstWrite: SAME_WAITS means those of the reads]
+- d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.write32 : c.burstWrite;
++ d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.read32 : c.burstWrite;
+@ m68060/burst_waits_test
+
+[68060 blocks: a line of instructions has the wait states of its first long word]
+- waits = e.waits ? e.waits[2] + 3u * e.waits[6] : 0;
++ waits = e.waits ? 4u * e.waits[2] : 0;
+@ m68060/blocks_test
+
+[68060 blocks: a line of data has the wait states of its first long word]
+- g.rest = k.waits ? k.waits[write ? 7 : 6] : 0;
++ g.rest = k.waits ? k.waits[write ? 5 : 2] : 0;
+@ m68060/blocks_test

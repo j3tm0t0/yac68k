@@ -186,11 +186,16 @@ struct WaitStates {
 // 1 and 2 need portWidth 32. The 68030 bursts cache fills with 2 (README), and times an asynchronous cycle 1 clock
 // longer than a synchronous one (README, "MC68030"); the 68020 and 68040 ignore it for now (the 68040's Bus sees four
 // read32() calls for a line either way)
+// burstRead, burstWrite: the wait states of each further cycle of a burst: the second to fourth long word of a line that
+// the 68040 or 68060 reads or writes (also MOVE16), and of a burst of the 68030, which only reads. The first cycle has
+// waits.read32 or waits.write32. 0 to 254, or SAME_WAITS (the default): the same as the first cycle
 struct BusClass {
+    static constexpr uint8_t SAME_WAITS = 255;
     uint8_t portWidth = 0;
     WaitStates waits;
     uint8_t cacheInhibit = 0;
     uint8_t termination = 0;
+    uint8_t burstRead = 255, burstWrite = 255; // SAME_WAITS
 };
 
 struct Registers {
@@ -439,7 +444,8 @@ struct ExtHeader {
     static constexpr int CLASSES = 16;
     static constexpr uint8_t AREA_DETAIL = 0x80; // area[]: AREA_DETAIL + the number of its detail block
     uint8_t classWidth[CLASSES];                 // BusClass::portWidth
-    uint8_t classWaits[CLASSES][6];              // WaitStates: read8, read16, read32, write8, write16, write32
+    // WaitStates: read8, read16, read32, write8, write16, write32; and those of the further cycles of a burst, read, write
+    uint8_t classWaits[CLASSES][8];
     uint8_t lowClass[256];                       // the class of each page of the first 16 MB
     uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
     uint8_t blocks, used;                        // detail blocks in the memory, and taken

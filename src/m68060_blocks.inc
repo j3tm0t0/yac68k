@@ -206,7 +206,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t key; // address | bias_, or NO_PAGE
         uint32_t pa, steps;
         uint8_t* host;
-        uint8_t mode, waits[3];
+        uint8_t mode, waits[3], rest; // rest: of the further long words of a line
     };
     enum : uint32_t { PAGES = 32, NO_PAGE = ~0u };
     struct None { // build() has made nothing. pc: odd, if there is none
@@ -779,13 +779,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if ((b->bias_ & UNCACHED) || (c->cacr_ & CACR060_NAD)) return false;
         if (g.mode > Unit040::COPYBACK || c->findLine040(0, pa) >= 0) return false;
         const uint8_t* from = g.host;
-        uint32_t w = g.waits[2];
+        uint32_t w = g.waits[2], rest = g.rest;
         if (write) { // (those are for writes; the page is copyback: WRITE_MISS)
             CycleClass k;
             const uint8_t* const page = c->cyclePage(pa, c->fcData(), false, k);
             if (!page) return false;
             from = page + (pa & 0xf000);
             w = k.waits ? k.waits[2] : 0;
+            rest = k.waits ? k.waits[6] : 0;
         }
         if (!from || c->inhibited040(pa & ~3u, c->fcData(), true)) return false;
         const uint8_t counter = m.cacheCounter_[0];
@@ -801,7 +802,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             uint8_t* const page = c->cyclePage(to, FC_SUPER_DATA, true, k);
             if (!page) return false;
             push = page + (to & 0xffff);
-            pushWaits = k.waits ? k.waits[5] : 0;
+            pushWaits = k.waits ? k.waits[5] + 3u * k.waits[7] : 0;
         }
         if (!begin(c, u, b, cyc, t)) return false;
         b->undo_.busFree = m.time_.busFree;
@@ -810,10 +811,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         waitFor(t, busy);
         t.data += 4 + w;
         t.waits += w;
-        // the rest of the line: three times busBeside060(1 + w)
+        // the rest of the line: three times busBeside060(1 + rest)
         const uint64_t now = cyc + t.passed + t.data, left = ahead(m.time_.busFree, now);
         t.lineSlack = t.busSlack = t.slack + (uint32_t)left;
-        m.time_.busFree = m.time_.lineFree = now + left + 3 * (1 + w);
+        m.time_.busFree = m.time_.lineFree = now + left + 3 * (1 + rest);
         Undo& old = b->undo_;
         old.line = i;
         old.tag = m.cacheTag_[0][i];
@@ -823,7 +824,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int n = 0; n < 4; n++, from += 4)
             m.cacheData_[0][i][n] = (uint32_t)from[0] << 24 | (uint32_t)from[1] << 16 | (uint32_t)from[2] << 8 | from[3];
         if (push) {
-            m.time_.busFree += 5 + 4 * pushWaits; // busBeside060(2 + w), and three times (1 + w)
+            m.time_.busFree += 5 + pushWaits; // busBeside060(2 + the waits), and three times (1 + the waits)
             for (int n = 0; n < 16; n++) push[n] = (uint8_t)(old.data[n >> 2] >> (24 - 8 * (n & 3)));
         }
         m.dropNear(i);
@@ -1062,6 +1063,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             CycleClass k;
             uint8_t* const page = c->cyclePage(g.pa, fc, write, k);
             for (int i = 0; i < 3; i++) g.waits[i] = k.waits ? k.waits[(write ? 3 : 0) + i] : 0;
+            g.rest = k.waits ? k.waits[write ? 7 : 6] : 0;
             g.host = page ? page + (g.pa & 0xffff) : nullptr;
             g.key = (a & ~4095u) | bias_;
             pagesUsed_[write] |= 1u << ((a >> 12) & (PAGES - 1));
@@ -1989,7 +1991,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Block* next;
         uint32_t from[2];        // the physical addresses of the lines to be read
         const uint8_t* host[2];  // their memory
-        uint32_t waits[2];
+        uint32_t waits[2];       // the wait states of all four long words
         int lines;
     };
     Miss hint_;          // next: from waiting(), or nullptr
@@ -2078,7 +2080,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         CycleClass e;
         const uint8_t* const p = c->cyclePage(pa, c->fcProg(), false, e);
         if (!p || c->inhibited040(pa, c->fcProg(), true)) return nullptr;
-        waits = e.waits ? e.waits[2] : 0;
+        waits = e.waits ? e.waits[2] + 3u * e.waits[6] : 0;
         return p + (pa & 0xfff0);
     }
     static uint32_t hostLong(const uint8_t* p) {
@@ -2098,8 +2100,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             for (int j = 0; j < 4; j++) m.cacheData_[1][i][j] = hostLong(s.host[n] + 4 * j);
             m.cacheTag_[1][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
             waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
-            t.data += 5 + 4 * w;
-            t.waits += 4 * w;
+            t.data += 5 + w;
+            t.waits += w;
         }
         codeGen_ = m.codeGen_;
         dropLines(c);
@@ -2240,7 +2242,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!alone(c, u, op, memory, bus)) return nullptr;
         if (bus && words + ((op >> 12) - 1u < 3 && early(op)) > own) return nullptr; // (the write comes before the fetch)
         const uint64_t busy = ahead(c->unit060_->time_.busFree, cyc);
-        if (cyc + busy + 5 + 4 * s.waits[0] + u->clk >= end) return nullptr;
+        if (cyc + busy + 5 + s.waits[0] + u->clk >= end) return nullptr;
         if (busy && (memory || (u->odd & ODD_WAIT))) return nullptr;
         fetchLines(c, s, count + ((16 - (pc & 12)) >> 2) - ((k.base + 1u) >> 1) - 1, cyc, t);
         cyc += t.data - (u->stall < t.slack ? u->stall : t.slack);

@@ -487,7 +487,8 @@ template <int MODEL> void Core<MODEL>::timedCycle060(const CycleClass& c, int n,
     Timing060& m = unit060_->time_;
     const uint8_t old = m.kind;
     m.kind = kind;
-    chargeCycle(c, n, write);
+    if (kind == Timing060::LINE_REST) busCycle020(c.waits ? c.waits[write ? 7 : 6] : 0, write);
+    else chargeCycle(c, n, write);
     m.kind = old;
 }
 

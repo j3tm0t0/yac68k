@@ -314,6 +314,7 @@ struct Style {
     uint8_t mode[2];    // cache modes of 00xxxxxx and of the rest
     uint32_t cacr, pcr;
     uint8_t waits[4][6];
+    uint32_t bursts;        // bit n: class n has other waits for the rest of a line; bits 5-4: the class of the code
     uint32_t classes, fast; // of the 64 KB pages: 2 bits, 1 bit (those of the data only)
     uint32_t failEvery, failWith, snoopEvery;
     size_t blocks;
@@ -339,6 +340,7 @@ void randomProgram(uint32_t seed) {
         for (auto& c : s.waits)
             for (uint8_t& v : c) v = (uint8_t)r.below(most);
         s.classes = r.next();
+        s.bursts = s.classes >> 20;
         s.fast = r.next();
         s.failEvery = r.oneIn(3) ? 3 + r.below(40) : 0;
         s.failWith = r.below(4);
@@ -353,9 +355,10 @@ void randomProgram(uint32_t seed) {
             const uint8_t* const v = s.waits[c];
             b.waits.read8 = v[0], b.waits.read16 = v[1], b.waits.read32 = v[2];
             b.waits.write8 = v[3], b.waits.write16 = v[4], b.waits.write32 = v[5];
+            if (s.bursts >> c & 1) b.burstRead = v[0], b.burstWrite = v[3];
             ok = m.cpu.setBusClass(c, b) && ok;
         }
-        ok = m.fastPage(0, true) && m.fastPage(1, true) && ok;
+        ok = m.fastPage(0, true) && m.fastPage(1, true) && m.cpu.setPageClass(1, 1, (int)(s.bursts >> 4 & 3)) && ok;
         for (uint32_t i = 0; i < 5; i++) {
             const uint32_t page = parts[i] >> 16;
             ok = m.fastPage(page, s.fast >> i & 1) && m.cpu.setPageClass(page, 1, (int)(s.classes >> 2 * i & 3)) && ok;

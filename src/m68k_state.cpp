@@ -187,7 +187,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
     for (int c = 0; c < ExtHeader::CLASSES; c++) {
         e->classWidth[c] = e->classCache[c] = 0;
-        for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
+        for (int w = 0; w < 8; w++) e->classWaits[c][w] = 0;
     }
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
     size_t blocks = (size - EXT_HEADER_SIZE) / sizeof(ExtDetail);
@@ -211,6 +211,8 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
+    d[6] = c.burstRead == BusClass::SAME_WAITS ? w.read32 : c.burstRead;
+    d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.write32 : c.burstWrite;
     ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
     forgetXlat();
     return true;

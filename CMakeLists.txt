@@ -283,7 +283,7 @@ if(YAC68K_BUILD_TESTS)
     # against other models; the caches; the lock of BUSCR; saving and loading the state after every step; the timing
     foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test cache_test lock_test
             saved_state_test saved_state_fields_test timing_test timing_rules_test facts_test blocks_test
-            branch_cache_test)
+            branch_cache_test burst_waits_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       if(t STREQUAL "facts_test")
         target_include_directories(yac68k_m68060_${t} PRIVATE src) # its table (src/m68k_core.h)

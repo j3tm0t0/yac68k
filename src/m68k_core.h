@@ -182,7 +182,7 @@ public:
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
-        const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
+        const uint8_t* waits; // the class's 8 wait states (ExtHeader::classWaits), or nullptr without an extension block
         int inhibit;          // BusClass::cacheInhibit, 0 without an extension block
         int termination;      // BusClass::termination, 0 without an extension block
     };

@@ -187,7 +187,7 @@ template <int MODEL> void Core<MODEL>::cycle030(const CycleClass& c, int n, bool
 
 // A further cycle of a burst (burst(), src/m68030_cache.inc): 1 clock and its wait states, at once
 template <int MODEL> void Core<MODEL>::burstCycle030(const CycleClass& c) {
-    cycles_ += 1 + (uint64_t)c.waits[2]; // termination 2 comes from a class, which has wait states
+    cycles_ += 1 + (uint64_t)c.waits[6]; // termination 2 comes from a class, which has wait states
 }
 
 // One bus cycle with these wait states (with the clock of an asynchronous cycle)

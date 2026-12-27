@@ -296,7 +296,9 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   ```
 
   The wait states of a class are added once per bus cycle, by its size (1, 2, or 3 and 4 bytes), also for fast pages
-  and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
+  and TAS. The second to fourth cycle of a burst (a line of the 68040 or 68060, MOVE16, a burst of the 68030) have those
+  of `burstRead` or `burstWrite` instead, by default the same as the first cycle: memory with 5 wait states for the first
+  long word and 1 for the others has `waits.read32 = 5` and `burstRead = 1`. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
   68030 a class's `cacheInhibit` is the CIIN input of its pages, on the 68040 their TCI input; its `termination` says
   how the devices end a bus cycle: 0 (the default) asynchronous, 1 synchronous, 2 synchronous with bursts, the last two
   only with `portWidth` 32 (`setBusClass()` returns false otherwise). The 68030 bursts with 2 (see the 68030 below),
@@ -306,7 +308,7 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
   part of `CpuState`, stays set across `setModel()`, and the 68000 and 68010 ignore it (the 68030 and 68040 use it
-  as the 68020 does). `extensionSize(0)` is about 650 bytes, each detail block 4.4 KB with 32-bit pointers (8.4 KB with
+  as the 68020 does). `extensionSize(0)` is about 680 bytes, each detail block 4.4 KB with 32-bit pointers (8.4 KB with
   64-bit).
 
 #### What is exact and what is approximate
@@ -917,7 +919,7 @@ Approximate or missing:
       invalidated when no cache fill runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
       later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
       read again (without CBREQ), where a bus error is the exception.
-    - Each further cycle of a burst takes 1 clock and the wait states of `read32` ([Time of the
+    - Each further cycle of a burst takes 1 clock and the wait states `burstRead`, by default those of `read32` ([Time of the
       68030](#time-of-the-68030)).
   - Data writes do not change the instruction cache: changed code runs stale until CI,
     CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
