@@ -604,6 +604,7 @@ static int fpTime060(uint16_t op, const Given060& g, bool& beside) {
             -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, -1, -1, -1, -1, -1, -1};
         const int row = rows[cmd & 0x7f];
+        if (row < 0) return 0; // (vector 11 comes before: only Blocks::make() asks)
         if (opclass == 0) {
             beside = true;
             return fp060[row][T60_FP_C_FPN];

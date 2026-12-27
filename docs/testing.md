@@ -437,16 +437,18 @@ cd build && ctest
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
   `m68040_example`, `m68060_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|slices|short
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|slices|short|game|through
   [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
-  with fast pages, `run()` calls of 2560 cycles with fast pages, or a loop of long words with fast pages and `run()`
-  calls of 256 cycles), to
+  with fast pages, `run()` calls of 2560 cycles with fast pages, a loop of long words with fast pages and `run()`
+  calls of 256 cycles, or a compiled program, `tests/bench/game.c`, with fast pages and `run()` calls of 2560 cycles, in
+  copyback pages or, with `through`, in write-through pages and with its stack at 4n + 2), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or 68060.
   `68020c`, `68030c`, `68040c` and `68060c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm`,
   `68040cm` and `68060cm` both. `68060cs` and `68060cms` have the store buffer, the branch cache and superscalar
   dispatch on too. Do not compare the forms of one model with each other by `fixed`: their cycles per
-  instruction differ.
+  instruction differ. The 68060 gets 2 Mbytes for decoded instructions (`setBlockMemory()`), and none with `NO_BLOCKS=1` in
+  the environment.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
@@ -629,7 +631,13 @@ tests/equiv060/run.sh stats                # what the programs do: instructions,
 tests/equiv060/mutate.py                   # does it find errors? Makes those of mutations.txt, one at a time
 ```
 
-`m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 100 of the programs and compares one hash of everything with that of
+`m68060_blocks_test` (with `YAC68K_WITH_68060`) compares the 68060 with memory for decoded instructions
+(`M68060Unit::setBlockMemory()`) with that without it, both of this library: every opcode in a loop, random loops with
+wait states, bus errors, `endRun()` and snoops in the Bus calls, memory of 256 KB to 34 MB that gets full, code in two
+pages, a CPU that halts. The programs of `equiv060` have the memory too, in three of four seeds, and there it is
+compared with 1.2.1, which has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
+
+`m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 1200 of the programs and compares one hash of everything with that of
 1.2.1, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
 there, after `run.sh` has shown that only what was meant is different.
 

@@ -124,6 +124,8 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
     }
+    // Before, it was 0 or the same: what it depends on makes it 0 when it changes. Of data nobody has used an entry with 0
+    if (unit && u.known_[unit][i] != known) u.dropPage(unit, u.atcTag_[unit][i]);
     u.known_[unit][i] = known;
 }
 
@@ -347,10 +349,12 @@ template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, in
         const int n = pieceBytes040(pa, left);
         chargeCycle(c, n, false);
         uint32_t part = 0;
-        if (p && fast) {
+        const bool fails = failsAgain060(false);
+        if (p && fast && !fails) {
             p += pa & 0xffff;
             for (int i = 0; i < n; i++) part = part << 8 | p[i];
         } else {
+            if (fails) readAgain060(pa, fc); // src/m68060_fault.inc
             part = busReadCycle(pa, n, fc);
         }
         v = n == 4 ? part : v << (8 * n) | part;
@@ -519,7 +523,7 @@ template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
         for (int unit = 0; unit < 2; unit++)
             for (int i = 0; i < 64; i++)
                 if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
-                    u.atcTag_[unit][i] = 0;
+                    u.atcTag_[unit][i] = 0, u.atcGen_++;
     }
     refetch();
 }
@@ -543,7 +547,7 @@ template <int MODEL> void Core<MODEL>::opPtest040(uint16_t op) {
             bool hit;
             int i = slot040(la, fc, hit);
             if (hit) {
-                u.atcTag_[unit][i] = 0;
+                u.atcTag_[unit][i] = 0, u.atcGen_++;
                 i = slot040(la, fc, hit);
             }
             u.mmu_.mmusr = transparent ? mmu040::T | mmu040::R : loadAtc040(i, la, fc, !(op & 0x20));

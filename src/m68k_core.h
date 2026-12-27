@@ -130,6 +130,8 @@ public:
 #ifdef YAC68K_CHECK_ATTENTION
     static void attentionMismatch();
 #endif
+    struct Blocks; // src/m68060_blocks.inc
+    void runBlocks(uint64_t end);
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end
@@ -307,6 +309,7 @@ public:
     };
     YAC68K_ALWAYS_INLINE int decideBranch060(const Fact060& known, Ended060& e);
     YAC68K_ALWAYS_INLINE int decideVaries060(const Fact060& known, Ended060& e);
+    int decide060(const Fact060& f, Ended060& e) { return f.varies == Fact060::BRANCH ? decideBranch060(f, e) : decideVaries060(f, e); }
     void finishTiming060();
     void endHalted060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
@@ -768,6 +771,14 @@ public:
     }
     void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    YAC68K_NOINLINE bool busStore060(uint32_t pa, uint32_t v, int size);
+    void failAgain060(uint32_t pa, int fc);
+    // Whether this bus cycle is the one that has failed, whatever there is now
+    YAC68K_ALWAYS_INLINE bool failsAgain060(bool write) const {
+        return MODEL == 6 && unit060_->failed_ == (write ? M68060Unit::FAILED_WRITE : M68060Unit::FAILED_READ);
+    }
+    YAC68K_NOINLINE bool busLoad060(uint32_t pa, uint32_t& v, int size);
+    void readAgain060(uint32_t pa, int fc);
     // LOCK of BUSCR (src/m68k_state.cpp): asserted before the first bus cycle of an operand, after a line push and the
     // table search; negated after the bus cycles of a write with LE set. Not by the accesses of a table search
     // (inIack_)

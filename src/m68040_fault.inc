@@ -128,11 +128,13 @@ template <int MODEL> void Core<MODEL>::writeRest040(uint32_t addr, uint32_t v, i
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));
         if (n < 4) part &= (1u << (8 * n)) - 1;
-        if (p && fast) {
+        const bool fails = failsAgain060(true);
+        if (p && fast && !fails) {
             p += addr & 0xffff;
             for (int i = n - 1; i >= 0; i--, part >>= 8) p[i] = (uint8_t)part;
         } else {
             unit().cycleAddr_ = addr;
+            if (fails) failAgain060(addr, fc); // src/m68060_fault.inc
             busWriteCycle(addr, n, part, fc);
         }
         addr += (uint32_t)n;

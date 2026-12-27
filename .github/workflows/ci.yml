@@ -34,7 +34,7 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel
+          cmake --build build --parallel 4
       - name: Test
         run: |
           set -o pipefail
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -o pipefail
           cmake -S . -B build-010 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68010=ON
-          cmake --build build-010 --parallel
+          cmake --build build-010 --parallel 4
           cd build-010
           ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
@@ -64,7 +64,7 @@ jobs:
             cmake -S . -B build-020-$with010 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68020=ON \
               -DYAC68K_WITH_68010=$with010 -DYAC68K_ITEST_SA="$PWD/build-itest/itest.sa" \
               -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
-            cmake --build build-020-$with010 --parallel
+            cmake --build build-020-$with010 --parallel 4
             (cd build-020-$with010 && ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log)
             if grep -q 'Skipped' build-020-$with010/ctest.log; then echo "a test was skipped"; exit 1; fi
           done
@@ -73,7 +73,7 @@ jobs:
           set -o pipefail
           cmake -S . -B build-030 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68030=ON \
             -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
-          cmake --build build-030 --parallel
+          cmake --build build-030 --parallel 4
           cd build-030
           ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -o pipefail
           cmake -S . -B build-040 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68040=ON
-          cmake --build build-040 --parallel
+          cmake --build build-040 --parallel 4
           cd build-040
           ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
@@ -89,7 +89,7 @@ jobs:
         run: |
           set -o pipefail
           cmake -S . -B build-060 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68060=ON
-          cmake --build build-060 --parallel
+          cmake --build build-060 --parallel 4
           cd build-060
           ctest -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
@@ -163,7 +163,7 @@ jobs:
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
-          cmake --build build-setjmp --parallel
+          cmake --build build-setjmp --parallel 4
           (cd build-setjmp && ctest -j 4 --no-tests=error --output-on-failure)
 
   # The 68010 under AddressSanitizer and UndefinedBehaviorSanitizer: frames that a program can change
@@ -180,7 +180,7 @@ jobs:
         run: |
           cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DYAC68K_WITH_68010=ON \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
-          cmake --build build-san --parallel --target yac68k_m68010_random_frame_test yac68k_m68010_test \
+          cmake --build build-san --parallel 4 --target yac68k_m68010_random_frame_test yac68k_m68010_test \
             yac68k_m68010_continuation_test
       - name: Test
         run: |
@@ -254,7 +254,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}" -DYAC68K_WITH_68010=${{ matrix.models || 'ON' }} \
             -DYAC68K_WITH_68020=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68030=${{ matrix.models || 'ON' }} \
             -DYAC68K_WITH_68040=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68060=${{ matrix.models || 'ON' }}
-          cmake --build build --parallel
+          cmake --build build --parallel 4
       - name: Unit tests
         run: |
           set -o pipefail
@@ -294,7 +294,7 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_FPU_ORACLE=ON -DYAC68K_BUILD_EXAMPLES=OFF
-          cmake --build build --parallel --target yac68k_fpu_oracle_test yac68k_fpu_accuracy_test \
+          cmake --build build --parallel 4 --target yac68k_fpu_oracle_test yac68k_fpu_accuracy_test \
             yac68k_fpu_constants_gen
       - name: The generated constants are up to date
         run: |
@@ -348,7 +348,7 @@ jobs:
           cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=$flags" \
             -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
             -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
-          cmake --build build --parallel
+          cmake --build build --parallel 4
       - name: Test
         env:
           UBSAN_OPTIONS: print_stacktrace=1
@@ -439,7 +439,7 @@ jobs:
         run: |
           cmake -S . -B build ${{ matrix.toolset }} -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
             -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
-          cmake --build build --config Release --parallel
+          cmake --build build --config Release --parallel 4
       - name: Test
         run: |
           set -o pipefail
@@ -458,7 +458,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
           cmake -S . -B build-noeh ${{ matrix.toolset }} -DYAC68K_BUILD_EXAMPLES=OFF \
             "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHs-c- /GR-"
-          cmake --build build-noeh --config Release --target yac68k_bench --parallel
+          cmake --build build-noeh --config Release --target yac68k_bench --parallel 4
           {
             echo '### Bench (windows, ${{ matrix.compiler }}, test code /EHs-c-)'
             echo '```'

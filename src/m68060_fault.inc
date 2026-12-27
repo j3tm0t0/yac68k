@@ -128,7 +128,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
         const int n = pieceBytes040(pa, left);
         const uint32_t part = v >> (8 * (left - n));
         CycleClass c;
-        if (fast && cyclePage(pa, fc, true, c)) {
+        if (fast && cyclePage(pa, fc, true, c) && !failsAgain060(true)) {
             writeRest040(pa, part, n, fc, fast); // cannot fail
         } else if (!tryWrite040(pa, part, n, fc, fast)) {
             const M68060Unit& u = *unit060_;
@@ -138,6 +138,42 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
         left -= n;
     }
     unit060_->time_.kind = Timing060::NONE;
+}
+
+// The bus cycle of a buffered write of S bytes, for the blocks. False: bus error, and nothing else has been done: the
+// instruction comes again, and failAgain060() gives its write the same end
+template <int MODEL> bool Core<MODEL>::busStore060(uint32_t pa, uint32_t v, int size) {
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+        return false;
+    } else {
+        inIack_ = true;
+        busWriteCycle(pa, size, v, fcData());
+        inIack_ = false;
+        return true;
+    }
+}
+// The same for a read, and readAgain060()
+template <int MODEL> bool Core<MODEL>::busLoad060(uint32_t pa, uint32_t& v, int size) {
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+        return false;
+    } else {
+        inIack_ = true;
+        v = busReadCycle(pa, size, fcData());
+        inIack_ = false;
+        return true;
+    }
+}
+template <int MODEL> void Core<MODEL>::readAgain060(uint32_t pa, int fc) {
+    unit060_->failed_ = M68060Unit::FAILED_NONE;
+    cycles_ += unit060_->failedWaits_;
+    busError(pa, false, fc);
+}
+template <int MODEL> void Core<MODEL>::failAgain060(uint32_t pa, int fc) {
+    unit060_->failed_ = M68060Unit::FAILED_NONE;
+    cycles_ += unit060_->failedWaits_;
+    busError(pa, true, fc); // (to tryWrite040(), if it is buffered)
 }
 
 // A buffered write or a push is lost: the FSLW and the address for the frame. The first one counts, but SBE and PBE are

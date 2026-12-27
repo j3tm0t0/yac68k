@@ -29,6 +29,22 @@ all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCoun
 all src/m68040_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = (uint8_t)k;
 all src/m68060_timing.inc never-true@009 1 if (t.ixCount >= 2) return;
 
+# Blocks::jumpMiss() comes right after jumps(), which has done the same read of RTS, or has found the same place for the
+# push of JSR and BSR. Kept so that a mistake in the core cannot go on without them.
+all src/m68060_blocks.inc never-true@017 1 if (!load<4, false>(c, u, b, sp, cyc, all, t, to)) B6_LEAVE;
+all src/m68060_blocks.inc never-true@030 1 if (OP == JSR && !(p = canStore<4>(c, u, b, sp - 4, cyc, t))) B6_LEAVE;
+
+# The numbers of Block::gen begin again after 16 million changes of the translation.
+all src/m68060_blocks.inc never-true@017 1 if (++serial_ == 1u << 24) full_ = true, serial_ = 1; // (the numbers begin again: run() drops the blocks)
+
+# Blocks::onward(): the table of what comes before an instruction gets full in Blocks::number() while a block is made or in
+# run(); that it is full just here, after an instruction that waited, takes a chance that no program of the tests had. The
+# other half of the condition is covered.
+all src/m68060_blocks.inc never-true@013 1 if (b->full_ || cyc >= end) return;
+
+# The other models have no blocks, and run() does not call this for them.
+all src/m68060_blocks.inc line 1 static void run(Core<MODEL>* c, uint64_t end) { c->runUntil(end); }
+
 # noteFact060() gives an opcode the empty record 0 if there are ever more distinct records than facts060_[] has room
 # for (4269 of 4351), and m68060_facts_test fails.
 all src/m68060_timing.inc never-false@015 1 if (!i && factCount060_ < MAX_FACTS060 - 1) { // never more (facts_test): then record 0, which has no opcode

@@ -940,7 +940,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
 // run() is to end (endRun())
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 #ifdef YAC68K_CHECK_ATTENTION
-    if (attention_ != computeAttention()) attentionMismatch();
+    if (attention_ != computeAttention() && !(MODEL == 6 && unit060_->failed_)) attentionMismatch(); // (Blocks::step())
     if (FAULT020 && pipeOdd_) attentionMismatch(); // endStep020() takes an odd target in the step that made it
 #endif
     // 68010: the frame of a fault records the instruction (or, for an interrupt taken before it, where it is)
@@ -1004,7 +1004,7 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     if (start > ~(uint64_t)0 - RUN_SLACK - n)
         runElapsed(start, n);
     else
-        runUntil(start + n);
+        (MODEL == 6 && unit060_->blockMemory_) ? runBlocks(start + n) : runUntil(start + n);
     running_ = false;
     if (endRequest_) { // the only input of attention_ that changes here
         endRequest_ = false;
@@ -1300,5 +1300,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68060_core.inc"
 #include "m68060_fault.inc"
 #include "m68060_mmu.inc"
+#include "m68060_blocks.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

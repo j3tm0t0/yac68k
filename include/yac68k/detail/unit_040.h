@@ -23,13 +23,56 @@ struct Unit040 {
     enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
     uint8_t* host_[2][64] = {};
     uint8_t known_[2][64] = {}, way_[2][16] = {};
+    // For src/m68060_blocks.inc: how often a line of the instruction cache, and a translation
+    // have changed what was there
+    uint32_t codeGen_ = 1, atcGen_ = 1;
+    uint32_t atcCode_ = 1; // as atcGen_, if only translations of instruction fetches have changed
+    // Lines of the data cache that the blocks have found: by bits 11-4 of the address, for reads and then for writes; then
+    // in steps how often this has changed there.
+    // dropNear(): line i has another tag, or is dirty and was not, or the reverse
+    struct Near {
+        uint32_t key, steps;
+        uint32_t* line;
+    };
+    enum { NEARS = 256 }; // a multiple of 128, the sets of the 68060
+    Near* near_ = nullptr;
+    uint32_t nearStep_ = 64; // a set has the lines of each so many times 16 bytes: 128, in half of the cache 64
+    // No address belongs to the key that is put there: its bits 11-4 are of another place
+    void dropNear(int i) {
+        if (!near_) return;
+        for (uint32_t n = (uint32_t)(i >> 2) & (nearStep_ - 1); n < NEARS; n += nearStep_)
+            near_[n].key = near_[NEARS + n].key = (n ^ 1) << 4, near_[2 * NEARS + n].steps++;
+    }
+    // Lines of the instruction cache that have changed since the blocks looked (then codeGen_ has too)
+    // codeStales_ of them; more than STALE: too many to name
+    enum { STALE = 8 };
+    uint16_t codeStale_[STALE] = {}, codeStales_ = 0;
+    void dropCode(int i) {
+        codeGen_++;
+        if (codeStales_ < STALE) codeStale_[codeStales_] = (uint16_t)i;
+        if (codeStales_ <= STALE) codeStales_++;
+    }
+    // The same for the pages whose translation for data has changed, by the tag of their entry, without atcGen_
+    uint32_t dataStale_[STALE] = {};
+    uint16_t dataStales_ = 0;
+    // An entry with this tag is replaced or changed
+    void dropPage(int unit, uint32_t tag) {
+        if (unit) {
+            atcCode_++;
+            return;
+        }
+        if (dataStales_ < STALE) dataStale_[dataStales_] = tag;
+        if (dataStales_ <= STALE) dataStales_++;
+    }
     bool anyHost_ = false; // HOST_READ was set for an entry: without fast pages no access looks for one
     uint8_t atcCounter_[2] = {}; // of the ATCs
     void forgetXlat() {
+        atcGen_++;
         for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
         anyHost_ = false;
     }
     void flushAtcs() {
+        atcGen_++;
         for (int i = 0; i < 64; i++) atcTag_[0][i] = atcTag_[1][i] = 0;
     }
     uint32_t physical_[2] = {}; // of the operand in progress, on its first and second page
@@ -73,6 +116,8 @@ template <int SETS> struct CacheUnit040 : Unit040 {
     uint32_t cacheTag_[2][4 * SETS] = {};
     uint32_t cacheData_[2][4 * SETS][4]; // read only where a tag is valid, so not initialized
     void clearCaches() {
+        for (int i = 0; i < 4 * SETS; i++) dropCode(i);
+        for (int i = 0; i < 128; i++) dropNear(4 * i);
         for (int i = 0; i < 4 * SETS; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
         cacheCounter_[0] = cacheCounter_[1] = 0;
     }

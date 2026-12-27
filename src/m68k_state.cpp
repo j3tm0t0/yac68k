@@ -783,7 +783,7 @@ template <class STATE> static void assignAtcs(Unit040& u, const STATE& s) {
     for (int unit = 0; unit < 2; unit++) {
         for (int i = 0; i < 64; i++) {
             const bool valid = (from[unit]->tag[i] & 1) != 0; // if not, the data may be missing: it is not read
-            u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0;
+            u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0, u.atcGen_++;
             if (valid) u.atcData_[unit][i] = from[unit]->data[i];
         }
         u.atcCounter_[unit] = from[unit]->counter;
@@ -833,7 +833,7 @@ template <int SETS, class STATE> static void assignLines(CacheUnit040<SETS>& u, 
     for (int cache = 0; cache < 2; cache++) {
         for (int i = 0; i < 4 * SETS; i++) {
             const bool valid = (from[cache]->tag[i] & CacheUnit040<SETS>::LINE_VALID) != 0;
-            u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
+            u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0, u.dropNear(i), u.dropCode(i);
             for (int n = 0; n < 4 && valid; n++) u.cacheData_[cache][i][n] = from[cache]->data[i][n];
         }
         u.cacheCounter_[cache] = from[cache]->counter;
@@ -1210,6 +1210,7 @@ constexpr uint32_t Mmu060State::VERSION;
 constexpr uint32_t Cache040State::VERSION;
 constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
+constexpr size_t M68060Unit::MIN_BLOCK_MEMORY;
 #endif
 
 void detail::CpuCore::clearTiming060() {

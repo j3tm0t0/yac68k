@@ -71,20 +71,20 @@ no_tests() {
 }
 
 cmake -S "$root/tests/consumer" -B "$work/subdirectory" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$work/subdirectory" --parallel
+cmake --build "$work/subdirectory" --parallel 4
 no_tests "$work/subdirectory"
 run add_subdirectory "$work/subdirectory/consumer"
 run_fpu add_subdirectory "$work/subdirectory/consumer_fpu"
 run_fpu_040 add_subdirectory "$work/subdirectory/consumer_fpu_040"
 
 cmake -S "$root" -B "$work/lib" -DCMAKE_BUILD_TYPE=Release -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF
-cmake --build "$work/lib" --parallel
+cmake --build "$work/lib" --parallel 4
 cmake --install "$work/lib" --prefix "$work/prefix"
 config=$(find "$work/prefix" -name yac68kConfig.cmake)
 [ -n "$config" ] || fail "no yac68kConfig.cmake installed"
 cmake -S "$root/tests/consumer/find_package" -B "$work/find_package" -DCMAKE_BUILD_TYPE=Release \
     -Dyac68k_DIR="$(dirname "$config")"
-cmake --build "$work/find_package" --parallel
+cmake --build "$work/find_package" --parallel 4
 run find_package "$work/find_package/consumer"
 run_fpu find_package "$work/find_package/consumer_fpu"
 run_fpu_040 find_package "$work/find_package/consumer_fpu_040"
@@ -101,14 +101,14 @@ done
 
 cmake -S "$root/tests/consumer/fetchcontent" -B "$work/fetchcontent" -DCMAKE_BUILD_TYPE=Release \
     -DYAC68K_GIT_REPOSITORY="$root" -DYAC68K_GIT_TAG="$(git -C "$root" rev-parse HEAD)"
-cmake --build "$work/fetchcontent" --parallel
+cmake --build "$work/fetchcontent" --parallel 4
 no_tests "$work/fetchcontent"
 [ -z "$(find "$work/fetchcontent" -name "*yac68k_mc68881.a")" ] ||
     fail "FetchContent: built the MC68881, which nothing uses"
 run FetchContent "$work/fetchcontent/consumer"
 
 cmake -S "$root/tests/consumer/sources" -B "$work/sources" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$work/sources" --parallel
+cmake --build "$work/sources" --parallel 4
 run yac68k.cmake "$work/sources/consumer"
 run_fpu yac68k.cmake "$work/sources/consumer_fpu"
 run_fpu_040 yac68k.cmake "$work/sources/consumer_fpu_040"

@@ -142,6 +142,7 @@ template <int MODEL> bool Core<MODEL>::tryPush040(int fc) {
 template <int MODEL> bool Core<MODEL>::dropLine040(int i) {
     takeLine040(i);
     unit().cacheTag_[0][i] = 0;
+    unit().dropNear(i);
     return tryPush040();
 }
 
@@ -162,6 +163,7 @@ template <int MODEL> void Core<MODEL>::cleanLine060(int i) {
     if (MODEL != 6 || !(unit().cacheTag_[0][i] & M68040Unit::LINE_DIRTY)) return;
     takeLine040(i);
     unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+    unit().dropNear(i);
     tryPush040();
 }
 
@@ -244,6 +246,8 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, 
 // is only in fill_, as far as it could be read; a dirty line i stays, a clean one is invalid (UM40 4-12, 7-37)
 template <int MODEL> bool Core<MODEL>::allocate040(int cache, int i, uint32_t pa, int fc, bool fast) {
     Unit& u = unit();
+    if (cache) u.dropCode(i);
+    else u.dropNear(i);
     if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_DIRTY)) u.cacheTag_[cache][i] = 0;
     if (!readLine040(pa, fc, fast)) return false;
     if (cache == 0) takeLine040(i);
@@ -337,6 +341,7 @@ typename Core<MODEL>::Written Core<MODEL>::writeData040(uint32_t pa, uint32_t v,
             }
             if (i >= 0) {
                 const uint32_t dirty = setLineBytes040(u.cacheData_[0][i], at, n, part);
+                u.dropNear(i);
                 u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
                 memory = false;
                 if (made && !tryPush040()) return left > 0 ? Written::PUSH_FIRST : Written::PUSHED;
@@ -396,6 +401,7 @@ template <int MODEL> bool Core<MODEL>::walkRead040(uint32_t pa, uint32_t& d, boo
                 takeLine040(i);
                 if (!tryPush040()) return false;
                 u.cacheTag_[0][i] = 0;
+                u.dropNear(i);
             }
         } else {
             u.cacheCounter_[0]++;
@@ -480,6 +486,7 @@ template <int MODEL> bool Core<MODEL>::snoopPush040(int i) {
     writeDirty040(i);
     unit().snoopAbort_ = outer;
     unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+    unit().dropNear(i);
     return true;
 }
 
@@ -501,9 +508,11 @@ template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, 
                 const uint32_t tag = u.cacheTag_[cache][i];
                 const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
                 if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
-                if (pass > 0)
+                if (pass > 0) {
                     u.cacheTag_[cache][i] = 0;
-                else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
+                    if (cache) u.dropCode(i);
+                    else u.dropNear(i);
+                } else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
                     ok = snoopPush040(i) && ok;
             }
         }
@@ -544,6 +553,8 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
                     if (scope != 1 && u.pushDirty_) lines++;
                 } else {
                     u.cacheTag_[cache][i] = 0;
+                    if (cache) u.dropCode(i);
+                    else u.dropNear(i);
                 }
             }
         }
@@ -599,7 +610,10 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
         // noncachable write pushes a dirty line first (UM40 4-7); else the line is only invalidated
         if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
         if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
-        if (old >= 0) u.cacheTag_[0][old] = 0;
+        if (old >= 0) {
+            u.cacheTag_[0][old] = 0;
+            u.dropNear(old);
+        }
         if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
     }
     for (int n = 0; n < 4; n++) u.push_[n] = u.fill_[n];

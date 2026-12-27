@@ -2017,6 +2017,43 @@ that is there is not used. `set68060()` and a change to the 68060 work as for th
   TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
   PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
 
+#### Speed of the 68060
+
+Give the 68060 memory for decoded instructions if it is to be fast:
+
+```cpp
+static unsigned char blocks[16 << 20];        // 256 KB at least; 16 MB for large programs
+unit.setBlockMemory(blocks, sizeof blocks);   // the M68060Unit; false: too small
+```
+
+While the instruction cache is on, `run()` then decodes the instructions in it once, with their time, and goes from one
+to the next without looking them up again. It is still an interpreter in portable C++: it writes no code for the host.
+What the program and the Bus see stays the same, to the clock, with two differences in Bus callbacks:
+
+- `getRegisters()` and `pc()` may give some registers as they are before or after the instruction where it gives the other without
+  this memory.
+- After `busError()` the instruction is done again up to that access, which is not made a second time. So, in the same
+  callback that calls `busError()`, do not take a line that this instruction uses out of a cache (`cacheSnoopWrite()`;
+  its own words too), unmap a fast page that it has read or change that memory: without the memory for decoded
+  instructions it has read the old data by then, with it the new.
+
+`step()` does not use it, nor does `run()` with a trace bit set.
+
+- When the memory is full, all of it is given up and the program is decoded again, which takes a moment. A program that
+  goes through much code, as a game does, runs more evenly with 16 MB than with 8; for a small one 1 MB is enough.
+- The memory is the unit's until `setBlockMemory()` is called again; `nullptr` gives it back. It holds nothing that has
+  to be saved: `saveState()` and `loadState()` work as without it.
+- Most instructions of a program go this way with their operands in the data cache, in a [fast page](#fast-pages), or
+  written to the Bus; so do MOVE, the arithmetic to a register, TST, CMPI and BTST that read from the Bus. Instructions
+  that read an operand from the Bus and write it back, an access that faults and the rarer instructions (the FPU, bit
+  fields in memory, memory indirect modes) are executed as without the memory, one at a time.
+- So what makes it fast is what makes a real 68060 fast: both caches, the store buffer, the branch cache and superscalar
+  dispatch on, and the program's memory cachable. RAM and ROM should be fast pages, as the lines of the caches are
+  filled from them.
+- The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
+  does so with `-O2` and `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs
+  more stack: about 1 MB with GCC `-O0`, 2 MB with Clang `-O0` on other processors.
+
 #### Choices of the 68060
 
 Where the manual says nothing or contradicts itself. The choices of the [68040](#mc68040) and the [68020](#mc68020) hold

@@ -1520,7 +1520,8 @@
 
 [68030: a change of model keeps the 68020's overlap]
 -     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
-+
+- c->t020_.data = 0;
++ c->t020_.data = 0;
 @ m68030/model_test
 
 [68030: a table search takes no time]
@@ -1661,7 +1662,8 @@
 
 [68020 clocks: the overlap survives a change of model]
 - c->t020_.carry = 0;
-+
+- c->t020_.data = 0;
++ c->t020_.data = 0;
 @ m68020/timing_test
 
 [68020 clocks: the overlap survives setRegisters()]
@@ -3721,7 +3723,11 @@
 
 [MC68040 MMU: W of a TTR has no effect]
 - return !(write && (t & mmu040::W));
+- }
+- if (!(u.tc_ & TC040_E)) return true;
 + return true;
++ }
++ if (!(u.tc_ & TC040_E)) return true;
 @ m68040/mmu_test
 
 [MC68040 MMU: TTRs only with TC.E]
@@ -4088,6 +4094,7 @@
 
 [MC68040 caches: a noncachable hit leaves the line]
 - unit().cacheTag_[0][i] = 0;
+- unit().dropNear(i);
 - return tryPush040();
 + return tryPush040();
 @ m68040/cache_test
@@ -4421,7 +4428,10 @@
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 leaves the line of its destination]
-- if (old >= 0) u.cacheTag_[0][old] = 0;
+- if (old >= 0) {
+- u.cacheTag_[0][old] = 0;
+- u.dropNear(old);
+- }
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 writes from long word 0 on]
@@ -4478,8 +4488,10 @@
 
 # Only the random operations notice these four
 [MC68040 cache instructions: MOVE16 leaves the fourth line of a set]
-- if (old >= 0) u.cacheTag_[0][old] = 0;
-+ if (old >= 0 && (old & 3) != 3) u.cacheTag_[0][old] = 0;
+- if (old >= 0) {
+- u.cacheTag_[0][old] = 0;
++ if (old >= 0) {
++ if ((old & 3) != 3) u.cacheTag_[0][old] = 0;
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 does not see the fourth line of a set]
@@ -5542,6 +5554,7 @@
 
 [MC68040 snooping: cacheSnoopRead() leaves the line dirty]
 - unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+- unit().dropNear(i);
 - return true;
 + return true;
 @ m68040/snoop_test
@@ -5687,8 +5700,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the entries are lost]
-- u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0;
-+ u.atcTag_[unit][i] = 0;
+- u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0, u.atcGen_++;
++ u.atcTag_[unit][i] = 0, u.atcGen_++;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the data of the entries is lost]
@@ -5697,13 +5710,13 @@
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the lines are lost]
-- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
-+ u.cacheTag_[cache][i] = 0;
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0, u.dropNear(i), u.dropCode(i);
++ u.cacheTag_[cache][i] = 0, u.dropNear(i), u.dropCode(i);
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the lines are clean after a load]
-- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
-+ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)CacheUnit040<SETS>::LINE_DIRTY : 0;
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0, u.dropNear(i), u.dropCode(i);
++ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)CacheUnit040<SETS>::LINE_DIRTY : 0, u.dropNear(i), u.dropCode(i);
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: the data of the lines is lost]
@@ -7263,8 +7276,8 @@
 @ m68060/fast_path_test
 
 [68060 fast path: a write takes an entry that is known for reads]
-- write ? Unit040::KNOWN_WRITE : Unit040::KNOWN_READ
-+ Unit040::KNOWN_READ
+- const int k = knownEntry040(la, fc, write ? Unit040::KNOWN_WRITE : Unit040::KNOWN_READ);
++ const int k = knownEntry040(la, fc, Unit040::KNOWN_READ);
 @ m68060/fast_path_test
 
 [68060 fast path: a miss with NAD or NAI notes the entry that was not replaced]
@@ -7273,9 +7286,9 @@
 @ m68060/fast_path_test
 
 [68060 fast path: a new entry keeps what was known of the old one]
-- u.atcData_[unit][i] = d;
+- u.known_[unit][i] = 0;
 - hit = true;
-+ u.atcData_[unit][i] = d;
++ hit = true;
 @ m68060/fast_path_test
 
 [68060 fast path: a known entry before TC and the TTRs change]
@@ -7789,8 +7802,9 @@
 @ m68040/saved_state_test
 
 [MC68040 Cache040State: a line that the state has not stays]
-- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0, u.dropNear(i), u.dropCode(i);
 + if (valid) u.cacheTag_[cache][i] = from[cache]->tag[i];
++ u.dropNear(i), u.dropCode(i);
 @ m68040/saved_state_test
 
 [MC68060 core FP: a frame $4 of 12 bytes]

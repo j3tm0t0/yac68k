@@ -137,12 +137,12 @@
 + const bool keep = false;
 
 [stale code: CINVL leaves a line of instructions]
-- } else { u.cacheTag_[cache][i] = 0; }
-+ } else if (!(cache == 1 && scope == 1)) { u.cacheTag_[cache][i] = 0; }
+- } else { u.cacheTag_[cache][i] = 0; if (cache)
++ } else if (!(cache == 1 && scope == 1)) { u.cacheTag_[cache][i] = 0; if (cache)
 
 [stale code: CINVA leaves the last set]
-- } else { u.cacheTag_[cache][i] = 0; }
-+ } else if (!(cache == 1 && scope == 3 && i >= 508)) { u.cacheTag_[cache][i] = 0; }
+- } else { u.cacheTag_[cache][i] = 0; if (cache)
++ } else if (!(cache == 1 && scope == 3 && i >= 508)) { u.cacheTag_[cache][i] = 0; if (cache)
 
 [stale code: cacheSnoopWrite() leaves the instructions]
 - pass <= (write ? 2 : 0) && ok
@@ -208,3 +208,71 @@
 [interrupt: before the first instruction of a handler]
 - const bool held = MODEL == 6 && interruptHeld_;
 + const bool held = false;
+
+[blocks: one stays when its line of the instruction cache has changed]
+- + e.block)->gen = 0; e.line = -1;
++ + e.block)->gen += 0; e.line = -1;
+
+[blocks: one is not checked against the words of its line]
+- if (line[(i & 7) >> 1] != longAt(code + (i - before))) return NEVER;
++ (void)line;
+
+[blocks: the same translation of the instructions after a change]
+- if (atcs || m.atcCode_ != atcCode_) { atcGen_
++ if (false) { atcGen_
+
+[blocks: a second page is not looked up again]
+- return !((first ^ last) & ~4095u) || (
++ return true || (
+
+[blocks: a second page may be anywhere in memory]
+- !((next ^ (pa + (a - (pc & ~15u)))) | (uint32_t)(same ^ atc));
++ same == atc;
+
+[blocks: the places of operands stay after a change of the translation]
+- if (atcs || data != dataCfg_ || m.dataStales_ > Unit040::STALE) {
++ if (data != dataCfg_ || m.dataStales_ > Unit040::STALE) {
+
+[blocks: the places of a page stay when it is flushed]
+- for (int i = 0; i < m.dataStales_; i++) forgetPage(
++ for (int i = 1; i < m.dataStales_; i++) forgetPage(
+
+[blocks: a change of ESB is not seen]
+- const uint32_t data = (cacr & (CACR060_ESB | CACR060_FOC)) | blocked_;
++ const uint32_t data = (cacr & CACR060_FOC) | blocked_;
+
+[blocks: a dirty line pushed takes 1 clock less]
+- m.time_.busFree += 5 + 4 * pushWaits;
++ m.time_.busFree += 4 + 4 * pushWaits;
+
+[blocks: the pushed line is not written]
+- push[n] = (uint8_t)(old.data[n >> 2] >> (24 - 8 * (n & 3)));
++ (void)0;
+
+[blocks: a precise write to the Bus does not wait]
+- p.precise = !esb_ || pages_[1][(a >> 12) & (PAGES - 1)].mode == Unit040::NONCACHABLE; if (p.line)
++ p.precise = !esb_; if (p.line)
+
+[blocks: a precise write to the Bus 1 clock less]
+- t.data += 5 + p->waits[S >> 1]; t.waits
++ t.data += 4 + p->waits[S >> 1]; t.waits
+
+[blocks: a read from the Bus 1 clock less]
+- t.data += 4 + w; t.waits += w; const uint64_t before
++ t.data += 3 + w; t.waits += w; const uint64_t before
+
+[blocks: a read from the Bus although the data cache has the line]
+- && (g.mode <= Unit040::COPYBACK || c->findLine040(0, pa) >= 0)) return NOT_BUS;
++ && g.mode <= Unit040::COPYBACK) return NOT_BUS;
+
+[blocks: the wait states of a read that fails]
+- m.failedWaits_ = c->cycles_ - before; m.failed_ = Unit6::FAILED_READ; return FAILED;
++ m.failedWaits_ = 0; m.failed_ = Unit6::FAILED_READ; return FAILED;
+
+[blocks: the fetches of Bcc.L as those of Bcc.W]
+- if (d.end != Decoded::ON && !d.ahead && w - u_[i - 1].w == 3) k.fetches[1]
++ if (false) k.fetches[1]
+
+[blocks: a branch of 0 clocks that has waited leaves a carry]
+- p.carry = 0; past = number(p);
++ past = number(p);
