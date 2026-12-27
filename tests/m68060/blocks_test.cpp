@@ -721,6 +721,28 @@ void otherWords(Machine& m, uint32_t arg) {
         m.seen(false);
     }
 }
+// MOVEA, ADDA, SUBA and CMPA wait for their operand between a change of A2 and LEA beside them, which uses it: its stall is
+// over then
+void waitBetween(Machine& m, uint32_t arg) {
+    static const uint16_t ops[8] = {0x2850, 0x3850, 0xd9d0, 0xd8d0, 0x99d0, 0x98d0, 0xb9d0, 0xb8d0}; // <op> (a0),a4
+    if (!begin(m, CACR_ALL, 0, arg & 8 ? TT_ALL | 0x20 : TT_ALL)) return;
+    Code c = {m, CODE + 2 * (arg >> 7 & 3)};
+    c.w(0x41f9), c.l(DATA);              // lea DATA,a0
+    c.w(0x4bf9), c.l(0x1040800);         // lea $1040800,a5: the Bus
+    c.w(0x3e3c), c.w(200);               // move.w #200,d7
+    const uint32_t loop = c.p;
+    if (arg & 0x10) c.w(0x2a80);         // move.l d0,(a5)
+    if (arg & 0x20) c.w(0x2c28), c.w(4); // move.l 4(a0),d6: a line
+    c.w(arg & 0x40 ? 0x2441 : 0xd5c1);   // movea.l d1,a2 or adda.l d1,a2
+    c.w(ops[arg & 7]);
+    c.w(0x47ea), c.w(4);                 // lea 4(a2),a3
+    c.w(0x4e71);                         // nop
+    c.w(0x41e8), c.w(8);                 // lea 8(a0),a0
+    c.w(0x51cf), c.w(loop - c.p);        // dbf d7,loop
+    c.w(0x60fe);                         // bra *
+    m.enter(entry(CODE + 2 * (arg >> 7 & 3), true));
+    for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(1500 + arg));
+}
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
@@ -735,6 +757,7 @@ void cases() {
     compare("branches to branches", branchesToBranches, 256, sizeof memory);
     compare("lost targets", lostTargets, 256, sizeof memory);
     compare("other words", otherWords, 64, sizeof memory);
+    compare("wait between", waitBetween, 512, sizeof memory);
     compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 

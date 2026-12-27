@@ -1436,7 +1436,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (S == 4 && (a & 3) && nearWriteSplit(b, a, v, steps, t)) {
             moved<S, D>(c, u->rd, a);
             c->template logic<S>(v);
-            B6_FINISH(t);
+            B6_FINISH_ALONE(t); // (it has not waited)
         }
         const Place* const p = canStore<S>(c, u, b, a, cyc, t);
         if (YAC68K_UNLIKELY(!p && b->miss_ == ((a & ~15u) | b->bias_ | WRITE_MISS))) B6_TAIL moveToLine<S, D>(B6_PASS);
