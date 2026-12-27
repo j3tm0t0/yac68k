@@ -1059,7 +1059,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     uint32_t linesAt(uint32_t a) const { return near_[2 * PLACES + ((a >> 4) & (PLACES - 1))].steps; }
     // line, tag, want: of p, if the cache has it; it is written after the memory
     bool bus(Place& p, uint32_t a, uint32_t pa, uint32_t steps, uint32_t* tag, uint32_t want) {
-        if (!esb_) return false;
+        p.precise = !esb_ || pages_[1][(a >> 12) & (PAGES - 1)].mode == Unit040::NONCACHABLE;
         if (p.line) p.tag = tag, p.want = want, p.mask = ~0u;
         else p.want = 0;
         p.lines = linesAt(a);
@@ -1118,7 +1118,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 return bus(p, a, pa, steps, tag, want);
             }
         } else {
-            if (write && !p.host && esb_ && mode != Unit040::NONCACHABLE && !(cached && c->findLine040(0, pa) >= 0))
+            if (write && !p.host && !(cached && c->findLine040(0, pa) >= 0))
                 return bus(p, a, pa, steps, tag, want);
             if (!p.host || (cached && c->findLine040(0, pa) >= 0)) return false;
         }
@@ -1264,6 +1264,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Place* const p = &b->write_[(a >> 4) & (PLACES - 1)];
         Unit6& m = *c->unit060_;
         if (!onBus<S>(b, p, a) || !begin(c, u, b, cyc, t)) return NOT_BUS;
+        if (YAC68K_UNLIKELY(p->precise)) { // as store()
+            waitFor(t, ahead(m.time_.busFree, cyc + t.passed + t.data));
+            t.data += 5 + p->waits[S >> 1];
+            t.waits += p->waits[S >> 1];
+        }
         const uint64_t before = cyc + t.waits;
         c->cycles_ = before;
         c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - 1 - b->cur_->base);
@@ -1274,7 +1279,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             return FAILED;
         }
         steps += p->steps;
-        beside(m, p->waits[S >> 1], cyc, t);
+        if (YAC68K_LIKELY(!p->precise)) beside(m, p->waits[S >> 1], cyc, t);
         // (if the callback has not taken the line away)
         if (p->line && (*p->tag & p->mask) == p->want) toLine<S>(p->line, a, v);
         t.waited = c->cycles_ - before;

@@ -170,10 +170,10 @@ template <int MODEL> void Core<MODEL>::readAgain060(uint32_t pa, int fc) {
     cycles_ += unit060_->failedWaits_;
     busError(pa, false, fc);
 }
-template <int MODEL> void Core<MODEL>::failAgain060() {
+template <int MODEL> void Core<MODEL>::failAgain060(uint32_t pa, int fc) {
     unit060_->failed_ = false;
     cycles_ += unit060_->failedWaits_;
-    YAC68K_LONGJMP(iackAbort_, 1);
+    busError(pa, true, fc); // (to tryWrite040(), if it is buffered)
 }
 
 // A buffered write or a push is lost: the FSLW and the address for the frame. The first one counts, but SBE and PBE are
