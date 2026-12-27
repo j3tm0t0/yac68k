@@ -53,6 +53,7 @@ struct Machine : public m68k::Bus {
     uint32_t failWith = 0;              // 1: an interrupt also, 2: endRun() also, 3: the page is a fast one from now on
     uint32_t accesses = 0;
     uint32_t snoopEvery = 0;            // or takes the line that it writes to out of the caches
+    uint32_t snoopAt = 0;               // if not 0, always this line
     uint32_t badPage = 0xffffffff;      // all accesses to these 64 KB fail
 
     Machine() : cpu(this) {}
@@ -77,7 +78,7 @@ struct Machine : public m68k::Bus {
         note(a, v, size, fc, true);
         writes++;
         if (a >> 16 == badPage || failing(a, fc)) cpu.busError(a, true, fc);
-        if (snoopEvery && writes % snoopEvery == 0) mix(cpu.cacheSnoopWrite(writes & 1 ? a & ~15u : CODE + (writes * 8 & 0x3f0), 16));
+        if (snoopEvery && writes % snoopEvery == 0) mix(cpu.cacheSnoopWrite(snoopAt ? snoopAt : writes & 1 ? a & ~15u : CODE + (writes * 8 & 0x3f0), 16));
         store(a, size, v);
     }
     bool failing(uint32_t a, int fc) {
@@ -110,7 +111,7 @@ struct Machine : public m68k::Bus {
         new (&fpu) m68k::M68060Fpu();
         new (&cpu) m68k::Cpu(this);
         hash = calls = 0;
-        failEvery = failWith = accesses = snoopEvery = writes = 0;
+        failEvery = failWith = accesses = snoopAt = snoopEvery = writes = 0;
         badPage = 0xffffffff;
         memset(ram, 0, sizeof ram);
         for (uint32_t v = 0; v < 256; v++) store(4 * v, 4, HANDLER);
@@ -285,7 +286,12 @@ struct Writer {
         case 24: w(0x4c10 | a), w(0x0800 | r.below(4) << 12); break;    // muls.l (An),Dn
         case 25: w(0x48d0 | a), w(0x000f); break;                       // movem.l d0-d3,(An)
         case 26: w(0x4cd0 | a), w(0x000f); break;                       // movem.l (An),d0-d3
-        case 27: w(0x6100), w(subs[r.below(8)] - p); break;             // bsr
+        case 27: { // bsr, or jsr if that is too far
+            const uint32_t to = subs[r.below(8)];
+            if (to - p < 0x8000) w(0x6100), w(to - p);
+            else w(0x4eb9), l(to);
+            break;
+        }
         case 28: w(0x4eb9), l(subs[r.below(8)]); break;                 // jsr
         case 29: w(0x2f00 | x), w(0x201f | y << 9); break;              // move.l Dn,-(sp); move.l (sp)+,Dn
         case 30: w(0x6000 | (2 + r.below(14)) << 8 | 2), w(0x4e71); break; // bcc over nop
@@ -573,14 +579,47 @@ void failingCopies(Machine& m, uint32_t arg) {
     for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(5000 + arg));
 }
 
+// Copies and other writes to the Bus, whose callback takes a line of the loop out of the instruction cache: some fetch
+// their last words before the write, some after it, some while a line of the data cache is still being read
+void snoopedCode(Machine& m, uint32_t arg) {
+    static const uint16_t moves[8][3] = {
+        {0x2303, 0x5283, 0x5283}, // move.l d3,-(a1)
+        {0x3303, 0x5283, 0x5283}, // move.w d3,-(a1)
+        {0x2318, 0x5283, 0x5283}, // move.l (a0)+,-(a1)
+        {0x22d8, 0x5283, 0x5283}, // move.l (a0)+,(a1)+
+        {0x22d8, 0x2210, 0x5888}, // move.l (a0)+,(a1)+; move.l (a0),d1; addq.l #4,a0
+        {0x2368, 0x0200, 0x0008}, // move.l $200(a0),8(a1)
+        {0x2328, 0x0200, 0x5283}, // move.l $200(a0),-(a1)
+        {0x23d8, 0x0104, 0x0100}, // move.l (a0)+,$1040100
+    };
+    if (!begin(m, CACR_ALL, 0, TT_ALL | 0x20)) return;
+    m.snoopEvery = 3 + (arg >> 6);
+    m.snoopAt = CODE + 0x10 * (arg >> 4 & 3);
+    Code c = {m, CODE + 2 * (arg >> 3 & 1)};
+    const uint32_t start = c.p;
+    c.w(0x41f9), c.l(DATA);              // lea DATA,a0
+    c.w(0x43f9), c.l(0x1040800);         // lea $1040800,a1: the Bus
+    c.w(0x3e3c), c.w(5 + (arg >> 6));    // move.w #n,d7: the line at CODE is read again after so many passes
+    if (arg & 0x100) c.w(0x4e71);
+    const uint32_t loop = c.p;
+    c.w(0x5888);                         // addq.l #4,a0
+    for (int i = 0; i < 3; i++) c.w(moves[arg & 7][i]);
+    c.w(0x5282);                         // addq.l #1,d2
+    c.w(0x51cf), c.w(loop - c.p);        // dbf d7,loop
+    c.w(0x4ef9), c.l(start);
+    m.enter(entry(start, true));
+    for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(3000 + arg));
+}
+
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
     need("setBlockMemory() with nothing", unit.setBlockMemory(nullptr, 0));
-    static const size_t sizes[] = {(size_t)m68k::M68060Unit::MIN_BLOCK_MEMORY, 700 * 1024, 5 << 20, 17 << 20, 34 << 20};
+    static const size_t sizes[] = {m68k::M68060Unit::MIN_BLOCK_MEMORY, 700 * 1024, 5 << 20, 17 << 20, 34 << 20};
     for (size_t size : sizes) compare("many loops, memory", manyLoops, size == 700 * 1024 ? 60 : 4, size);
     compare("halting", halting, 80, sizeof memory);
     compare("two pages", twoPages, 256, sizeof memory);
+    compare("snooped code", snoopedCode, 512, sizeof memory);
     compare("failing copies", failingCopies, 128, sizeof memory);
     compare("the stack waits", stackWaits, 256, sizeof memory);
 }

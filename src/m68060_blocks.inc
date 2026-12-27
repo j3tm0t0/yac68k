@@ -74,11 +74,18 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 
     // What the instructions before leave for the pairing, the stalls and the time of the next ones (Timing060, and
     // Timing020::carry). While pairable is 0 the members after it are 0
+    // (a build without a C library has no memcmp())
+    static YAC68K_ALWAYS_INLINE bool differs(const void* x, const void* y) { // 24 bytes
+        uint64_t a[3], b[3];
+        YAC68K_MEMCPY(a, x, sizeof a);
+        YAC68K_MEMCPY(b, y, sizeof b);
+        return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2])) != 0;
+    }
     struct Past {
         uint16_t changed, quick, loaded, prevChanged, prevQuick, prevLoaded, lastExec, lastAddr;
         uint8_t lastStall, lastMoveL, lastOpL, lastMem, pairable, carry;
         uint8_t used, zero;
-        bool same(const Past& o) const { return !memcmp(this, &o, sizeof o); } // (no gaps: below)
+        bool same(const Past& o) const { return !differs(this, &o); } // (no gaps: below)
     };
     static_assert(sizeof(Past) == 24, "same() compares all bytes");
     enum : uint8_t { LATE = 2 }; // Past::carry: the next instruction has waited (crossing()), so that it leaves no carry
@@ -586,7 +593,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (S == 1) return reinterpret_cast<const uint8_t*>(line)[(a & 15) ^ 3];
         if (S == 2) {
             uint16_t v;
-            memcpy(&v, reinterpret_cast<const char*>(line) + ((a & 15) ^ 2), 2);
+            YAC68K_MEMCPY(&v, reinterpret_cast<const char*>(line) + ((a & 15) ^ 2), 2);
             return v;
         }
 #endif
@@ -601,7 +608,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         if (S == 2) {
             const uint16_t w = (uint16_t)v;
-            memcpy(reinterpret_cast<char*>(line) + ((a & 15) ^ 2), &w, 2);
+            YAC68K_MEMCPY(reinterpret_cast<char*>(line) + ((a & 15) ^ 2), &w, 2);
             return;
         }
         line[(a >> 2) & 3] = v;
@@ -1337,15 +1344,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->why_ = AGAIN;
     }
     // Whether the write of u, a MOVE, comes before the fetch of the last long word with the next two words: not if that is
-    // the first of the two, unless it writes from memory to an absolute long address, and not for -(An) (OPCODE)
+    // the first of the two, unless it writes from memory to an absolute long address, and not for -(An), which writes last
     static bool fetchesAfter(const Blocks* b, const Uop* u) {
-        if (u[1].w & 1) return !(u->odd & OPCODE);
-        return early(b->cur_->code()[u->w]);
+        const uint16_t op = b->cur_->code()[u->w];
+        return u[1].w & 1 ? (op & 0x01c0) != 0x0100 : early(op);
     }
     // Whether the MOVE op writes before the fetches of its last two words: from memory to an absolute long address
     static bool early(uint16_t op) { return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c; }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
-    // of another long word: that comes now (OPCODE: that fetch was before the write). cyc: when it began
+    // of another long word: that comes now. cyc: when it began
     static YAC68K_NOINLINE void fetchAfter(Core* c, const Uop* u, uint64_t cyc, Blocks* b, uint64_t steps, const Late& t) {
         const Block& k = *b->cur_;
         const uint16_t* const code = k.code();
@@ -1370,6 +1377,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         time.passed = (uint16_t)t.passed;
         time.slack = (uint16_t)t.slack;
         time.busSlack = (uint16_t)t.busSlack;
+        time.lineSlack = (uint16_t)(t.began ? t.lineSlack : Late::NO_LIMIT);
         c->pc_ -= 2;
         c->irc_ = u[1].w & 1 ? c->ird_ : c->fetch(c->pc_ + 2);
         c->prefetch();

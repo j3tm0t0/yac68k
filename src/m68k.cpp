@@ -1,7 +1,13 @@
 // yac68k: Cpu and the MC68000 core
 #include "yac68k/m68k.h"
 
+// A build with a C or C++ compiler alone may have no <string.h> (docs/platforms.md, "Bare metal")
+#if defined(__GNUC__) || defined(__clang__)
+#define YAC68K_MEMCPY(to, from, size) __builtin_memcpy(to, from, size)
+#else
 #include <string.h>
+#define YAC68K_MEMCPY(to, from, size) memcpy(to, from, size)
+#endif
 
 #include "yac68k/m68040.h"
 #include "yac68k/m68k_internal.h"

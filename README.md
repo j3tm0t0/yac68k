@@ -2030,10 +2030,10 @@ While the instruction cache is on, `run()` then decodes the instructions in it o
 to the next without looking them up again. It is still an interpreter in portable C++: it writes no code for the host.
 What the program and the Bus see stays the same, to the clock, with two differences in Bus callbacks:
 
-- `getRegisters()` may give some registers as they are before or after the instruction where it gives the other without
+- `getRegisters()` and `pc()` may give some registers as they are before or after the instruction where it gives the other without
   this memory.
 - After `busError()` the instruction is done again up to that access, which is not made a second time. So do not take a
-  cache line away (`cacheSnoopWrite()`) that this instruction has read, unmap its fast page or change its memory in the
+  cache line away (`cacheSnoopWrite()`) that this instruction has read (also with its own words), unmap its fast page or change its memory in the
   same callback that calls `busError()`: without this memory the instruction has read the old data by then, with it the
   new.
 
@@ -2051,7 +2051,8 @@ What the program and the Bus see stays the same, to the clock, with two differen
   dispatch on, and the program's memory cachable. RAM and ROM should be fast pages, as the lines of the caches are
   filled from them.
 - The compiler should turn a call at the end of a function into a jump. Clang is told to; GCC does so with `-O2` and
-  `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs more stack.
+  `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs more stack: about 1 MB
+  with GCC `-O0`, 2 MB with a Clang that cannot do it at `-O0`.
 
 #### Choices of the 68060
 
