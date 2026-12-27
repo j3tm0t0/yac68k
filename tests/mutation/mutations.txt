@@ -9680,3 +9680,23 @@
 - g.rest = k.waits ? k.waits[write ? 7 : 6] : 0;
 + g.rest = k.waits ? k.waits[write ? 5 : 2] : 0;
 @ m68060/blocks_test
+
+[run(): a stopped CPU passes less than its time]
+- cycles_ += (uint64_t)(left + 3) & ~(uint64_t)3;
++ cycles_ += (uint64_t)left & ~(uint64_t)3;
+@ run_control_test
+
+[run(): a stopped CPU ends run()]
+- if (left <= 0 || endRequest_) return false;
++ if (left <= 0 || endRequest_ || stopped_) return false;
+@ run_control_test
+
+[68060 blocks: BSR goes on with the words from before its push]
+- if (!(((sp - 4) ^ s.from[n]) & 0xff0) || !(((sp - 1) ^ s.from[n]) & 0xff0)) B6_LEAVE;
++ (void)n;
+@ m68060/blocks_test
+
+[68060 blocks: a block found before is used without its lines]
+- if ((k->gen == gen_ || (k->cfg == cfg_ && current(c, *k) == YES)) && !more(c, *k)) return k;
++ if (k->cfg == cfg_ && !more(c, *k)) return k;
+@ m68060/blocks_test

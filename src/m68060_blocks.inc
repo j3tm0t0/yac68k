@@ -3647,7 +3647,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             slow = false;
             b->rest_ = nullptr;
-            if (!c->execOne()) return;
+            if (!c->execOne() && !c->runsOn((int64_t)(end - c->cycles_))) return;
         }
     }
 };

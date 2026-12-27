@@ -25,7 +25,8 @@ The 68060 gets faster, most of all with memory that the program gives it, and it
   36% fewer host cycles with the caches on and 25 to 40% fewer with them off. A build with `YAC68K_WITH_68060` takes 205
   KB more RAM (`.bss`) for these tables, and the first 68060 of a program takes longer to construct: 4.3 ms instead of
   1.2 ms there ([Platforms](docs/platforms.md#bare-metal), #313).
-
+- `run()` passes the time of a stopped or halted CPU at once, on every model, and no longer 4 clocks at a time. The clocks
+  are the same (#325).
 - `Cache060State` has the branch cache of the 68060 (`branches`), and its `VERSION` is 2. `loadCache060State()` also accepts
   a state of version 1, and the branch cache is empty then; 1.2 does not load one of version 2. A
   `static_assert(m68k::Cache060State::VERSION == 1)` stops the build: write the new fields too (#320).

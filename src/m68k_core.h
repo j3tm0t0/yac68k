@@ -125,13 +125,14 @@ public:
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
-    enum { ATTEND_EXECUTE, ATTEND_DONE, ATTEND_END_RUN };
+    enum { ATTEND_EXECUTE, ATTEND_DONE, ATTEND_END_RUN, ATTEND_IDLE };
     YAC68K_NOINLINE int attend(); // the slow path of execOne(), kept out of the instruction loop
 #ifdef YAC68K_CHECK_ATTENTION
     static void attentionMismatch();
 #endif
     struct Blocks; // src/m68060_blocks.inc
     void runBlocks(uint64_t end);
+    YAC68K_NOINLINE bool runsOn(int64_t left);
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end

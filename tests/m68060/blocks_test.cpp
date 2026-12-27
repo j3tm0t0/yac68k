@@ -762,7 +762,33 @@ void pushToTarget(Machine& m, uint32_t arg) {
         m.seen(false);
     }
 }
+// STOP and an interrupt that ends it: run() passes the time of a stopped CPU at once, step() 4 clocks at a time
+void stopped() {
+    for (int64_t n = 1; n < 60; n++) {
+        for (int k = 0; k < 2; k++) {
+            Machine& m = machines[k];
+            need("start()", m.start(k ? nullptr : memory, k ? 0 : sizeof memory) && begin(m, CACR_ALL, 0, TT_ALL));
+            Code c = {m, CODE};
+            c.w(0x4e72), c.w(0x2200); // stop #$2200
+            c.w(0x5280);              // addq.l #1,d0
+            c.w(0x60fa - 2);          // bra to the stop
+            m.enter(entry(CODE, true));
+        }
+        Machine &a = machines[0], &b = machines[1];
+        for (int i = 0; i < 40; i++) {
+            const int level = i % 5 == 3 ? 4 : i % 3;
+            a.cpu.setIPL(level);
+            b.cpu.setIPL(level);
+            const uint64_t from = b.cpu.cycles();
+            a.cpu.run(n);
+            while (b.cpu.cycles() - from < (uint64_t)n) b.cpu.step();
+            if (!same("stopped", (uint32_t)(100 * n + i), a.cpu.cycles(), b.cpu.cycles())) return;
+        }
+        if (!same("stopped, all", (uint32_t)n, a.seen(true), b.seen(true))) return;
+    }
+}
 void cases() {
+    stopped();
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
     need("setBlockMemory() with nothing", unit.setBlockMemory(nullptr, 0));

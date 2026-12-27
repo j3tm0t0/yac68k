@@ -856,12 +856,13 @@ template <int MODEL> void Core<MODEL>::attentionMismatch() {
 #endif
 
 // What execOne() does when attention_ is set. Returns ATTEND_EXECUTE to go on with the instruction, ATTEND_DONE when
-// this round was used otherwise (halted, stopped, an interrupt), ATTEND_END_RUN to end run() (endRun()).
+// this round was used otherwise (an interrupt), ATTEND_IDLE after 4 clocks of a halted or stopped CPU, ATTEND_END_RUN
+// to end run() (endRun()).
 template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (endRequest_) return ATTEND_END_RUN;
     if (halted_) {
         cycles_ += 4;
-        return ATTEND_DONE;
+        return ATTEND_IDLE;
     }
     // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4); 68060: Table 8-3
     if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
@@ -923,7 +924,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (MODEL == 1 && ranDbcc) return ATTEND_DONE; // an NMI whose request had gone: the step was the DBcc
     if (stopped_) {
         idle(4);
-        return ATTEND_DONE;
+        return ATTEND_IDLE;
     }
     if (HAS_COP && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
@@ -937,7 +938,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
 }
 
 // Execute one instruction (or one round of exception processing). The caller has done the setjmp. Returns false when
-// run() is to end (endRun())
+// run() is to end (endRun()), and after 4 clocks of a halted or stopped CPU: runsOn() tells which
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 #ifdef YAC68K_CHECK_ATTENTION
     if (attention_ != computeAttention() && !(MODEL == 6 && unit060_->failed_)) attentionMismatch(); // (Blocks::step())
@@ -1013,17 +1014,29 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     return (int64_t)(cycles_ - start);
 }
 
+// After execOne() has returned false, with so many clocks left: whether run() goes on. A halted CPU, and a stopped one
+// with nothing to attend to, passes the rest at once, in steps of 4: nothing changes that before run() returns
+template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::runsOn(int64_t left) {
+    if (left <= 0 || endRequest_) return false;
+    if (halted_ || (stopped_ && !otherAttention())) cycles_ += (uint64_t)(left + 3) & ~(uint64_t)3;
+    return true;
+}
+
 // The instruction loop of run(). Kept apart from the setjmp: in the same function, `this` and other values cannot stay
 // in registers and are read from memory each time
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::runUntil(uint64_t end) {
-    while (cycles_ < end && execOne()) {
-    }
+    do {
+        while (cycles_ < end && execOne()) {
+        }
+    } while (runsOn((int64_t)(end - cycles_)));
 }
 
 // The loop for when the counter can wrap: compares the elapsed cycles
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::runElapsed(uint64_t start, uint64_t n) {
-    while (cycles_ - start < n && execOne()) {
-    }
+    do {
+        while (cycles_ - start < n && execOne()) {
+        }
+    } while (runsOn((int64_t)(n - (cycles_ - start))));
 }
 
 // ---------------------------------------------------------------- effective addresses
