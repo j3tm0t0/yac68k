@@ -608,7 +608,8 @@ void snoopedCode(Machine& m, uint32_t arg) {
     if (arg & 0x100) c.w(0x4e71);
     const uint32_t loop = c.p;
     c.w(0x5888);                         // addq.l #4,a0
-    for (int i = 0; i < 3; i++) c.w(moves[arg & 7][i]);
+    if (arg >= 512) c.w(0x33fc), c.w((uint16_t)arg), c.l(0x1040100); // move.w #arg,$1040100
+    else for (int i = 0; i < 3; i++) c.w(moves[arg & 7][i]);
     c.w(0x5282);                         // addq.l #1,d2
     c.w(0x51cf), c.w(loop - c.p);        // dbf d7,loop
     c.w(0x4ef9), c.l(start);
@@ -666,6 +667,60 @@ void branchesToBranches(Machine& m, uint32_t arg) {
     m.enter(entry(CODE, true));
     for (int i = 0; i < 40; i++) m.mix((uint64_t)m.cpu.run(1 + r.next() % 150)), m.seen(false);
 }
+// A jump that the branch cache knows leads to a branch whose line is not in the instruction cache any more
+void lostTargets(Machine& m, uint32_t arg) {
+    if (!begin(m, CACR_ALL, 0, TT_ALL)) return;
+    static const uint16_t second[4] = {0x6000, 0x6400, 0x6500, 0x6a00}; // bra, bcc, bcs, bpl
+    const uint32_t target = CODE + 0x100 + 2 * (arg >> 4 & 7);
+    Code c = {m, CODE};
+    c.w(0x3e3c), c.w(2000);                             // move.w #2000,d7
+    if (arg & 0x80) c.w(0x4e71);
+    const uint32_t top = c.p;
+    c.w(0x5280);                                        // addq.l #1,d0
+    switch (arg >> 2 & 3) {
+    case 0: c.w(0x4ef9), c.l(target); break;            // jmp target
+    case 1: c.w(0x6000), c.w(target - c.p); break;      // bra target
+    case 2: c.w(0x4ef8 | 2), c.w(target - c.p); break;  // jmp (target,pc)
+    default: c.w(0x6400), c.w(target - c.p); break;     // bcc target
+    }
+    c.p = target;
+    c.w((uint16_t)(second[arg & 3] | 2));               // target: bxx next
+    c.w(0x5281);                                        // addq.l #1,d1
+    c.w(0x5282);                                        // next: addq.l #1,d2
+    c.w(0x51cf), c.w(top - c.p);                        // dbf d7,top
+    c.w(0x60fe);                                        // bra *
+    m.enter(entry(CODE, true));
+    for (int i = 0; i < 60; i++) {
+        m.mix((uint64_t)m.cpu.run(20 + i));
+        need("cacheSnoopWrite()", m.cpu.cacheSnoopWrite(target, 1));
+        m.seen(false);
+    }
+}
+// MOVEC turns the instruction cache on when the core has the next words from memory, which are not those in the cache; that
+// instruction ends in the next line, which is not there
+void otherWords(Machine& m, uint32_t arg) {
+    if (!begin(m, CACR_ALL, 0, TT_ALL)) return;
+    const uint32_t at = CODE + 0x10c - 2 * (arg & 1); // of the instruction
+    Code c = {m, at - 8};
+    const uint32_t top = c.p;
+    c.w(0x4e7b), c.w(0x1002);          // movec d1,cacr
+    c.w(0x4e7b), c.w(0x0002);          // movec d0,cacr
+    c.w(0x263c), c.l(0x12345678);      // move.l #$12345678,d3
+    if (arg & 1) c.w(0x5283);          // addq.l #1,d3
+    c.w(0x5282);                       // addq.l #1,d2
+    c.w(0x60fe);                       // bra *
+    m68k::Registers from = entry(top, true);
+    from.d[0] = CACR_ALL;
+    for (int i = 0; i < 12; i++) {
+        const bool other = i >= 4 && (i & 1);
+        from.d[1] = other ? CACR_ALL & ~0x8000u : CACR_ALL;
+        m.store(at, 2, other ? 0x283c : 0x263c); // (d4)
+        if (i >= 4) need("cacheSnoopWrite()", m.cpu.cacheSnoopWrite(CODE + 0x110, 1));
+        m.enter(from);
+        m.mix((uint64_t)m.cpu.run(60 + (arg >> 1)));
+        m.seen(false);
+    }
+}
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
@@ -674,10 +729,12 @@ void cases() {
     for (size_t size : sizes) compare("many loops, memory", manyLoops, size == 700 * 1024 ? 60 : 4, size);
     compare("halting", halting, 80, sizeof memory);
     compare("two pages", twoPages, 256, sizeof memory);
-    compare("snooped code", snoopedCode, 512, sizeof memory);
+    compare("snooped code", snoopedCode, 1024, sizeof memory);
     compare("failing copies", failingCopies, 128, sizeof memory);
     compare("the stack waits", stackWaits, 256, sizeof memory);
     compare("branches to branches", branchesToBranches, 256, sizeof memory);
+    compare("lost targets", lostTargets, 256, sizeof memory);
+    compare("other words", otherWords, 64, sizeof memory);
     compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 
@@ -687,6 +744,10 @@ int main(int argc, char** argv) {
     const uint32_t count = argc > 1 ? (uint32_t)strtoul(argv[1], nullptr, 10) : 600;
     const uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 10) : 600;
     if (argc <= 2) opcodes(), cases();
+    // Those that come to rare places: a wait that changes the time of the pair after it, after each kind of access; a
+    // branch at the end of a line that is gone
+    static const uint32_t rare[] = {2090, 2599, 2972, 3419, 3715, 3925, 3927, 4080, 4512, 4989, 6894, 7885};
+    if (argc <= 2) for (uint32_t seed : rare) randomProgram(seed);
     for (uint32_t i = 0; i < count; i++) randomProgram(first + i);
     if (failures) printf("%d differences\n", failures);
     else printf("the 68060 with memory for decoded instructions: PASS\n");

@@ -90,11 +90,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         bool same(const Past& o) const { return !differs(this, &o); } // (no gaps: below)
     };
     static_assert(sizeof(Past) == 24, "same() compares all bytes");
-    enum : uint8_t { LATE = 2 }; // Past::carry: the next instruction has waited (crossing()), so that it leaves no carry
     struct Uop;
     typedef void (*Fn)(B6_ARGS);
-    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4, FORCED = 8, OPCODE = 32, INDEXED = 64 }; // odd: a wait for the bus, or any clock more, changes what follows;
-    // SECOND: it is beside the one before; FORCED: 1 clock instead of 0 after one of 0 (for way 1 of a branch the next bit);
+    enum : uint8_t { ODD_WAIT = 1, SECOND = 4, FORCED = 8, OPCODE = 32, INDEXED = 64 }; // odd: a wait for the bus changes what follows;
+    // SECOND: it is beside the one before; FORCED: a branch of 1 clock, not 0, after one of 0 (for way 1 the next bit);
     // OPCODE: it leaves the word after it in curOp_; INDEXED: a MOVE with an indexed mode, also one that is another here,
     // as it is without the index register
     struct alignas(8) Uop { // (last_ has flags in the lowest bits; a Way comes behind the last one)
@@ -413,7 +412,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
 
     // The past that an instruction finds instead of this one if the one before it has taken a clock more, and the last
-    // dispatch has waited stall clocks (-1: as known): that of put(), without zero clocks
+    // dispatch has waited stall clocks (-1: as known)
     uint32_t after(uint32_t past, int stall) {
         const uint32_t key = past | (uint32_t)(stall + 1) << 16;
         Later& l = laters_[(past ^ (uint32_t)(stall + 1) * 37u) & (LATERS - 1)];
@@ -984,25 +983,22 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_ALWAYS_INLINE bool waitedBefore(const Block& k, const Uop* u) const {
         return (last_ & WAITED) && (uintptr_t)waited_ == (uintptr_t)k.uops() + u->dispatch * sizeof(Uop);
     }
-    // The time of an instruction with operands. True: other than expected, and the next one has another past
+    // The time of an instruction with operands. True: it has waited, and the next one has another past for that
     static YAC68K_ALWAYS_INLINE bool finish(Core* c, const Uop* u, Blocks* b, const Late& t, uint32_t& time) {
         time = u->clk;
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
         if (YAC68K_UNLIKELY(t.began) && u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         if (YAC68K_LIKELY(!t.data)) return false;
         time = u->row + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
-        if (t.slack) {
-            b->waits(u, t);
-            if (u->odd & (ODD_WAIT | ODD_DATA)) return true;
-        }
-        return (u->odd & ODD_DATA) != 0;
+        if (!t.slack) return false;
+        b->waits(u, t);
+        return (u->odd & ODD_WAIT) != 0;
     }
     static YAC68K_NOINLINE void again(B6_ARGS) { // cyc: after it
-        // the next instruction finds what this one left, but no zero clocks
+        // the next instruction finds what this one left, and how long it has waited
         const Uop* const v = u + 1;
         const Block& k = *b->cur_;
-        const bool stalled = b->waitedBefore(k, v);
-        const uint32_t past = b->after(v->past, stalled ? b->waitedFor_ : -1);
+        const uint32_t past = b->after(v->past, b->waitedFor_);
         const uint32_t pc = k.pc + 2u * ((unsigned)v->w - k.base);
         const Found& f = b->found_[hash(pc, past, b->cfg_) >> 7 & (FOUNDS - 1)];
         if (YAC68K_LIKELY(f.pc == pc && f.past == past && f.block->gen == b->gen_ && !b->full_ && cyc < end && !more(c, *f.block))) {
@@ -1018,7 +1014,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             B6_TAIL u->fn(B6_PASS);
         }
         put(c, v, cyc, b, steps);
-        c->t020_.carry = 0;
         B6_TAIL onward(B6_PASS);
     }
 #define B6_FINISH(t)                                                                                                   \
@@ -1314,7 +1309,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
         cyc += time;                                                                                                   \
-        b->why_ = LEAVE;                                                                                               \
         B6_TAIL leaveStore(B6_PASS);                                                                                   \
     } while (0)
     template <int S, int M> static YAC68K_NOINLINE void busToD(B6_ARGS) { // MOVE <ea>,Dn
@@ -1347,9 +1341,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // After LEAVE: run() goes on
     static YAC68K_NOINLINE void leaveStore(B6_ARGS) { // cyc: after it
         (void)end;
-        const bool same = b->why_ == DONE;
         put(c, u + 1, cyc, b, steps);
-        if (!same) c->t020_.carry = 0;
         b->why_ = AGAIN;
     }
     // Whether the write of u, a MOVE, comes before the fetch of the last long word with the next two words: not if that is
@@ -1409,7 +1401,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
         cyc += time;                                                                                                   \
-        b->why_ = t.data ? LEAVE : DONE;                                                                               \
         B6_TAIL leaveStore(B6_PASS);                                                                                   \
     } while (0)
     // The same if the line is copyback and not in the cache
@@ -2227,12 +2218,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const unsigned words = (16 - (pc & 15)) / 2; // of the first line
         Miss s;
         if (words < 2 || words > 6 || !missedAfter(c, pc, past, 1, 1, s)) return nullptr;
-        if (s.next->uops()->odd & ODD_DATA) {
-            Past p = pasts_[past];
-            p.carry = LATE;
-            past = number(p);
-            if (!missed(c, pc, past, 1, 1, s)) return nullptr;
-        }
         const Block& k = *s.next;
         const Uop* const u = k.uops();
         const unsigned own = next(k, u) - u->w; // it fetches one more
@@ -2275,7 +2260,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             Way now;
             now.next = n;
             now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
-            if (b->follows(n, k->after[WAY])) const_cast<Way&>(w).next = n, const_cast<Way&>(w).steps = now.steps; // (or for LATE)
+            const_cast<Way&>(w).next = n;
+            const_cast<Way&>(w).steps = now.steps;
             steps += now.steps;
             cyc = later;
             b->cur_ = n;
@@ -2319,7 +2305,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                                          (uint32_t)(steps >> 32) + k->fetches[0], end, cyc, t);
             if (!x) B6_LEAVE;
             const uint64_t more = (uint64_t)k->fetches[0] << 32; // as stop()
-            if (x->past == k->after[0]) w.next = x, w.steps = more; // (or for LATE)
+            w.next = x;
+            w.steps = more;
             steps += more;
             b->cur_ = x;
             b->last_ = reinterpret_cast<uintptr_t>(u);
@@ -3477,12 +3464,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 int t = all;
                 const bool forced = t == 0 && (c->t020_.carry & 1);
                 if (forced) t = 1;
-                const bool folded = t == 0 && c->flow_ && before.carry != LATE; // as charge060()
+                const bool folded = t == 0 && c->flow_; // as charge060()
                 c->t020_.carry = folded;
                 u.clk = (uint8_t)t;
                 u.row = (uint8_t)(second ? 0 : ended.clocks);
                 u.stall = (uint8_t)(all - u.row);
-                u.odd = folded || forced ? ODD_DATA : 0;
+                u.odd = 0;
                 if (second) u.odd |= SECOND;
                 if (forced) ways |= way ? FORCED << 1 : FORCED;
                 if (second && i && (ended.uses & before.prevChanged)) u_[i - 1].odd |= ODD_WAIT;
