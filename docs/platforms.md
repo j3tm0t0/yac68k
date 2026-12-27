@@ -125,7 +125,8 @@ the MMU with 4 KB pages and `cm` enables both.
 Both builds include all models, and the mixed loop takes the same number of emulated cycles per instruction in both. The
 68060 has its tables of the time and registers of an opcode, and with memory for decoded instructions
 ([Speed of the 68060](../README.md#speed-of-the-68060)) `run()` goes through its blocks while the instruction cache is
-on. The loop fits in the caches; a program that does not gains less.
+on. The loop fits in the caches; a program that does not gains less. The rows 68060 and 68060m are measured with that
+memory too, which they cannot use: without it `run()` with fast pages takes about 3% fewer host instructions there.
 
 | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
 | --- | ---: | ---: | ---: |
@@ -253,7 +254,7 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,776 / 344 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,248 / 336 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 24,136 / 192 |
-| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,568 / 184 |
+| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 23,592 / 184 |
 | `libyac68k.a`, 68000 only | 331 KB | 351 KB |
 | `libyac68k.a`, 68000 only with the 68060 | - | 2,277 KB |
 | `libyac68k.a`, every model | 1,122 KB | 4,249 KB |
