@@ -259,8 +259,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Blocks* b = reinterpret_cast<Blocks*>(at);
         size_t pasts = PASTS; // (a program of many instructions has many; if they are too few, all blocks are made again)
         while (pasts < 32768 && 2 * pasts * sizeof(Past) <= size / 8) pasts *= 2;
-        size_t table = TABLE; // (for a block in 128 bytes; place() has 16 bits)
-        while (table < 65536 && table * 128 < size) table *= 2;
+        size_t table = TABLE; // (for a block in 256 bytes; place() has 16 bits)
+        while (table < 65536 && table * 256 < size) table *= 2;
         const uintptr_t behind = at + ((sizeof(Blocks) + 63) & ~(size_t)63);
         b->table_ = reinterpret_cast<uint32_t*>(behind);
         b->tableMask_ = (uint32_t)table - 1;
@@ -793,15 +793,23 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // The line of a for the data cache (readData040(), allocate040()), if nothing can go wrong: from a fast page, in place
     // of a line that is not dirty. False: nothing has changed
-    static YAC68K_NOINLINE bool fill(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t) {
+    static YAC68K_NOINLINE bool fill(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t, bool write = false) {
         Unit6& m = *c->unit060_;
         b->miss_ = NO_PAGE;
-        const Page& g = b->pages_[0][(a >> 12) & (PAGES - 1)]; // place() has just looked for it
+        const Page& g = b->pages_[write][(a >> 12) & (PAGES - 1)]; // place() has just looked for it
         if (g.key != ((a & ~4095u) | b->bias_)) return false;
         const uint32_t pa = g.pa | (a & 0xfff);
         if (b->blocked_ || (b->bias_ & UNCACHED) || (c->cacr_ & CACR060_NAD)) return false;
         if (g.mode > Unit040::COPYBACK || c->findLine040(0, pa) >= 0) return false;
         const uint8_t* from = g.host;
+        uint32_t w = g.waits[2];
+        if (write) { // (those are for writes)
+            CycleClass k;
+            const uint8_t* const page = c->cyclePage(pa, c->fcData(), false, k);
+            if (g.mode != Unit040::COPYBACK || !page) return false;
+            from = page + (pa & 0xf000);
+            w = k.waits ? k.waits[2] : 0;
+        }
         if (!from || c->inhibited040(pa & ~3u, c->fcData(), true)) return false;
         const uint8_t counter = m.cacheCounter_[0];
         m.cacheCounter_[0] = (uint8_t)(counter + (uint32_t)steps);
@@ -818,7 +826,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             pushWaits = k.waits ? k.waits[5] : 0;
         }
         if (!begin(c, u, b, cyc, t)) return false;
-        const uint32_t w = g.waits[2];
         b->undo_.busFree = m.time_.busFree;
         b->undo_.lineFree = m.time_.lineFree;
         const uint64_t busy = ahead(m.time_.busFree, cyc + t.passed + t.data);
@@ -849,6 +856,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         m.cacheTag_[0][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
         b->nearBias_ = b->bias_ | LINE_BUSY;
         t.began = t.filled = true;
+        if (write) return true;
         // As place() would find it
         Place& p = b->read_[(a >> 4) & (PLACES - 1)];
         b->used_[0][(a >> 9) & (PLACES / 32 - 1)] |= 1u << ((a >> 4) & 31);
@@ -944,6 +952,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if ((a & (S - 1)) || onBus<S>(b, p, a) || !b->place(c, a, true)) return nullptr;
         }
         return begin(c, u, b, cyc, t) ? p : nullptr;
+    }
+    // The same after it for a write without a read before it: also if the line has to be read, or nullptr
+    template <int S>
+    static YAC68K_NOINLINE const Place* lineFor(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t) {
+        if ((a & (S - 1)) || b->pages_[1][(a >> 12) & (PAGES - 1)].key != ((a & ~4095u) | b->bias_) || !fill(c, u, b, a, cyc, steps, t, true))
+            return nullptr;
+        if (b->place(c, a, true)) return &b->write_[(a >> 4) & (PLACES - 1)];
+        takeBack(c, b, t);
+        return nullptr;
     }
     // Whether p is that of a for a write through the store buffer to memory of the Bus (busStore())
     template <int S> static YAC68K_ALWAYS_INLINE bool onBus(const Blocks* b, const Place* p, uint32_t a) {
@@ -1344,7 +1361,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             c->template logic<S>(v);
             B6_FINISH(t);
         }
-        const Place* const p = canStore<S>(c, u, b, a, cyc, t);
+        const Place* p = canStore<S>(c, u, b, a, cyc, t);
+        if (!p) p = lineFor<S>(c, u, b, a, cyc, steps, t);
         if (!p && (D == IX || D == PCX)) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
