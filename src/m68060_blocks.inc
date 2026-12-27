@@ -216,6 +216,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     None none_[NONES];
     uint32_t noOp_; // make(): as None::op
     Page pages_[2][PAGES]; // for reads, for writes
+    uint32_t miss_;        // the key of the read for which place() has just found no line, or NO_PAGE
     uint32_t pagesUsed_[2], used_[2][PLACES / 32]; // bits: those of pages_, read_ and write_ that may have a key
     Block nowhere_;
     struct Undo {
@@ -280,6 +281,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
+        miss_ = NO_PAGE;
         for (uint32_t i = 0; i < NONES; i++) none_[i].pc = 1;
         for (int unit = 0; unit < 2; unit++) {
             pagesUsed_[unit] = ~0u;
@@ -763,20 +765,20 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // of a line that is not dirty. False: nothing has changed
     static YAC68K_NOINLINE bool fill(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t) {
         Unit6& m = *c->unit060_;
-        const int fc = c->fcData();
-        uint32_t pa, unused;
-        uint8_t mode;
+        b->miss_ = NO_PAGE;
+        const Page& g = b->pages_[0][(a >> 12) & (PAGES - 1)]; // place() has just looked for it
+        if (g.key != ((a & ~4095u) | b->bias_)) return false;
+        const uint32_t pa = g.pa | (a & 0xfff);
         if (b->blocked_ || (b->bias_ & UNCACHED) || (c->cacr_ & CACR060_NAD)) return false;
-        if (!where(c, a, fc, false, pa, mode, unused) || mode > Unit040::COPYBACK || c->findLine040(0, pa) >= 0) return false;
-        CycleClass k;
-        const uint8_t* from = c->cyclePage(pa, fc, false, k);
-        if (!from || c->inhibited040(pa & ~3u, fc, true)) return false;
+        if (g.mode > Unit040::COPYBACK || c->findLine040(0, pa) >= 0) return false;
+        const uint8_t* from = g.host;
+        if (!from || c->inhibited040(pa & ~3u, c->fcData(), true)) return false;
         const uint8_t counter = m.cacheCounter_[0];
         m.cacheCounter_[0] = (uint8_t)(counter + (uint32_t)steps);
         const int i = c->victim040(0, pa);
         m.cacheCounter_[0] = counter;
         if ((m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) || !begin(c, u, b, cyc, t)) return false;
-        const uint32_t w = k.waits ? k.waits[2] : 0;
+        const uint32_t w = g.waits[2];
         b->undo_.busFree = m.time_.busFree;
         b->undo_.lineFree = m.time_.lineFree;
         const uint64_t busy = ahead(m.time_.busFree, cyc + t.passed + t.data);
@@ -791,7 +793,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Undo& old = b->undo_;
         old.line = i;
         old.tag = m.cacheTag_[0][i];
-        from += pa & 0xfff0;
+        from += pa & 0xff0;
         for (int n = 0; n < 4; n++) old.data[n] = m.cacheData_[0][i][n];
         for (int n = 0; n < 4; n++, from += 4)
             m.cacheData_[0][i][n] = (uint32_t)from[0] << 24 | (uint32_t)from[1] << 16 | (uint32_t)from[2] << 8 | from[3];
@@ -799,6 +801,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         m.cacheTag_[0][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
         b->nearBias_ = b->bias_ | LINE_BUSY;
         t.began = t.filled = true;
+        // As place() would find it
+        Place& p = b->read_[(a >> 4) & (PLACES - 1)];
+        b->used_[0][(a >> 9) & (PLACES / 32 - 1)] |= 1u << ((a >> 4) & 31);
+        p.key = (a & ~15u) | b->bias_;
+        p.busKey = noKey((a >> 4) & (PLACES - 1));
+        p.steps = g.steps + CACHE_STEP;
+        p.line = m.cacheData_[0][i];
+        p.tag = &m.cacheTag_[0][i];
+        p.want = m.cacheTag_[0][i];
+        p.mask = g.mode == Unit040::COPYBACK ? ~(uint32_t)M68040Unit::LINE_DIRTY : ~0u;
+        p.host = nullptr;
+        p.lines = b->linesAt(a);
+        p.precise = false;
         return true;
     }
     // The same for a long word at 4n + 2, if one line is missing. t: also with its clock then, which readSplit() adds again
@@ -850,10 +865,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 return true;
             }
             if (a & (S - 1)) return false;
-            if (!b->place(c, a, false)) {
+            if ((FILL && b->miss_ == ((a & ~15u) | b->bias_)) || !b->place(c, a, false))
                 if (!FILL || !fill(c, u, b, a, cyc, steps, t)) return false;
-                if (!b->place(c, a, false)) return takeBack(c, b, t), false;
-            }
         }
         if (!begin(c, u, b, cyc, t)) return false;
         steps += p->steps;
@@ -1012,6 +1025,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (!write || mode == Unit040::COPYBACK) p.host = nullptr;
                 else if (!p.host) return bus(p, a, pa, steps, tag, want);
             } else if (!write || mode == Unit040::COPYBACK) {
+                if (!write) miss_ = (a & ~15u) | bias_;
                 return false; // a miss
             } else if (!p.host) {
                 return bus(p, a, pa, steps, tag, want);
