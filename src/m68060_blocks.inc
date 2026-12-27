@@ -235,6 +235,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint64_t busFree, lineFree;
         uint32_t tag, data[4];
         int line;
+        uint8_t *pushed, memory[16]; // where the dirty line went that was there, or nullptr, and what was there
     } undo_; // what fill() has changed last
     // Links to blocks: from bit 20 a part of the hash of the one that it leads to, so that most others are not looked at;
     // below, its place from this object in UNITs. 0: none
@@ -806,7 +807,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         m.cacheCounter_[0] = (uint8_t)(counter + (uint32_t)steps);
         const int i = c->victim040(0, pa);
         m.cacheCounter_[0] = counter;
-        if ((m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) || !begin(c, u, b, cyc, t)) return false;
+        uint8_t* push = nullptr;
+        uint32_t pushWaits = 0;
+        if (const uint32_t dirty = m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) { // it goes to memory after the read
+            const uint32_t to = (m.cacheTag_[0][i] & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
+            CycleClass k;
+            uint8_t* const page = c->cyclePage(to, FC_SUPER_DATA, true, k);
+            if (!page || dirty != M68040Unit::LINE_DIRTY) return false;
+            push = page + (to & 0xffff);
+            pushWaits = k.waits ? k.waits[5] : 0;
+        }
+        if (!begin(c, u, b, cyc, t)) return false;
         const uint32_t w = g.waits[2];
         b->undo_.busFree = m.time_.busFree;
         b->undo_.lineFree = m.time_.lineFree;
@@ -826,6 +837,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int n = 0; n < 4; n++) old.data[n] = m.cacheData_[0][i][n];
         for (int n = 0; n < 4; n++, from += 4)
             m.cacheData_[0][i][n] = (uint32_t)from[0] << 24 | (uint32_t)from[1] << 16 | (uint32_t)from[2] << 8 | from[3];
+        old.pushed = push;
+        if (push) {
+            m.time_.busFree += 5 + 4 * pushWaits; // busBeside060(2 + w), and three times (1 + w)
+            for (int n = 0; n < 16; n++) {
+                old.memory[n] = push[n];
+                push[n] = (uint8_t)(old.data[n >> 2] >> (24 - 8 * (n & 3)));
+            }
+        }
         m.dropNear(i);
         m.cacheTag_[0][i] = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
         b->nearBias_ = b->bias_ | LINE_BUSY;
@@ -866,6 +885,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int n = 0; n < 4; n++) m.cacheData_[0][old.line][n] = old.data[n];
         m.time_.busFree = old.busFree;
         m.time_.lineFree = old.lineFree;
+        if (old.pushed)
+            for (int n = 0; n < 16; n++) old.pushed[n] = old.memory[n];
     }
     // For an instruction that is to leave everything as it was
     static YAC68K_ALWAYS_INLINE void takeBack(Core* c, Blocks* b, Late& t) {
