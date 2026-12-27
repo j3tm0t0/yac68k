@@ -50,7 +50,7 @@
 // fact060()) also run at the end of an instruction if more decides (decideVaries060()).
 //
 // Timing020 (t020_) has the counts of the unit; data: the clocks that the bus cycles add (1. and 2.); carry: bit 0 set
-// if the last instruction was a branch that took 0 clocks. M68060Unit::time_ has the rest.
+// if the last instruction was a branch that took 0 clocks and the next one can be one too. M68060Unit::time_ has the rest.
 
 #include "m68060_timing_data.inc"
 
@@ -60,6 +60,11 @@ namespace detail {
 // Whether JMP or JSR goes to an address that its words give: xxx.W, xxx.L or (d16,PC). Only those are in the branch cache
 // (Table 10-18: the others take the same time whatever is predicted)
 static bool fixedJump060(uint16_t op) { return (op & 0x3f) >= 0x38 && (op & 0x3f) <= 0x3a; }
+
+// Whether op can be a branch that takes 0 clocks: Bcc, BRA and those JMP
+static bool folds060(uint16_t op) {
+    return ((op >> 12) == 6 && (op & 0x0f00) != 0x0100) || ((op & 0xffc0) == 0x4ec0 && fixedJump060(op));
+}
 
 // How a row finds its cell (Row060::how)
 enum : uint8_t {
@@ -1313,7 +1318,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks
     if (!m.synced) sync060(flags); // an exception: at its end
     int time = clocks + t.data;
     if (time == 0 && (t.carry & 1)) time = 1; // two branches in a row never take 0 together
-    t.carry = (uint8_t)(time == 0 && flow_);  // (one beside another instruction takes 0 too)
+    t.carry = (uint8_t)(time == 0 && flow_ && folds060(ird_)); // (one beside another instruction takes 0 too)
     cycles_ += (uint64_t)time;
     t.data = 0; // counted: an access error after the unit (finishWrites060(), needOpcode040()) adds it no more
     t.counting = false;

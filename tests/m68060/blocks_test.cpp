@@ -638,6 +638,31 @@ void shifts(Machine& m, uint32_t arg) {
     for (int i = 0; i < 3; i++) m.cpu.run(20000);
 }
 
+// A loop whose backward branch leads to another branch, as often as the bits of a random number say: whether the first one
+// takes 0 clocks decides whether the second one can
+void branchesToBranches(Machine& m, uint32_t arg) {
+    if (!begin(m, CACR_ALL, 0, TT_ALL)) return;
+    static const uint16_t second[4] = {0x6000, 0x6400, 0x6500, 0x6a00}; // bra, bcc, bcs, bpl
+    Random r(arg + 1);
+    Code c = {m, CODE};
+    c.w(0x223c), c.w((uint16_t)r.next()), c.w((uint16_t)r.next()); // move.l #random,d1
+    c.w(0x3e3c), c.w(400);                                         // move.w #400,d7
+    const unsigned between = arg >> 2 & 3;
+    const uint32_t top = c.p;
+    c.w((uint16_t)(second[arg & 3] | 2));                  // top: bxx next
+    c.w(0x5280);                                           // addq.l #1,d0
+    const uint32_t next = c.p;
+    for (unsigned i = 0; i < between; i++) c.w(0x5282);    // next: addq.l #1,d2
+    c.w(0x5347);                                           // subq.w #1,d7
+    c.w(0x6708);                                           // beq end
+    c.w(0xe299);                                           // ror.l #1,d1
+    c.w((uint16_t)(0x6500 | ((top - (c.p + 2)) & 0xff)));  // bcs top
+    c.w(0x5283);                                           // addq.l #1,d3
+    c.w((uint16_t)(0x6000 | ((next - (c.p + 2)) & 0xff))); // bra next
+    c.w(0x60fe);                                           // end: bra *
+    m.enter(entry(CODE, true));
+    for (int i = 0; i < 40; i++) m.mix((uint64_t)m.cpu.run(1 + r.next() % 150)), m.seen(false);
+}
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
@@ -649,6 +674,7 @@ void cases() {
     compare("snooped code", snoopedCode, 512, sizeof memory);
     compare("failing copies", failingCopies, 128, sizeof memory);
     compare("the stack waits", stackWaits, 256, sizeof memory);
+    compare("branches to branches", branchesToBranches, 256, sizeof memory);
     compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 
