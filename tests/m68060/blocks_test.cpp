@@ -163,6 +163,8 @@ struct Machine : public m68k::Bus {
             for (int i = 0; i < 512; i++) mix((uint64_t)l.data[i][1] << 32 | l.data[i][2]), mix(l.data[i][3]);
             mix(l.counter);
         }
+        for (int i = 0; i < 256; i += 2) mix((uint64_t)c.branches.entry[i] << 32 | c.branches.entry[i + 1]);
+        mix(c.branches.counter);
         const auto& t = c.timing;
         mix((uint64_t)t.busBusy << 32 | (uint32_t)t.lineBusy);
         mix((uint64_t)t.changed << 48 | (uint64_t)t.quick << 32 | (uint64_t)t.loaded << 16 | (uint64_t)t.pairable);
