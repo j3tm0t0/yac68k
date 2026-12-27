@@ -288,11 +288,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
-<<<<<<< ours
         miss_ = NO_PAGE;
-=======
         for (uint32_t i = 0; i < FOUNDS; i++) found_[i].pc = 1, found_[i].block = &nowhere_;
->>>>>>> theirs
         for (uint32_t i = 0; i < NONES; i++) none_[i].pc = 1;
         for (int unit = 0; unit < 2; unit++) {
             pagesUsed_[unit] = ~0u;
