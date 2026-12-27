@@ -638,7 +638,7 @@ pages, a CPU that halts. The programs of `equiv060` have the memory too, in thre
 compared with 1.2.1, which has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
 
 `m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 1200 of the programs and compares one hash of everything with that of
-1.2.1, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
+1.3.0, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
 there, after `run.sh` has shown that only what was meant is different.
 
 ## SingleStepTests/m68000

@@ -9,6 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+## 1.3.0 (2026-12-28)
+
 The 68060 gets faster, most of all with memory that the program gives it, and its branches take other clocks.
 `sizeof(Cpu)` stays. On a 64-bit host `sizeof(M68060Unit)` grows from 22,984 to 24,136 bytes and `sizeof(M68040Unit)` from
 12,688 to 12,776, so compile a program that uses the 68040 or the 68060 with this library again.
@@ -16,7 +18,7 @@ The 68060 gets faster, most of all with memory that the program gives it, and it
 - New: `M68060Unit::setBlockMemory(void* memory, size_t size)` and `M68060Unit::MIN_BLOCK_MEMORY`. With this memory `run()`
   keeps decoded instructions and goes through them while the instruction cache is on. The bus cycles, the clocks and the
   saved states are the same with it and without it; the README has two exceptions for Bus callbacks. Without the call nothing changes
-  ([README](README.md#speed-of-the-68060), #313, #316).
+  but the size: `libyac68k.a` with the 68060 is 1.5 MB larger on macOS arm64 ([README](README.md#speed-of-the-68060), #313, #316).
 - New: `BusClass::burstRead` and `burstWrite`, the wait states of the second to fourth cycle of a burst (68030, 68040,
   68060), apart from those of the first. The default `BusClass::SAME_WAITS` keeps the clocks as they were.
   `Cpu::extensionSize()` grows by 32 bytes ([README](README.md#mc68020), #322).
@@ -34,12 +36,12 @@ The 68060 gets faster, most of all with memory that the program gives it, and it
 Emulated behaviour:
 
 - 68060 clocks: with EBC in the CACR, a branch cache of 256 entries decides whether a branch was predicted, in place of
-  its direction alone: the first time a branch takes the time "not predicted", later that of its entry. CABC, CUBC, CINV
-  and CPUSH of the instruction cache, and `loadState()` clear it. What the manual leaves open is in the
-  [README](README.md#time-of-the-68060) (#320).
+  its direction alone: without an entry a branch takes the time "not predicted", with one the time that the entry gives. A
+  branch gets its entry when it is taken. CABC, CINV and CPUSH of the instruction cache, `loadState()` and a change to a
+  68060 with `setModel()` clear the cache, CUBC its entries of user mode. What the manual leaves open is in the [README](README.md#time-of-the-68060) (#320).
 - 68060 clocks: a branch of 0 clocks goes with one or two instructions before it (UM60 10-8). Until now it took 1 clock
   after an instruction that had taken 0. A loop of ADDQ, TST and BNE takes 1 clock per pass, as measured on a 68060, not
-  2 (#320).
+  2. A 68060 state that 1.2 saved with `CpuState::overlap` 1 can take one clock more, once, after it is loaded (#320).
 
 ## 1.2.1 (2026-12-26)
 

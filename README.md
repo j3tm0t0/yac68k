@@ -2,7 +2,7 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.2: the MC68000; in builds with their CMake options (off by default, [CPU model](#cpu-model)) the MC68010
+Status: 1.3: the MC68000; in builds with their CMake options (off by default, [CPU model](#cpu-model)) the MC68010
 ([docs/m68010.md](docs/m68010.md)), the MC68020 and MC68EC020, the MC68030 and MC68EC030, the MC68040, MC68LC040 and
 MC68EC040, and the MC68060, MC68LC060 and MC68EC060 ([MC68020](#mc68020) to [MC68060](#mc68060)); the MC68881 and
 MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The API follows the rules in
@@ -121,7 +121,7 @@ cmake --install build-yac68k --prefix /path/to/prefix
 ```
 
 ```cmake
-find_package(yac68k 1.2 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+find_package(yac68k 1.3 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
@@ -1589,7 +1589,7 @@ Without them `setModel()` returns false:
 #include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches, BUSCR and PCR
 #include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (library yac68k::fpu_060)
 
-static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 23,000 bytes
+static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 24,000 bytes
 static m68k::M68060Fpu fpu;
 
 bool start060(m68k::Cpu& cpu) {
@@ -1701,7 +1701,8 @@ Approximate or missing:
 #### The caches of the 68060 and the store buffer
 
 - CACR has EDC (bit 31), NAD (30), ESB (29), DPI (28), FOC (27), EBC (23), EIC (15), NAI (14) and FIC (13); CABC and
-  CUBC read 0; a write of 1 clears the branch cache, CUBC only its entries of user mode.
+  CUBC read 0; a MOVEC that writes 1 clears the branch cache, CUBC only its entries of user mode.
+  `setControlRegisters()` does not clear it.
 - Caches (UM60 section 5) as on the 68040, but 8 Kbytes each, with these differences:
   - One dirty bit for a line.
   - A write-through access, a read too, that hits a dirty line pushes it first; the line stays valid (UM60 5-10).
@@ -1713,9 +1714,9 @@ Approximate or missing:
   `Cpu::cacheSnoopWrite()` before it writes, as on the 68040, or uses `Cpu::setCacheDisabled(true)` from the start.
   `Cpu::hasDirtyCacheLines()` says whether memory has old data anywhere. The snooping of the chip is less: it only
   invalidates, for reads too, and gives no guarantee for copyback pages (UM60 5-10).
-- A `Cpu` that becomes a 68060 has empty caches, and so has one after `loadState()`; a reset leaves the contents.
-  `Cache060State` saves them, with the dirty lines, the branch cache and what the clocks of the next instruction need (about
-  21 Kbytes).
+- A `Cpu` that becomes a 68060 has empty caches, the branch cache too, and so has one after `loadState()`; a reset
+  leaves the contents. `Cache060State` saves them, with the dirty lines, the branch cache and what the clocks of the
+  next instruction need (about 21 Kbytes).
 - The store buffer (ESB) and the push buffer decide what a bus error on a write does: see [access
   errors](#access-errors-of-the-68060). With ESB, writes to all pages but the cache-inhibited precise ones are buffered.
 - Choices:
@@ -1962,13 +1963,14 @@ to compare with, and the chip's pipelines (four stages before the OEP) are not m
   MOVEC, MOVES, the bit fields, DBcc, CAS (Dc), MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after
   MOVE to SR and ANDI, EORI and ORI to SR, whose new S may select the other stack pointer.
 - Branches (Tables 10-17, 10-18): with EBC in the CACR off, or without an entry in the branch cache, the columns "not
-  predicted"; otherwise as the entry predicts. The manual (UM60 5.11) gives 256 entries, four to a set, and a "five-state
-  prediction model"; the rest is a choice: the five states are no entry and a count from 0 to 3, which steps up when the
-  branch is taken and down when it is not, and from 2 on the branch is predicted as taken. Only a branch that is taken
-  gets an entry, with 3. The set is that of the address bits 7-2, an entry belongs to one address in one mode (user or
-  supervisor), and in a full set the one whose number is next is replaced; all sets count together. Bcc, BRA, BSR,
-  DBcc, FBcc, and JMP and JSR to xxx.W, xxx.L or (d16,PC) use it. CABC, CUBC, CINV and CPUSH of the instruction cache,
-  and `loadState()` clear it; with EBC off it keeps its entries.
+  predicted"; otherwise as the entry predicts. The manual (UM60 5.11) gives 256 entries, four to a set, and a
+  "five-state prediction model"; the rest is a choice: the five states are no entry and a count from 0 to 3, which
+  steps up when the branch is taken and down when it is not, and from 2 on the branch is predicted as taken. Only a
+  branch that is taken gets an entry, with 3. The set is that of the address bits 7-2, an entry belongs to one address
+  in one mode (user or supervisor), and in a full set the one whose number is next is replaced; all sets count
+  together. Bcc, BRA, BSR, DBcc, FBcc, and JMP and JSR to xxx.W, xxx.L or (d16,PC) use it. CABC, CUBC, CINV and CPUSH
+  of the instruction cache, `loadState()` and a change to a 68060 with `setModel()` clear it, CUBC only the entries of
+  user mode; with EBC off it keeps its entries.
 - A branch of 0 clocks goes with what is before it, one instruction or two (UM60 10-8), but not with another branch: the
   second one takes 1 clock. So `run()` always goes on.
 - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there takes

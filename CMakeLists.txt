@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14...3.31)
-project(yac68k VERSION 1.2.1 LANGUAGES CXX)
+project(yac68k VERSION 1.3.0 LANGUAGES CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(YAC68K_TOP_LEVEL ON)
@@ -123,7 +123,7 @@ endif()
 
 if(YAC68K_INSTALL)
   # cmake --install (CMake 3.15 or later) installs the library, the headers and a package config:
-  #   find_package(yac68k 1.2 REQUIRED)
+  #   find_package(yac68k 1.3 REQUIRED)
   #   target_link_libraries(your_target PRIVATE yac68k::yac68k)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)
@@ -302,7 +302,7 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_equiv_test tests/equiv060/equiv060.cpp)
     target_link_libraries(yac68k_m68060_equiv_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_equiv_test COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:yac68k_m68060_equiv_test>
-      -DHASH=067eb7ec6c5802f1 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
+      -DHASH=375bda46316006de -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
     if(YAC68K_WITH_68020)
       # Programs on the MC68060 with a small floating-point support package (tests/m68060/fp_software.h), against the
       # MC68020 with the MC68881

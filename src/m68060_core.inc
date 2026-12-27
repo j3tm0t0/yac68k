@@ -77,6 +77,8 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->fetchFault_ = 0; // a fetch that failed on the 68040 waits still (CpuCore::failedFetch_)
     unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
     unit060_->clearCaches();
+    unit060_->clearBranches();
+    unit060_->branchCounter_ = 0;
     updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
     unit060_->lock_ = LOCK_NONE;

@@ -5165,8 +5165,8 @@
 
 [MC68060 caches: setModel() leaves the caches]
 - unit060_->clearCaches();
-- updateTranslate060();
-+ updateTranslate060();
+- unit060_->clearBranches();
++ unit060_->clearBranches();
 @ m68060/cache_test
 
 [MC68060 caches: loadState() leaves the caches]
@@ -6837,7 +6837,7 @@
 - bool result = false;
 + t020_.var = 0;
 + bool result = false;
-@ m68060/timing_rules_test
+= equivalent: Table 10-17 has the same clocks for FBcc forward and backward, the branch cache decides what is predicted, and the rule that asks for the direction of a branch not taken is for Bcc only
 
 [MC68060 timing: FMOVEM without the registers]
 - for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
@@ -9681,9 +9681,9 @@
 + g.rest = k.waits ? k.waits[write ? 5 : 2] : 0;
 @ m68060/blocks_test
 
-[run(): a stopped CPU passes less than its time]
+[run(): a stopped CPU passes more than its time]
 - cycles_ += (uint64_t)(left + 3) & ~(uint64_t)3;
-+ cycles_ += (uint64_t)left & ~(uint64_t)3;
++ cycles_ += (uint64_t)(left + 4) & ~(uint64_t)3;
 @ run_control_test
 
 [run(): a stopped CPU ends run()]
@@ -9705,3 +9705,15 @@
 - if (halted_ || !otherAttention()) cycles_
 + if (halted_ || stopped_) cycles_
 @ m68060/run_idle_test
+
+[MC68060: a Cpu that becomes one keeps the entries of the branch cache]
+- unit060_->clearBranches();
+- unit060_->branchCounter_ = 0;
++ unit060_->branchCounter_ = 0;
+@ m68060/branch_cache_test
+
+[MC68060: a Cpu that becomes one keeps the counter of the branch cache]
+- unit060_->branchCounter_ = 0;
+- updateTranslate060();
++ updateTranslate060();
+@ m68060/branch_cache_test
