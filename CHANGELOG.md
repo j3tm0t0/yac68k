@@ -10,12 +10,12 @@ the changes listed under "Unreleased".
 ## Unreleased
 
 The 68060 gets faster, most of all with memory that the program gives it. `sizeof(Cpu)`, the saved states and the emulated
-behaviour stay. `sizeof(M68060Unit)` grows from 22,984 to 23,112 bytes on a 64-bit host, so compile a program that uses the
-68060 with this library again.
+behaviour stay. On a 64-bit host `sizeof(M68060Unit)` grows from 22,984 to 23,112 bytes and `sizeof(M68040Unit)` from
+12,688 to 12,776, so compile a program that uses the 68040 or the 68060 with this library again.
 
 - New: `M68060Unit::setBlockMemory(void* memory, size_t size)` and `M68060Unit::MIN_BLOCK_MEMORY`. With this memory `run()`
   keeps decoded instructions and goes through them while the instruction cache is on. The bus cycles, the clocks and the
-  saved states are the same with it and without it. Without the call nothing changes
+  saved states are the same with it and without it; the README has two exceptions for Bus callbacks. Without the call nothing changes
   ([README](README.md#speed-of-the-68060), #313, #316).
 - 68060: what an opcode says about the time and the registers of its instruction is computed once, when the opcode table
   is built, and no longer at the end of every instruction. On a Cortex-A76 the mixed loop of `yac68k_bench` takes 24 to

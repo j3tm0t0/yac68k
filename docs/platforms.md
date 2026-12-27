@@ -221,8 +221,8 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 | --- | ---: | ---: |
 | `sizeof(Cpu)`, 64-bit host | 9,656 | 10,672 |
 | `sizeof(Cpu)`, 32-bit host | 5,240 | 6,160 |
-| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,688 / 344 |
-| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,176 / 336 |
+| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,776 / 344 |
+| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,248 / 336 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 23,112 / 192 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,568 / 184 |
 | `libyac68k.a`, 68000 only | 331 KB | 350 KB |

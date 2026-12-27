@@ -88,7 +88,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // SECOND: it is beside the one before; FORCED: 1 clock instead of 0 after one of 0 (for way 1 of a branch the next bit);
     // OPCODE: it leaves the word after it in curOp_; INDEXED: a MOVE with an indexed mode, also one that is another here,
     // as it is without the index register
-    struct Uop {
+    struct alignas(8) Uop { // (last_ has flags in the lowest bits; a Way comes behind the last one)
         Fn fn;
         uint32_t imm, imm2;    // a constant or displacement of the source and of the destination
         uint8_t rs, rd;        // registers of the source and the destination
@@ -102,13 +102,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t at;            // its place in the block
         uint16_t past;         // before it
     };
+    static_assert(alignof(Uop) >= 8 && sizeof(Uop) % 8 == 0, "TAKEN, WAITED and STEPPED need the lowest three bits");
     static_assert(sizeof(void*) > 8 || sizeof(Uop) <= 32, "many Uops are read: they should take few lines of the host's cache");
     enum : uint8_t { NONE = 0xff, FAULT_TARGET = 0xff };
     struct Block;
     // Behind the last Uop of a block that ends with a branch or jump, two of these: [0] the way to the next instruction,
     // [1] to the target. One that ends with a jump to anywhere has only [1], and in [0] the clocks for a jump backward
     // (clk) and forward (target)
-    struct Way {
+    struct alignas(8) Way {
         Block* next;    // nowhere_: not found yet
         uint64_t steps; // the fetches of the block, and of the jump
         uint32_t clk, target;
@@ -245,6 +246,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                       "MIN_BLOCK_MEMORY has to be enough");
         const uintptr_t at = ((uintptr_t)memory + 63) & ~(uintptr_t)63;
         const size_t lost = (size_t)(at - (uintptr_t)memory);
+        // (all of these types are trivial to make, so an array of unsigned char has them where they are first written: P0593)
         Blocks* b = reinterpret_cast<Blocks*>(at);
         size_t pasts = PASTS; // (a program of many instructions has many; if they are too few, all blocks are made again)
         while (pasts < 32768 && 2 * pasts * sizeof(Past) <= size / 8) pasts *= 2;
@@ -486,6 +488,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         // the instruction, which is only done again here
         if (c->unit060_->failed_) c->attention_ = false;
         (void)c->execOne(); // (true: without attention_)
+        c->unit060_->failed_ = Unit6::FAILED_NONE;
         c->updateAttention();
         b->why_ = AGAIN;
         if (!usable(c)) return;
@@ -559,6 +562,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t waits = 0;  // of reads, which cycles() has at once
         uint64_t waited = 0; // Cpu::addCycles() in a callback
         bool filled = false; // it has read a line
+        bool clean = false;  // no line that would push out a dirty one: takeBack() may come after a callback
         bool began = false;  // it found a line being read, or has read one itself. Then:
         uint32_t lineSlack;  // as busSlack, for the rest of that line
         uint32_t misread = 1; // the address of a misaligned read (misaligned060())
@@ -778,6 +782,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t* push = nullptr;
         uint32_t pushWaits = 0;
         if (m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) { // all of it: it goes to memory after the read
+            if (t.clean) return false; // the callback could take the memory of the line away
             const uint32_t to = (m.cacheTag_[0][i] & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
             CycleClass k;
             uint8_t* const page = c->cyclePage(to, FC_SUPER_DATA, true, k);
@@ -864,6 +869,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (YAC68K_LIKELY((load<S, false>(c, u, b, from, cyc, steps, t, v)))) return true;
         const Place* const p = canStore<S>(c, u, b, a, cyc, t);
         // (load() asks begin(), before anything changes)
+        if (BUS && !p) t.clean = true;
         return (p ? p->host != nullptr : BUS && onBus<S>(b, &b->write_[(a >> 4) & (PLACES - 1)], a)) && load<S>(c, u, b, from, cyc, steps, t, v);
     }
     // Reads. False: not here, and nothing has changed
@@ -1243,7 +1249,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - 1 - b->cur_->base);
         if (!c->busStore060(p->pa | (a & 15), S == 4 ? v : v & Mask<S>::v, S)) {
             m.failedWaits_ = c->cycles_ - before;
-            m.failed_ = true;
+            m.failedAt_ = p->pa | (a & 15);
+            m.failed_ = Unit6::FAILED_WRITE;
             takeBack(c, b, t);
             return FAILED;
         }
@@ -1277,7 +1284,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->pc_ = b->cur_->pc + 2 * ((unsigned)u[1].w - b->cur_->base);
         if (!c->busLoad060(pa, v, S)) {
             m.failedWaits_ = c->cycles_ - before;
-            m.failed_ = true;
+            m.failedAt_ = pa;
+            m.failed_ = Unit6::FAILED_READ;
             return FAILED;
         }
         steps += g.steps;
@@ -2297,10 +2305,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // The header of n is read now, and these lines next
     static YAC68K_ALWAYS_INLINE void soon(const Block* n) {
-        const char* const p = reinterpret_cast<const char*>(n);
-        YAC68K_PREFETCH(p + 64);
-        YAC68K_PREFETCH(p + 128);
-        YAC68K_PREFETCH(p + 192);
+        const uintptr_t p = (uintptr_t)n; // (it can be the last block, with less than that behind it)
+        YAC68K_PREFETCH(reinterpret_cast<const void*>(p + 64));
+        YAC68K_PREFETCH(reinterpret_cast<const void*>(p + 128));
+        YAC68K_PREFETCH(reinterpret_cast<const void*>(p + 192));
     }
     static YAC68K_ALWAYS_INLINE bool open(const Blocks* b, const Way& w) { return YAC68K_LIKELY(w.next->gen == b->gen_); }
 

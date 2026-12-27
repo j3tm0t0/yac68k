@@ -50,7 +50,7 @@ struct Machine : public m68k::Bus {
     uint64_t calls = 0;
     // What the Bus does
     uint32_t failEvery = 0, writes = 0; // each so many accesses to the data one ends with a bus error
-    uint32_t failWith = 0;              // 1: an interrupt also, 2: endRun() also
+    uint32_t failWith = 0;              // 1: an interrupt also, 2: endRun() also, 3: the page is a fast one from now on
     uint32_t accesses = 0;
     uint32_t snoopEvery = 0;            // or takes the line that it writes to out of the caches
     uint32_t badPage = 0xffffffff;      // all accesses to these 64 KB fail
@@ -84,6 +84,7 @@ struct Machine : public m68k::Bus {
         if (!failEvery || a < DATA || (fc & 3) == 2 || ++accesses % failEvery) return false;
         if (failWith == 1) cpu.setIPL(5);
         if (failWith == 2) cpu.endRun();
+        if (failWith == 3) (void)fastPage(a >> 16, true);
         return true;
     }
     int interruptAck(int) override {
@@ -332,7 +333,7 @@ void randomProgram(uint32_t seed) {
         s.classes = r.next();
         s.fast = r.next();
         s.failEvery = r.oneIn(3) ? 3 + r.below(40) : 0;
-        s.failWith = r.below(3);
+        s.failWith = r.below(4);
         s.snoopEvery = r.oneIn(4) ? 1 + r.below(20) : 0;
         s.blocks = r.oneIn(4) ? (size_t)m68k::M68060Unit::MIN_BLOCK_MEMORY : r.oneIn(2) ? 700 * 1024 : sizeof memory;
         s.loops = r.oneIn(6) ? 600 : 1 + r.below(30);
@@ -553,6 +554,7 @@ void stackWaits(Machine& m, uint32_t arg) {
 void failingCopies(Machine& m, uint32_t arg) {
     if (!begin(m, CACR_ALL, 0, TT_ALL | 0x20)) return;
     m.failEvery = 1 + arg % 7;
+    m.failWith = arg & 64 ? 3 : 0;
     Code c = {m, CODE};
     const uint32_t top = c.p;
     c.w(0x41f9), c.l(DATA);              // lea DATA,a0
@@ -579,7 +581,7 @@ void cases() {
     for (size_t size : sizes) compare("many loops, memory", manyLoops, size == 700 * 1024 ? 60 : 4, size);
     compare("halting", halting, 80, sizeof memory);
     compare("two pages", twoPages, 256, sizeof memory);
-    compare("failing copies", failingCopies, 64, sizeof memory);
+    compare("failing copies", failingCopies, 128, sizeof memory);
     compare("the stack waits", stackWaits, 256, sizeof memory);
 }
 

@@ -2022,15 +2022,22 @@ that is there is not used. `set68060()` and a change to the 68060 work as for th
 Give the 68060 memory for decoded instructions if it is to be fast:
 
 ```cpp
-static char blocks[16 << 20];                 // 256 KB at least; 16 MB for large programs
+static unsigned char blocks[16 << 20];        // 256 KB at least; 16 MB for large programs
 unit.setBlockMemory(blocks, sizeof blocks);   // the M68060Unit; false: too small
 ```
 
 While the instruction cache is on, `run()` then decodes the instructions in it once, with their time, and goes from one
 to the next without looking them up again. It is still an interpreter in portable C++: it writes no code for the host.
-What the program and the Bus see stays the same, to the clock, with one difference: in a Bus callback
-`getRegisters()` may give some registers as they are before or after the instruction where it gives the other without
-this memory. `step()` does not use it, nor does `run()` with a trace bit set.
+What the program and the Bus see stays the same, to the clock, with two differences in Bus callbacks:
+
+- `getRegisters()` may give some registers as they are before or after the instruction where it gives the other without
+  this memory.
+- After `busError()` the instruction is done again up to that access, which is not made a second time. So do not take a
+  cache line away (`cacheSnoopWrite()`) that this instruction has read, unmap its fast page or change its memory in the
+  same callback that calls `busError()`: without this memory the instruction has read the old data by then, with it the
+  new.
+
+`step()` does not use it, nor does `run()` with a trace bit set.
 
 - When the memory is full, all of it is given up and the program is decoded again, which takes a moment. A program that
   goes through much code, as a game does, runs more evenly with 16 MB than with 8; for a small one 1 MB is enough.

@@ -176,7 +176,8 @@ public:
     uint8_t revision() const { return revision_; }
 
     // Memory for decoded instructions, which make the 68060 many times as fast while its instruction cache is on
-    // (README, "Speed of the 68060"); what it does is the same with them, to the clock. size: at least MIN_BLOCK_MEMORY
+    // (README, "Speed of the 68060"); what it does is the same with them, to the clock (two exceptions for what a Bus
+    // callback does are there). size: at least MIN_BLOCK_MEMORY
     // bytes, better 1 Mbyte or more; any address. The memory is the unit's until this is called again, with nullptr to
     // go on without. Not from a Bus callback. False if size is too small: then it has none
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
@@ -192,8 +193,12 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu060Registers mmu_;
-    uint64_t failedWaits_ = 0; // src/m68060_blocks.inc: a write that has failed comes again, without its callback, but
-    bool failed_ = false;      // with the wait states that this added
+    // src/m68060_blocks.inc: the bus cycle at failedAt_ has failed, and comes again without its callback, but with the wait
+    // states that this added
+    uint64_t failedWaits_ = 0;
+    uint32_t failedAt_ = 0;
+    enum : uint8_t { FAILED_NONE, FAILED_READ, FAILED_WRITE };
+    uint8_t failed_ = FAILED_NONE;
     uint32_t buscr_ = 0;
     // The LOCK pin as BUSCR drives it: CpuCore::LOCK_NONE (L = 0), LOCK_ARMED (L is set, no operand since), LOCK_ON,
     // LOCK_ENDED (the write with LE set is done, L is still set)

@@ -128,7 +128,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
         const int n = pieceBytes040(pa, left);
         const uint32_t part = v >> (8 * (left - n));
         CycleClass c;
-        if (fast && cyclePage(pa, fc, true, c)) {
+        if (fast && cyclePage(pa, fc, true, c) && !failsAgain060(pa, true)) {
             writeRest040(pa, part, n, fc, fast); // cannot fail
         } else if (!tryWrite040(pa, part, n, fc, fast)) {
             const M68060Unit& u = *unit060_;
@@ -166,12 +166,12 @@ template <int MODEL> bool Core<MODEL>::busLoad060(uint32_t pa, uint32_t& v, int 
     }
 }
 template <int MODEL> void Core<MODEL>::readAgain060(uint32_t pa, int fc) {
-    unit060_->failed_ = false;
+    unit060_->failed_ = M68060Unit::FAILED_NONE;
     cycles_ += unit060_->failedWaits_;
     busError(pa, false, fc);
 }
 template <int MODEL> void Core<MODEL>::failAgain060(uint32_t pa, int fc) {
-    unit060_->failed_ = false;
+    unit060_->failed_ = M68060Unit::FAILED_NONE;
     cycles_ += unit060_->failedWaits_;
     busError(pa, true, fc); // (to tryWrite040(), if it is buffered)
 }
