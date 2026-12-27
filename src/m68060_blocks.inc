@@ -1933,8 +1933,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // Whether the operand of size s of u with this mode is in the cache: then nothing waits for it, nor it for anything
     template <int S> bool here(Core* c, int m, int r, uint32_t k, unsigned x, bool write, bool& bus) {
         const uint32_t a = addrOf<S>(c, m, r, k, x);
-        if ((a & (S - 1)) || !place(c, a, write)) return false;
         const Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
+        if (p.key != keyOf<S>(a, bias_) || (*p.tag & p.mask) != p.want || (!p.line && p.lines != linesAt(a)))
+            if ((a & (S - 1)) || !place(c, a, write)) return false;
         if (!write) return p.line != nullptr;
         if (!p.host) return true;
         bus = true; // the store buffer
