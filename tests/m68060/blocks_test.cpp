@@ -611,6 +611,31 @@ void snoopedCode(Machine& m, uint32_t arg) {
     for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(3000 + arg));
 }
 
+// Shifts and rotates by each count from 0 to 63 in a register, with their flags
+void shifts(Machine& m, uint32_t arg) {
+    static const uint32_t values[] = {0, 1, 0x7fffffff, 0x80000000, 0xffffffff, 0x40008040, 0x00c0ff01, 0xfffeff7f};
+    if (!begin(m, CACR_ALL, 0, TT_ALL | 0x20)) return;
+    for (uint32_t i = 0; i < 8; i++) m.store(DATA + 0x8000 + 4 * i, 4, values[i]);
+    Code c = {m, CODE};
+    c.w(0x41f9), c.l(DATA);               // lea DATA,a0
+    c.w(0x43f9), c.l(DATA + 0x8000);      // lea DATA+$8000,a1
+    c.w(0x7807);                          // moveq #7,d4
+    const uint32_t outer = c.p;
+    c.w(0x2619);                          // move.l (a1)+,d3
+    c.w(0x7a3f);                          // moveq #63,d5
+    const uint32_t inner = c.p;
+    c.w(0x2003);                          // move.l d3,d0
+    c.w(0xea20 | (arg & 7) << 6 | (arg >> 3) << 3); // the shift of d0 by d5: bits 8-6 direction and size
+    c.w(0x42c1);                          // move ccr,d1
+    c.w(0x20c0);                          // move.l d0,(a0)+
+    c.w(0x30c1);                          // move.w d1,(a0)+
+    c.w(0x51cd), c.w(inner - c.p);        // dbf d5,inner
+    c.w(0x51cc), c.w(outer - c.p);        // dbf d4,outer
+    c.w(0x4ef9), c.l(CODE);
+    m.enter(entry(CODE, true));
+    for (int i = 0; i < 3; i++) m.cpu.run(20000);
+}
+
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
@@ -622,6 +647,7 @@ void cases() {
     compare("snooped code", snoopedCode, 512, sizeof memory);
     compare("failing copies", failingCopies, 128, sizeof memory);
     compare("the stack waits", stackWaits, 256, sizeof memory);
+    compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 
 } // namespace

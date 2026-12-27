@@ -1631,7 +1631,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 x = n < bits ? (uint32_t)wide & Mask<S>::v : 0;
                 out = n <= bits ? (uint32_t)(wide >> bits) & 1 : 0;
                 if (TYPE == 0) { // V: the sign has changed at any time
-                    const uint32_t top = n >= bits ? Mask<S>::v : Mask<S>::v & ~(Mask<S>::v >> (n + 1));
+                    const uint32_t top = n >= bits ? Mask<S>::v : Mask<S>::v & ~(Mask<S>::v >> n >> 1);
                     c->flagV_ = n >= bits ? v != 0 : ((v & top) != 0 && (v & top) != top);
                 }
             } else {
