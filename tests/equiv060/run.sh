@@ -54,7 +54,7 @@ make_library() {
     # shellcheck disable=SC2086
     { cmake -S "$2" -B "$build/$1" -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68060=ON -DYAC68K_BUILD_TESTS=OFF \
         -DYAC68K_BUILD_EXAMPLES=OFF ${CXX:+-DCMAKE_CXX_COMPILER="$CXX"} ${CMAKE_ARGS:-} &&
-      cmake --build "$build/$1" --parallel 4 "$jobs" --target yac68k yac68k_fpu_060
+      cmake --build "$build/$1" --parallel "$jobs" --target yac68k yac68k_fpu_060
     } > "$build/$1.log" 2>&1 || { cat "$build/$1.log"; echo "the build of $2 failed"; exit 2; }
 }
 make_program() {

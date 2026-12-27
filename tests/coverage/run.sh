@@ -57,7 +57,7 @@ run() {
     (cd "$build" && LLVM_PROFILE_FILE="$dir/%p.profraw" YAC68K_OPCODE_DIR="$dir" ctest --output-on-failure "$@")
 }
 # In parallel: every process writes files of its own (%p, the process ID)
-run unit -E '^sst$' --no-tests=error --parallel 4 "$(getconf _NPROCESSORS_ONLN)"
+run unit -E '^sst$' --no-tests=error --parallel "$(getconf _NPROCESSORS_ONLN)"
 run sst -R '^sst$' --no-tests=error
 
 for model in 68000 68010 68020 68030 68040 68060; do
