@@ -2994,11 +2994,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         case 0x6: {
             const int cc = (op >> 8) & 15;
-            if ((op & 0xff) == 0xff) return;
-            const bool word = (op & 0xff) == 0;
-            d.target = pc + 2 + (word ? sext16(w[1]) : sext8(op));
+            const bool word = (op & 0xff) == 0, lng = (op & 0xff) == 0xff;
+            d.target = pc + 2 + (lng ? (uint32_t)w[1] << 16 | w[2] : word ? sext16(w[1]) : sext8(op));
             if (d.target & 1) return;
-            n = word ? 2 : 1;
+            n = lng ? 3 : word ? 2 : 1;
             u.fault = 1;
             if (cc == 1) { // BSR
                 d.end = Decoded::JUMP;
@@ -3420,6 +3419,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const unsigned at = (k.base + 1u) >> 1;
         k.fetches[0] = fetched(((w + 1) >> 1) - at, atc);
         k.fetches[1] = fetched(((u_[i - 1].w + 1u) >> 1) - at, atc);
+        if (d.end != Decoded::ON && !d.ahead && w - u_[i - 1].w == 3) k.fetches[1] = fetched(((w - 1) >> 1) - at, atc); // Bcc.L
         if (d.end == Decoded::JUMP && d.ahead) k.fetches[1] = fetched((w >> 1) - at, atc);
         k.jumped = fetched(k.base ? 2 : 1, atc);
         const unsigned uops = i + open;
