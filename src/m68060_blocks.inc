@@ -805,7 +805,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         old.line = i;
         old.tag = m.cacheTag_[0][i];
         from += pa & 0xff0;
-        for (int n = 0; n < 4; n++) old.data[n] = m.cacheData_[0][i][n];
+        if (old.tag & M68040Unit::LINE_VALID) // (else nothing may ever have been there)
+            for (int n = 0; n < 4; n++) old.data[n] = m.cacheData_[0][i][n];
         for (int n = 0; n < 4; n++, from += 4)
             m.cacheData_[0][i][n] = (uint32_t)from[0] << 24 | (uint32_t)from[1] << 16 | (uint32_t)from[2] << 8 | from[3];
         old.pushed = push;
@@ -852,7 +853,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Undo& old = b->undo_;
         m.dropNear(old.line);
         m.cacheTag_[0][old.line] = old.tag;
-        for (int n = 0; n < 4; n++) m.cacheData_[0][old.line][n] = old.data[n];
+        if (old.tag & M68040Unit::LINE_VALID)
+            for (int n = 0; n < 4; n++) m.cacheData_[0][old.line][n] = old.data[n];
         m.time_.busFree = old.busFree;
         m.time_.lineFree = old.lineFree;
         if (old.pushed)
