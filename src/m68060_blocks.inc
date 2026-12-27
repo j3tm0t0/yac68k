@@ -98,9 +98,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum : uint8_t { LATE = 2 }; // Past::carry: the next instruction has waited (crossing()), so that it leaves no carry
     struct Uop;
     typedef void (*Fn)(B6_ARGS);
-    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4, FORCED = 8, OPCODE = 32 }; // odd: a wait for the bus, or any clock more, changes what follows;
+    enum : uint8_t { ODD_WAIT = 1, ODD_DATA = 2, SECOND = 4, FORCED = 8, OPCODE = 32, INDEXED = 64 }; // odd: a wait for the bus, or any clock more, changes what follows;
     // SECOND: it is beside the one before; FORCED: 1 clock instead of 0 after one of 0 (for way 1 of a branch the next bit);
-    // OPCODE: it leaves the word after it in curOp_
+    // OPCODE: it leaves the word after it in curOp_; INDEXED: a MOVE with an indexed mode, also one that is another here,
+    // as it is without the index register
     struct Uop {
         Fn fn;
         uint32_t imm, imm2;    // a constant or displacement of the source and of the destination
@@ -1288,11 +1289,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (u[1].w & 1) return !(u->odd & OPCODE);
         return early(b->cur_->code()[u->w]);
     }
-    // Whether the MOVE of u has an indexed mode, also one that is another here, as it is without the index register
-    static bool indexed(const Blocks* b, const Uop* u) {
-        const uint16_t op = b->cur_->code()[u->w];
-        return (op & 0x38) == 0x30 || (op & 0x3f) == 0x3b || (op & 0x1c0) == 0x180;
-    }
     // Whether the MOVE op writes before the fetches of its last two words: from memory to an absolute long address
     static bool early(uint16_t op) { return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c; }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
@@ -1346,6 +1342,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->why_ = t.data ? LEAVE : DONE;                                                                               \
         B6_TAIL leaveStore(B6_PASS);                                                                                   \
     } while (0)
+    // The same if the line is copyback and not in the cache
+    template <int S, int D> static YAC68K_NOINLINE void moveToLine(B6_ARGS) {
+        const uint32_t a = addr<S, D>(c, u->rd, u->imm2, u->xd), v = u->ms == DN ? c->d_[u->rs] : u->ms == AN ? c->a_[u->rs] : u->imm;
+        Late t;
+        const Place* const p = lineFor<S>(c, u, b, a, cyc, steps, t);
+        if (!p) B6_SLOW;
+        store<S>(c, b, p, a, v, cyc, steps, t);
+        moved<S, D>(c, u->rd, a);
+        c->template logic<S>(v);
+        B6_FINISH(t);
+    }
     template <int S, int M, int D, bool N> static void moveToM(B6_ARGS) { // from a register or a constant
         B6_ENTER;
         const uint32_t v = M == DN ? c->d_[u->rs] : M == AN ? c->a_[u->rs] : u->imm;
@@ -1368,9 +1375,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             c->template logic<S>(v);
             B6_FINISH(t);
         }
-        const Place* p = canStore<S>(c, u, b, a, cyc, t);
-        if (!p && b->miss_ == ((a & ~15u) | b->bias_ | WRITE_MISS)) p = lineFor<S>(c, u, b, a, cyc, steps, t);
-        if (!p && indexed(b, u)) B6_SLOW;
+        const Place* const p = canStore<S>(c, u, b, a, cyc, t);
+        if (YAC68K_UNLIKELY(!p && b->miss_ == ((a & ~15u) | b->bias_ | WRITE_MISS))) B6_TAIL moveToLine<S, D>(B6_PASS);
+        if (!p && (u->odd & INDEXED)) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
         moved<S, D>(c, u->rd, a);
@@ -1387,7 +1394,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (N) B6_TAIL moveMem<S, false>(B6_PASS);
             movedOf<S>(c, u->ms, u->rs, from);
             const uint32_t to = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
-            const bool ok = indexed(b, u) ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
+            const bool ok = (u->odd & INDEXED) ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
                                                                        : loadFor<S, true>(c, u, b, from, to, cyc, both, t, v);
             c->a_[u->rs] = old;
             if (!ok) B6_SLOW_AFTER(t);
@@ -1411,7 +1418,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint64_t none = steps;
             steps = both;
             t.passed = 1;
-            if (!p && indexed(b, u)) {
+            if (!p && (u->odd & INDEXED)) {
                 c->a_[u->rs] = old;
                 steps = none;
                 B6_SLOW_AFTER(t);
@@ -2767,6 +2774,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             u.rd = f.r, u.xd = f.x, u.imm2 = f.k, u.md = (uint8_t)f.m;
             u.fault = (uint8_t)(to == 2 || to == 3 ? before + 1 : 0);
             if (to == 4 && s != 4) u.odd = OPCODE;
+            if (d.indexed >= 0) u.odd |= INDEXED;
             u.fn = s == 1 ? pickMove<1>(e.m, f.m) : s == 2 ? pickMove<2>(e.m, f.m) : pickMove<4>(e.m, f.m);
             break;
         }
