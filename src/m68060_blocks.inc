@@ -258,8 +258,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Blocks* b = reinterpret_cast<Blocks*>(at);
         size_t pasts = PASTS; // (a program of many instructions has many; if they are too few, all blocks are made again)
         while (pasts < 32768 && 2 * pasts * sizeof(Past) <= size / 8) pasts *= 2;
-        size_t table = TABLE; // (for a block in 256 bytes; place() has 16 bits)
-        while (table < 65536 && table * 256 < size) table *= 2;
+        size_t table = TABLE; // (for a block in 128 bytes; place() has 16 bits)
+        while (table < 65536 && table * 128 < size) table *= 2;
         const uintptr_t behind = at + ((sizeof(Blocks) + 63) & ~(size_t)63);
         b->table_ = reinterpret_cast<uint32_t*>(behind);
         b->tableMask_ = (uint32_t)table - 1;
