@@ -378,7 +378,8 @@ jobs:
   coverage:
     name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'coverage (gaps allowed)' || 'coverage' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    # 15 to 22 minutes on most runners, 50 on some: the programs with the counters run 4 to 5 times slower there
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM 18
