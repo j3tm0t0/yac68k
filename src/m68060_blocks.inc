@@ -27,9 +27,11 @@
 #if defined(__GNUC__)
 #define YAC68K_LIKELY(x) __builtin_expect(!!(x), 1)
 #define YAC68K_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define YAC68K_PREFETCH(p) __builtin_prefetch(p)
 #else
 #define YAC68K_LIKELY(x) (x)
 #define YAC68K_UNLIKELY(x) (x)
+#define YAC68K_PREFETCH(p) (void)(p)
 #endif
 
 
@@ -76,13 +78,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint16_t changed, quick, loaded, prevChanged, prevQuick, prevLoaded, lastExec, lastAddr;
         uint8_t lastStall, lastMoveL, lastOpL, lastMem, pairable, carry;
         uint8_t used, zero;
-        bool same(const Past& o) const {
-            return changed == o.changed && quick == o.quick && loaded == o.loaded && lastExec == o.lastExec &&
-                   lastAddr == o.lastAddr && prevChanged == o.prevChanged && prevQuick == o.prevQuick &&
-                   prevLoaded == o.prevLoaded && lastStall == o.lastStall && lastMoveL == o.lastMoveL &&
-                   lastOpL == o.lastOpL && lastMem == o.lastMem && pairable == o.pairable && carry == o.carry;
-        }
+        bool same(const Past& o) const { return !memcmp(this, &o, sizeof o); } // (no gaps: below)
     };
+    static_assert(sizeof(Past) == 24, "same() compares all bytes");
     enum : uint8_t { LATE = 2 }; // Past::carry: the next instruction has waited (crossing()), so that it leaves no carry
     struct Uop;
     typedef void (*Fn)(B6_ARGS);
@@ -178,7 +176,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     const Uop* waited_;  // the last one in it that waited for the bus, and its stall then (Timing060::lastStall)
     const Uop* rest_;    // the one in cur_ before which run() ended, or nullptr
     const Uop* stepped_; // the one after the last instruction that went through execOne()
-    uint32_t waitedFor_;
+    uint8_t waitedFor_;
     uint32_t gen_, bias_, nearBias_; // nearBias_: with LINE_BUSY while a line is read, then no key fits
     uint32_t noTag_;
     uint8_t why_, cfg_;
@@ -242,11 +240,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     Uop u_[MAXI + 1];
 
     static constexpr size_t LEAST = 64 * 1024; // besides this object
-    // nullptr: too small
     static Blocks* make(void* memory, size_t size) {
+        static_assert(64 + sizeof(Blocks) + TABLE * sizeof(uint32_t) + PASTS * sizeof(Past) + LEAST <= M68060Unit::MIN_BLOCK_MEMORY,
+                      "MIN_BLOCK_MEMORY has to be enough");
         const uintptr_t at = ((uintptr_t)memory + 63) & ~(uintptr_t)63;
         const size_t lost = (size_t)(at - (uintptr_t)memory);
-        if (size < lost + sizeof(Blocks) + TABLE * sizeof(uint32_t) + PASTS * sizeof(Past) + LEAST) return nullptr;
         Blocks* b = reinterpret_cast<Blocks*>(at);
         size_t pasts = PASTS; // (a program of many instructions has many; if they are too few, all blocks are made again)
         while (pasts < 32768 && 2 * pasts * sizeof(Past) <= size / 8) pasts *= 2;
@@ -408,9 +406,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Past p = pasts_[past];
         p.carry = 0;
         if (!p.pairable) p.prevChanged = p.prevQuick = p.prevLoaded = p.lastExec = p.lastAddr = p.lastStall = p.lastMoveL = p.lastOpL = p.lastMem = 0;
-        else if (stall >= 0) p.lastStall = (uint8_t)stall;
+        else p.lastStall = (uint8_t)stall; // (it was the last dispatch: again())
         const uint32_t n = number(p);
-        if (!full_) l.key = key, l.past = n;
+        l.key = key, l.past = n; // (if full_ now: drop() comes)
         return n;
     }
 
@@ -443,8 +441,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         m.atcCounter_[0] = (uint8_t)((m.atcCounter_[0] + (d >> 16)) & 3);
         setPast(c, b->pasts_[u->past]);
         const Uop* const first = k.uops();
-        if ((b->last_ & WAITED) && u->dispatch != NONE && b->waited_ == first + u->dispatch)
-            m.time_.lastStall = (uint8_t)(b->waitedFor_ < 255 ? b->waitedFor_ : 255);
+        if (b->waitedBefore(k, u)) m.time_.lastStall = b->waitedFor_;
         // what the last instruction leaves that a saved state has
         if ((b->last_ & STEPPED) && u == b->stepped_) { // execOne() has just left it
         } else if (u != first || atStop(b->last_)) {
@@ -485,12 +482,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         put(c, u, cyc, b, steps);
         Block* const k = b->cur_;
         const uint32_t gen = b->gen_;
-        if (!c->execOne()) {
-            b->why_ = STOPPED;
-            return;
-        }
+        // If a callback has made an access fail, and has also asked for an interrupt or the end of run(), that comes after
+        // the instruction, which is only done again here
+        if (c->unit060_->failed_) c->attention_ = false;
+        (void)c->execOne(); // (true: without attention_)
+        c->updateAttention();
         b->why_ = AGAIN;
-        if (!usable(c) || c->pc_ != addrOfUop(k, u + 1)) return;
+        if (!usable(c)) return;
         b->look(c);
         if (b->gen_ != gen || !b->goesOn(c, k, u + 1, steps)) return;
         cyc = c->cycles_;
@@ -498,14 +496,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_TAIL u->fn(B6_PASS);
     }
     static uint32_t addrOfUop(const Block* k, const Uop* u) { return k->pc + 2 * ((unsigned)u->w - k->base); }
-    // After look(): whether the block k can go on with u, which is at the PC, from the state of the core. steps: for that
+    // After look(): whether the block k can go on with u from the state of the core. steps: for that
     YAC68K_ALWAYS_INLINE bool goesOn(const Core* c, const Block* k, const Uop* u, uint64_t& steps) {
         const uint16_t* const code = k->code();
         const unsigned l = (u->w + 1u) >> 1;
-        if (k->gen != gen_ || c->ird_ != code[u->w] || c->irc_ != code[u->w + 1] ||
-            c->holdKey_ != (((k->pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_) || c->holdData_ != longAt(code + 2 * l) ||
-            !pastOf(c).same(pasts_[u->past]))
-            return false;
+        const uint32_t differs = (c->pc_ ^ addrOfUop(k, u)) | (k->gen ^ gen_) | ((uint32_t)(c->ird_ ^ code[u->w]) | (uint32_t)(c->irc_ ^ code[u->w + 1])) |
+                                 (c->holdKey_ ^ (((k->pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_)) | (c->holdData_ ^ longAt(code + 2 * l));
+        if (differs || !pastOf(c).same(pasts_[u->past])) return false;
         last_ = (last_ & ~(uintptr_t)WAITED) | STEPPED;
         stepped_ = u;
         steps = 0 - ((uint64_t)fetched(l - ((k->base + 1u) >> 1), k->atc) << 32); // put() counts them from its start
@@ -536,7 +533,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Way& w = wayOf(u, 0);
         const uintptr_t last = b->last_;
         // (the last dispatch waited longer than the next block expects: run() looks for the one after this past)
-        if ((last & WAITED) && u->dispatch != NONE && b->waited_ == b->cur_->uops() + u->dispatch) {
+        if (b->waitedBefore(*b->cur_, u)) {
             put(c, u, cyc, b, steps);
             B6_TAIL onward(B6_PASS);
         }
@@ -604,14 +601,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             memcpy(reinterpret_cast<char*>(line) + ((a & 15) ^ 2), &w, 2);
             return;
         }
-#endif
+        line[(a >> 2) & 3] = v;
+#else
+        const uint32_t sh = S == 4 ? 0 : S == 2 ? (~a & 2) * 8 : (~a & 3) * 8, k = Mask<S>::v << sh;
         uint32_t& l = line[(a >> 2) & 3];
-        if (S == 4) {
-            l = v;
-        } else {
-            const uint32_t sh = S == 2 ? (~a & 2) * 8 : (~a & 3) * 8, k = Mask<S>::v << sh;
-            l = (l & ~k) | ((v << sh) & k);
-        }
+        l = (l & ~k) | ((v << sh) & k);
+#endif
     }
     // The frequent case, each a comparison: a line that the cache has, for a write one that is copyback and dirty.
     // No wait and no fault is possible. Unit040::dropNear() takes away what is not so any more
@@ -764,14 +759,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Page& g = b->pages_[write][(a >> 12) & (PAGES - 1)]; // place() has just looked for it
         if (g.key != ((a & ~4095u) | b->bias_)) return false;
         const uint32_t pa = g.pa | (a & 0xfff);
-        if (b->blocked_ || (b->bias_ & UNCACHED) || (c->cacr_ & CACR060_NAD)) return false;
+        if ((b->bias_ & UNCACHED) || (c->cacr_ & CACR060_NAD)) return false;
         if (g.mode > Unit040::COPYBACK || c->findLine040(0, pa) >= 0) return false;
         const uint8_t* from = g.host;
         uint32_t w = g.waits[2];
-        if (write) { // (those are for writes)
+        if (write) { // (those are for writes; the page is copyback: WRITE_MISS)
             CycleClass k;
             const uint8_t* const page = c->cyclePage(pa, c->fcData(), false, k);
-            if (g.mode != Unit040::COPYBACK || !page) return false;
+            if (!page) return false;
             from = page + (pa & 0xf000);
             w = k.waits ? k.waits[2] : 0;
         }
@@ -782,11 +777,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         m.cacheCounter_[0] = counter;
         uint8_t* push = nullptr;
         uint32_t pushWaits = 0;
-        if (const uint32_t dirty = m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) { // it goes to memory after the read
+        if (m.cacheTag_[0][i] & M68040Unit::LINE_DIRTY) { // all of it: it goes to memory after the read
             const uint32_t to = (m.cacheTag_[0][i] & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
             CycleClass k;
             uint8_t* const page = c->cyclePage(to, FC_SUPER_DATA, true, k);
-            if (!page || dirty != M68040Unit::LINE_DIRTY) return false;
+            if (!page) return false;
             push = page + (to & 0xffff);
             pushWaits = k.waits ? k.waits[5] : 0;
         }
@@ -799,8 +794,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         t.waits += w;
         // the rest of the line: three times busBeside060(1 + w)
         const uint64_t now = cyc + t.passed + t.data, left = ahead(m.time_.busFree, now);
-        if (t.slack + left < t.busSlack) t.busSlack = t.slack + (uint32_t)left;
-        t.lineSlack = t.busSlack;
+        t.lineSlack = t.busSlack = t.slack + (uint32_t)left;
         m.time_.busFree = m.time_.lineFree = now + left + 3 * (1 + w);
         Undo& old = b->undo_;
         old.line = i;
@@ -845,9 +839,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         t.data++; // before the read of the line
         if (!fill(c, u, b, first ? a + 2 : a, cyc, steps + (first ? (uint32_t)CACHE_STEP : 0), t)) return false;
         t.data--;
-        if (cached(c, b, a, false) && (!two || cached(c, b, a + 2, false))) return true;
-        takeBack(c, b, t); // (the line has pushed out the other one)
-        return false;
+        return true; // (the other line is still there: it is in another set)
     }
     // Takes fill() back, for an instruction that execOne() does again
     static void unfill(Core* c, Blocks* b) {
@@ -871,8 +863,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE bool loadFor(Core* c, const Uop* u, Blocks* b, uint32_t from, uint32_t a, uint64_t cyc, uint64_t& steps, Late& t, uint32_t& v) {
         if (YAC68K_LIKELY((load<S, false>(c, u, b, from, cyc, steps, t, v)))) return true;
         const Place* const p = canStore<S>(c, u, b, a, cyc, t);
-        return (p ? p->host != nullptr : BUS && onBus<S>(b, &b->write_[(a >> 4) & (PLACES - 1)], a) && begin(c, u, b, cyc, t)) &&
-               load<S>(c, u, b, from, cyc, steps, t, v);
+        // (load() asks begin(), before anything changes)
+        return (p ? p->host != nullptr : BUS && onBus<S>(b, &b->write_[(a >> 4) & (PLACES - 1)], a)) && load<S>(c, u, b, from, cyc, steps, t, v);
     }
     // Reads. False: not here, and nothing has changed
     // FILL: also if the line has to be read
@@ -923,9 +915,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_NOINLINE const Place* lineFor(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, uint64_t steps, Late& t) {
         if ((a & (S - 1)) || b->pages_[1][(a >> 12) & (PAGES - 1)].key != ((a & ~4095u) | b->bias_) || !fill(c, u, b, a, cyc, steps, t, true))
             return nullptr;
-        if (b->place(c, a, true)) return &b->write_[(a >> 4) & (PLACES - 1)];
-        takeBack(c, b, t);
-        return nullptr;
+        (void)b->place(c, a, true); // (now it has the line)
+        return &b->write_[(a >> 4) & (PLACES - 1)];
     }
     // Whether p is that of a for a write through the store buffer to memory of the Bus (busStore())
     template <int S> static YAC68K_ALWAYS_INLINE bool onBus(const Blocks* b, const Place* p, uint32_t a) {
@@ -966,6 +957,17 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (!p->host) written(b, p, a);
         }
     }
+    // u has waited: dispatch060() keeps that as lastStall
+    YAC68K_ALWAYS_INLINE void waits(const Uop* u, const Late& t) {
+        const uint32_t stall = u->stall > t.slack ? u->stall : t.slack;
+        waited_ = u;
+        last_ |= WAITED;
+        waitedFor_ = (uint8_t)(stall < 255 ? stall : 255);
+    }
+    // Whether the last dispatch before u of k is that one (NONE is behind all of them)
+    YAC68K_ALWAYS_INLINE bool waitedBefore(const Block& k, const Uop* u) const {
+        return (last_ & WAITED) && (uintptr_t)waited_ == (uintptr_t)k.uops() + u->dispatch * sizeof(Uop);
+    }
     // The time of an instruction with operands. True: other than expected, and the next one has another past
     static YAC68K_ALWAYS_INLINE bool finish(Core* c, const Uop* u, Blocks* b, const Late& t, uint32_t& time) {
         time = u->clk;
@@ -974,9 +976,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (YAC68K_LIKELY(!t.data)) return false;
         time = u->row + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         if (t.slack) {
-            b->waited_ = u;
-            b->last_ |= WAITED;
-            b->waitedFor_ = u->stall > t.slack ? u->stall : t.slack;
+            b->waits(u, t);
             if (u->odd & (ODD_WAIT | ODD_DATA)) return true;
         }
         return (u->odd & ODD_DATA) != 0;
@@ -985,8 +985,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         // the next instruction finds what this one left, but no zero clocks
         const Uop* const v = u + 1;
         const Block& k = *b->cur_;
-        const bool stalled = (b->last_ & WAITED) && v->dispatch != NONE && b->waited_ == k.uops() + v->dispatch;
-        const uint32_t past = b->after(v->past, stalled ? (int)(b->waitedFor_ < 255 ? b->waitedFor_ : 255) : -1);
+        const bool stalled = b->waitedBefore(k, v);
+        const uint32_t past = b->after(v->past, stalled ? b->waitedFor_ : -1);
         const uint32_t pc = k.pc + 2u * ((unsigned)v->w - k.base);
         const Found& f = b->found_[hash(pc, past, b->cfg_) >> 7 & (FOUNDS - 1)];
         if (YAC68K_LIKELY(f.pc == pc && f.past == past && f.block->gen == b->gen_ && !b->full_ && cyc < end && !more(c, *f.block))) {
@@ -1180,6 +1180,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (N) B6_TAIL __VA_ARGS__(B6_PASS);                                                                           \
         B6_SLOW;                                                                                                       \
     }
+// The same for an instruction that is pOEP-only: what follows does not depend on its time
+#define B6_FINISH_ALONE(t)                                                                                             \
+    do {                                                                                                               \
+        uint32_t time;                                                                                                 \
+        (void)finish(c, u, b, t, time);                                                                                \
+        B6_NEXT(time);                                                                                                 \
+    } while (0)
+#define B6_DONE_ALONE(N)                                                                                               \
+    if (N) B6_NEXT(u->clk);                                                                                            \
+    B6_FINISH_ALONE(t)
 #define B6_DONE(N)                                                                                                     \
     if (N) B6_NEXT(u->clk);                                                                                            \
     B6_FINISH(t)
@@ -1242,14 +1252,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         // (if the callback has not taken the line away)
         if (p->line && (*p->tag & p->mask) == p->want) toLine<S>(p->line, a, v);
         t.waited = c->cycles_ - before;
-        return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || m.atcCode_ != b->atcCode_ || m.dataStales_ ? LEAVE : DONE;
+        return changedIn(c, b) ? LEAVE : DONE;
+    }
+    // Whether a callback may have changed something that the block takes as given
+    static bool changedIn(const Core* c, const Blocks* b) {
+        const Unit6& m = *c->unit060_;
+        return c->attention_ || ((m.codeGen_ ^ b->codeGen_) | (m.atcGen_ ^ b->atcGen_) | (m.atcCode_ ^ b->atcCode_) | (uint32_t)m.dataStales_);
     }
     // The same for a read from memory of the Bus that is not cached; it is the only operand of u in memory
     template <int S>
     static YAC68K_NOINLINE BusStore busLoad(Core* c, const Uop* u, Blocks* b, uint32_t a, uint32_t& v, uint64_t cyc, uint64_t& steps, Late& t) {
         const Page& g = b->pages_[0][(a >> 12) & (PAGES - 1)];
         Unit6& m = *c->unit060_;
-        if ((a & (S - 1)) || g.key != ((a & ~4095u) | b->bias_) || g.host || b->blocked_) return NOT_BUS;
+        if ((a & (S - 1)) || g.key != ((a & ~4095u) | b->bias_) || g.host) return NOT_BUS; // (no page is known while blocked_)
         const uint32_t pa = g.pa | (a & 0xfff);
         if (!(b->bias_ & UNCACHED) && (g.mode <= Unit040::COPYBACK || c->findLine040(0, pa) >= 0)) return NOT_BUS;
         if (!begin(c, u, b, cyc, t)) return NOT_BUS;
@@ -1267,7 +1282,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         steps += g.steps;
         t.waited = c->cycles_ - before;
-        return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || m.atcCode_ != b->atcCode_ || m.dataStales_ ? LEAVE : DONE;
+        return changedIn(c, b) ? LEAVE : DONE;
     }
     // An instruction whose only operand in memory is read from there; after: what it does with v
 #define B6_BUS_LOAD(S, a, v, ...)                                                                                      \
@@ -1282,7 +1297,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t time;                                                                                                 \
         finish(c, u, b, t, time);                                                                                      \
         cyc += time;                                                                                                   \
-        b->why_ = t.data ? LEAVE : DONE;                                                                               \
+        b->why_ = LEAVE;                                                                                               \
         B6_TAIL leaveStore(B6_PASS);                                                                                   \
     } while (0)
     template <int S, int M> static YAC68K_NOINLINE void busToD(B6_ARGS) { // MOVE <ea>,Dn
@@ -1337,8 +1352,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Unit6& m = *c->unit060_;
         put(c, u + 1, cyc + t.waits + t.waited, b, steps);
         setPast(c, b->pasts_[u->past]);
-        if ((b->last_ & WAITED) && u->dispatch != NONE && b->waited_ == k.uops() + u->dispatch)
-            m.time_.lastStall = (uint8_t)(b->waitedFor_ < 255 ? b->waitedFor_ : 255);
+        if (b->waitedBefore(k, u)) m.time_.lastStall = b->waitedFor_;
         c->holdKey_ = ((k.pc & ~3u) + 4 * l) | HOLD_VALID | (uint32_t)c->sflag_;
         c->holdData_ = longAt(code + 2 * l);
         m.cacheCounter_[1]--;
@@ -1478,8 +1492,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         case EOR: return c->template logic<S>(d ^ s);
         case NEG: return c->template sub<S>(d, 0, 0, false);
         case NOT: return c->template logic<S>(~d);
-        case CLR: return c->template logic<S>(0);
-        default: return 0;
+        default: return c->template logic<S>(0); // CLR
         }
     }
     template <int S, int M, int OP, bool N> static void toD(B6_ARGS) { // <ea>,Dn
@@ -1554,14 +1567,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         case EXTB: d = c->template logic<4>(sext8(d)); break;
         case EXG_DD:
         case EXG_AA:
-        case EXG_DA: {
+        default: { // EXG_DA
             uint32_t &x = OP == EXG_AA ? c->a_[u->rd] : d, &y = OP == EXG_DD ? c->d_[u->rs] : c->a_[u->rs];
             const uint32_t v = x;
             x = y;
             y = v;
             break;
         }
-        default: break;
         }
         B6_NEXT(u->clk);
     }
@@ -1685,7 +1697,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_SOURCE(2, M, N, v, mulW<M, SIGNED, false>)
         uint32_t& d = c->d_[u->rd];
         d = c->template logic<4>(SIGNED ? (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v) : (d & 0xffff) * (v & 0xffff));
-        B6_DONE(N);
+        B6_DONE_ALONE(N);
     }
     template <int M, bool N> static void divL(B6_ARGS) { // a dividend of 32 bits; imm2: 1 signed, 2 * Dr
         B6_ENTER;
@@ -1705,7 +1717,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flagN_ = q >> 31;
         c->flagZ_ = q == 0;
         c->flagV_ = c->flagC_ = 0;
-        B6_DONE(N);
+        B6_DONE_ALONE(N);
     }
     template <int M, bool N> static void mulL(B6_ARGS) { // a product of 32 bits; imm2: 1 signed
         B6_ENTER;
@@ -1719,7 +1731,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flagZ_ = lo == 0;
         c->flagV_ = sgn ? (int64_t)p != (int64_t)(int32_t)lo : (p >> 32) != 0;
         c->flagC_ = 0;
-        B6_DONE(N);
+        B6_DONE_ALONE(N);
     }
     static YAC68K_ALWAYS_INLINE unsigned lowest(uint32_t mask) { // the place of its lowest 1
 #if defined(__GNUC__)
@@ -1775,7 +1787,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
         }
         if (u->ms == PD) c->a_[u->rs] = at;
-        if (!N) B6_FINISH(t);
+        if (!N) B6_FINISH_ALONE(t);
         B6_NEXT(u->clk);
     }
     template <int S, bool N> static void movemToR(B6_ARGS) {
@@ -1808,7 +1820,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             else c->a_[i - 8] = v;
         }
         if (u->ms == PI) c->a_[u->rs] = a;
-        if (!N) B6_FINISH(t);
+        if (!N) B6_FINISH_ALONE(t);
         B6_NEXT(u->clk);
     }
     template <bool N> static void link(B6_ARGS) { // imm: the displacement
@@ -1844,7 +1856,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         c->a_[7] = a + 4;
         c->a_[u->rd] = v;
-        B6_DONE(N);
+        B6_DONE_ALONE(N);
     }
     // DIV: by zero, and what overflows a register of the host, with execOne()
     template <int M, bool SIGNED, bool N> static void divW(B6_ARGS) {
@@ -1876,7 +1888,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flagN_ = over ? 1 : q >> 15;
         c->flagZ_ = over ? 0 : q == 0;
         if (!over) d = rest << 16 | q;
-        B6_DONE(N);
+        B6_DONE_ALONE(N);
     }
     template <int S, bool SUBTRACT> static void addx(B6_ARGS) { // Dn,Dn
         B6_ENTER;
@@ -1934,7 +1946,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (!p) B6_SLOW;
         store<4>(c, b, p, a, v, cyc, steps, t);
         c->a_[7] = a;
-        B6_FINISH(t);
+        B6_FINISH_ALONE(t);
     }
 
     // ------------------------------------------------ the end of a block
@@ -1970,7 +1982,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // and find() is not needed. first, last: as for missed(), which gets k from here then
     YAC68K_NOINLINE bool waiting(Core* c, Block& k, unsigned first, unsigned last) {
         hint_.next = nullptr;
-        if (&k == &nowhere_ || k.xlat != gen_ || k.cfg != cfg_ || full_ || (c->cacr_ & CACR060_NAI)) return false;
+        if (&k == &nowhere_ || k.xlat != gen_ || (c->cacr_ & CACR060_NAI)) return false;
         if (first <= last && fits(c, k, first, last, hint_)) {
             hintFirst_ = first;
         } else {
@@ -1993,7 +2005,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, unsigned first, unsigned last, Miss& s) {
         if ((to & 1) || full_ || (c->cacr_ & CACR060_NAI)) return false;
         if (Block* const k = hint_.next) {
-            if (k->pc == to && k->past == past) {
+            if (!((k->pc ^ to) | (uint32_t)(k->past ^ past))) {
                 if (first != hintFirst_) return false; // (then crossing() asks)
                 s = hint_;
                 hint_.next = nullptr;
@@ -2005,7 +2017,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (uint32_t link = table_[place(x)], next; link; link = next) {
             Block* const k = at(link);
             next = k->chain;
-            if ((link & ~(uint32_t)LINK) != tagOf(x) || k->pc != to || k->past != past || k->cfg != cfg_) continue;
+            if (((link & ~(uint32_t)LINK) ^ tagOf(x)) | (k->pc ^ to) | (uint32_t)(k->past ^ past) | (uint32_t)(k->cfg ^ cfg_)) continue;
             if (k->xlat != gen_ && !translated(c, *k)) continue;
             if (fits(c, *k, first, last, s)) return s.next = k, true;
             for (unsigned j = last + 1; j < k->lines(); j++)
@@ -2016,7 +2028,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         if (!seen(to)) return false;
         Block* const k = build(c, to, past, first, last);
-        return k && fits(c, *k, first, last, s) && (s.next = k, true);
+        if (!k) return false;
+        s.next = k;
+        return fits(c, *k, first, last, s); // (it does: build() has just looked)
     }
     // Whether k has the words of its lines; those that are to be read (from line `first` to line `last` of it) from memory
     static bool fits(Core* c, Block& k, unsigned first, unsigned last, Miss& s) {
@@ -2075,28 +2089,24 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         dropLines(c);
         current(c, *s.next); // (it is)
     }
-    // Whether u can take more clocks than those of its way. One of 0 leaves another past then
-    template <int WAY> bool longer(const Uop* u, uint32_t& clk, uint16_t& past) {
-        if (clk > 1) return true;
-        if (clk) return clk = u->odd & (WAY ? FORCED << 1 : FORCED) ? 0 : 1, true; // (1 instead of 0: not then)
+    // The time and the past of a way if the branch u takes more clocks than that: one of 0 leaves another past then
+    template <int WAY> void longer(const Uop* u, uint32_t& clk, uint16_t& past) {
+        if (clk > 1) return;
+        if (clk) {
+            if (u->odd & (WAY ? FORCED << 1 : FORCED)) clk = 0; // (1 instead of 0: not then)
+            return;
+        }
         Past p = pasts_[past];
         p.carry = 0;
         past = number(p);
-        return true;
-    }
-    void waits(const Uop* u, const Late& t) { // as finish()
-        waited_ = u;
-        last_ |= WAITED;
-        waitedFor_ = u->stall > t.slack ? u->stall : t.slack;
     }
     // Whether the operand of size s of u with this mode is in the cache: then nothing waits for it, nor it for anything
     template <int S> bool here(Core* c, int m, int r, uint32_t k, unsigned x, bool write, bool& bus) {
         const uint32_t a = addrOf<S>(c, m, r, k, x);
         const Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
         if (p.key != keyOf<S>(a, bias_) || (*p.tag & p.mask) != p.want || (!p.line && p.lines != linesAt(a))) {
-            if (S == 4 && (a & 3) == 2 && (a & 0xffe) != 0xffe) // two words in lines, also a write
-                return cached(c, this, a, write) && cached(c, this, a + 2, write) &&
-                       (!write || (!p.host && !write_[((a + 2) >> 4) & (PLACES - 1)].host));
+            if (S == 4 && (a & 3) == 2 && (a & 0xffe) != 0xffe) // two words in lines
+                return !write && cached(c, this, a, false) && cached(c, this, a + 2, false);
             if ((a & (S - 1)) || !place(c, a, write)) return false;
         }
         if (!write) return p.line != nullptr;
@@ -2137,13 +2147,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 s = 4;
                 break;
             }
-            if ((op & 0xf900) == 0x4000 && sz != 3) {
+            if ((op & 0xf900) == 0x4000) { // (MOVE from SR and to CCR have no function)
                 writes = true;
                 reads = (op & 0xff00) != 0x4200;
                 break;
             }
             if ((op & 0xff00) == 0x4a00) break;
-            return mode == 0 && ((op & 0xfe00) == 0x4800 || (op & 0xfff8) == 0x49c0);
+            return mode == 0 && (op & 0xfe00) == 0x4800; // EXT, SWAP
         case 5:
             if (sz == 3) {
                 if (mode == 1) return false;
@@ -2190,7 +2200,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const Block& k = *s.next;
         const Uop* const u = k.uops();
         const unsigned own = next(k, u) - u->w; // it fetches one more
-        if (k.lines() < 2 || words > own + 1 || (fresh && !held(c, k))) return nullptr;
+        if (words > own + 1 || (fresh && !held(c, k))) return nullptr;
         bool memory, bus;
         const uint16_t op = k.code()[u->w];
         if (!alone(c, u, op, memory, bus)) return nullptr;
@@ -2215,7 +2225,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
         uint16_t past = k->after[WAY];
         uint32_t time = w.clk;
-        if (!b->template longer<WAY>(u, time, past)) B6_LEAVE;
+        b->template longer<WAY>(u, time, past);
         Miss s;
         Late t;
         // (after a branch that is not taken only the second of the two words is fetched)
@@ -2241,7 +2251,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (b->pasts_[past].pairable && ahead(c->unit060_->time_.busFree, cyc)) B6_LEAVE;
         const uint32_t before = (uint32_t)(steps >> 32) + k->fetches[WAY];
         b->fetchLines(c, s, WAY ? before + (s.from[0] != s.next->pa) : before - 1, cyc, t);
-        time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
+        time += t.data; // (a branch uses no address register: no stall)
         counted<WAY>(c, k, u);
         Way now;
         now.next = s.next;
@@ -2261,6 +2271,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             k->gen = 0; // (find() is to make a longer one)
             B6_LEAVE;
         }
+        soon(w.next);
         if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
         const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
         const unsigned second = (to & 15) == 14;
@@ -2283,6 +2294,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         w.next = n;
         w.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
         B6_TAIL u->fn(B6_PASS);
+    }
+    // The header of n is read now, and these lines next
+    static YAC68K_ALWAYS_INLINE void soon(const Block* n) {
+        const char* const p = reinterpret_cast<const char*>(n);
+        YAC68K_PREFETCH(p + 64);
+        YAC68K_PREFETCH(p + 128);
+        YAC68K_PREFETCH(p + 192);
     }
     static YAC68K_ALWAYS_INLINE bool open(const Blocks* b, const Way& w) { return YAC68K_LIKELY(w.next->gen == b->gen_); }
 
@@ -2368,7 +2386,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t clk = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.target : times.clk;
         uint32_t time = clk;
         uint16_t past = k->after[1];
-        if (!b->template longer<1>(u, time, past) || !b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
+        b->template longer<1>(u, time, past);
+        if (!b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
@@ -2378,7 +2397,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         if (bsr) b->fetchLines(c, s, count, cyc, t);
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
-        if (YAC68K_UNLIKELY(t.began) && u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         Way now;
         now.next = s.next;
@@ -2433,7 +2451,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (N || OP == JMP) B6_GO(w, 1, w.clk);
         uint32_t time = w.clk;
         if (u->stall > t.busSlack) c->unit060_->time_.busFree += u->stall - t.busSlack;
-        if (YAC68K_UNLIKELY(t.began) && u->stall > t.lineSlack) c->unit060_->time_.lineFree += u->stall - t.lineSlack;
         if (t.data) time = time - u->stall + (u->stall > t.slack ? u->stall - t.slack : 0) + t.data;
         B6_GO(w, 1, time);
     }
@@ -2663,12 +2680,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             n++;
             e.fault = (uint8_t)(n - 1);
             break;
-        case 4:
+        default: // 4, the last one that is valid
             e.m = IMM;
             if (size == 4) e.k = (uint32_t)w[n] << 16 | w[n + 1], n += 2;
             else e.k = size == 1 ? w[n] & 0xff : w[n], n++;
             break;
-        default: e.m = -1; break;
         }
         return e;
     }
@@ -2709,15 +2725,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 n++;
                 break;
             }
-            if ((op & 0xffb8) == 0x4880 || (op & 0xfff8) == 0x49c0 || (op & 0xfff8) == 0x4840) return 1;
             if ((op & 0xff80) == 0x4c00) { // MULx.L, DIVx.L
                 n++;
                 size = 4;
                 break;
             }
-            if ((op & 0xfff8) == 0x4e50) return 2;
-            if ((op & 0xfff8) == 0x4808) return 3;
-            if ((op & 0xfff8) == 0x4e58 || op == 0x4e71) return 1;
             if ((op & 0xf1c0) == 0x41c0) break;
             if ((op & 0xf900) == 0x4000 && sz != 3) { // NEGX, CLR, NEG, NOT
                 size = 1 << sz;
@@ -2731,7 +2743,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if ((op & 0xffc0) == 0x4800 || (op & 0xffc0) == 0x4840) break; // NBCD, PEA
             return 0;
         case 0x5:
-            if (sz == 3 && (mode == 1 || (mode == 7 && reg > 1))) return 0;
+            if (sz == 3 && mode == 7) return 0; // TRAPcc
             break;
         case 0x8:
         case 0x9:
@@ -2746,7 +2758,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             break;
         case 0xe:
             if ((op & 0xf8c0) == 0xe8c0) n++;
-            else if (sz != 3) return 1;
             break;
         case 0xf:
             if ((op & 0xffc0) != 0xf200) return 0;
@@ -2911,7 +2922,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (mode == 0 && (op & 0xffc0) == 0x48c0) u.rd = (uint8_t)reg, u.fn = &other<EXT_L>;
             const int k = (op >> 8) & 15, what = k == 2 ? CLR : k == 4 ? NEG : k == 6 ? NOT : k == 10 ? TST : -1;
             if (what == TST && mode == 1 && (sz == 1 || sz == 2)) u.rd = (uint8_t)reg, u.fn = sz == 1 ? &tstA<2> : &tstA<4>;
-            if (u.fn || what < 0 || sz == 3 || mode == 1 || !valid || (op & 0x0100)) break;
+            if (u.fn || what < 0 || sz == 3 || mode == 1 || !valid) break;
             if (mode == 7 && reg > (what == TST ? 3 : 1)) break;
             const int s = 1 << sz;
             const Ea e = eaOf(w, pc, mode, reg, s, n, d);
@@ -3131,7 +3142,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t pa;
         bool atc;
         if (!codeAt(c, first, pa, atc) || pa != k.pa || atc != k.atc) return false;
-        return !((first ^ last) & ~4095u) || (codeAt(c, last, pa, atc) && pa == k.pa + (last - first) && atc == k.atc);
+        return !((first ^ last) & ~4095u) || (codeAt(c, last, pa, atc) && !((pa ^ (k.pa + (last - first))) | (uint32_t)(atc ^ k.atc)));
     }
     static bool more(const Core* c, const Block& k) { return k.cut && c->findLine040(1, k.cutAt) >= 0; }
     static bool codeAt(Core* c, uint32_t la, uint32_t& pa, bool& atc) {
@@ -3169,8 +3180,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (uint32_t link = table_[place(x)], next; link; link = next) {
             Block* const k = at(link);
             next = k->chain;
-            if ((link & ~(uint32_t)LINK) != tagOf(x)) continue;
-            if (k->pc != pc || k->past != past || k->cfg != cfg_ || (best && best->words >= k->words)) continue;
+            if (((link & ~(uint32_t)LINK) ^ tagOf(x)) | (k->pc ^ pc) | (uint32_t)(k->past ^ past) | (uint32_t)(k->cfg ^ cfg_)) continue;
+            soon(k);
+            if (best && best->words >= k->words) continue;
             const Current now = k->gen == gen_ ? YES : current(c, *k);
             if (now == YES) best = k;
             if (now == NEVER) forget(k);
@@ -3181,15 +3193,14 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
         }
         if (best) {
-            if (!more(c, *best) || full_) return best;
+            if (!more(c, *best)) return best;
             Block* const k = build(c, pc, past);
-            if (!k) return full_ ? nullptr : best;
-            if (k->fall <= best->fall) forget(best); // it needs still more
+            if (k) forget(best); // (k is the same with the way to the next instruction: Block::cut)
             return k;
         }
         // At the first time an instruction goes through execOne(), which also brings it into the cache
         if (!seen(pc)) return seen_[(pc >> 1) & (SEEN - 1)] = seenTag(pc), nullptr;
-        return full_ ? nullptr : build(c, pc, past);
+        return build(c, pc, past);
     }
     // After build(), which uses the functions of the timing
     static void restore(Core* c, const Timing060& time, const Timing020& unit, uint32_t pc, uint32_t instr, bool flow) {
@@ -3223,9 +3234,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // The word at pc in the instruction cache, or NO_OP
     static uint32_t firstWord(Core* c, uint32_t pc) {
-        uint32_t pa;
+        uint32_t pa = 0;
         bool atc;
-        if (!codeAt(c, pc & ~15u, pa, atc)) return NO_OP;
+        (void)codeAt(c, pc & ~15u, pa, atc); // (true, as when None::op was noted: the same gen_)
         const int l = c->findLine040(1, pa);
         if (l < 0) return NO_OP;
         return c->unit060_->cacheData_[1][l][(pc >> 2) & 3] >> (pc & 2 ? 0 : 16) & 0xffff;
@@ -3244,7 +3255,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (((a ^ pc) & ~4095u) && !both) {
                 uint32_t next;
                 bool same;
-                both = codeAt(c, a, next, same) && next == pa + (a - (pc & ~15u)) && same == atc;
+                both = codeAt(c, a, next, same) && !((next ^ (pa + (a - (pc & ~15u)))) | (uint32_t)(same ^ atc));
                 if (!both) {
                     page = true;
                     break;
@@ -3299,7 +3310,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             d.end = Decoded::ON;
             used = w + 2;
             // Blocks end with the second line of the cache: then few depend on whether later ones are there
-            if (w + 2 > words || (i && at0 + 2 * w >= 32)) break;
+            if (i && at0 + 2 * w >= 32) break; // (there are 2 words more: below, and least)
             const uint32_t at = pc + 2 * (w - k.base);
             Decoded e;
             decode(&w_[w], at, u, e);
@@ -3422,7 +3433,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // ------------------------------------------------ run()
 
     static YAC68K_ALWAYS_INLINE bool usable(const Core* c) {
-        return !c->attention_ && !c->tflag_ && !c->writeFaults_ && c->instCache040();
+        return !c->attention_ && !c->tflag_ && c->instCache040();
     }
     // What has changed since the last look
     void look(Core* c) {
@@ -3443,7 +3454,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         bias_ = (c->sflag_ ? (uint32_t)SUPER : 0) | (c->dataCache040() ? 0 : (uint32_t)UNCACHED);
         nearBias_ = bias_ | (ahead(m.time_.lineFree, c->cycles_) ? (uint32_t)LINE_BUSY : 0);
         esb_ = (cacr & CACR060_ESB) != 0;
-        blocked_ = c->lock060_ || c->busLocked_ || (m.buscr_ & BUSCR_L);
+        blocked_ = c->lock060_ || (m.buscr_ & BUSCR_L); // (busLocked_: only inside of an instruction)
         const uint32_t data = (cacr & (CACR060_ESB | CACR060_FOC)) | blocked_;
         if (atcs || data != dataCfg_ || m.dataStales_ > Unit040::STALE) {
             dataCfg_ = data;
@@ -3458,7 +3469,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Unit6& m = *c->unit060_;
         if (!m.blocks_) {
             Blocks* const b = make(m.blockMemory_, m.blockSize_);
-            if (!b) return c->runUntil(end); // (MIN_BLOCK_MEMORY is enough)
             m.blocks_ = b;
             m.near_ = b->near_;
         }
@@ -3467,7 +3477,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // Whether the core has the first words of k (words from before the cache was on differ)
     static bool held(const Core* c, const Block& k) {
         const uint16_t* const code = k.code();
-        return code[k.base] == c->ird_ && code[k.base + 1] == c->irc_ && longAt(code + 2 * k.base) == c->holdData_;
+        return !((uint32_t)(code[k.base] ^ c->ird_) | (uint32_t)(code[k.base + 1] ^ c->irc_) | (longAt(code + 2 * k.base) ^ c->holdData_));
     }
     static YAC68K_NOINLINE void run(Core* c, uint64_t end, Blocks* b) {
         bool slow = false;
@@ -3478,9 +3488,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (const Uop* const u = b->rest_) { // on in the same block, if nothing has changed
                     uint64_t steps;
                     b->rest_ = nullptr;
-                    if (c->pc_ == addrOfUop(b->cur_, u) && b->goesOn(c, b->cur_, u, steps)) {
+                    if (b->goesOn(c, b->cur_, u, steps)) {
                         u->fn(c, u, c->cycles_, end - c->cycles_ > LONGEST ? c->cycles_ + LONGEST : end, b, steps);
-                        if (b->why_ == STOPPED) return;
                         slow = b->why_ == SLOW;
                         continue;
                     }
@@ -3499,7 +3508,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                         const uint64_t left = end - cyc;
                         if (t.slack) b->waits(u, t);
                         u->fn(c, u, cyc, left > LONGEST ? cyc + LONGEST : end, b, 0);
-                        if (b->why_ == STOPPED) return;
                         slow = b->why_ == SLOW;
                         continue;
                     }

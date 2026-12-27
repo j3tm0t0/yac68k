@@ -940,7 +940,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
 // run() is to end (endRun())
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 #ifdef YAC68K_CHECK_ATTENTION
-    if (attention_ != computeAttention()) attentionMismatch();
+    if (attention_ != computeAttention() && !(MODEL == 6 && unit060_->failed_)) attentionMismatch(); // (Blocks::step())
     if (FAULT020 && pipeOdd_) attentionMismatch(); // endStep020() takes an odd target in the step that made it
 #endif
     // 68010: the frame of a fault records the instruction (or, for an interrupt taken before it, where it is)
