@@ -2016,17 +2016,19 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             hintFirst_ = first;
         } else {
             const Uop* const u = k.uops();
-            if (last || k.lines() < 2 || (16 - (k.pc & 15)) / 2 > (unsigned)u[1].w - u->w + 1 || !fits(c, k, 1, 1, hint_)) return false;
+            if (last || k.lines() < 2 || (16 - (k.pc & 15)) / 2 > next(k, u) - u->w + 1 || !fits(c, k, 1, 1, hint_)) return false;
             hintFirst_ = 1;
         }
         hint_.next = &k;
         return true;
     }
+    // The place of the instruction after u, which can be the last one
+    static unsigned next(const Block& k, const Uop* u) { return u->at + 1u < k.n ? u[1].w : k.fall; }
     // Whether the first instruction of k goes on into its line j (build(): it cannot be done without that)
     static bool reaches(const Block& k, unsigned j) {
         const Uop* const u = k.uops();
         const int line = k.code()[u->w] >> 12;
-        return u[1].w + (line < 4 || line > 6 ? 2u : 0u) > 8 * j - ((k.pc & 12) >> 1);
+        return next(k, u) + (line < 4 || line > 6 ? 2u : 0u) > 8 * j - ((k.pc & 12) >> 1);
     }
     // The block for the instruction at `to` after past, if of its lines only those from first to last are not in the cache
     YAC68K_NOINLINE bool missed(Core* c, uint32_t to, uint16_t past, unsigned first, unsigned last, Miss& s) {
@@ -2132,8 +2134,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     template <int S> bool here(Core* c, int m, int r, uint32_t k, unsigned x, bool write, bool& bus) {
         const uint32_t a = addrOf<S>(c, m, r, k, x);
         const Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
-        if (p.key != keyOf<S>(a, bias_) || (*p.tag & p.mask) != p.want || (!p.line && p.lines != linesAt(a)))
+        if (p.key != keyOf<S>(a, bias_) || (*p.tag & p.mask) != p.want || (!p.line && p.lines != linesAt(a))) {
+            if (S == 4 && (a & 3) == 2 && (a & 0xffe) != 0xffe) // two words in lines, also a write
+                return cached(c, this, a, write) && cached(c, this, a + 2, write) &&
+                       (!write || (!p.host && !write_[((a + 2) >> 4) & (PLACES - 1)].host));
             if ((a & (S - 1)) || !place(c, a, write)) return false;
+        }
         if (!write) return p.line != nullptr;
         if (!p.host) return true;
         bus = true; // the store buffer
@@ -2224,7 +2230,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         const Block& k = *s.next;
         const Uop* const u = k.uops();
-        const unsigned own = (unsigned)u[1].w - u->w; // it fetches one more
+        const unsigned own = next(k, u) - u->w; // it fetches one more
         if (k.lines() < 2 || words > own + 1 || (fresh && !held(c, k))) return nullptr;
         bool memory, bus;
         const uint16_t op = k.code()[u->w];
