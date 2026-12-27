@@ -228,7 +228,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     Later laters_[LATERS];
     uint32_t noOp_; // make(): as None::op
     Page pages_[2][PAGES]; // for reads, for writes
-    uint32_t miss_;        // the key of the read for which place() has just found no line, or NO_PAGE
+    // The key of the read, or of the write with WRITE_MISS, for which place() has just found no line, or NO_PAGE
+    enum : uint32_t { WRITE_MISS = 2 };
+    uint32_t miss_;
     uint32_t pagesUsed_[2], used_[2][PLACES / 32]; // bits: those of pages_, read_ and write_ that may have a key
     Block nowhere_;
     struct Undo {
@@ -1109,7 +1111,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (!write || mode == Unit040::COPYBACK) p.host = nullptr;
                 else if (!p.host) return bus(p, a, pa, steps, tag, want);
             } else if (!write || mode == Unit040::COPYBACK) {
-                if (!write) miss_ = (a & ~15u) | bias_;
+                miss_ = (a & ~15u) | bias_ | (write ? WRITE_MISS : 0);
                 return false; // a miss
             } else if (!p.host) {
                 return bus(p, a, pa, steps, tag, want);
@@ -1286,6 +1288,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (u[1].w & 1) return !(u->odd & OPCODE);
         return early(b->cur_->code()[u->w]);
     }
+    // Whether the MOVE of u has an indexed mode, also one that is another here, as it is without the index register
+    static bool indexed(const Blocks* b, const Uop* u) {
+        const uint16_t op = b->cur_->code()[u->w];
+        return (op & 0x38) == 0x30 || (op & 0x3f) == 0x3b || (op & 0x1c0) == 0x180;
+    }
     // Whether the MOVE op writes before the fetches of its last two words: from memory to an absolute long address
     static bool early(uint16_t op) { return (op & 0x0fc0) == 0x03c0 && (op & 0x30) && (op & 0x3f) != 0x3c; }
     // The same if a line of the instruction cache has changed, and the last fetch of the instruction, after its write, is
@@ -1362,8 +1369,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             B6_FINISH(t);
         }
         const Place* p = canStore<S>(c, u, b, a, cyc, t);
-        if (!p) p = lineFor<S>(c, u, b, a, cyc, steps, t);
-        if (!p && (D == IX || D == PCX)) B6_SLOW;
+        if (!p && b->miss_ == ((a & ~15u) | b->bias_ | WRITE_MISS)) p = lineFor<S>(c, u, b, a, cyc, steps, t);
+        if (!p && indexed(b, u)) B6_SLOW;
         if (!p) B6_BUS_STORE(S, (void)0, (moved<S, D>(c, u->rd, a)));
         store<S>(c, b, p, a, v, cyc, steps, t);
         moved<S, D>(c, u->rd, a);
@@ -1380,7 +1387,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (N) B6_TAIL moveMem<S, false>(B6_PASS);
             movedOf<S>(c, u->ms, u->rs, from);
             const uint32_t to = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
-            const bool ok = u->ms == IX || u->ms == PCX || u->md == IX || u->md == PCX ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
+            const bool ok = indexed(b, u) ? loadFor<S>(c, u, b, from, to, cyc, both, t, v)
                                                                        : loadFor<S, true>(c, u, b, from, to, cyc, both, t, v);
             c->a_[u->rs] = old;
             if (!ok) B6_SLOW_AFTER(t);
@@ -1404,7 +1411,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const uint64_t none = steps;
             steps = both;
             t.passed = 1;
-            if (!p && (u->ms == IX || u->ms == PCX || u->md == IX || u->md == PCX)) {
+            if (!p && indexed(b, u)) {
                 c->a_[u->rs] = old;
                 steps = none;
                 B6_SLOW_AFTER(t);
@@ -2578,7 +2585,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 static const uint8_t more[4] = {0, 0, 1, 2};
                 const int bd = more[(ext >> 4) & 3];
                 if (ext & 0x80) e.m = PCX;                   // without the base register
-                if ((ext & 0x4f) || !(ext & 0x30)) e.m = -1; // an indirect one, without the index register, or not legal
+                if (ext & 0x40) e.m = mode == 6 && !(ext & 0x80) ? D16 : ABS; // without the index register
+                if ((ext & 0x0f) || !(ext & 0x30)) e.m = -1;                 // an indirect one, or not legal
                 e.k = (ext & 0x80 ? 0 : base) + (bd == 2 ? (uint32_t)w[n] << 16 | w[n + 1] : bd ? sext16(w[n]) : 0);
                 n += bd + more[ext & 3];
             }
