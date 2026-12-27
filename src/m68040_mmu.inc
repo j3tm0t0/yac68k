@@ -124,7 +124,8 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
     }
-    if (u.known_[unit][i] != known && (u.known_[unit][i] || unit)) u.dropPage(unit, u.atcTag_[unit][i]); // (0: nobody has used it)
+    // Before, it was 0 or the same: what it depends on makes it 0 when it changes. Of data nobody has used an entry with 0
+    if (unit && u.known_[unit][i] != known) u.dropPage(unit, u.atcTag_[unit][i]);
     u.known_[unit][i] = known;
 }
 
