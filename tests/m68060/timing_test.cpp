@@ -6,7 +6,7 @@
 // 2. The formulas of 10.3 for a miss: a line of instructions, a line of data, a read and a write not cached, the store
 //    buffer, table searches with and without an update of U.
 // 3. Misaligned operands (10.2, 5.), the wait of an instruction that synchronizes (10.2, 6.).
-// 4. Branches with the branch cache off (the columns "not predicted") and on (the estimate of the design), and run()
+// 4. Branches with the branch cache off (the columns "not predicted") and on, and run()
 //    with BRA to itself: two instructions in a row never take 0 clocks together.
 // 5. Exceptions (Table 10-26).
 // 6. The FPU (Table 10-25, 10-8): rows with their notes, the FPU beside the integer unit and the wait of the next FP
@@ -491,8 +491,8 @@ void testBranches() {
     hit("BRA.S forward (predicted)", {0x6002, NOP, NOP}, 0, EDC | EIC | EBC);
     hit("BEQ.S forward, not taken (Z clear)", {0x6702}, 1);
     hit("BNE.S forward, taken", {0x6602, NOP, NOP}, 7);
-    hit("BNE.S forward, taken, predicted incorrectly", {0x6602, NOP, NOP}, 7, EDC | EIC | EBC);
-    hit("BEQ.S forward, not taken, predicted", {0x6702}, 1, EDC | EIC | EBC);
+    hit("BNE.S forward, taken, predicted", {0x6602, NOP, NOP}, 0, EDC | EIC | EBC);
+    hit("BEQ.S there, not taken, predicted incorrectly", {0x6702}, 7, EDC | EIC | EBC);
     hit("BSR.S (not predicted)", {0x6102, NOP, NOP}, 3);
     hit("BSR.S (predicted)", {0x6102, NOP, NOP}, 1, EDC | EIC | EBC);
     hit("DBRA D1 backward, taken", {0x51c9, 0xfffc}, 3);

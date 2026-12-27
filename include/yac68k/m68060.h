@@ -71,6 +71,9 @@ struct Timing060 {
     uint16_t lastExec = 0, lastAddr = 0;
     uint8_t lastMoveL = 0xff, lastOpL = 0xff;
     bool pairable = false, lastMem = false;
+    // What the branch cache said about the branch or jump that ends (Core::predict060())
+    enum : uint8_t { NOT_PREDICTED, CORRECTLY, INCORRECTLY };
+    uint8_t predicted = NOT_PREDICTED;
     bool fpPost = false; // the exception of the unit is that of an FMOVE to memory or Dn itself (frame $3)
     uint64_t fpFree = 0; // when the FPU has done the instruction that runs beside the integer unit (10-8)
     uint64_t lineFree = 0, lineWait = 0; // the end of the fill of a data line; its value when the instruction began
@@ -130,8 +133,10 @@ struct Mmu060State {
 // Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
 // loadCache060State() ignores what is in them, but refuses one that is dirty. Also for the 68LC060 and 68EC060
 struct Cache060State {
-    static constexpr uint32_t VERSION = 1;
-    uint32_t version; // saveCache060State() writes VERSION; loadCache060State() accepts only it
+    static constexpr uint32_t VERSION = 2;
+    // saveCache060State() writes VERSION; loadCache060State() also accepts 1 (yac68k 1.0 to 1.2), which has no branches:
+    // then the branch cache is empty
+    uint32_t version;
     Model model;      // loadCache060State() returns false for another model than the Cpu's
     struct Lines {
         // 128 sets of 4 lines: line n is in set n / 4, the number of the physical address bits 10-4; with FOC (data) or
@@ -160,6 +165,14 @@ struct Cache060State {
         uint8_t lastStall, lastMem;  // the clocks it waited; 1 if it had an operand in memory
         uint8_t lastMoveL, lastOpL;  // Rx of MOVE.L to Rx (0 to 15), Dx of <op>.L to Dx (0 to 7), or 255
     } timing;
+    // The branch cache (from version 2 on). Entries that are not valid are saved as 0
+    struct Branches {
+        // 64 sets of 4 entries: entry n is in set n / 4, the number of the address bits 7-2 of the branch. Its address
+        // bits 31-8, bit 1 in bit 7; bit 6: a branch in supervisor mode; bit 2: the entry is valid; bits 1-0: how often
+        // it was taken lately, 0 to 3 (2 and 3: it is predicted as taken)
+        uint32_t entry[256];
+        uint8_t counter; // 0 to 3: the entry of a full set that is replaced next
+    } branches;
 };
 
 // The memory management units and the caches of the MC68060, and what the access error needs. About 23,000 bytes,
@@ -219,6 +232,20 @@ private:
     static constexpr uint64_t FPU_AHEAD = 74;
     void *blockMemory_ = nullptr, *blocks_ = nullptr; // blocks_: Core<6>::Blocks in it, made by the next run()
     size_t blockSize_ = 0;
+    // The branch cache: Cache060State::Branches
+    enum : uint32_t { BRANCHES = 256, BRANCH_VALID = 4, BRANCH_SUPER = 0x40, BRANCH_COUNT = 3 };
+    uint32_t branches_[BRANCHES] = {};
+    uint8_t branchCounter_ = 0;
+    // The entry of a branch at pc without its count, and the first one of its set
+    static uint32_t branchTag(uint32_t pc, bool supervisor) {
+        return (pc & 0xffffff00u) | (pc & 2) << 6 | (supervisor ? (uint32_t)BRANCH_SUPER : 0) | BRANCH_VALID;
+    }
+    static uint32_t branchSet(uint32_t pc) { return pc & 0xfc; }
+    // CABC, CUBC (user: only the entries of user mode), CINV and CPUSH
+    void clearBranches(bool user = false) {
+        for (uint32_t i = 0; i < BRANCHES; i++)
+            if (!user || !(branches_[i] & BRANCH_SUPER)) branches_[i] = 0;
+    }
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 
