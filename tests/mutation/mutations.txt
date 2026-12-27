@@ -9589,3 +9589,69 @@
 - return 2 + eaWords060(f, list ? 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)) : 2);
 + return 2 + eaWords060(f, 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)));
 @ m68060/facts_test
+
+[68060 branch cache: a count of 1 predicts as taken]
+- m.predicted = (n >= 2) == taken ? Timing060::CORRECTLY
++ m.predicted = (n >= 1) == taken ? Timing060::CORRECTLY
+@ m68060/branch_cache_test
+
+[68060 branch cache: a taken branch sets the count to 3]
+- set[i] = taken ? e + 1 : e - 1;
++ set[i] = taken ? (e | 3) : e - 1;
+@ m68060/branch_cache_test
+
+[68060 branch cache: a branch that is not taken gets an entry]
+- if (!taken) return;
+- if (free < 0) {
++ if (free < 0) {
+@ m68060/branch_cache_test
+
+[68060 branch cache: a new entry has the count 2]
+- set[free] = tag | 3;
++ set[free] = tag | 2;
+@ m68060/branch_cache_test
+
+[68060 branch cache: CUBC clears all, CABC only user entries]
+- u.clearBranches(!(rn & CACR060_CABC))
++ u.clearBranches(!(rn & CACR060_CUBC))
+@ m68060/branch_cache_test
+
+[68060 branch cache: CINV and CPUSH of the data cache clear it]
+- if (op & 0x80) unit060_->clearBranches();
++ if (op & 0x40) unit060_->clearBranches();
+@ m68060/branch_cache_test
+
+[68060 branch cache: a free entry is not the first one]
+- if (!e) free = i;
++ if (!e && free < 0) free = i;
+@ m68060/branch_cache_test
+
+[68060 clocks: two branches in a row take 0 clocks]
+- if (time == 0 && (t.carry & 1)) time = 1;
++
+@ m68060/branch_cache_test
+
+[68060 blocks: the way that was predicted goes on as after a wrong prediction]
+- if (!b->follows(n, k->after[WAY]) && (WAY || u->xs != BACKWARD)) {
++ if (!b->follows(n, k->after[WAY]) && WAY && u->xs != BACKWARD) {
+@ m68060/blocks_test
+
+[68060 blocks: a way out of a loop that is kept is not checked]
+- if (CACHE == BACKWARD && w.next->past != b->cur_->after[0]) w.next = &b->nowhere_;
++
+@ m68060/blocks_test
+
+[68060 blocks: every block is the same after a branch of 0 clocks]
+- k.folds = folds060(w_[k.base]);
++ k.folds = false;
+@ m68060/blocks_test
+
+[68060 Cache060State: a state of version 1 keeps the branch cache]
+- unit060_->branches_[i] = branches ? s.branches.entry[i] : 0;
++ if (branches) unit060_->branches_[i] = s.branches.entry[i];
+@ m68060/branch_cache_test
+
+[68060 Cache060State: an entry of the branch cache twice in a set is accepted]
+- if (e && !((b.entry[k] ^ e) & ~3u)) return false;
++
+@ m68060/branch_cache_test

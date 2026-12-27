@@ -297,12 +297,12 @@ if(YAC68K_BUILD_TESTS)
       endif()
       add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
     endforeach()
-    # Random programs: the hash of everything that can be seen is that of 1.2.1 (tests/equiv060/run.sh compares more
-    # programs with another version, and shows the first difference)
+    # Random programs: the hash of everything that can be seen is that of the last change that was meant to change the
+    # 68060 (#320; tests/equiv060/run.sh compares more programs with another version, and shows the first difference)
     add_executable(yac68k_m68060_equiv_test tests/equiv060/equiv060.cpp)
     target_link_libraries(yac68k_m68060_equiv_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_equiv_test COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:yac68k_m68060_equiv_test>
-      -DHASH=425b44b48e784e16 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
+      -DHASH=067eb7ec6c5802f1 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
     if(YAC68K_WITH_68020)
       # Programs on the MC68060 with a small floating-point support package (tests/m68060/fp_software.h), against the
       # MC68020 with the MC68881
