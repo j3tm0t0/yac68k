@@ -1112,7 +1112,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 if (!write || mode == Unit040::COPYBACK) p.host = nullptr;
                 else if (!p.host) return bus(p, a, pa, steps, tag, want);
             } else if (!write || mode == Unit040::COPYBACK) {
-                miss_ = (a & ~15u) | bias_ | (write ? WRITE_MISS : 0);
+                miss_ = (a & ~15u) | bias_ | (write ? (uint32_t)WRITE_MISS : 0);
                 return false; // a miss
             } else if (!p.host) {
                 return bus(p, a, pa, steps, tag, want);
@@ -3482,8 +3482,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (++serial_ == 1u << 24) full_ = true, serial_ = 1; // (the numbers begin again: run() drops the blocks)
         }
         gen_ = serial_ << 8 | cfg_;
-        bias_ = (c->sflag_ ? SUPER : 0) | (c->dataCache040() ? 0 : UNCACHED);
-        nearBias_ = bias_ | (ahead(m.time_.lineFree, c->cycles_) ? LINE_BUSY : 0);
+        bias_ = (c->sflag_ ? (uint32_t)SUPER : 0) | (c->dataCache040() ? 0 : (uint32_t)UNCACHED);
+        nearBias_ = bias_ | (ahead(m.time_.lineFree, c->cycles_) ? (uint32_t)LINE_BUSY : 0);
         esb_ = (cacr & CACR060_ESB) != 0;
         blocked_ = c->lock060_ || c->busLocked_ || (m.buscr_ & BUSCR_L);
         const uint32_t data = (cacr & (CACR060_ESB | CACR060_FOC)) | blocked_;

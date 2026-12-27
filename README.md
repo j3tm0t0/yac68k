@@ -2022,7 +2022,7 @@ that is there is not used. `set68060()` and a change to the 68060 work as for th
 Give the 68060 memory for decoded instructions if it is to be fast:
 
 ```cpp
-static char blocks[2 << 20];                  // 256 KB at least, better 1 MB or more
+static char blocks[16 << 20];                 // 256 KB at least; 16 MB for large programs
 unit.setBlockMemory(blocks, sizeof blocks);   // the M68060Unit; false: too small
 ```
 
@@ -2032,12 +2032,14 @@ What the program and the Bus see stays the same, to the clock, with one differen
 `getRegisters()` may give some registers as they are before or after the instruction where it gives the other without
 this memory. `step()` does not use it, nor does `run()` with a trace bit set.
 
+- When the memory is full, all of it is given up and the program is decoded again, which takes a moment. A program that
+  goes through much code, as a game does, runs more evenly with 16 MB than with 8; for a small one 1 MB is enough.
 - The memory is the unit's until `setBlockMemory()` is called again; `nullptr` gives it back. It holds nothing that has
   to be saved: `saveState()` and `loadState()` work as without it.
 - Most instructions of a program go this way with their operands in the data cache, in a [fast page](#fast-pages), or
-  written to the Bus through the store buffer. A miss in the data cache, a read from the Bus, an access that faults and
-  the rarer instructions (the FPU, bit fields in memory, full index words) are executed as without the memory, one at a
-  time.
+  written to the Bus; so do MOVE, the arithmetic to a register, TST, CMPI and BTST that read from the Bus. Instructions
+  that read an operand from the Bus and write it back, an access that faults and the rarer instructions (the FPU, bit
+  fields in memory, memory indirect modes) are executed as without the memory, one at a time.
 - So what makes it fast is what makes a real 68060 fast: both caches, the store buffer, the branch cache and superscalar
   dispatch on, and the program's memory cachable. RAM and ROM should be fast pages, as the lines of the caches are
   filled from them.
