@@ -1589,7 +1589,7 @@ Without them `setModel()` returns false:
 #include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches, BUSCR and PCR
 #include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (library yac68k::fpu_060)
 
-static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 23,000 bytes
+static m68k::M68060Unit unit; // each Cpu needs its own two objects; this one has about 24,000 bytes
 static m68k::M68060Fpu fpu;
 
 bool start060(m68k::Cpu& cpu) {
@@ -1714,9 +1714,9 @@ Approximate or missing:
   `Cpu::cacheSnoopWrite()` before it writes, as on the 68040, or uses `Cpu::setCacheDisabled(true)` from the start.
   `Cpu::hasDirtyCacheLines()` says whether memory has old data anywhere. The snooping of the chip is less: it only
   invalidates, for reads too, and gives no guarantee for copyback pages (UM60 5-10).
-- A `Cpu` that becomes a 68060 has empty caches, and so has one after `loadState()`; a reset leaves the contents.
-  `Cache060State` saves them, with the dirty lines, the branch cache and what the clocks of the next instruction need (about
-  21 Kbytes).
+- A `Cpu` that becomes a 68060 has empty caches, the branch cache too, and so has one after `loadState()`; a reset
+  leaves the contents. `Cache060State` saves them, with the dirty lines, the branch cache and what the clocks of the
+  next instruction need (about 21 Kbytes).
 - The store buffer (ESB) and the push buffer decide what a bus error on a write does: see [access
   errors](#access-errors-of-the-68060). With ESB, writes to all pages but the cache-inhibited precise ones are buffered.
 - Choices:
@@ -1969,7 +1969,7 @@ to compare with, and the chip's pipelines (four stages before the OEP) are not m
   gets an entry, with 3. The set is that of the address bits 7-2, an entry belongs to one address in one mode (user or
   supervisor), and in a full set the one whose number is next is replaced; all sets count together. Bcc, BRA, BSR,
   DBcc, FBcc, and JMP and JSR to xxx.W, xxx.L or (d16,PC) use it. CABC, CUBC, CINV and CPUSH of the instruction cache,
-  and `loadState()` clear it; with EBC off it keeps its entries.
+  `loadState()` and `setModel()` clear it, CUBC only the entries of user mode; with EBC off it keeps its entries.
 - A branch of 0 clocks goes with what is before it, one instruction or two (UM60 10-8), but not with another branch: the
   second one takes 1 clock. So `run()` always goes on.
 - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there takes

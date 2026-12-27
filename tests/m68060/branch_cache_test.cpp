@@ -340,6 +340,11 @@ void states() {
     check("loadState()", 0, cpu.loadState(s), 1);
     cpu.saveCache060State(*other);
     check("no entry after loadState()", 0, other->branches.entry[5] | other->branches.counter, 0);
+    // So does the change to a 68060
+    tries("version 2 again", true);
+    check("setModel()", 0, cpu.setModel(m68k::Model::M68000) && cpu.setModel(m68k::Model::M68060), 1);
+    cpu.saveCache060State(*other);
+    check("no entry after setModel()", 0, other->branches.entry[5] | other->branches.counter, 0);
 }
 
 } // namespace

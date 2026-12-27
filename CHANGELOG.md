@@ -36,9 +36,9 @@ The 68060 gets faster, most of all with memory that the program gives it, and it
 Emulated behaviour:
 
 - 68060 clocks: with EBC in the CACR, a branch cache of 256 entries decides whether a branch was predicted, in place of
-  its direction alone: the first time a branch takes the time "not predicted", later that of its entry. CABC, CUBC, CINV
-  and CPUSH of the instruction cache, and `loadState()` clear it. What the manual leaves open is in the
-  [README](README.md#time-of-the-68060) (#320).
+  its direction alone: without an entry a branch takes the time "not predicted", with one the time that the entry gives. A
+  branch gets its entry when it is taken. CABC, CINV and CPUSH of the instruction cache, `loadState()` and `setModel()`
+  clear the cache, CUBC its entries of user mode. What the manual leaves open is in the [README](README.md#time-of-the-68060) (#320).
 - 68060 clocks: a branch of 0 clocks goes with one or two instructions before it (UM60 10-8). Until now it took 1 clock
   after an instruction that had taken 0. A loop of ADDQ, TST and BNE takes 1 clock per pass, as measured on a 68060, not
   2. A 68060 state that 1.2 saved with `CpuState::overlap` 1 can take one clock more, once, after it is loaded (#320).

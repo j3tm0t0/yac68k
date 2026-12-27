@@ -5165,8 +5165,8 @@
 
 [MC68060 caches: setModel() leaves the caches]
 - unit060_->clearCaches();
-- updateTranslate060();
-+ updateTranslate060();
+- unit060_->clearBranches();
++ unit060_->clearBranches();
 @ m68060/cache_test
 
 [MC68060 caches: loadState() leaves the caches]
@@ -9705,3 +9705,16 @@
 - if (halted_ || !otherAttention()) cycles_
 + if (halted_ || stopped_) cycles_
 @ m68060/run_idle_test
+
+[MC68060: a Cpu that becomes one keeps the entries of the branch cache]
+- unit060_->clearBranches();
+- unit060_->branchCounter_ = 0;
+- updateTranslate060();
++ updateTranslate060();
+@ m68060/branch_cache_test
+
+[MC68060: a Cpu that becomes one keeps the counter of the branch cache]
+- unit060_->branchCounter_ = 0;
+- updateTranslate060();
++ updateTranslate060();
+@ m68060/branch_cache_test
