@@ -128,7 +128,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
         const int n = pieceBytes040(pa, left);
         const uint32_t part = v >> (8 * (left - n));
         CycleClass c;
-        if (fast && cyclePage(pa, fc, true, c) && !failsAgain060(pa, true)) {
+        if (fast && cyclePage(pa, fc, true, c) && !failsAgain060(true)) {
             writeRest040(pa, part, n, fc, fast); // cannot fail
         } else if (!tryWrite040(pa, part, n, fc, fast)) {
             const M68060Unit& u = *unit060_;

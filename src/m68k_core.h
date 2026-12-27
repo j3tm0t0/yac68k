@@ -773,9 +773,9 @@ public:
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
     YAC68K_NOINLINE bool busStore060(uint32_t pa, uint32_t v, int size);
     void failAgain060(uint32_t pa, int fc);
-    // Whether the bus cycle at pa is the one that has failed, whatever there is now
-    YAC68K_ALWAYS_INLINE bool failsAgain060(uint32_t pa, bool write) const {
-        return MODEL == 6 && unit060_->failed_ == (write ? M68060Unit::FAILED_WRITE : M68060Unit::FAILED_READ) && unit060_->failedAt_ == pa;
+    // Whether this bus cycle is the one that has failed, whatever there is now
+    YAC68K_ALWAYS_INLINE bool failsAgain060(bool write) const {
+        return MODEL == 6 && unit060_->failed_ == (write ? M68060Unit::FAILED_WRITE : M68060Unit::FAILED_READ);
     }
     YAC68K_NOINLINE bool busLoad060(uint32_t pa, uint32_t& v, int size);
     void readAgain060(uint32_t pa, int fc);

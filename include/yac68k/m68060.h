@@ -193,10 +193,9 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu060Registers mmu_;
-    // src/m68060_blocks.inc: the bus cycle at failedAt_ has failed, and comes again without its callback, but with the wait
-    // states that this added
+    // src/m68060_blocks.inc: the only read or write of an operand on the Bus in an instruction has failed: it comes
+    // again without its callback, but with the wait states that this added
     uint64_t failedWaits_ = 0;
-    uint32_t failedAt_ = 0;
     enum : uint8_t { FAILED_NONE, FAILED_READ, FAILED_WRITE };
     uint8_t failed_ = FAILED_NONE;
     uint32_t buscr_ = 0;

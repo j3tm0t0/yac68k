@@ -349,7 +349,7 @@ template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, in
         const int n = pieceBytes040(pa, left);
         chargeCycle(c, n, false);
         uint32_t part = 0;
-        const bool fails = failsAgain060(pa, false);
+        const bool fails = failsAgain060(false);
         if (p && fast && !fails) {
             p += pa & 0xffff;
             for (int i = 0; i < n; i++) part = part << 8 | p[i];
