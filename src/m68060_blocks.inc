@@ -746,7 +746,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE bool nearReadSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t, uint32_t& v) {
         const Near *p, *q;
         if (!nearSplit(b->near_, a, b->nearBias_, p, q)) return false;
-        steps += p->steps + ((a & 7) == 6 ? CACHE_STEP : 0); // as readSplit()
+        steps += p->steps + ((a & 7) == 6 ? (uint32_t)CACHE_STEP : 0); // as readSplit()
         t.data++;
         t.misread = a;
         v = fromLine<2>(p->line, a) << 16 | fromLine<2>(q->line, a + 2);
@@ -755,7 +755,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE bool nearWriteSplit(Blocks* b, uint32_t a, uint32_t v, uint64_t& steps, Late& t) {
         const Near *p, *q;
         if (!nearSplit(b->near_ + PLACES, a, b->nearBias_, p, q)) return false;
-        steps += p->steps + ((a & 15) == 14 ? CACHE_STEP : 0); // as writeSplit()
+        steps += p->steps + ((a & 15) == 14 ? (uint32_t)CACHE_STEP : 0); // as writeSplit()
         t.data += t.misread == a ? 1 : 2;
         toLine<2>(p->line, a, v >> 16);
         toLine<2>(q->line, a + 2, v & 0xffff);
@@ -769,7 +769,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static YAC68K_ALWAYS_INLINE uint32_t readSplit(Blocks* b, uint32_t a, uint64_t& steps, Late& t) {
         const Place &p = b->read_[(a >> 4) & (PLACES - 1)], &q = b->read_[((a + 2) >> 4) & (PLACES - 1)];
-        steps += p.steps + ((a & 7) == 6 ? CACHE_STEP : 0); // by half-lines
+        steps += p.steps + ((a & 7) == 6 ? (uint32_t)CACHE_STEP : 0); // by half-lines
         t.data++;
         t.misread = a;
         nowNear(b, p, a);
@@ -778,7 +778,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static YAC68K_ALWAYS_INLINE void writeSplit(Core* c, Blocks* b, uint32_t a, uint32_t v, uint64_t cyc, uint64_t& steps, Late& t) {
         const Place &p = b->write_[(a >> 4) & (PLACES - 1)], &q = b->write_[((a + 2) >> 4) & (PLACES - 1)];
-        steps += p.steps + ((a & 15) == 14 || p.host ? CACHE_STEP : 0); // by lines, and by bus cycles
+        steps += p.steps + ((a & 15) == 14 || p.host ? (uint32_t)CACHE_STEP : 0); // by lines, and by bus cycles
         t.data += t.misread == a ? 1 : 2;
         uint64_t none = 0;
         store<2>(c, b, &p, a, v >> 16, cyc, none, t);
@@ -881,7 +881,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const bool two = (a & 15) == 14, first = cached(c, b, a, false);
         if (two && first == cached(c, b, a + 2, false)) return false;
         t.data++; // before the read of the line
-        if (!fill(c, u, b, first ? a + 2 : a, cyc, steps + (first ? CACHE_STEP : 0), t)) return false;
+        if (!fill(c, u, b, first ? a + 2 : a, cyc, steps + (first ? (uint32_t)CACHE_STEP : 0), t)) return false;
         t.data--;
         if (cached(c, b, a, false) && (!two || cached(c, b, a + 2, false))) return true;
         takeBack(c, b, t); // (the line has pushed out the other one)
