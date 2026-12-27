@@ -221,6 +221,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     };
     enum : uint32_t { FOUNDS = 512 };
     Found found_[FOUNDS];
+    struct Later { // after(): key: past, and from bit 16 the stall + 1 or 0; NO_PAGE: none
+        uint32_t key, past;
+    };
+    enum : uint32_t { LATERS = 512 };
+    Later laters_[LATERS];
     uint32_t noOp_; // make(): as None::op
     Page pages_[2][PAGES]; // for reads, for writes
     uint32_t miss_;        // the key of the read for which place() has just found no line, or NO_PAGE
@@ -290,6 +295,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
         miss_ = NO_PAGE;
         for (uint32_t i = 0; i < FOUNDS; i++) found_[i].pc = 1, found_[i].block = &nowhere_;
+        for (uint32_t i = 0; i < LATERS; i++) laters_[i].key = NO_PAGE;
         for (uint32_t i = 0; i < NONES; i++) none_[i].pc = 1;
         for (int unit = 0; unit < 2; unit++) {
             pagesUsed_[unit] = ~0u;
@@ -399,6 +405,21 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             if (e.same(p)) return (uint16_t)(x & pastMask_);
         }
+    }
+
+    // The past that an instruction finds instead of this one if the one before it has taken a clock more, and the last
+    // dispatch has waited stall clocks (-1: as known): that of put(), without zero clocks
+    uint32_t after(uint32_t past, int stall) {
+        const uint32_t key = past | (uint32_t)(stall + 1) << 16;
+        Later& l = laters_[(past ^ (uint32_t)(stall + 1) * 37u) & (LATERS - 1)];
+        if (YAC68K_LIKELY(l.key == key)) return l.past;
+        Past p = pasts_[past];
+        p.carry = 0;
+        if (!p.pairable) p.prevChanged = p.prevQuick = p.prevLoaded = p.lastExec = p.lastAddr = p.lastStall = p.lastMoveL = p.lastOpL = p.lastMem = 0;
+        else if (stall >= 0) p.lastStall = (uint8_t)stall;
+        const uint32_t n = number(p);
+        if (!full_) l.key = key, l.past = n;
+        return n;
     }
 
     // ------------------------------------------------ in and out
@@ -960,7 +981,25 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static YAC68K_NOINLINE void again(B6_ARGS) { // cyc: after it
         // the next instruction finds what this one left, but no zero clocks
-        put(c, u + 1, cyc, b, steps);
+        const Uop* const v = u + 1;
+        const Block& k = *b->cur_;
+        const bool stalled = (b->last_ & WAITED) && v->dispatch != NONE && b->waited_ == k.uops() + v->dispatch;
+        const uint32_t past = b->after(v->past, stalled ? (int)(b->waitedFor_ < 255 ? b->waitedFor_ : 255) : -1);
+        const uint32_t pc = k.pc + 2u * ((unsigned)v->w - k.base);
+        const Found& f = b->found_[hash(pc, past, b->cfg_) >> 7 & (FOUNDS - 1)];
+        if (YAC68K_LIKELY(f.pc == pc && f.past == past && f.block->gen == b->gen_ && !b->full_ && cyc < end && !more(c, *f.block))) {
+            // as put() and onward()
+            c->curOp_ = k.code()[u->odd & OPCODE ? v->w : u->w];
+            c->noTrace_ = c->flow_ = false;
+            c->faultPcSet_ = u->fault != 0;
+            if (u->fault) c->faultPc_ = k.pc + 2 * ((unsigned)u->w - k.base + u->fault);
+            steps += (uint64_t)fetched(((v->w + 1u) >> 1) - ((k.base + 1u) >> 1), k.atc) << 32;
+            b->cur_ = f.block;
+            b->last_ = 0;
+            u = f.block->uops();
+            B6_TAIL u->fn(B6_PASS);
+        }
+        put(c, v, cyc, b, steps);
         c->t020_.carry = 0;
 #ifdef B6_DEBUG
         dump(c, "again");
