@@ -144,6 +144,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint8_t n;         // Uops, without the one at its end that leaves it
         bool noFall, cut;  // the words after the branch were not in the cache; and are not in another page
         bool atc;          // the fetches go through the ATC
+        bool folds;        // its first instruction can be a branch of 0 clocks: only then Past::carry matters
         uint32_t chain;    // the link to the next one in the same place of table_
         Uop* uops() { return reinterpret_cast<Uop*>(this + 1); }
         const Uop* uops() const { return reinterpret_cast<const Uop*>(this + 1); }
@@ -2104,6 +2105,24 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         dropLines(c);
         current(c, *s.next); // (it is)
     }
+    // After a branch of 0 clocks (Past::carry) the block is the same as after a longer one, if it does not begin with a
+    // branch: the one without carry. For such a past these two look for that first
+    uint32_t without(uint32_t past) { return pasts_[past].carry == 1 ? after(past, -1) : past; }
+    Block* findAfter(Core* c, uint32_t to, uint16_t past) {
+        const uint16_t less = (uint16_t)without(past);
+        Block* const n = find(c, to, less);
+        return less == past || (n && !n->folds) ? n : find(c, to, past);
+    }
+    bool missedAfter(Core* c, uint32_t to, uint16_t past, unsigned first, unsigned last, Miss& s) {
+        const uint16_t less = (uint16_t)without(past);
+        if (less == past) return missed(c, to, past, first, last, s);
+        const Miss hint = hint_;
+        if (missed(c, to, less, first, last, s) && !s.next->folds) return true;
+        hint_ = hint;
+        return missed(c, to, past, first, last, s);
+    }
+    // Whether n is the block after past
+    bool follows(const Block* n, uint16_t past) { return n->past == past || (!n->folds && n->past == without(past)); }
     // The time and the past of a way if the branch u takes more clocks than that: one of 0 leaves another past then
     template <int WAY> void longer(const Uop* u, uint32_t& clk, uint16_t& past) {
         if (clk > 1) return;
@@ -2205,7 +2224,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_NOINLINE Block* crossing(Core* c, uint32_t pc, uint16_t past, uint32_t count, uint64_t end, uint64_t& cyc, Late& t, bool fresh = false) {
         const unsigned words = (16 - (pc & 15)) / 2; // of the first line
         Miss s;
-        if (words < 2 || words > 6 || !missed(c, pc, past, 1, 1, s)) return nullptr;
+        if (words < 2 || words > 6 || !missedAfter(c, pc, past, 1, 1, s)) return nullptr;
         if (s.next->uops()->odd & ODD_DATA) {
             Past p = pasts_[past];
             p.carry = LATE;
@@ -2245,7 +2264,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Late t;
         // (after a branch that is not taken only the second of the two words is fetched)
         const unsigned second = (to & 15) == 14;
-        if (!b->missed(c, to, past, WAY ? 0 : second, second, s)) {
+        if (!b->missedAfter(c, to, past, WAY ? 0 : second, second, s)) {
             uint64_t later = cyc + w.clk;
             Block* const n = b->crossing(c, to, k->after[WAY], (uint32_t)(steps >> 32) + k->fetches[WAY] + (WAY ? 1 + ((to & 3) >> 1) : 0),
                                          end, later, t);
@@ -2254,7 +2273,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             Way now;
             now.next = n;
             now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
-            if (n->past == k->after[WAY]) const_cast<Way&>(w).next = n, const_cast<Way&>(w).steps = now.steps; // (or for LATE)
+            if (b->follows(n, k->after[WAY])) const_cast<Way&>(w).next = n, const_cast<Way&>(w).steps = now.steps; // (or for LATE)
             steps += now.steps;
             cyc = later;
             b->cur_ = n;
@@ -2271,7 +2290,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Way now;
         now.next = s.next;
         now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? s.next->jumped : 0)) << 32;
-        if (past == k->after[WAY]) const_cast<Way&>(w).next = now.next, const_cast<Way&>(w).steps = now.steps;
+        if (b->follows(s.next, k->after[WAY])) const_cast<Way&>(w).next = now.next, const_cast<Way&>(w).steps = now.steps;
         B6_GO(now, WAY, time);
     }
     // The block at the end of a way that is not known, or was made at another gen_. Nothing has changed yet: then the
@@ -2290,7 +2309,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (b->again(c, w)) B6_TAIL u->fn(B6_PASS);
         const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
         const unsigned second = (to & 15) == 14;
-        Block* const n = b->waiting(c, *w.next, branch ? (WAY ? 0 : second) : 1, branch ? second : 0) ? nullptr : b->find(c, to, k->after[WAY]);
+        Block* const n = b->waiting(c, *w.next, branch ? (WAY ? 0 : second) : 1, branch ? second : 0) ? nullptr : b->findAfter(c, to, k->after[WAY]);
         if (!n && branch) B6_TAIL branchMiss<WAY>(B6_PASS);
         if (!n) {
             Late t;
@@ -2355,18 +2374,29 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (expected<WAY>(b, u)) B6_TAIL u->fn(B6_PASS);
         Block* const k = b->cur_;
         if (!WAY && k->noFall) B6_LEAVE;
-        const Way& w = wayOf(u, WAY);
-        const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
-        b->hint_.next = nullptr;
-        Block* const n = b->find(c, to, k->slow[WAY]);
-        if (!n) B6_LEAVE;
+        Way& w = wayOf(u, WAY);
+        if (!open(b, w) || w.next->past != k->slow[WAY]) {
+            const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
+            b->hint_.next = nullptr;
+            Block* const n = b->find(c, to, k->slow[WAY]);
+            if (!n) B6_LEAVE;
+            const uint64_t more = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
+            if (!b->follows(n, k->after[WAY]) && (WAY || u->xs != BACKWARD)) {
+                const uint32_t time = entryOf(b, u) < 0 ? w.unknown : w.wrong;
+                c->predict060(k->pc + 2 * ((unsigned)u->w - k->base), WAY != 0);
+                counted<WAY>(c, k, u);
+                Way now;
+                now.next = n;
+                now.steps = more;
+                B6_GO(now, WAY, time);
+            }
+            w.next = n; // (a loop mostly ends as it was not expected to: for that way bcc() looks at the past)
+            w.steps = more;
+        }
         const uint32_t time = entryOf(b, u) < 0 ? w.unknown : w.wrong;
         c->predict060(k->pc + 2 * ((unsigned)u->w - k->base), WAY != 0);
         counted<WAY>(c, k, u);
-        Way now;
-        now.next = n;
-        now.steps = (uint64_t)(k->fetches[WAY] + (WAY ? n->jumped : 0)) << 32;
-        B6_GO(now, WAY, time);
+        B6_GO(w, WAY, time);
     }
     // The same for BSR, and JMP and JSR to an address in the instruction
     static YAC68K_NOINLINE void surprised(B6_ARGS) {
@@ -2399,7 +2429,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             B6_GO(w, 1, w.clk);
         }
         if (CACHE && !(CACHE == FORWARD ? passedForward(b, u) : passedAsExpected(b, u))) B6_TAIL surprise<0>(B6_PASS);
-        const Way& w = wayOf(u, 0);
+        Way& w = wayOf(u, 0);
+        if (CACHE == BACKWARD && w.next->past != b->cur_->after[0]) w.next = &b->nowhere_; // that of surprise()
         if (!open(b, w)) B6_TAIL seek<0>(B6_PASS);
         B6_GO(w, 0, w.clk);
     }
@@ -2427,7 +2458,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         b->hint_.next = nullptr;
         if (to & 1) return false;
         if (w.target == to && (b->again(c, w) || b->waiting(c, *w.next, 0, (to & 15) == 14))) return !b->hint_.next;
-        Block* const n = b->find(c, to, k->after[1]);
+        Block* const n = b->findAfter(c, to, k->after[1]);
         if (!n) return false;
         const Way& times = wayOf(u, 0);
         w.next = n;
@@ -2461,7 +2492,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t time = clk;
         uint16_t past = k->after[1];
         b->template longer<1>(u, time, past);
-        if (!b->missed(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
+        if (!b->missedAfter(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
@@ -2475,7 +2506,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Way now;
         now.next = s.next;
         now.steps = (uint64_t)(k->fetches[1] + s.next->jumped) << 32;
-        if (past == k->after[1]) { // as seekJump()
+        if (b->follows(s.next, k->after[1])) { // as seekJump()
             Way& w = wayOf(u, 1);
             w.next = now.next;
             w.steps = now.steps;
@@ -3021,7 +3052,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                     u.rd = (uint8_t)reg;
                     u.rs = (uint8_t)((op >> 8) & 15);
                     u.fault = 1;
-                    u.fn = pickBranch(op, !(cfg_ & 1) ? OFF : (int32_t)(d.target - pc) > 0 ? FORWARD : BACKWARD);
+                    u.fn = pickBranch(op, cfg_ & 1 ? FORWARD : OFF);
                 } else if (mode == 0) {
                     u.rd = (uint8_t)reg;
                     u.rs = (uint8_t)((op >> 8) & 15);
@@ -3065,7 +3096,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
                 break;
             }
             d.end = cc == 0 ? Decoded::ALWAYS : Decoded::BRANCH;
-            u.fn = pickBranch(op, !(cfg_ & 1) ? OFF : (int32_t)(d.target - pc) > 0 ? FORWARD : BACKWARD);
+            u.xs = !(cfg_ & 1) ? OFF : (int32_t)(d.target - pc) > 0 ? FORWARD : BACKWARD;
+            u.fn = pickBranch(op, u.xs);
             break;
         }
         case 0x7:
@@ -3377,6 +3409,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.after[0] = k.after[1] = k.slow[0] = k.slow[1] = 0;
         k.noFall = k.cut = false;
         k.base = (uint8_t)((pc & 2) >> 1);
+        k.folds = folds060(w_[k.base]);
         unsigned w = k.base, i = 0, used = 0;
         uint8_t dispatch = NONE;
         uint16_t now = past;

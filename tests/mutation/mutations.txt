@@ -7288,7 +7288,7 @@
 [68060 fast path: a new entry keeps what was known of the old one]
 - u.known_[unit][i] = 0;
 - hit = true;
-+ hit = true;
++
 @ m68060/fast_path_test
 
 [68060 fast path: a known entry before TC and the TTRs change]
