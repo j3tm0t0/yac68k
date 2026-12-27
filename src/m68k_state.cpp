@@ -1229,6 +1229,7 @@ constexpr uint32_t Mmu060State::VERSION;
 constexpr uint32_t Cache040State::VERSION;
 constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
+constexpr uint8_t BusClass::SAME_WAITS;
 constexpr size_t M68060Unit::MIN_BLOCK_MEMORY;
 #endif
 

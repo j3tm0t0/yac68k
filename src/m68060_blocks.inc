@@ -289,7 +289,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         why_ = 0;
         esb_ = blocked_ = false;
         noTag_ = 0;
-        nowhere_.gen = 0;
+        nowhere_ = Block(); // (gen: 0)
+        hint_ = Miss();
+        hintFirst_ = 0;
         codeGen_ = atcGen_ = atcCode_ = 0;
         dataCfg_ = ~0u; // that of no CACR: look() forgets the places
         pastCount_ = 0;

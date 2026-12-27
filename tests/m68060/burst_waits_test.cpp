@@ -128,6 +128,8 @@ void test(Model model, const char* name) {
 } // namespace
 
 int main() {
+    const uint8_t* volatile same = &BusClass::SAME_WAITS; // (C++11: it needs a definition)
+    if (*same != BusClass().burstRead || *same != BusClass().burstWrite) failures++;
     test(Model::M68LC060, "68LC060");
 #ifdef YAC68K_WITH_68040
     test(Model::M68LC040, "68LC040");

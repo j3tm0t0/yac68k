@@ -1966,9 +1966,9 @@ to compare with, and the chip's pipelines (four stages before the OEP) are not m
   prediction model"; the rest is a choice: the five states are no entry and a count from 0 to 3, which steps up when the
   branch is taken and down when it is not, and from 2 on the branch is predicted as taken. Only a branch that is taken
   gets an entry, with 3. The set is that of the address bits 7-2, an entry belongs to one address in one mode (user or
-  supervisor), and in a full set each is replaced in turn. Bcc, BRA, BSR, DBcc, FBcc, and JMP and JSR to xxx.W, xxx.L or
-  (d16,PC) use it. CABC, CUBC, CINV and CPUSH of the instruction cache, and `loadState()` clear it; with EBC off it keeps
-  its entries.
+  supervisor), and in a full set the one whose number is next is replaced; all sets count together. Bcc, BRA, BSR,
+  DBcc, FBcc, and JMP and JSR to xxx.W, xxx.L or (d16,PC) use it. CABC, CUBC, CINV and CPUSH of the instruction cache,
+  and `loadState()` clear it; with EBC off it keeps its entries.
 - A branch of 0 clocks goes with what is before it, one instruction or two (UM60 10-8), but not with another branch: the
   second one takes 1 clock. So `run()` always goes on.
 - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there takes
