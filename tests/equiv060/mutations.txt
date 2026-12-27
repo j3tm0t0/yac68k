@@ -137,12 +137,12 @@
 + const bool keep = false;
 
 [stale code: CINVL leaves a line of instructions]
-- } else { u.cacheTag_[cache][i] = 0; }
-+ } else if (!(cache == 1 && scope == 1)) { u.cacheTag_[cache][i] = 0; }
+- } else { u.cacheTag_[cache][i] = 0; if (cache)
++ } else if (!(cache == 1 && scope == 1)) { u.cacheTag_[cache][i] = 0; if (cache)
 
 [stale code: CINVA leaves the last set]
-- } else { u.cacheTag_[cache][i] = 0; }
-+ } else if (!(cache == 1 && scope == 3 && i >= 508)) { u.cacheTag_[cache][i] = 0; }
+- } else { u.cacheTag_[cache][i] = 0; if (cache)
++ } else if (!(cache == 1 && scope == 3 && i >= 508)) { u.cacheTag_[cache][i] = 0; if (cache)
 
 [stale code: cacheSnoopWrite() leaves the instructions]
 - pass <= (write ? 2 : 0) && ok

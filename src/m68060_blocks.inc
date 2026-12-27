@@ -918,7 +918,6 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     template <int S>
     static YAC68K_ALWAYS_INLINE const Place* canStore(Core* c, const Uop* u, Blocks* b, uint32_t a, uint64_t cyc, Late& t) {
         const Place* p = &b->write_[(a >> 4) & (PLACES - 1)];
-        const Unit6& m = *c->unit060_;
         if (p->key != keyOf<S>(a, b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) {
             if (S == 4 && (a & 3)) return throughSplit(b, a) || canSplit(c, u, b, a, cyc, t, true) ? p : nullptr;
             if ((a & (S - 1)) || onBus<S>(b, p, a) || !b->place(c, a, true)) return nullptr;
