@@ -492,7 +492,8 @@ void testBranches() {
     hit("BEQ.S forward, not taken (Z clear)", {0x6702}, 1);
     hit("BNE.S forward, taken", {0x6602, NOP, NOP}, 7);
     hit("BNE.S forward, taken, predicted", {0x6602, NOP, NOP}, 0, EDC | EIC | EBC);
-    hit("BEQ.S there, not taken, predicted incorrectly", {0x6702}, 7, EDC | EIC | EBC);
+    first.sr |= 4; // Z: the same BNE again
+    check("clocks when it is not taken, predicted incorrectly", measure(false), 7);
     hit("BSR.S (not predicted)", {0x6102, NOP, NOP}, 3);
     hit("BSR.S (predicted)", {0x6102, NOP, NOP}, 1, EDC | EIC | EBC);
     hit("DBRA D1 backward, taken", {0x51c9, 0xfffc}, 3);

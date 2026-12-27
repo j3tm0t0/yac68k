@@ -12,7 +12,7 @@
 //     -g               the registers and translate() of the access in the Bus calls too. The library does not promise when
 //                      an instruction changes them, so another version can differ here and be right
 //     -x HASH          exit status 1 if the hash of all seeds together is not this one: the test m68060_equiv_test, with
-//                      the hash since #320 (the branch cache; until then that of 1.2.1). A change that is meant to change the 68060 (or program.h) puts the new one in
+//                      the hash of 1.3.0. A change that is meant to change the 68060 (or program.h) puts the new one in
 //                      CMakeLists.txt, after run.sh has shown that nothing else changed
 //
 // Compared: every Bus call with its address, size, value, function code and Cpu::cycles() at that moment; what step()

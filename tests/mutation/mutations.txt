@@ -9709,8 +9709,7 @@
 [MC68060: a Cpu that becomes one keeps the entries of the branch cache]
 - unit060_->clearBranches();
 - unit060_->branchCounter_ = 0;
-- updateTranslate060();
-+ updateTranslate060();
++ unit060_->branchCounter_ = 0;
 @ m68060/branch_cache_test
 
 [MC68060: a Cpu that becomes one keeps the counter of the branch cache]
