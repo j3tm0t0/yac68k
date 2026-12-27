@@ -9,8 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-The 68060 gets faster, most of all with memory that the program gives it. `sizeof(Cpu)`, the saved states and the emulated
-behaviour stay. On a 64-bit host `sizeof(M68060Unit)` grows from 22,984 to 23,112 bytes and `sizeof(M68040Unit)` from
+The 68060 gets faster, most of all with memory that the program gives it, and its branches take other clocks.
+`sizeof(Cpu)` stays. On a 64-bit host `sizeof(M68060Unit)` grows from 22,984 to 24,136 bytes and `sizeof(M68040Unit)` from
 12,688 to 12,776, so compile a program that uses the 68040 or the 68060 with this library again.
 
 - New: `M68060Unit::setBlockMemory(void* memory, size_t size)` and `M68060Unit::MIN_BLOCK_MEMORY`. With this memory `run()`
@@ -22,6 +22,20 @@ behaviour stay. On a 64-bit host `sizeof(M68060Unit)` grows from 22,984 to 23,11
   36% fewer host cycles with the caches on and 25 to 40% fewer with them off. A build with `YAC68K_WITH_68060` takes 205
   KB more RAM (`.bss`) for these tables, and the first 68060 of a program takes longer to construct: 4.3 ms instead of
   1.2 ms there ([Platforms](docs/platforms.md#bare-metal), #313).
+
+- `Cache060State` has the branch cache of the 68060 (`branches`), and its `VERSION` is 2. `loadCache060State()` also accepts
+  a state of version 1, and the branch cache is empty then; 1.2 does not load one of version 2. A
+  `static_assert(m68k::Cache060State::VERSION == 1)` stops the build: write the new fields too (#320).
+
+Emulated behaviour:
+
+- 68060 clocks: with EBC in the CACR, a branch cache of 256 entries decides whether a branch was predicted, in place of
+  its direction alone: the first time a branch takes the time "not predicted", later that of its entry. CABC, CUBC, CINV
+  and CPUSH of the instruction cache, and `loadState()` clear it. What the manual leaves open is in the
+  [README](README.md#time-of-the-68060) (#320).
+- 68060 clocks: a branch of 0 clocks goes with one or two instructions before it (UM60 10-8). Until now it took 1 clock
+  after an instruction that had taken 0. A loop of ADDQ, TST and BNE takes 1 clock per pass, as measured on a 68060, not
+  2 (#320).
 
 ## 1.2.1 (2026-12-26)
 

@@ -129,12 +129,12 @@ struct Mmu060State {
     uint8_t lock;
 };
 
-// The contents of the 68060's caches (Cpu::saveCache060State() / loadCache060State()), apart from CpuState: about 20
+// The contents of the 68060's caches (Cpu::saveCache060State() / loadCache060State()), apart from CpuState: about 21
 // Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
 // loadCache060State() ignores what is in them, but refuses one that is dirty. Also for the 68LC060 and 68EC060
 struct Cache060State {
     static constexpr uint32_t VERSION = 2;
-    // saveCache060State() writes VERSION; loadCache060State() also accepts 1 (yac68k 1.0 to 1.2), which has no branches:
+    // saveCache060State() writes VERSION; loadCache060State() also accepts 1 (yac68k 1.2), which has no branches:
     // then the branch cache is empty
     uint32_t version;
     Model model;      // loadCache060State() returns false for another model than the Cpu's

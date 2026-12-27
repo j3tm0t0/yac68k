@@ -18,8 +18,8 @@
 + clocks = g.ownReads ? 18 : 12;
 
 [time: a jump with the branch cache as without]
-- cells[g.ebc ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
-+ cells[g.ebc && op < 0 ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
+- cells[g.predicted && fixed ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
++ cells[g.predicted && fixed && op < 0 ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
 
 [time: a DBcc backward that ends as predicted]
 - c = backward == taken ? (taken ? 4 : 5) : 6;
