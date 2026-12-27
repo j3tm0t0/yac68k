@@ -47,7 +47,7 @@ mkdir -p "$report"
 cmake -S "$root" -B "$build" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 \
     -DYAC68K_COVERAGE:BOOL=ON -DYAC68K_BUILD_EXAMPLES=OFF -DYAC68K_SST_DIR="$sst" \
     -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
-cmake --build "$build" --parallel
+cmake --build "$build" --parallel 4
 
 # $1: name of the set, rest: ctest arguments
 run() {
@@ -57,7 +57,7 @@ run() {
     (cd "$build" && LLVM_PROFILE_FILE="$dir/%p.profraw" YAC68K_OPCODE_DIR="$dir" ctest --output-on-failure "$@")
 }
 # In parallel: every process writes files of its own (%p, the process ID)
-run unit -E '^sst$' --no-tests=error --parallel "$(getconf _NPROCESSORS_ONLN)"
+run unit -E '^sst$' --no-tests=error --parallel 4 "$(getconf _NPROCESSORS_ONLN)"
 run sst -R '^sst$' --no-tests=error
 
 for model in 68000 68010 68020 68030 68040 68060; do
