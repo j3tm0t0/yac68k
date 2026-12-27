@@ -2351,7 +2351,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     static YAC68K_ALWAYS_INLINE bool passedForward(const Blocks* b, const Uop* u) {
         const uint32_t tag = wayOf(u, 0).target;
         const uint32_t* const set = b->branches_ + (wayOf(u, 0).entry & ~3u);
-        const auto counts = [tag, set](int i) { return (set[i] ^ tag) - 1 < 3; }; // from 1 to 3
+        const auto counts = [tag, set](int i) { return (unsigned)((set[i] ^ tag) - 1 < 3); }; // from 1 to 3
         return YAC68K_LIKELY(!(counts(0) | counts(1) | counts(2) | counts(3)));
     }
     // The entry of u, or -1
