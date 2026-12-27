@@ -9653,7 +9653,7 @@
 
 [68060 Cache060State: an entry of the branch cache twice in a set is accepted]
 - if (e && !((b.entry[k] ^ e) & ~3u)) return false;
-+
++ (void)k;
 @ m68060/branch_cache_test
 
 [BusClass::burstRead: the 68030 does not use it]
