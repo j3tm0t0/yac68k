@@ -2098,7 +2098,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         codeGen_ = m.codeGen_;
         dropLines(c);
-        current(c, *s.next); // (it is)
+        linked<false>(c, *s.next); // (fits() has compared the words)
     }
     // After a branch of 0 clocks (Past::carry) the block is the same as after a longer one, if it does not begin with a
     // branch: the one without carry. For such a past these two look for that first
@@ -2484,6 +2484,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint16_t past = k->after[1];
         b->template longer<1>(u, time, past);
         if (!b->missedAfter(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
+        for (int n = 0; bsr && n < s.lines; n++) // the push may change the words that missedAfter() has compared
+            if (!(((sp - 4) ^ s.from[n]) & 0xff0) || !(((sp - 1) ^ s.from[n]) & 0xff0)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
@@ -3216,7 +3218,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // Whether the words of k are in the instruction cache, and the fetches translated as when it was made
     enum Current { YES, NOT_NOW, NEVER }; // NEVER: the lines are there with other words
-    Current current(Core* c, Block& k) {
+    Current current(Core* c, Block& k) { return linked<true>(c, k); }
+    // COMPARE: false if the words are known to be the same
+    template <bool COMPARE> YAC68K_ALWAYS_INLINE Current linked(Core* c, Block& k) {
         if (k.xlat != gen_) {
             if (!translated(c, k)) return NOT_NOW;
             k.xlat = gen_;
@@ -3230,7 +3234,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (l < 0) return NOT_NOW;
             const uint32_t* const line = c->unit060_->cacheData_[1][l];
             const unsigned end = 8 * j + 8 < before + k.words ? 8 * j + 8 : before + k.words;
-            for (unsigned i = j ? 8 * j : before; i < end; i += 2)
+            for (unsigned i = j ? 8 * j : before; COMPARE && i < end; i += 2)
                 if (line[(i & 7) >> 1] != longAt(code + (i - before))) return NEVER;
             uses[j].line = l;
             uses[j].next = users_[l];
@@ -3273,7 +3277,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_NOINLINE Block* find(Core* c, uint32_t pc, uint16_t past) {
         const uint32_t x = hash(pc, past, cfg_);
         Found& f = found_[x >> 7 & (FOUNDS - 1)];
-        if (f.pc == pc && f.past == past && f.block->gen == gen_ && !more(c, *f.block)) return f.block;
+        if (f.pc == pc && f.past == past) { // (often it has only lost a line that is there again)
+            Block* const k = f.block;
+            if ((k->gen == gen_ || (k->cfg == cfg_ && current(c, *k) == YES)) && !more(c, *k)) return k;
+        }
         Block* const k = search(c, pc, past, x);
         if (k) f.pc = pc, f.past = past, f.block = k;
         return k;

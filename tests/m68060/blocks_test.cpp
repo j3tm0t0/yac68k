@@ -743,6 +743,25 @@ void waitBetween(Machine& m, uint32_t arg) {
     m.enter(entry(CODE + 2 * (arg >> 7 & 3), true));
     for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(1500 + arg));
 }
+// BSR to a line that is not in the instruction cache, and its push writes into that line before the first fetch of it
+void pushToTarget(Machine& m, uint32_t arg) {
+    if (!begin(m, CACR_ALL, 0, TT_ALL | (arg & 1 ? 0x20 : 0))) return;
+    const uint32_t target = CODE + 0x200;
+    Code c = {m, CODE};
+    const uint32_t top = c.p;
+    c.w(0x2e7c), c.l(target + 4 + 2 * (arg >> 1 & 15)); // movea.l #.,sp: the push comes 4 bytes below
+    c.w(0x6100), c.w(target - c.p);                     // bsr target
+    c.w(0x60fe);                                        // bra *
+    m68k::Registers from = entry(top, true);
+    for (int i = 0; i < 10; i++) {
+        for (uint32_t j = 0; j < 24; j++) m.store(target + 2 * j, 2, 0x5280 | (j & 7)); // addq.l #1,Dn
+        m.store(target + 48, 2, 0x60fe);                                                // bra *
+        need("cacheSnoopWrite()", m.cpu.cacheSnoopWrite(target, 64));
+        m.enter(from);
+        m.mix((uint64_t)m.cpu.run(150));
+        m.seen(false);
+    }
+}
 void cases() {
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
@@ -758,6 +777,7 @@ void cases() {
     compare("lost targets", lostTargets, 256, sizeof memory);
     compare("other words", otherWords, 64, sizeof memory);
     compare("wait between", waitBetween, 512, sizeof memory);
+    compare("push to the target", pushToTarget, 32, sizeof memory);
     compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 
