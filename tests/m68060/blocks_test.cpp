@@ -749,7 +749,13 @@ void pushToTarget(Machine& m, uint32_t arg) {
     const uint32_t target = CODE + 0x200;
     Code c = {m, CODE};
     const uint32_t top = c.p;
-    c.w(0x2e7c), c.l(target + 4 + 2 * (arg >> 1 & 15)); // movea.l #.,sp: the push comes 4 bytes below
+    uint32_t sp = target + 4 + 2 * (arg >> 1 & 15);
+    if (arg & 32) { // the same memory at other addresses, also with other bits 11-4
+        uint8_t* const p = m.ram + (CODE & 0xffff0000u) + 0x100;
+        need("setFastPage32()", m.cpu.setFastPage32(true, 0x20, p, p));
+        sp = 0x200000 + (sp & 0xffff) - 0x100;
+    }
+    c.w(0x2e7c), c.l(sp);                               // movea.l #.,sp: the push comes 4 bytes below
     c.w(0x6100), c.w(target - c.p);                     // bsr target
     c.w(0x60fe);                                        // bra *
     m68k::Registers from = entry(top, true);
@@ -803,7 +809,7 @@ void cases() {
     compare("lost targets", lostTargets, 256, sizeof memory);
     compare("other words", otherWords, 64, sizeof memory);
     compare("wait between", waitBetween, 512, sizeof memory);
-    compare("push to the target", pushToTarget, 32, sizeof memory);
+    compare("push to the target", pushToTarget, 64, sizeof memory);
     compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 

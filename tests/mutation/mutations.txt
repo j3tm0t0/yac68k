@@ -9692,8 +9692,8 @@
 @ run_control_test
 
 [68060 blocks: BSR goes on with the words from before its push]
-- if (!(((sp - 4) ^ s.from[n]) & 0xff0) || !(((sp - 1) ^ s.from[n]) & 0xff0)) B6_LEAVE;
-+ (void)n;
+- if (bsr && b->changes(s, sp - 4)) B6_LEAVE;
++
 @ m68060/blocks_test
 
 [68060 blocks: a block found before is used without its lines]

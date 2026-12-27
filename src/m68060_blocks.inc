@@ -2458,6 +2458,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         w.clk = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.unknown : times.clk;
         return true;
     }
+    // Whether the long word that canStore() has found places for goes to the memory of the lines of s, of which
+    // missedAfter() has compared the words: pages can have the same memory
+    bool changes(const Miss& s, uint32_t a) const {
+        for (int i = 0; i < 2; i++, a += 2) {
+            const uint8_t* const h = write_[(a >> 4) & (PLACES - 1)].host;
+            for (int n = 0; h && n < s.lines; n++)
+                if ((uintptr_t)h + (a & 15) + 1 - (uintptr_t)s.host[n] < 17) return true; // 2 bytes, of 16
+        }
+        return false;
+    }
     // JMP, JSR, BSR and RTS. The time of a jump depends on its direction. It cannot be beside another instruction in
     // the pipelines, so no wait of an earlier one matters after it
     enum { JMP, JSR, RTS };
@@ -2484,8 +2494,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint16_t past = k->after[1];
         b->template longer<1>(u, time, past);
         if (!b->missedAfter(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
-        for (int n = 0; bsr && n < s.lines; n++) // the push may change the words that missedAfter() has compared
-            if (!(((sp - 4) ^ s.from[n]) & 0xff0) || !(((sp - 1) ^ s.from[n]) & 0xff0)) B6_LEAVE;
+        if (bsr && b->changes(s, sp - 4)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
