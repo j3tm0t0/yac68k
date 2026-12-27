@@ -534,7 +534,7 @@ void CpuCore::assignState(const CpuState& s) {
     }
 #endif
 #ifdef YAC68K_WITH_68060
-    if (is060(model_)) unit060_->clearCaches();
+    if (is060(model_)) unit060_->clearCaches(), unit060_->clearBranches(), unit060_->branchCounter_ = 0;
 #endif
     updateSlow040();
     updateAttention();
@@ -1092,6 +1092,8 @@ void CpuCore::saveCache060State(Cache060State& s) const {
     t.lastMem = p && m.lastMem;
     t.lastMoveL = p ? m.lastMoveL : 0;
     t.lastOpL = p ? m.lastOpL : 0;
+    for (uint32_t i = 0; i < M68060Unit::BRANCHES; i++) s.branches.entry[i] = unit060_->branches_[i];
+    s.branches.counter = unit060_->branchCounter_;
 }
 
 // Registers loaded from memory are An, and quick and loaded are among those that changed
@@ -1115,19 +1117,34 @@ static bool validTiming060(const Cache060State::Timing& t, bool fpu) {
 }
 
 // A line of the 68060 has one D bit
+// Whether a program can reach these entries of the branch cache
+static bool validBranches060(const Cache060State::Branches& b) {
+    if (b.counter > 3) return false;
+    for (uint32_t i = 0; i < 256; i++) {
+        const uint32_t e = b.entry[i];
+        if (e && ((e & 0x38) || !(e & 4))) return false;
+        for (uint32_t k = i & ~3u; k < i; k++)
+            if (e && !((b.entry[k] ^ e) & ~3u)) return false;
+    }
+    return true;
+}
+
 bool CpuCore::validCache060State(const Cache060State& s) {
-    if (s.version != Cache060State::VERSION) return false;
+    if (s.version != Cache060State::VERSION && s.version != 1) return false;
     for (int i = 0; i < M68060Unit::LINES; i++) {
         const uint32_t dirty = s.data.tag[i] & M68060Unit::LINE_DIRTY;
         if (dirty != 0 && dirty != M68060Unit::LINE_DIRTY) return false;
     }
     if (s.timing.busBusy > M68060Unit::BUS_AHEAD) return false;
     if (s.timing.fpuBusy > M68060Unit::FPU_AHEAD) return false;
-    return validLines<128>(s) && validTiming060(s.timing, s.model == Model::M68060);
+    return validLines<128>(s) && validTiming060(s.timing, s.model == Model::M68060) && (s.version == 1 || validBranches060(s.branches));
 }
 
 void CpuCore::assignCache060State(const Cache060State& s) {
     assignLines(static_cast<CacheUnit040<128>&>(*unit060_), s);
+    const bool branches = s.version != 1;
+    for (uint32_t i = 0; i < M68060Unit::BRANCHES; i++) unit060_->branches_[i] = branches ? s.branches.entry[i] : 0;
+    unit060_->branchCounter_ = branches ? s.branches.counter : 0;
     clearTiming060();
     Timing060& m = unit060_->time_;
     const Cache060State::Timing& t = s.timing;

@@ -307,6 +307,7 @@ public:
         int clocks, rest;     // of its row; those that an FP instruction goes on beside the next ones
         unsigned flags, uses; // Row060::flags; the registers used for addresses
     };
+    void predict060(uint32_t pc, bool taken);
     YAC68K_ALWAYS_INLINE int decideBranch060(const Fact060& known, Ended060& e);
     YAC68K_ALWAYS_INLINE int decideVaries060(const Fact060& known, Ended060& e);
     int decide060(const Fact060& f, Ended060& e) { return f.varies == Fact060::BRANCH ? decideBranch060(f, e) : decideVaries060(f, e); }

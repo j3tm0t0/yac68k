@@ -26,8 +26,7 @@
 // Choices of the README that the test takes where the manual is open:
 // - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
 //   field in Dn takes the row "< 5 Bytes"
-// - EBC on is an estimate: branches backward are predicted as taken, those forward as not taken. The instruction that a
-//   branch goes to takes its own clocks: no folding (10-8)
+// - with EBC on a branch that is taken has an entry in the branch cache from then on (branch_cache_test.cpp)
 // - 10-9: MOVEQ is not the "simple move long to register", LEA has an Address_result, which test 6 does not look at,
 //   and MOVE.B and MOVE.W to Dn do not need the old Dn
 // - an index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; one instruction between ends each
@@ -817,9 +816,9 @@ void testBranches() {
         for (int back = 0; back < 2; back++) {
             const uint16_t d = back ? kBackward : kForward;
             for (int taken = 0; taken < 2; taken++) {
-                // EBC on: backward taken and forward not taken are predicted correctly, a choice (README)
-                const int c = !ebc ? (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken
-                              : back != taken ? MISPREDICTED : taken ? PREDICTED_TAKEN : PREDICTED_NOT_TAKEN;
+                // EBC on: the first pass of measure() has left an entry if the branch is taken, and load() has emptied the
+                // branch cache before (branch_cache_test.cpp has the rest)
+                const int c = ebc && taken ? PREDICTED_TAKEN : (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken;
                 const std::string n = std::string(ebc ? "EBC, " : "") + (back ? "backward, " : "forward, ") +
                                       (taken ? "taken" : "not taken");
                 m->start.sr = 0x2700; // C = 0: CC is true, CS is not
@@ -1540,9 +1539,7 @@ void testBranchPairs() {
                     }
                     for (int& x : t) x = m->cpu.step();
                 }
-                const int c = !ebc ? (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken
-                              : taken == 2 ? PREDICTED_TAKEN
-                              : back != taken ? MISPREDICTED : taken ? PREDICTED_TAKEN : PREDICTED_NOT_TAKEN;
+                const int c = ebc && taken ? PREDICTED_TAKEN : (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken;
                 const std::string n = std::string(taken == 2 ? "BRA" : "Bcc") + (ebc ? ", EBC" : "") +
                                       (back ? ", backward" : ", forward") + (taken ? ", taken" : ", not taken");
                 check(n, "clocks after ADD.L", t[1], clocksOf(row(BRANCH, taken == 2 ? "BRA" : "Bcc").cells[c]));
@@ -1943,8 +1940,7 @@ void testFpuTimes() {
         m->control(kCaches | (ebc ? kEbc : 0));
         for (int back = 0; back < 2; back++) {
             for (int taken = 0; taken < 2; taken++) {
-                const int c = !ebc ? (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken
-                              : back != taken ? MISPREDICTED : taken ? PREDICTED_TAKEN : PREDICTED_NOT_TAKEN;
+                const int c = ebc && taken ? PREDICTED_TAKEN : (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken;
                 const uint16_t d = back ? 0xffe0 : 32;
                 const std::string n = std::string(ebc ? "FBcc, EBC" : "FBcc") + (back ? ", backward" : ", forward") +
                                       (taken ? ", taken" : ", not taken");

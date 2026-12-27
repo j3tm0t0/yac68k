@@ -6,8 +6,8 @@ namespace detail {
 
 // MOVEC (UM60 D-22, D-23): SFC, DFC, CACR, TC, ITT0, ITT1, DTT0, DTT1, BUSCR, USP, VBR, URP, SRP
 // and PCR. There is no MSP, ISP, MMUSR or CAAR: another code is an illegal instruction (D-23, 11-4). Bits that a
-// register does not have are ignored on a write and read 0 (D-22). CABC and CUBC of the CACR clear the branch cache,
-// which is not modelled (README), and read 0. The identification and the revision of the PCR ignore writes (UM60 3-5).
+// register does not have are ignored on a write and read 0 (D-22). CABC and CUBC of the CACR clear the branch cache
+// and read 0. The identification and the revision of the PCR ignore writes (UM60 3-5).
 // An unknown code is the illegal instruction exception also in user mode: Table 8-3 puts it (2.2) before the privilege
 // violation (2.3)
 template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
@@ -42,6 +42,7 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     if (op & 1) {
         if (reg == &u.buscr_) writeBuscr060(rn & bits); // src/m68k_state.cpp
         else *reg = rn & bits;
+        if (reg == &cacr_ && (rn & (CACR060_CABC | CACR060_CUBC))) u.clearBranches(!(rn & CACR060_CABC));
         updateTranslate060();
         // The instructions after a change of the translation come through the new one (a choice, as on the 68040)
         const int c = ext & 0xfff; // TC, the TTRs, URP and SRP
