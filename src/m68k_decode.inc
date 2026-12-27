@@ -532,6 +532,8 @@ template <int MODEL> void Core<MODEL>::buildTable() {
             handlers_[handlerCount_++] = h;
         }
         if (op >= 0) index_[op] = slot[i];
+        if (MODEL == 6 && op >= 0)
+            noteFact060((uint16_t)op, row, h != &thunk<&Core::opIllegal> && h != &thunk<&Core::opLineF>);
     }
 }
 

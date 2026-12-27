@@ -6716,22 +6716,22 @@
 @ m68060/timing_test
 
 [MC68060 timing: MOVEM without the registers]
-- clocks = (c & 0x1fff) + (c >> 13) * t.n;
+- clocks = (c & 0x1fff) + (c >> 13) * g.n;
 + clocks = c & 0x1fff;
 @ m68060/timing_test
 
 [MC68060 timing: no instruction goes beside another]
-- paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
-+ paired = false;
+- if (m.pairable && (f.flags & Fact060::SECOND) &&
++ if (false && m.pairable && (f.flags & Fact060::SECOND) &&
 @ m68060/timing_test
 
 [MC68060 timing: test 6 without the MOVE.L to Rx exception]
-- paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 ||
-+ paired = !(r.ab & m.lastExec) ||
+- (!(f.ab & m.lastExec) || m.lastMoveL < 16 ||
++ (!(f.ab & m.lastExec) ||
 @ m68060/timing_test
 
 [MC68060 timing: test 4 lets two operands in memory go together]
-- !(m.lastMem && r.mem) &&
+- !(m.lastMem && (f.flags & Fact060::MEMORY)) &&
 + true &&
 @ m68060/timing_test
 
@@ -6741,13 +6741,12 @@
 @ m68060/timing_test
 
 [MC68060 timing: test 5 sees no conflict]
-- !(uses & (m.lastExec | m.lastAddr))) {
-+ true) {
+- !(uses & (m.lastExec | m.lastAddr)) &&
++ true &&
 @ m68060/timing_test
 
 [MC68060 timing: an index .W does not stall 3]
-- const int s = (slow & bit) ? 3 :
-+ const int s =
+- if (u & slow) return 3;
 @ m68060/timing_test
 
 [MC68060 timing: MOVEQ is not one of the instructions without a stall]
@@ -6757,18 +6756,18 @@
 @ m68060/timing_test
 
 [MC68060 timing: no stall after MOVE.L <mem>,An]
-- (loaded & bit) ? 1 : 2;
-+ 2;
+- if (u & ~(quick | loaded)) return 2;
++ if (u & ~quick) return 2;
 @ m68060/timing_test
 
 [MC68060 timing: superscalar dispatch without PCR ESS]
-- m.pairable = (unit060_->pcr_ & 1) && r.cls != Res060::PO;
-+ m.pairable = r.cls != Res060::PO;
+- if ((unit060_->pcr_ & 1) && ((f.flags | allows) & Fact060::FIRST)) {
++ if ((f.flags | allows) & Fact060::FIRST) {
 @ m68060/timing_test
 
 [MC68060 timing: the second of a pair waits for nothing]
-- clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
-+ clocks = 0;
+- return stall > 0 ? stallUnit060(stall) : 0;
++ return 0;
 @ m68060/timing_test
 
 [MC68060 timing: setCycles() leaves the bus busy time where it was]
@@ -6786,7 +6785,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: the FPU is never busy after its instruction]
-- if (flags & T60F_FP) m.fpFree = cycles_ + m.fpRest;
+- if (flags & T60F_FP) m.fpFree = cycles_ + (uint64_t)rest;
 @ m68060/timing_test
 
 [MC68060 timing: NOP does not wait for the FPU]
@@ -6812,7 +6811,7 @@
 @ m68060/timing_test
 
 [MC68060 timing: the exception of FMOVE to memory without its time]
-- clocks += rowTime060(op, flags) - 1;
+- clocks += rowTime060(rows060[C60_FP], op, given060(), rest) - 1;
 @ m68060/timing_test
 
 [MC68060 timing: an FP double is misaligned as a long word]
@@ -6856,8 +6855,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: shifts of a register as of memory]
-- clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0) : r.cells[r.a];
-+ clocks = r.cells[r.b] + eaTime060(f, 0);
+- clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0, g) : r.cells[r.a];
++ clocks = r.cells[r.b] + eaTime060(f, 0, g);
 @ m68060/timing_test
 
 # The access errors of the 68060 (M14.8)
@@ -8253,8 +8252,8 @@
 @ m68060/timing_rules_test
 
 [MC68060 timing: a pair while a data line fills]
-- if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) && !m.fillWaited &&
-+ if (m.pairable && r.cls == Res060::PS && r.secondary && !(m.lastMem && r.mem) &&
+- !(m.lastMem && (f.flags & Fact060::MEMORY)) && !m.fillWaited &&
++ !(m.lastMem && (f.flags & Fact060::MEMORY)) &&
 @ m68060/timing_test
 
 [MC68060 timing: an access error after the unit counts its bus time again]
@@ -8270,7 +8269,7 @@
 
 [MC68060 timing: bit operations without their effective address]
 - if (!(op & 0x0100)) r.cls = Res060::UL;
-- eaRes060(f, 0, r);
+- eaRes060(f, 0, g, r);
 + if (!(op & 0x0100)) r.cls = Res060::UL;
 = equivalent: the end of resources060() adds the effective address of an instruction whose case has not added it
 
@@ -8692,7 +8691,8 @@
 
 [MC68060 Cache060State: whether a pair is possible is not loaded]
 - m.pairable = true;
-+ 
+- m.prevChanged = t.prevChanged;
++ m.prevChanged = t.prevChanged;
 @ m68060/saved_state_fields_test
 
 [MC68060 Cache060State: prevChanged is not loaded]
@@ -9132,9 +9132,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: the stall of a second instruction and its wait add up]
-- clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
-+ clocks = stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall;
-+ if (clocks < 0) clocks = 0;
+- return stall > 0 ? stallUnit060(stall) : 0;
++ return stall > 0 ? stall : 0;
 @ m68060/timing_test
 
 [MC68060 timing: the writes of an instruction do not begin later with its stall]
@@ -9191,12 +9190,12 @@
 @ m68060/timing_test
 
 [MC68060 timing: an instruction without an EA field has one]
-- if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
-+ if (!r.ea) eaRes060(f, 0, r);
+- if (!r.ea && hasEa060(op)) eaRes060(f, 0, g, r);
++ if (!r.ea) eaRes060(f, 0, g, r);
 @ m68060/timing_test
 
 [MC68060 timing: no address registers of the other instructions with an EA]
-- if (!r.ea && hasEa060(op)) eaRes060(f, 0, r);
+- if (!r.ea && hasEa060(op)) eaRes060(f, 0, g, r);
 @ m68060/timing_test
 
 # The registers used for an address outside an effective address (issue159t's tests of #200)
@@ -9246,7 +9245,7 @@
 @ m68060/timing_rules_test
 
 [MC68060 timing: MOVE16 (Ax)+,(Ay)+ does not use Ay]
-- r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((unit060_->time_.ext >> 12) & 7));
+- r.base = r.addr = (uint16_t)(0x100u << reg | 0x100u << ((ext060(g, r) >> 12) & 7));
 + r.base = r.addr = (uint16_t)(0x100u << reg);
 @ m68060/timing_rules_test
 
@@ -9337,11 +9336,11 @@
 @ m68060/timing_test
 
 [MC68060 timing: CAS names no Dc]
-- r.exec = (uint16_t)(1u << (ext & 7));
+- r.exec = (uint16_t)(1u << (ext060(g, r) & 7));
 @ m68060/timing_rules_test
 
 [MC68060 timing: MOVES names no register]
-- if (!(ext & 0x0800)) r.exec = (uint16_t)(1u << (ext >> 12));
+- if (!(ext060(g, r) & 0x0800)) r.exec = (uint16_t)(1u << (g.ext >> 12));
 @ m68060/timing_rules_test
 
 [MC68060 timing: a write to SR names no A7]
@@ -9539,3 +9538,40 @@
 - int64_t total = cc - (hop < tprev ? hop : tprev);
 + int64_t total = cc;
 @ m68030/timing_test
+
+[MC68060 facts: a brief index register is no address]
+- index |= 1u << m.ixReg[i];
+@ m68060/timing_test
+
+[MC68060 facts: a full index word counts as a brief one]
+- if (t.ixKind[i] != EA060_D8X) again = true;
+@ m68060/timing_test
+
+[MC68060 facts: the first extension word decides nothing]
+- bool again = (known.varies & Fact060::EXTENSION) != 0;
++ bool again = false;
+@ m68060/timing_rules_test
+
+[MC68060 facts: a Bcc that falls through has none beside it]
+- const int allows = (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
++ const int allows = 0;
+@ m68060/timing_rules_test
+
+[MC68060 facts: records with the same hash are the same]
+- while (i && !packed.same(Packed060(facts060_[i]))) i = next[i];
+@ m68060/facts_test
+
+[MC68060 facts: room for fewer records than there are]
+- MAX_FACTS060 = MODEL == 6 ? 4352 : 1;
++ MAX_FACTS060 = MODEL == 6 ? 4096 : 1;
+@ m68060/facts_test
+
+[MC68060 facts: the length of CHK.W #<data> is that of CHK.L]
+- return 1 + eaWords060(f, op & 0x80 ? 1 : 2);
++ return 1 + eaWords060(f, 2);
+@ m68060/facts_test
+
+[MC68060 facts: the empty list of FPU control registers has no immediate]
+- return 2 + eaWords060(f, list ? 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)) : 2);
++ return 2 + eaWords060(f, 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)));
+@ m68060/facts_test

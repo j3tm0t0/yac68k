@@ -14,48 +14,48 @@
 +
 
 [time: MOVE16 from the cache 12]
-- clocks = m.ownReads ? 18 : 11;
-+ clocks = m.ownReads ? 18 : 12;
+- clocks = g.ownReads ? 18 : 11;
++ clocks = g.ownReads ? 18 : 12;
 
 [time: a jump with the branch cache as without]
-- cells[(cacr_ & CACR060_EBC) ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
-+ cells[(cacr_ & CACR060_EBC) && op < 0 ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
+- cells[g.ebc ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
++ cells[g.ebc && op < 0 ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
 
 [time: a DBcc backward that ends as predicted]
 - c = backward == taken ? (taken ? 4 : 5) : 6;
 + c = backward == taken ? (taken ? 4 : 5) : 5;
 
 [pair: two memory operands]
-- && !(m.lastMem && r.mem) && !m.fillWaited
+- && !(m.lastMem && (f.flags & Fact060::MEMORY)) && !m.fillWaited
 + && !m.fillWaited
 
 [pair: also while a line fills]
-- && !(m.lastMem && r.mem) && !m.fillWaited
-+ && !(m.lastMem && r.mem)
+- && !(m.lastMem && (f.flags & Fact060::MEMORY)) && !m.fillWaited
++ && !(m.lastMem && (f.flags & Fact060::MEMORY))
 
 [pair: a PC-relative mode in the second]
-- m.pairable && r.cls == Res060::PS && r.secondary
-+ m.pairable && r.cls == Res060::PS
+- (r.cls == Res060::PS && r.secondary ? Fact060::SECOND
++ (r.cls == Res060::PS ? Fact060::SECOND
 
 [pair: test 6 without the exception of <op>.L]
-- || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
-+ ;
+- || (m.lastOpL < 8 && f.moveDx == m.lastOpL))) {
++ )) {
 
 [pair: the An of (An)+ of the first is no result]
 - !(uses & (m.lastExec | m.lastAddr))
 + !(uses & m.lastExec)
 
 [stall: a slow index 2]
-- (slow & bit) ? 3 : (quick & bit)
-+ (slow & bit) ? 2 : (quick & bit)
+- if (u & slow) return 3;
++ if (u & slow) return 2;
 
 [stall: after MOVE.L <mem>,An 2]
-- (loaded & bit) ? 1 : 2;
-+ 2;
+- if (u & ~(quick | loaded)) return 2;
++ if (u & ~quick) return 2;
 
 [stall: that of a pair not less than that of the first]
-- clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall);
-+ clocks = stallUnit060(stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded));
+- const int stall = stall060(uses, slow, m.prevChanged, m.prevQuick, m.prevLoaded) - m.lastStall;
++ const int stall = stall060(uses, slow, m.prevChanged, m.prevQuick, m.prevLoaded);
 
 [bus: a buffered write keeps it busy 1 clock less]
 - bufferWait060(2 + waits); busBeside060(2 + waits); return; default: break;
@@ -86,8 +86,8 @@
 +
 
 [FPU: busy for 1 clock less]
-- m.fpFree = cycles_ + m.fpRest;
-+ m.fpFree = cycles_ + (m.fpRest ? m.fpRest - 1 : 0);
+- m.fpFree = cycles_ + (uint64_t)rest;
++ m.fpFree = cycles_ + (uint64_t)(rest ? rest - 1 : 0);
 
 [ATC: the counter does not step on the fast path]
 - if (k >= 0) { // the fast path (src/m68040_mmu.inc)
