@@ -743,7 +743,58 @@ void waitBetween(Machine& m, uint32_t arg) {
     m.enter(entry(CODE + 2 * (arg >> 7 & 3), true));
     for (int i = 0; i < 6; i++) m.mix((uint64_t)m.cpu.run(1500 + arg));
 }
+// BSR to a line that is not in the instruction cache, and its push writes into that line before the first fetch of it
+void pushToTarget(Machine& m, uint32_t arg) {
+    if (!begin(m, CACR_ALL, 0, TT_ALL | (arg & 1 ? 0x20 : 0))) return;
+    const uint32_t target = CODE + 0x200;
+    Code c = {m, CODE};
+    const uint32_t top = c.p;
+    uint32_t sp = target + 4 + 2 * (arg >> 1 & 15);
+    if (arg & 32) { // the same memory at other addresses, also with other bits 11-4
+        uint8_t* const p = m.ram + (CODE & 0xffff0000u) + 0x100;
+        need("setFastPage32()", m.cpu.setFastPage32(true, 0x20, p, p));
+        sp = 0x200000 + (sp & 0xffff) - 0x100;
+    }
+    c.w(0x2e7c), c.l(sp);                               // movea.l #.,sp: the push comes 4 bytes below
+    c.w(0x6100), c.w(target - c.p);                     // bsr target
+    c.w(0x60fe);                                        // bra *
+    m68k::Registers from = entry(top, true);
+    for (int i = 0; i < 10; i++) {
+        for (uint32_t j = 0; j < 24; j++) m.store(target + 2 * j, 2, 0x5280 | (j & 7)); // addq.l #1,Dn
+        m.store(target + 48, 2, 0x60fe);                                                // bra *
+        need("cacheSnoopWrite()", m.cpu.cacheSnoopWrite(target, 64));
+        m.enter(from);
+        m.mix((uint64_t)m.cpu.run(150));
+        m.seen(false);
+    }
+}
+// STOP and an interrupt that ends it: run() passes the time of a stopped CPU at once, step() 4 clocks at a time
+void stopped() {
+    for (int64_t n = 1; n < 60; n++) {
+        for (int k = 0; k < 2; k++) {
+            Machine& m = machines[k];
+            need("start()", m.start(k ? nullptr : memory, k ? 0 : sizeof memory) && begin(m, CACR_ALL, 0, TT_ALL));
+            Code c = {m, CODE};
+            c.w(0x4e72), c.w(0x2200); // stop #$2200
+            c.w(0x5280);              // addq.l #1,d0
+            c.w(0x60fa - 2);          // bra to the stop
+            m.enter(entry(CODE, true));
+        }
+        Machine &a = machines[0], &b = machines[1];
+        for (int i = 0; i < 40; i++) {
+            const int level = i % 5 == 3 ? 4 : i % 3;
+            a.cpu.setIPL(level);
+            b.cpu.setIPL(level);
+            const uint64_t from = b.cpu.cycles();
+            a.cpu.run(n);
+            while (b.cpu.cycles() - from < (uint64_t)n) b.cpu.step();
+            if (!same("stopped", (uint32_t)(100 * n + i), a.cpu.cycles(), b.cpu.cycles())) return;
+        }
+        if (!same("stopped, all", (uint32_t)n, a.seen(true), b.seen(true))) return;
+    }
+}
 void cases() {
+    stopped();
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
     need("setBlockMemory() with nothing", unit.setBlockMemory(nullptr, 0));
@@ -758,6 +809,7 @@ void cases() {
     compare("lost targets", lostTargets, 256, sizeof memory);
     compare("other words", otherWords, 64, sizeof memory);
     compare("wait between", waitBetween, 512, sizeof memory);
+    compare("push to the target", pushToTarget, 64, sizeof memory);
     compare("shifts", shifts, 32, sizeof memory); // (with those of size 3, which are bit fields and shifts of memory)
 }
 

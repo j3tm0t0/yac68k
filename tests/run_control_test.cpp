@@ -420,6 +420,44 @@ void testStop() {
     CHECK_EQ(pc(cpu), autovector(3));
 }
 
+// run() passes the time of a stopped or halted CPU at once: the clocks are those of step() after step()
+void testIdleRun() {
+    static Mem mem;
+    static m68k::Cpu a(&mem), b(&mem);
+    mem.code(CODE, {0x4e72, 0x2200});              // STOP #$2200
+    mem.code(autovector(3), {0x4e73});             // RTE: to the NOPs after the STOP
+    for (int halt = 0; halt < 2; halt++)
+        for (int wrap = 0; wrap < 2; wrap++)
+            for (int64_t n = 1; n < 40; n++) {
+                for (m68k::Cpu* c : {&a, &b}) {
+                    start(*c, mem, 0x2700);
+                    if (halt) { // an address error with an odd SSP
+                        m68k::Registers r = regs(*c);
+                        r.ssp = 0x7001;
+                        r.pc = CODE + 1;
+                        c->setRegisters(r);
+                    }
+                    if (wrap) c->setCycles(~(uint64_t)0 - 60);
+                }
+                for (int level : {0, 2, 0, 7, 0, 3}) {
+                    a.setIPL(level);
+                    b.setIPL(level);
+                    const uint64_t from = b.cycles();
+                    const int64_t used = a.run(n);
+                    while (b.cycles() - from < (uint64_t)n) b.step();
+                    CHECK_EQ(used, b.cycles() - from);
+                    CHECK_EQ(a.cycles(), b.cycles());
+                    CHECK_EQ(a.stopped(), b.stopped());
+                    CHECK_EQ(a.halted(), b.halted());
+                    CHECK_EQ(pc(a), pc(b));
+                }
+                CHECK_EQ(a.halted(), halt != 0 && n > 0);
+            }
+    start(a, mem, 0x2700);
+    CHECK_EQ(a.run((int64_t)1 << 40) >= (int64_t)1 << 40, true); // (it would take an hour)
+    CHECK_EQ(a.stopped(), true);
+}
+
 // setRegisters() that lowers the mask below a level already requested: the next step() takes the interrupt
 void testSetRegistersPendingIpl() {
     static Mem mem;
@@ -503,6 +541,7 @@ int main() {
     testRteLowersMask();
     testLevelRaisedDuringInterrupt();
     testStop();
+    testIdleRun();
     testSetRegistersPendingIpl();
     testLoadStatePending();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);

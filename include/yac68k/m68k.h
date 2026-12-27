@@ -554,7 +554,10 @@ public:
     bool endRequest_ = false; // endRun() was called in this run()
     uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || pipeFault_ ||
+        return halted_ || stopped_ || otherAttention();
+    }
+    bool otherAttention() const {
+        return nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || pipeFault_ ||
                copState_ || failedFetch_ || interruptHeld_;
     }
     void updateAttention() { attention_ = computeAttention(); }

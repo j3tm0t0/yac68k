@@ -219,7 +219,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t pc, past;
         Block* block; // or nowhere_
     };
-    enum : uint32_t { FOUNDS = 512 };
+    enum : uint32_t { FOUNDS = 2048 };
     Found found_[FOUNDS];
     struct Later { // after(): key: past, and from bit 16 the stall + 1 or 0; NO_PAGE: none
         uint32_t key, past;
@@ -2098,7 +2098,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         codeGen_ = m.codeGen_;
         dropLines(c);
-        current(c, *s.next); // (it is)
+        linked<false>(c, *s.next); // (fits() has compared the words)
     }
     // After a branch of 0 clocks (Past::carry) the block is the same as after a longer one, if it does not begin with a
     // branch: the one without carry. For such a past these two look for that first
@@ -2366,7 +2366,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Block* const k = b->cur_;
         if (!WAY && k->noFall) B6_LEAVE;
         Way& w = wayOf(u, WAY);
-        if (!open(b, w) || w.next->past != k->slow[WAY]) {
+        if (w.next->past != k->slow[WAY] || !(open(b, w) || b->again(c, w))) {
             const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
             b->hint_.next = nullptr;
             Block* const n = b->find(c, to, k->slow[WAY]);
@@ -2458,6 +2458,16 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         w.clk = (int32_t)(to - (k->pc + 2 * ((unsigned)u->w - k->base))) > 0 ? times.unknown : times.clk;
         return true;
     }
+    // Whether the long word that canStore() has found places for goes to the memory of the lines of s, of which
+    // missedAfter() has compared the words: pages can have the same memory
+    bool changes(const Miss& s, uint32_t a) const {
+        for (int i = 0; i < 2; i++, a += 2) {
+            const uint8_t* const h = write_[(a >> 4) & (PLACES - 1)].host;
+            for (int n = 0; h && n < s.lines; n++)
+                if ((uintptr_t)h + (a & 15) + 1 - (uintptr_t)s.host[n] < 17) return true; // 2 bytes, of 16
+        }
+        return false;
+    }
     // JMP, JSR, BSR and RTS. The time of a jump depends on its direction. It cannot be beside another instruction in
     // the pipelines, so no wait of an earlier one matters after it
     enum { JMP, JSR, RTS };
@@ -2484,6 +2494,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint16_t past = k->after[1];
         b->template longer<1>(u, time, past);
         if (!b->missedAfter(c, to, past, 0, (to & 15) == 14, s)) B6_LEAVE;
+        if (bsr && b->changes(s, sp - 4)) B6_LEAVE;
         const uint32_t count = (uint32_t)(steps >> 32) + k->fetches[1] + (s.from[0] != s.next->pa);
         if (!bsr) b->fetchLines(c, s, count, cyc, t);
         if (OP == RTS) c->a_[7] = sp + 4;
@@ -3216,7 +3227,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // Whether the words of k are in the instruction cache, and the fetches translated as when it was made
     enum Current { YES, NOT_NOW, NEVER }; // NEVER: the lines are there with other words
-    Current current(Core* c, Block& k) {
+    Current current(Core* c, Block& k) { return linked<true>(c, k); }
+    // COMPARE: false if the words are known to be the same
+    template <bool COMPARE> YAC68K_ALWAYS_INLINE Current linked(Core* c, Block& k) {
         if (k.xlat != gen_) {
             if (!translated(c, k)) return NOT_NOW;
             k.xlat = gen_;
@@ -3230,7 +3243,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             if (l < 0) return NOT_NOW;
             const uint32_t* const line = c->unit060_->cacheData_[1][l];
             const unsigned end = 8 * j + 8 < before + k.words ? 8 * j + 8 : before + k.words;
-            for (unsigned i = j ? 8 * j : before; i < end; i += 2)
+            for (unsigned i = j ? 8 * j : before; COMPARE && i < end; i += 2)
                 if (line[(i & 7) >> 1] != longAt(code + (i - before))) return NEVER;
             uses[j].line = l;
             uses[j].next = users_[l];
@@ -3273,7 +3286,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     YAC68K_NOINLINE Block* find(Core* c, uint32_t pc, uint16_t past) {
         const uint32_t x = hash(pc, past, cfg_);
         Found& f = found_[x >> 7 & (FOUNDS - 1)];
-        if (f.pc == pc && f.past == past && f.block->gen == gen_ && !more(c, *f.block)) return f.block;
+        if (f.pc == pc && f.past == past) { // (often it has only lost a line that is there again)
+            Block* const k = f.block;
+            if ((k->gen == gen_ || (k->cfg == cfg_ && current(c, *k) == YES)) && !more(c, *k)) return k;
+        }
         Block* const k = search(c, pc, past, x);
         if (k) f.pc = pc, f.past = past, f.block = k;
         return k;
@@ -3640,7 +3656,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
             slow = false;
             b->rest_ = nullptr;
-            if (!c->execOne()) return;
+            if (!c->execOne() && !c->runsOn((int64_t)(end - c->cycles_))) return;
         }
     }
 };
