@@ -1305,24 +1305,48 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         t.waited = c->cycles_ - before;
         return c->attention_ || m.codeGen_ != b->codeGen_ || m.atcGen_ != b->atcGen_ || m.atcCode_ != b->atcCode_ || m.dataStales_ ? LEAVE : DONE;
     }
-    // MOVE from there to a data register
-    template <int S, int M> static YAC68K_NOINLINE void busToD(B6_ARGS) {
+    // An instruction whose only operand in memory is read from there; after: what it does with v
+#define B6_BUS_LOAD(S, a, v, ...)                                                                                      \
+    do {                                                                                                               \
+        const BusStore done = busLoad<S>(c, u, b, a, v, cyc, steps, t);                                                \
+        if (done == NOT_BUS || done == FAILED) B6_SLOW;                                                                \
+        __VA_ARGS__;                                                                                                   \
+        cyc += t.waited;                                                                                               \
+        if (done == DONE) B6_FINISH(t);                                                                                \
+        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1))                                                      \
+            return fetchAfter(c, u, cyc - t.waited, b, steps, t);                                                      \
+        uint32_t time;                                                                                                 \
+        finish(c, u, b, t, time);                                                                                      \
+        cyc += time;                                                                                                   \
+        b->why_ = t.data ? LEAVE : DONE;                                                                               \
+        B6_TAIL leaveStore(B6_PASS);                                                                                   \
+    } while (0)
+    template <int S, int M> static YAC68K_NOINLINE void busToD(B6_ARGS) { // MOVE <ea>,Dn
         const uint32_t a = addr<S, M>(c, u->rs, u->imm, u->xs);
         Late t;
         uint32_t v = 0;
-        const BusStore done = busLoad<S>(c, u, b, a, v, cyc, steps, t);
-        if (done == NOT_BUS || done == FAILED) B6_SLOW;
-        moved<S, M>(c, u->rs, a);
-        c->template setD<S>(u->rd, v);
-        c->template logic<S>(v);
-        cyc += t.waited;
-        if (done == DONE) B6_FINISH(t);
-        if (c->unit060_->codeGen_ != b->codeGen_ && (u[1].w & 1)) return fetchAfter(c, u, cyc - t.waited, b, steps, t);
-        uint32_t time;
-        finish(c, u, b, t, time);
-        cyc += time;
-        b->why_ = t.data ? LEAVE : DONE;
-        B6_TAIL leaveStore(B6_PASS);
+        B6_BUS_LOAD(S, a, v, (moved<S, M>(c, u->rs, a), c->template setD<S>(u->rd, v), c->template logic<S>(v)));
+    }
+    template <int S, int OP> static YAC68K_NOINLINE void busWithD(B6_ARGS) { // ADD, SUB, AND, OR, CMP <ea>,Dn
+        const uint32_t a = addrOf<S>(c, u->ms, u->rs, u->imm, u->xs), d = c->d_[u->rd];
+        Late t;
+        uint32_t v = 0;
+        B6_BUS_LOAD(S, a, v, movedOf<S>(c, u->ms, u->rs, a);
+                    if (OP == CMP) c->template cmp<S>(v, d);
+                    else c->template setD<S>(u->rd, alu<S, OP>(c, v, d)));
+    }
+    enum { NO_BIT, BIT_OF_D, BIT_IMM };
+    template <int S, int OP, int BIT> static YAC68K_NOINLINE void busTest(B6_ARGS) { // TST, CMPI, BTST
+        const uint32_t bit = 1u << ((BIT == BIT_OF_D ? c->d_[u->rs] : u->imm) & 7);
+        const uint32_t a = addrOf<S>(c, u->md, u->rd, u->imm2, u->xd);
+        Late t;
+        uint32_t v = 0;
+        // (fetchAfter() takes the word after the first one for that of the index)
+        if ((u->odd & INDEXED) && (OP == CMP || BIT == BIT_IMM)) B6_SLOW;
+        B6_BUS_LOAD(S, a, v, movedOf<S>(c, u->md, u->rd, a);
+                    if (BIT != NO_BIT) c->flagZ_ = !(v & bit);
+                    else if (OP == CMP) c->template cmp<S>(u->imm, v);
+                    else c->template logic<S>(v));
     }
     // After LEAVE: run() goes on
     static YAC68K_NOINLINE void leaveStore(B6_ARGS) { // cyc: after it
@@ -1496,7 +1520,12 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     template <int S, int M, int OP, bool N> static void toD(B6_ARGS) { // <ea>,Dn
         B6_ENTER;
-        B6_SOURCE(S, M, N, v, toD<S, M, OP, false>)
+        Late t;
+        uint32_t v;
+        if (YAC68K_UNLIKELY(!(source<S, M, N, true>(c, u, b, cyc, steps, t, v)))) {
+            if (N) B6_TAIL toD<S, M, OP, false>(B6_PASS);
+            B6_TAIL busWithD<S, OP>(B6_PASS);
+        }
         const uint32_t d = c->d_[u->rd];
         if (OP == CMP) c->template cmp<S>(v, d);
         else c->template setD<S>(u->rd, alu<S, OP>(c, v, d));
@@ -1510,7 +1539,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (OP == CMP || OP == TST) {
             if (!(N ? nearRead<S>(b, a, steps, d) : load<S>(c, u, b, a, cyc, steps, t, d))) {
                 if (N) B6_TAIL toMem<S, REG_SOURCE, OP, false>(B6_PASS);
-                B6_SLOW_AFTER(t);
+                takeBack(c, b, t);
+                B6_TAIL busTest<S, OP, NO_BIT>(B6_PASS);
             }
             if (OP == CMP) c->template cmp<S>(v, d);
             else c->template logic<S>(d);
@@ -1669,7 +1699,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             }
         } else {
             uint64_t both = steps;
-            if (!loadFor<1>(c, u, b, a, a, cyc, both, t, v)) B6_SLOW_AFTER(t);
+            if (!loadFor<1>(c, u, b, a, a, cyc, both, t, v)) {
+                takeBack(c, b, t);
+                if (OP == BTST) B6_TAIL busTest<1, TST, BY_REG ? BIT_OF_D : BIT_IMM>(B6_PASS);
+                B6_SLOW;
+            }
             if (OP != BTST) {
                 const Place* const p = canStore<1>(c, u, b, a, cyc, t);
                 if (!p) B6_SLOW_AFTER(t);
@@ -3313,7 +3347,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const Past before = pasts_[now];
             const uint16_t op = w_[w];
             bool second = false;
-            unsigned ways = u.odd; // (OPCODE)
+            unsigned ways = u.odd | (e.indexed >= 0 ? INDEXED : 0); // (OPCODE)
             const int from = e.end == Decoded::ALWAYS ? 1 : 0, to = e.end == Decoded::ON ? 0 : 1;
             for (int way = from; way <= to; way++) {
                 c->beginTiming020();
