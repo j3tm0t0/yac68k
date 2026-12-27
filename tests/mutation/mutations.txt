@@ -4382,11 +4382,10 @@
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: CPUSH does not fetch the next words again]
-- t020_.fetchCycles = 0;
+- unit060_->time_.ownFetch = true;          // src/m68060_timing.inc
 - }
-- if (MODEL == 6) unit060_->time_.ownFetch = true;
 - refetch();
-+ t020_.fetchCycles = 0;
++ unit060_->time_.ownFetch = true;
 + }
 @ m68040/cache_ops_test
 
@@ -4705,10 +4704,10 @@
 @ m68060/registers_test
 
 [MC68060: MOVEC writes bits that a register does not have]
-- *reg = rn & bits;
-- updateTranslate060();
-+ *reg = rn;
-+ updateTranslate060();
+- else *reg = rn & bits;
+- if (reg == &cacr_ && (rn & (CACR060_CABC
++ else *reg = rn;
++ if (reg == &cacr_ && (rn & (CACR060_CABC
 @ m68060/registers_test
 
 [MC68060: MOVEC writes the MMU registers in another order]
