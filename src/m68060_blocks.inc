@@ -39,8 +39,8 @@ namespace detail {
 
 // The calls from one Uop to the next are the last thing that each function does, so an optimizing compiler makes jumps of
 // them. Where it does not, the stack grows until the block engine returns to run(), so that is often (LONGEST).
-// Clang is told to where all arguments are in registers: with some on the stack, as on 32-bit ARM, it can stop with an
-// error
+// Clang is told to on x86-64 and 64-bit ARM; on others, as 32-bit ARM, it can stop with an error at a call that has
+// arguments on the stack
 #if defined(__has_cpp_attribute) && defined(__clang__) &&                                                              \
     (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64))
 #if __has_cpp_attribute(clang::musttail)
