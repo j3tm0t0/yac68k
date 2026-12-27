@@ -110,7 +110,7 @@ for each platform in the job summary. In one run (CI machines, so only a rough c
 
 ## Size and speed of the models
 
-The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, of version 1.2.1. For each model
+The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, of version 1.3.0. For each model
 and mode we counted the host instructions retired for 100 million emulated cycles with
 `/usr/bin/time -l ./yac68k_bench fixed MODE 100 MODEL`. This includes startup. Small differences of a few tenths
 of a percent can depend on the build and the run. Elapsed time also depends on the host and its load.
@@ -119,6 +119,33 @@ of a percent can depend on the build and the run. Elapsed time also depends on t
 ([Tests](testing.md)). A negative percentage means fewer host instructions for the same work. Compare fixed
 cycle counts only when the emulated cycles per instruction (cpi) agree. The suffix `c` enables caches, `m` enables
 the MMU with 4 KB pages and `cm` enables both.
+
+### 1.3.0 against 1.2.1
+
+Both builds include all models, and the mixed loop takes the same number of emulated cycles per instruction in both. The
+68060 has its tables of the time and registers of an opcode, and with memory for decoded instructions
+([Speed of the 68060](../README.md#speed-of-the-68060)) `run()` goes through its blocks while the instruction cache is
+on. The loop fits in the caches; a program that does not gains less.
+
+| Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | ---: | ---: | ---: |
+| 68000 | +2.3% | +1.1% | +0.6% |
+| 68010 | +2.4% | +1.3% | +0.5% |
+| 68020 | +0.6% | +0.2% | +0.2% |
+| 68020c | +0.4% | +0.3% | +0.1% |
+| 68030 | +0.7% | +0.4% | +0.2% |
+| 68030c | +0.3% | +0.3% | +0.2% |
+| 68030m | +0.5% | +0.3% | +0.2% |
+| 68040 | +0.8% | +0.8% | +0.4% |
+| 68040c | -0.9% | -0.8% | -0.9% |
+| 68040m | +0.2% | +1.3% | +0.7% |
+| 68040cm | -0.1% | -0.2% | +0.1% |
+| 68060 | -27.3% | -31.0% | -28.4% |
+| 68060c, without block memory | -28.7% | -28.9% | -25.4% |
+| 68060c, with block memory | -88.7% | -92.9% | -25.4% |
+| 68060m | -19.9% | -25.1% | -23.7% |
+| 68060cm, without block memory | -23.5% | -23.5% | -21.7% |
+| 68060cm, with block memory | -90.7% | -94.1% | -21.5% |
 
 ### 1.2.1 against 1.2.0
 
@@ -147,7 +174,7 @@ translation on, a page that was used before and an operand that takes one bus cy
 
 ### The 68060 in a build
 
-Adding `YAC68K_WITH_68060` to the same sources, with the other options unchanged:
+Adding `YAC68K_WITH_68060` to the sources of 1.2.1, with the other options unchanged:
 
 | Build before adding the 68060 | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
 | --- | --- | ---: | ---: | ---: |
@@ -193,21 +220,23 @@ million instructions of the mixed loop, rounded here to two decimals. The other 
 
 | Model | cpi | `run()`, through the Bus | `run()`, fast pages | `step()` |
 | --- | ---: | ---: | ---: | ---: |
-| 68000 | 8.28 | 117 | 94 | 148 |
-| 68010 | 8.00 | 159 | 138 | 208 |
-| 68020 | 5.85 | 281 | 240 | 323 |
+| 68000 | 8.28 | 120 | 95 | 149 |
+| 68010 | 8.00 | 162 | 139 | 208 |
+| 68020 | 5.85 | 282 | 241 | 323 |
 | 68020c | 4.71 | 214 | 204 | 286 |
-| 68030 | 5.71 | 321 | 282 | 365 |
+| 68030 | 5.71 | 323 | 283 | 365 |
 | 68030c | 4.07 | 296 | 289 | 371 |
-| 68030m | 5.71 | 442 | 322 | 404 |
-| 68040 | 2.86 | 348 | 271 | 368 |
-| 68040c | 1.86 | 366 | 362 | 457 |
-| 68040m | 2.86 | 523 | 371 | 467 |
-| 68040cm | 1.86 | 474 | 470 | 566 |
-| 68060 | 6.29 | 592 | 519 | 608 |
-| 68060c | 2.29 | 595 | 592 | 681 |
-| 68060m | 6.29 | 799 | 640 | 730 |
-| 68060cm | 2.29 | 722 | 719 | 808 |
+| 68030m | 5.71 | 443 | 322 | 404 |
+| 68040 | 2.86 | 350 | 273 | 369 |
+| 68040c | 1.86 | 363 | 358 | 453 |
+| 68040m | 2.86 | 523 | 375 | 470 |
+| 68040cm | 1.86 | 472 | 468 | 566 |
+| 68060 | 6.29 | 432 | 357 | 435 |
+| 68060c | 2.29 | 424 | 420 | 507 |
+| 68060c, with block memory | 2.29 | 67 | 42 | 507 |
+| 68060m | 6.29 | 640 | 479 | 556 |
+| 68060cm | 2.29 | 552 | 549 | 634 |
+| 68060cm, with block memory | 2.29 | 67 | 42 | 635 |
 
 ### Memory
 
@@ -225,12 +254,14 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,248 / 336 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 24,136 / 192 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 22,568 / 184 |
-| `libyac68k.a`, 68000 only | 331 KB | 350 KB |
-| `libyac68k.a`, 68000 only with the 68060 | - | 815 KB |
-| `libyac68k.a`, every model | 1,122 KB | 2,786 KB |
-| `libyac68k.a`, every model but the 68060 | - | 2,321 KB |
+| `libyac68k.a`, 68000 only | 331 KB | 351 KB |
+| `libyac68k.a`, 68000 only with the 68060 | - | 2,277 KB |
+| `libyac68k.a`, every model | 1,122 KB | 4,249 KB |
+| `libyac68k.a`, every model but the 68060 | - | 2,323 KB |
 
-With Apple Clang the `__text` section of `m68k.cpp.o` grew from 110,840 to 118,452 bytes (+6.9%) for the 68000 alone and
+The blocks of the 68060 make the library 1.5 MB larger since 1.2.1, also in a program that gives no memory for them.
+
+In 1.2.1, with Apple Clang, the `__text` section of `m68k.cpp.o` grew from 110,840 to 118,452 bytes (+6.9%) for the 68000 alone and
 from 1,191,888 to 1,263,112 bytes (+6.0%) for all models, compared with 1.2.0. On Linux arm64 with
 GCC 14.2 (`-std=c++11 -O3 -DNDEBUG -fno-exceptions -fno-rtti`), the `text` size reported by GNU `size` for
 the same object fell from 145,842 to 144,538 bytes (-0.9%) and from 1,474,927 to 1,456,263 bytes (-1.3%)

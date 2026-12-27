@@ -18,7 +18,7 @@ The 68060 gets faster, most of all with memory that the program gives it, and it
 - New: `M68060Unit::setBlockMemory(void* memory, size_t size)` and `M68060Unit::MIN_BLOCK_MEMORY`. With this memory `run()`
   keeps decoded instructions and goes through them while the instruction cache is on. The bus cycles, the clocks and the
   saved states are the same with it and without it; the README has two exceptions for Bus callbacks. Without the call nothing changes
-  ([README](README.md#speed-of-the-68060), #313, #316).
+  but the size: `libyac68k.a` with the 68060 is 1.5 MB larger on macOS arm64 ([README](README.md#speed-of-the-68060), #313, #316).
 - New: `BusClass::burstRead` and `burstWrite`, the wait states of the second to fourth cycle of a burst (68030, 68040,
   68060), apart from those of the first. The default `BusClass::SAME_WAITS` keeps the clocks as they were.
   `Cpu::extensionSize()` grows by 32 bytes ([README](README.md#mc68020), #322).
