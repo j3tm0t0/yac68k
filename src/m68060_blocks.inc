@@ -126,11 +126,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint64_t steps; // the fetches of the block, and of the jump
         uint32_t clk, target;
     };
-    // A block in the list of a line of the instruction cache (users_). Before the block: both change with the line
+    // A block in the list of a line of the instruction cache (users_), as offsets from this object; 0: none
     struct Use {
-        uint32_t next; // offset from this object, 0: none
-        int16_t line;  // -1: in no list, as the line has changed
-        uint16_t back; // the bytes from here to the block
+        uint32_t next, block;
+        int32_t line; // -1: in no list, as the line has changed
     };
     struct alignas(8) Block { // (as the Uops behind it: last_ has flags in the lowest bits)
         uint32_t gen;      // gen_ when it was made or checked last
@@ -149,9 +148,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Uop* uops() { return reinterpret_cast<Uop*>(this + 1); }
         const Uop* uops() const { return reinterpret_cast<const Uop*>(this + 1); }
         uint16_t* code() { return reinterpret_cast<uint16_t*>(reinterpret_cast<char*>(this) + codeAt); }
+        // Behind the words: the lines of the cache with them
         unsigned lines() const { return ((pc & 12) + 2u * words + 15) >> 4; }
-        // Before the block: the lines of the cache with its words
-        Use* uses() { return reinterpret_cast<Use*>(this) - lines(); }
+        Use* uses() { return reinterpret_cast<Use*>(code() + words); }
         const uint16_t* code() const { return reinterpret_cast<const uint16_t*>(reinterpret_cast<const char*>(this) + codeAt); }
     };
     static Block* blockOf(const Uop* u) { return reinterpret_cast<Block*>(const_cast<Uop*>(u - u->at)) - 1; }
@@ -2987,7 +2986,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     void dropLine(int n) {
         for (uint32_t at = users_[n]; at;) {
             Use& e = *reinterpret_cast<Use*>(reinterpret_cast<char*>(this) + at);
-            reinterpret_cast<Block*>(reinterpret_cast<char*>(&e) + e.back)->gen = 0;
+            reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + e.block)->gen = 0;
             e.line = -1;
             at = e.next;
         }
@@ -3016,7 +3015,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             const unsigned end = 8 * j + 8 < before + k.words ? 8 * j + 8 : before + k.words;
             for (unsigned i = j ? 8 * j : before; i < end; i += 2)
                 if (line[(i & 7) >> 1] != longAt(code + (i - before))) return NEVER;
-            uses[j].line = (int16_t)l;
+            uses[j].line = l;
             uses[j].next = users_[l];
             users_[l] = offset(&uses[j]);
         }
@@ -3273,11 +3272,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         k.jumped = fetched(k.base ? 2 : 1, atc);
         const unsigned uops = i + open;
         k.codeAt = (uint16_t)(sizeof(Block) + uops * sizeof(Uop) + (open ? 1 : 2) * sizeof(Way));
-        const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + UNIT - 1) & ~(size_t)(UNIT - 1);
-        const size_t before = (k.lines() * sizeof(Use) + UNIT - 1) & ~(size_t)(UNIT - 1);
-        if ((size_t)(top_ - free_) < before + size) return full_ = true, nullptr;
-        Block* const b = reinterpret_cast<Block*>(free_ + before);
-        free_ += before + size;
+        const size_t size = (k.codeAt + k.words * sizeof(uint16_t) + k.lines() * sizeof(Use) + UNIT - 1) & ~(size_t)(UNIT - 1);
+        if ((size_t)(top_ - free_) < size) return full_ = true, nullptr;
+        Block* const b = reinterpret_cast<Block*>(free_);
+        free_ += size;
         *b = k;
         for (unsigned j = 0; j < uops; j++) {
             b->uops()[j] = u_[j];
@@ -3294,7 +3292,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int way = 0; way < 2 - open; way++) wayOf(b->uops() + uops - 1, way) = ways[way];
         for (unsigned j = 0; j < k.words; j++) b->code()[j] = w_[j];
         for (unsigned j = 0; j < k.lines(); j++) {
-            b->uses()[j].back = (uint16_t)((k.lines() - j) * sizeof(Use));
+            b->uses()[j].block = offset(b);
             b->uses()[j].line = -1;
         }
         current(c, *b); // (it is, if all of its lines are there)
