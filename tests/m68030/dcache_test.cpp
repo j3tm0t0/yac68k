@@ -1081,9 +1081,9 @@ void testBurst() {
         check(name, "cached under the logical address", rd(m.cpu, 4, 0x12040), mem.get(0x13040, 4));
         same("burst: translated, a hit", calls(), "");
     }
-    // The time: each beat is a bus cycle with the wait states of read32. Five of them per cycle: a burst has three
-    // cycles more than the read without CBREQ, so 15 clocks more of them
-    {
+    // The time: each beat is a bus cycle with the wait states of read32, or burstRead. Five of them per cycle: a burst has
+    // three cycles more than the read without CBREQ, so 15 clocks more of them
+    for (int more : {-1, 0, 2}) {
         const char* name = "burst: the time of the beats";
         uint64_t extra[2];
         for (int dbe = 0; dbe < 2; dbe++) {
@@ -1095,6 +1095,7 @@ void testBurst() {
                 c.portWidth = 32;
                 c.termination = 2;
                 c.waits.read32 = (uint8_t)(w ? 5 : 0);
+                if (w && more >= 0) c.burstRead = (uint8_t)more;
                 check(name, "setBusClass()", m.cpu.setBusClass(1, c), true);
                 const uint64_t before = m.cpu.cycles();
                 rd(m.cpu, 4, D32 + 0x48);
@@ -1102,7 +1103,7 @@ void testBurst() {
             }
             extra[dbe] = t[1] - t[0];
         }
-        check(name, "the wait states of three more cycles", (unsigned long)(extra[1] - extra[0]), 15);
+        check(name, "the wait states of three more cycles", (unsigned long)(extra[1] - extra[0]), more < 0 ? 15 : 3 * (unsigned long)more);
     }
 }
 

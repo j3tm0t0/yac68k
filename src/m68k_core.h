@@ -182,7 +182,7 @@ public:
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
-        const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
+        const uint8_t* waits; // the class's 8 wait states (ExtHeader::classWaits), or nullptr without an extension block
         int inhibit;          // BusClass::cacheInhibit, 0 without an extension block
         int termination;      // BusClass::termination, 0 without an extension block
     };
@@ -307,6 +307,7 @@ public:
         int clocks, rest;     // of its row; those that an FP instruction goes on beside the next ones
         unsigned flags, uses; // Row060::flags; the registers used for addresses
     };
+    void predict060(uint32_t pc, bool taken);
     YAC68K_ALWAYS_INLINE int decideBranch060(const Fact060& known, Ended060& e);
     YAC68K_ALWAYS_INLINE int decideVaries060(const Fact060& known, Ended060& e);
     int decide060(const Fact060& f, Ended060& e) { return f.varies == Fact060::BRANCH ? decideBranch060(f, e) : decideVaries060(f, e); }

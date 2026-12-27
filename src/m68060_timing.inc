@@ -19,10 +19,10 @@
 //      Buffered writes and pushes use the bus beside the instruction: a cycle on the path waits until they are done.
 //   2. A misaligned operand in a cached page: 1 clock for a read, 2 for a write or read-modify-write (10.2, 5.).
 //   3. An instruction that synchronizes the pipeline (10.2, 6.) waits first until the bus is free.
-//   4. Branches (Tables 10-17, 10-18): with the branch cache off (CACR EBC = 0) the columns "not predicted". With it
-//      on, an estimate without its state: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc
-//      backward that is taken and one forward that is not; the others as predicted incorrectly.
-//   5. Two instructions in a row never take 0 clocks together, so that run() always goes on.
+//   4. Branches (Tables 10-17, 10-18): with the branch cache off (CACR EBC = 0), or without an entry in it, the columns
+//      "not predicted"; else as the entry predicts (predict060()).
+//   5. A branch that takes 0 clocks is folded on what is before it (10-8: one or two instructions), but not on another
+//      branch: then it takes 1. So run() always goes on.
 //   6. With PCR ESS set, an instruction that passes the dispatch tests 2 to 6 of 10.1 goes beside the one before and
 //      takes 0 clocks (test 1 always passes: 10.2, 2.). Otherwise a register that the dispatch before changed and that
 //      it uses for an address stalls it as 10.2 (3.) says (dispatch060()).
@@ -50,12 +50,21 @@
 // fact060()) also run at the end of an instruction if more decides (decideVaries060()).
 //
 // Timing020 (t020_) has the counts of the unit; data: the clocks that the bus cycles add (1. and 2.); carry: bit 0 set
-// if the last instruction took 0 clocks. M68060Unit::time_ has the rest.
+// if the last instruction was a branch that took 0 clocks and the next one can be one too. M68060Unit::time_ has the rest.
 
 #include "m68060_timing_data.inc"
 
 namespace m68k {
 namespace detail {
+
+// Whether JMP or JSR goes to an address that its words give: xxx.W, xxx.L or (d16,PC). Only those are in the branch cache
+// (Table 10-18: the others take the same time whatever is predicted)
+static bool fixedJump060(uint16_t op) { return (op & 0x3f) >= 0x38 && (op & 0x3f) <= 0x3a; }
+
+// Whether op can be a branch that takes 0 clocks: Bcc, BRA and those JMP
+static bool folds060(uint16_t op) {
+    return ((op >> 12) == 6 && (op & 0x0f00) != 0x0100) || ((op & 0xffc0) == 0x4ec0 && fixedJump060(op));
+}
 
 // How a row finds its cell (Row060::how)
 enum : uint8_t {
@@ -478,7 +487,8 @@ template <int MODEL> void Core<MODEL>::timedCycle060(const CycleClass& c, int n,
     Timing060& m = unit060_->time_;
     const uint8_t old = m.kind;
     m.kind = kind;
-    chargeCycle(c, n, write);
+    if (kind == Timing060::LINE_REST) busCycle020(c.waits ? c.waits[write ? 7 : 6] : 0, write);
+    else chargeCycle(c, n, write);
     m.kind = old;
 }
 
@@ -507,10 +517,10 @@ struct Given060 {
     uint8_t ixKind[2] = {0, 0}, ixReg[2] = {0, 0};
     bool ixSlow[2] = {false, false}, ixNoBase[2] = {false, false};
     // What it did: Timing020::var and n; the reads of a unit whose row has them, the table searches; backward: JMP or
-    // JSR to a lower address. ebc: the branch cache is on
+    // JSR to a lower address. predicted: correctly
     uint16_t n = 0;
     uint8_t var = 0, ownReads = 0, walks = 0;
-    bool backward = false, ebc = false;
+    bool backward = false, predicted = false;
 };
 
 template <int MODEL> Given060 Core<MODEL>::given060() const {
@@ -530,7 +540,7 @@ template <int MODEL> Given060 Core<MODEL>::given060() const {
     g.ownReads = m.ownReads;
     g.walks = m.walks;
     g.backward = (int32_t)(pc_ - frameInstr_) <= 0;
-    g.ebc = (cacr_ & CACR060_EBC) != 0;
+    g.predicted = m.predicted == Timing060::CORRECTLY;
     return g;
 }
 
@@ -641,14 +651,16 @@ static int fpTime060(uint16_t op, const Given060& g, bool& beside) {
 
 // Bcc, BRA, BSR, DBcc, FBcc. The columns of Table 10-17: not predicted forward taken, not taken, backward taken, not
 // taken; predicted correctly taken, not taken; predicted incorrectly
-static YAC68K_ALWAYS_INLINE int branchTime060(const Row060& r, bool taken, bool backward, bool ebc) {
+static YAC68K_ALWAYS_INLINE int branchTime060(const Row060& r, bool taken, bool backward, int predicted) {
     int c;
-    if (!ebc)
-        c = (backward ? 2 : 0) + !taken;
-    else if (r.a) // BRA, BSR
-        c = 4;
+    if (r.a && predicted == Timing060::INCORRECTLY) // BRA, BSR: an entry of another branch that was there
+        c = backward ? 2 : 0;
+    else if (predicted == Timing060::CORRECTLY)
+        c = taken ? 4 : 5;
+    else if (predicted == Timing060::INCORRECTLY)
+        c = 6;
     else
-        c = backward == taken ? (taken ? 4 : 5) : 6;
+        c = (backward ? 2 : 0) + !taken;
     return r.cells[c];
 }
 
@@ -690,7 +702,7 @@ static int rowTime060(const Row060& r, uint16_t op, const Given060& g, int& rest
         const int k = eaKind060(f, 0, g);
         const bool fixed = k == EA060_D16PC || k == EA060_ABSW || k == EA060_ABSL;
         const uint16_t* cells = jump060[r.b + (fixed ? (k == EA060_D16PC ? 0 : 1) : 2)];
-        clocks = cells[g.ebc ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
+        clocks = cells[g.predicted && fixed ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
                              : g.backward ? T60_JUMP_C_NOT_PREDICTED_BACKWARD_TAKEN
                                           : T60_JUMP_C_NOT_PREDICTED_FORWARD_TAKEN] +
                  eaTime060(f, 0, g);
@@ -1306,8 +1318,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks
     Timing060& m = unit060_->time_;
     if (!m.synced) sync060(flags); // an exception: at its end
     int time = clocks + t.data;
-    if (time == 0 && (t.carry & 1)) time = 1; // two in a row never take 0 together
-    t.carry = (uint8_t)(time == 0);
+    if (time == 0 && (t.carry & 1)) time = 1; // two branches in a row never take 0 together
+    t.carry = (uint8_t)(time == 0 && flow_ && folds060(ird_)); // (one beside another instruction takes 0 too)
     cycles_ += (uint64_t)time;
     t.data = 0; // counted: an access error after the unit (finishWrites060(), needOpcode040()) adds it no more
     t.counting = false;
@@ -1325,16 +1337,18 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr060(const Fa
 }
 
 // The dispatch of the instruction t020_.op with the facts known, after or as if after its execution: returns its
-// clocks. This one for Bcc, BRA, BSR, DBcc and FBcc (Fact060::BRANCH): whether it branched, its direction and EBC
-// decide
+// clocks. This one for Bcc, BRA, BSR, DBcc and FBcc (Fact060::BRANCH): whether it branched, its direction and what the
+// branch cache said (Timing060::predicted) decide
 template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::decideBranch060(const Fact060& known, Ended060& e) {
     const bool backward = t020_.var != 0;
-    e.clocks = branchTime060(rows060[known.clocks], flow_, backward, (cacr_ & CACR060_EBC) != 0);
+    const int predicted = unit060_->time_.predicted;
+    e.clocks = branchTime060(rows060[known.clocks], flow_, backward, predicted);
     e.rest = 0;
     e.flags = known.row;
     e.uses = (unsigned)known.base << 8;
-    // A Bcc forward that is not taken (not predicted, or as the estimate predicts it) allows one beside it (10-6, 1)
-    const int allows = (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
+    // A Bcc that is not taken allows one beside it if that was predicted, or if it was not predicted and is forward (10-6, 1)
+    const bool expected = predicted == Timing060::CORRECTLY || (predicted == Timing060::NOT_PREDICTED && !backward);
+    const int allows = (known.flags & Fact060::BCC) && !flow_ && expected ? Fact060::FIRST : 0;
     return dispatch060(known, 0, 0, e.clocks, allows);
 }
 
@@ -1365,15 +1379,48 @@ template <int MODEL> YAC68K_ALWAYS_INLINE int Core<MODEL>::decideVaries060(const
     return dispatch060(f, index, slow, e.clocks);
 }
 
+// The branch or jump at pc ends: what the branch cache (UM60 5.11) said about it, in Timing060::predicted, and what it
+// notes. The manual says only that it has 256 entries, 4 to a set, and "a five-state prediction model based on past
+// execution history". The choices here: the five states are no entry, and a count from 0 to 3 that steps up when the
+// branch is taken and down when it is not; from 2 on it is predicted as taken. Only a branch that is taken gets an entry,
+// with 3. The set has the number of the address bits 7-2; an entry that is not valid is taken first, then each in turn
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::predict060(uint32_t pc, bool taken) {
+    M68060Unit& u = *unit060_;
+    Timing060& m = u.time_;
+    m.predicted = Timing060::NOT_PREDICTED;
+    if (!(cacr_ & CACR060_EBC)) return;
+    const uint32_t tag = M68060Unit::branchTag(pc, sflag_);
+    uint32_t* const set = u.branches_ + M68060Unit::branchSet(pc);
+    int free = -1;
+    for (int i = 3; i >= 0; i--) {
+        const uint32_t e = set[i];
+        if ((e & ~(uint32_t)M68060Unit::BRANCH_COUNT) == tag) {
+            const uint32_t n = e & M68060Unit::BRANCH_COUNT;
+            m.predicted = (n >= 2) == taken ? Timing060::CORRECTLY : Timing060::INCORRECTLY;
+            if (taken ? n < 3 : n > 0) set[i] = taken ? e + 1 : e - 1;
+            return;
+        }
+        if (!e) free = i;
+    }
+    if (!taken) return;
+    if (free < 0) {
+        free = u.branchCounter_;
+        u.branchCounter_ = (uint8_t)((free + 1) & 3);
+    }
+    set[free] = tag | 3;
+}
+
 // The end of a branch, and of another instruction if more than the opcode decides
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endBranch060(const Fact060& known) {
     Ended060 e;
+    predict060(frameInstr_, flow_);
     const int clocks = decideBranch060(known, e);
     charge060(clocks, e.flags, e.rest);
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::endVaries060(const Fact060& known) {
     Ended060 e;
+    if ((t020_.op & 0xff80) == 0x4e80 && fixedJump060(t020_.op)) predict060(frameInstr_, true);
     const int clocks = decideVaries060(known, e);
     charge060(clocks, e.flags, e.rest);
 }

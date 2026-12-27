@@ -4382,11 +4382,10 @@
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: CPUSH does not fetch the next words again]
-- t020_.fetchCycles = 0;
+- unit060_->time_.ownFetch = true;          // src/m68060_timing.inc
 - }
-- if (MODEL == 6) unit060_->time_.ownFetch = true;
 - refetch();
-+ t020_.fetchCycles = 0;
++ unit060_->time_.ownFetch = true;
 + }
 @ m68040/cache_ops_test
 
@@ -4705,10 +4704,10 @@
 @ m68060/registers_test
 
 [MC68060: MOVEC writes bits that a register does not have]
-- *reg = rn & bits;
-- updateTranslate060();
-+ *reg = rn;
-+ updateTranslate060();
+- else *reg = rn & bits;
+- if (reg == &cacr_ && (rn & (CACR060_CABC
++ else *reg = rn;
++ if (reg == &cacr_ && (rn & (CACR060_CABC
 @ m68060/registers_test
 
 [MC68060: MOVEC writes the MMU registers in another order]
@@ -5171,12 +5170,13 @@
 @ m68060/cache_test
 
 [MC68060 caches: loadState() leaves the caches]
-- if (is060(model_)) unit060_->clearCaches();
+- if (is060(model_)) unit060_->clearCaches(), unit060_
++ if (is060(model_)) unit060_
 @ m68060/cache_test
 
 [MC68LC060, MC68EC060 caches: loadState() leaves the caches]
-- if (is060(model_)) unit060_->clearCaches();
-+ if (model_ == Model::M68060) unit060_->clearCaches();
+- if (is060(model_)) unit060_->clearCaches(), unit060_
++ if (model_ == Model::M68060) unit060_->clearCaches(), unit060_
 @ m68060/cache_test
 
 [MC68LC060, MC68EC060 caches: hasDirtyCacheLines() is false]
@@ -7288,7 +7288,7 @@
 [68060 fast path: a new entry keeps what was known of the old one]
 - u.known_[unit][i] = 0;
 - hit = true;
-+ hit = true;
++
 @ m68060/fast_path_test
 
 [68060 fast path: a known entry before TC and the TTRs change]
@@ -8261,8 +8261,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: the fetch again after CINV and CPUSH costs]
-- if (MODEL == 6) unit060_->time_.ownFetch = true;
-+ if (MODEL == 6) unit060_->time_.ownFetch = false;
+- unit060_->time_.ownFetch = true;
++ unit060_->time_.ownFetch = false;
 @ m68060/timing_rules_test
 
 [MC68060 timing: a pair while a data line fills]
@@ -9567,7 +9567,7 @@
 @ m68060/timing_rules_test
 
 [MC68060 facts: a Bcc that falls through has none beside it]
-- const int allows = (known.flags & Fact060::BCC) && !flow_ && !backward ? Fact060::FIRST : 0;
+- const int allows = (known.flags & Fact060::BCC) && !flow_ && expected ? Fact060::FIRST : 0;
 + const int allows = 0;
 @ m68060/timing_rules_test
 
@@ -9589,3 +9589,94 @@
 - return 2 + eaWords060(f, list ? 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)) : 2);
 + return 2 + eaWords060(f, 2 * ((list & 1) + (list >> 1 & 1) + (list >> 2)));
 @ m68060/facts_test
+
+[68060 branch cache: a count of 1 predicts as taken]
+- m.predicted = (n >= 2) == taken ? Timing060::CORRECTLY
++ m.predicted = (n >= 1) == taken ? Timing060::CORRECTLY
+@ m68060/branch_cache_test
+
+[68060 branch cache: a taken branch sets the count to 3]
+- set[i] = taken ? e + 1 : e - 1;
++ set[i] = taken ? (e | 3) : e - 1;
+@ m68060/branch_cache_test
+
+[68060 branch cache: a branch that is not taken gets an entry]
+- if (!taken) return;
+- if (free < 0) {
++ if (free < 0) {
+@ m68060/branch_cache_test
+
+[68060 branch cache: a new entry has the count 2]
+- set[free] = tag | 3;
++ set[free] = tag | 2;
+@ m68060/branch_cache_test
+
+[68060 branch cache: CUBC clears all, CABC only user entries]
+- u.clearBranches(!(rn & CACR060_CABC))
++ u.clearBranches(!(rn & CACR060_CUBC))
+@ m68060/branch_cache_test
+
+[68060 branch cache: CINV and CPUSH of the data cache clear it]
+- if (op & 0x80) unit060_->clearBranches();
++ if (op & 0x40) unit060_->clearBranches();
+@ m68060/branch_cache_test
+
+[68060 branch cache: a free entry is not the first one]
+- if (!e) free = i;
++ if (!e && free < 0) free = i;
+@ m68060/branch_cache_test
+
+[68060 clocks: two branches in a row take 0 clocks]
+- if (time == 0 && (t.carry & 1)) time = 1;
++
+@ m68060/branch_cache_test
+
+[68060 blocks: the way that was predicted goes on as after a wrong prediction]
+- if (!b->follows(n, k->after[WAY]) && (WAY || u->xs != BACKWARD)) {
++ if (!b->follows(n, k->after[WAY]) && WAY && u->xs != BACKWARD) {
+@ m68060/blocks_test
+
+[68060 blocks: a way out of a loop that is kept is not checked]
+- if (CACHE == BACKWARD && w.next->past != b->cur_->after[0]) w.next = &b->nowhere_;
++
+@ m68060/blocks_test
+
+[68060 blocks: every block is the same after a branch of 0 clocks]
+- k.folds = folds060(w_[k.base]);
++ k.folds = false;
+@ m68060/blocks_test
+
+[68060 Cache060State: a state of version 1 keeps the branch cache]
+- unit060_->branches_[i] = branches ? s.branches.entry[i] : 0;
++ if (branches) unit060_->branches_[i] = s.branches.entry[i];
+@ m68060/branch_cache_test
+
+[68060 Cache060State: an entry of the branch cache twice in a set is accepted]
+- if (e && !((b.entry[k] ^ e) & ~3u)) return false;
++
+@ m68060/branch_cache_test
+
+[BusClass::burstRead: the 68030 does not use it]
+- cycles_ += 1 + (uint64_t)c.waits[6];
++ cycles_ += 1 + (uint64_t)c.waits[2];
+@ m68030/dcache_test
+
+[BusClass::burstRead and burstWrite: the 68040 does not use them]
+- c.waits[first ? (write ? 5 : 2) : (write ? 7 : 6)]
++ c.waits[write ? 5 : 2]
+@ m68060/burst_waits_test
+
+[BusClass::burstWrite: SAME_WAITS means those of the reads]
+- d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.write32 : c.burstWrite;
++ d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.read32 : c.burstWrite;
+@ m68060/burst_waits_test
+
+[68060 blocks: a line of instructions has the wait states of its first long word]
+- waits = e.waits ? e.waits[2] + 3u * e.waits[6] : 0;
++ waits = e.waits ? 4u * e.waits[2] : 0;
+@ m68060/blocks_test
+
+[68060 blocks: a line of data has the wait states of its first long word]
+- g.rest = k.waits ? k.waits[write ? 7 : 6] : 0;
++ g.rest = k.waits ? k.waits[write ? 5 : 2] : 0;
+@ m68060/blocks_test

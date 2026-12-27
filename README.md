@@ -296,7 +296,9 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   ```
 
   The wait states of a class are added once per bus cycle, by its size (1, 2, or 3 and 4 bytes), also for fast pages
-  and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
+  and TAS. The second to fourth cycle of a burst (a line of the 68040 or 68060, MOVE16, a burst of the 68030) have those
+  of `burstRead` or `burstWrite` instead, by default the same as the first cycle: memory with 5 wait states for the first
+  long word and 1 for the others has `waits.read32 = 5` and `burstRead = 1`. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
   68030 a class's `cacheInhibit` is the CIIN input of its pages, on the 68040 their TCI input; its `termination` says
   how the devices end a bus cycle: 0 (the default) asynchronous, 1 synchronous, 2 synchronous with bursts, the last two
   only with `portWidth` 32 (`setBusClass()` returns false otherwise). The 68030 bursts with 2 (see the 68030 below),
@@ -306,7 +308,7 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
   part of `CpuState`, stays set across `setModel()`, and the 68000 and 68010 ignore it (the 68030 and 68040 use it
-  as the 68020 does). `extensionSize(0)` is about 650 bytes, each detail block 4.4 KB with 32-bit pointers (8.4 KB with
+  as the 68020 does). `extensionSize(0)` is about 680 bytes, each detail block 4.4 KB with 32-bit pointers (8.4 KB with
   64-bit).
 
 #### What is exact and what is approximate
@@ -917,7 +919,7 @@ Approximate or missing:
       invalidated when no cache fill runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
       later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
       read again (without CBREQ), where a bus error is the exception.
-    - Each further cycle of a burst takes 1 clock and the wait states of `read32` ([Time of the
+    - Each further cycle of a burst takes 1 clock and the wait states `burstRead`, by default those of `read32` ([Time of the
       68030](#time-of-the-68030)).
   - Data writes do not change the instruction cache: changed code runs stale until CI,
     CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
@@ -1651,8 +1653,8 @@ Approximate or missing:
   the bus beside the instructions, two instructions at once with ESS and the stalls of 10.2. They are an estimate: the
   manual has no example with a total to compare with.
 - The two pipelines and the branch cache. Each instruction ends before the next one starts; only the time counts two
-  of them as one dispatch. The branch cache has no state: EBC in the CACR chooses the columns of the branch times, CABC
-  and CUBC do nothing, and BPE in the fault status long word is never set.
+  of them as one dispatch. The branch cache only decides how long branches take ([time](#time-of-the-68060)): no
+  instruction is fetched because of it, and BPE in the fault status long word is never set.
 - The store buffer and the push buffer. The order of the writes on the bus is that of the program, with ESB too; the
   time counts them beside the instructions. What a program sees of the buffers, the access error after the
   instruction, is there.
@@ -1699,7 +1701,7 @@ Approximate or missing:
 #### The caches of the 68060 and the store buffer
 
 - CACR has EDC (bit 31), NAD (30), ESB (29), DPI (28), FOC (27), EBC (23), EIC (15), NAI (14) and FIC (13); CABC and
-  CUBC read 0.
+  CUBC read 0; a write of 1 clears the branch cache, CUBC only its entries of user mode.
 - Caches (UM60 section 5) as on the 68040, but 8 Kbytes each, with these differences:
   - One dirty bit for a line.
   - A write-through access, a read too, that hits a dirty line pushes it first; the line stays valid (UM60 5-10).
@@ -1712,8 +1714,8 @@ Approximate or missing:
   `Cpu::hasDirtyCacheLines()` says whether memory has old data anywhere. The snooping of the chip is less: it only
   invalidates, for reads too, and gives no guarantee for copyback pages (UM60 5-10).
 - A `Cpu` that becomes a 68060 has empty caches, and so has one after `loadState()`; a reset leaves the contents.
-  `Cache060State` saves them, with the dirty lines and what the clocks of the next instruction need (about 20
-  Kbytes).
+  `Cache060State` saves them, with the dirty lines, the branch cache and what the clocks of the next instruction need (about
+  21 Kbytes).
 - The store buffer (ESB) and the push buffer decide what a bus error on a write does: see [access
   errors](#access-errors-of-the-68060). With ESB, writes to all pages but the cache-inhibited precise ones are buffered.
 - Choices:
@@ -1907,8 +1909,7 @@ code only the long word with its first word counts for that (UM60 Figure 8-1).
 
 Each instruction takes the time of its row in the tables of 10.4 to 10.15 (UM60 section 10, #200), which assume that
 every access hits in the ATCs and caches, and these. The clocks are an estimate: the manual has no example with a total
-to compare with, and the chip's pipelines (four stages before the OEP, a branch cache with its own state) are not
-modelled.
+to compare with, and the chip's pipelines (four stages before the OEP) are not modelled.
 
 - Bus cycles on the path of the instruction add the times of 10.3 with w = 2 + the wait states: a line of instructions
   w + x + y + z (each of x, y, z = 1 + the wait states), the first long word of a data line 2 + w (the rest goes on
@@ -1960,13 +1961,19 @@ modelled.
   its result, by its opcode and extension word and whether or not its value changes: also MULx.L, DIVx.L, MOVEM,
   MOVEC, MOVES, the bit fields, DBcc, CAS (Dc), MOVE USP,An, UNLK, RTD, PLPA (An) and FMOVE of FPIAR; and A7 after
   MOVE to SR and ANDI, EORI and ORI to SR, whose new S may select the other stack pointer.
-- Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
-  cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
-  taken and one forward that is not; the others as predicted incorrectly.
+- Branches (Tables 10-17, 10-18): with EBC in the CACR off, or without an entry in the branch cache, the columns "not
+  predicted"; otherwise as the entry predicts. The manual (UM60 5.11) gives 256 entries, four to a set, and a "five-state
+  prediction model"; the rest is a choice: the five states are no entry and a count from 0 to 3, which steps up when the
+  branch is taken and down when it is not, and from 2 on the branch is predicted as taken. Only a branch that is taken
+  gets an entry, with 3. The set is that of the address bits 7-2, an entry belongs to one address in one mode (user or
+  supervisor), and in a full set the one whose number is next is replaced; all sets count together. Bcc, BRA, BSR,
+  DBcc, FBcc, and JMP and JSR to xxx.W, xxx.L or (d16,PC) use it. CABC, CUBC, CINV and CPUSH of the instruction cache,
+  and `loadState()` clear it; with EBC off it keeps its entries.
+- A branch of 0 clocks goes with what is before it, one instruction or two (UM60 10-8), but not with another branch: the
+  second one takes 1 clock. So `run()` always goes on.
 - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there takes
   that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt. Vector 61 takes the row
-  Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds its broadcast cycle. Two instructions in a row
-  never take 0 clocks together, so that `run()` always goes on.
+  Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds its broadcast cycle.
 - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
   is busy with buffered writes, the time the FPU is busy) is not in `CpuState`: `loadState()`, `setRegisters()`,
   `reset()`, a halt, a change of model and every exception clear it, so the clocks after them depend only on the
@@ -2342,7 +2349,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
   | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, the state of LOCK, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
-  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines, and what one instruction leaves for the clocks of the next; about 20 Kbytes |
+  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines, the branch cache, and what one instruction leaves for the clocks of the next; about 21 Kbytes. `VERSION` 2; one of version 1 (yac68k 1.2) loads too, with an empty branch cache |
   | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 
   With them, a 68030, 68040 or 68060 continues exactly as without the interruption: the same bus cycles, table searches
