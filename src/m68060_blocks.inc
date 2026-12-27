@@ -219,7 +219,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         uint32_t pc, past;
         Block* block; // or nowhere_
     };
-    enum : uint32_t { FOUNDS = 512 };
+    enum : uint32_t { FOUNDS = 2048 };
     Found found_[FOUNDS];
     struct Later { // after(): key: past, and from bit 16 the stall + 1 or 0; NO_PAGE: none
         uint32_t key, past;
@@ -2366,7 +2366,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         Block* const k = b->cur_;
         if (!WAY && k->noFall) B6_LEAVE;
         Way& w = wayOf(u, WAY);
-        if (!open(b, w) || w.next->past != k->slow[WAY]) {
+        if (w.next->past != k->slow[WAY] || !(open(b, w) || b->again(c, w))) {
             const uint32_t to = WAY ? w.target : k->pc + 2u * ((unsigned)k->fall - k->base);
             b->hint_.next = nullptr;
             Block* const n = b->find(c, to, k->slow[WAY]);
