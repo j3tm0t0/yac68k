@@ -214,6 +214,13 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     };
     enum : uint32_t { NONES = 256, NO_OP = 0x10000 };
     None none_[NONES];
+    // What find() has found last: near together, while the blocks and table_ are far apart
+    struct Found {
+        uint32_t pc, past;
+        Block* block; // or nowhere_
+    };
+    enum : uint32_t { FOUNDS = 512 };
+    Found found_[FOUNDS];
     uint32_t noOp_; // make(): as None::op
     Page pages_[2][PAGES]; // for reads, for writes
     uint32_t miss_;        // the key of the read for which place() has just found no line, or NO_PAGE
@@ -281,7 +288,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
         for (int i = 0; i < Unit6::LINES; i++) users_[i] = 0;
         for (uint32_t i = 0; i <= pastMask_; i++) pasts_[i].used = 0;
+<<<<<<< ours
         miss_ = NO_PAGE;
+=======
+        for (uint32_t i = 0; i < FOUNDS; i++) found_[i].pc = 1, found_[i].block = &nowhere_;
+>>>>>>> theirs
         for (uint32_t i = 0; i < NONES; i++) none_[i].pc = 1;
         for (int unit = 0; unit < 2; unit++) {
             pagesUsed_[unit] = ~0u;
@@ -3000,8 +3011,15 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     bool seen(uint32_t pc) const { return seen_[(pc >> 1) & (SEEN - 1)] == seenTag(pc); }
     // The block for the instruction at pc after past; nullptr: none (yet)
     YAC68K_NOINLINE Block* find(Core* c, uint32_t pc, uint16_t past) {
-        Block* best = nullptr; // the longest
         const uint32_t x = hash(pc, past, cfg_);
+        Found& f = found_[x >> 7 & (FOUNDS - 1)];
+        if (f.pc == pc && f.past == past && f.block->gen == gen_ && !more(c, *f.block)) return f.block;
+        Block* const k = search(c, pc, past, x);
+        if (k) f.pc = pc, f.past = past, f.block = k;
+        return k;
+    }
+    Block* search(Core* c, uint32_t pc, uint16_t past, uint32_t x) {
+        Block* best = nullptr; // the longest
         for (uint32_t link = table_[place(x)], next; link; link = next) {
             Block* const k = at(link);
             next = k->chain;
