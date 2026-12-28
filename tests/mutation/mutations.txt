@@ -10275,3 +10275,130 @@
 - if (busy(c) || (c->pc_ & 1) || c->cycles_ < 256) {
 + if (busy(c) || c->cycles_ < 256) {
 @ m68030/blocks_test
+
+[68030 blocks: a bus error in a direct call finds the state of the instruction before]
+- if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
+@ m68030/blocks_test
+
+[68030 blocks: a callback that ends a block in a direct read: without what the read leaves]
+- allOf(c, (uint32_t)r.v);
++ b->fault = nullptr;
+@ m68030/blocks_test
+
+[68030 blocks: a bus error in the write of a MOVE: the operand read is not in the log]
+- c->noteRead020(k.read);
+@ m68030/blocks_test
+
+[68030 blocks: a bus error in a direct write: the snapshot has the flags after it]
+- for (int i = 0; i < 4; i++) c->snapFlags_[i + 1] = flags[i];
++ ;
+@ m68030/blocks_test
+
+[68030 blocks: a direct read of a cachable page does not fill the data cache]
+- (WR || !(f & DATA) || (p.kind & NO_FILL))
++ true
+@ m68030/blocks_test
+
+[68030 blocks: an odd word is one call of the Bus]
+- if (YAC68K_UNLIKELY((a >> 24) || (a & (S - 1)))) return false;
++ if (a >> 24) return false;
+@ m68030/blocks_test
+
+[68030 blocks: a word on an 8-bit port is one call of the Bus]
+- 8 << n <= k.width ?
++ true ?
+@ m68030/blocks_test
+
+[68030 blocks: a direct write leaves the old value in the data cache]
+- if (f & DATA) c->template dcWriteEntry<S>(a, v, (int)b->fc_);
+@ m68030/blocks_test
+
+[68030 blocks: the direct write of a MOVE leaves the old value in the data cache]
+- if (f & DATA) c->template dcWriteEntry<S>(t, got, (int)b->fc_);
+@ m68030/blocks_test
+
+[68030 blocks: a bus error in a direct call: the snapshot has An after (An)+]
+- if (k.an) *k.an -= k.by;
+@ m68030/blocks_test
+
+[68030 blocks: a direct call without the clock of an asynchronous cycle]
+- (k.termination == 0 ? 1 : 0); // (as
++ 0; // (as
+@ m68030/blocks_test
+
+[68030 blocks: the instruction word after MOVE to -(An) with a bus error]
+- c->curOp_ = curOp;
+- c->cycles_ = now;
++ c->cycles_ = now;
+@ m68030/blocks_test
+
+[68030 blocks: a callback that ends a block in the direct write of a MOVE: without what the write leaves]
+- if (f & DATA) c->template dcWriteEntry<S>(t, got, (int)b->fc_);
+- callWrite<S>(c, b, t, got);
+- const bool clean = b->clean(c);
+- if (YAC68K_UNLIKELY(!clean)) allOf(c, 0);
++ if (f & DATA) c->template dcWriteEntry<S>(t, got, (int)b->fc_);
++ callWrite<S>(c, b, t, got);
++ const bool clean = b->clean(c);
+@ m68030/blocks_test
+
+[68030 blocks: a callback that ends a block in a direct write: without what the write leaves]
+- callWrite<S>(c, b, a, v);
+- const bool clean = b->clean(c);
+- if (YAC68K_UNLIKELY(!clean)) allOf(c, 0);
++ callWrite<S>(c, b, a, v);
++ const bool clean = b->clean(c);
+@ m68030/blocks_test
+
+[68030 blocks: a data cache hit before a direct write is timed as a bus cycle]
+- if (k.hit) c->hitRead030();
+- else
+- c->busCycle030(k.w0, false);
++ c->busCycle030(k.w0, false);
+@ m68030/blocks_test
+
+[68030 blocks: the bus cycle of a direct call is not in the time if a callback ends the block]
+- c->busCycle030(k.w, k.write);
+@ m68030/blocks_test
+
+[68030 blocks: the clocks of a callback are lost if it ends the block]
+- const uint64_t now = c->cycles_;
++ const uint64_t now = k.cyc;
+@ m68030/blocks_test
+
+[68030 blocks: a direct read relative to the PC has the function code of data]
+- const int fc = (int)b->fc_ + (mode >= ABS && u->m);
++ const int fc = (int)b->fc_;
+@ m68030/blocks_test
+
+[68030 blocks: the write of a MOVE goes to a page that the callback of its read has taken away]
+- if (clean) store<S>(c, b, f, b->to2_, q, got);
+- else
+- c->template write<S>(b->to2_, got);
++ store<S>(c, b, f, b->to2_, q, got);
+@ m68030/blocks_test
+
+[68030 blocks: the wait states of a write to a fast page after a direct read are not in the tail]
+- B3_WROTE(w0, w0);
++ B3_WROTE(w0, 0);
+@ m68030/blocks_test
+
+[68030 blocks: the value of a direct write is not in the frame of its bus error]
+- if (k.write) c->opValue_ = k.v;
+@ m68030/blocks_test
+
+[68030 blocks: the size of a direct call is not in the frame of its bus error]
+- c->opSize_ = k.size;
++ c->opSize_ = 1;
+@ m68030/blocks_test
+
+[68030 blocks: the instruction word in a callback of MOVE to -(An)]
+- c->curOp_ = write &&
++ c->curOp_ = false &&
+@ m68030/blocks_test
+
+[68030 blocks: a direct access is not in the log for a bus error in the prefetch after it]
+- if (c->opWrite_) c->istate_ += Core::IS_CYCLE;
+- else
+- c->noteRead020(v);
+@ m68030/blocks_test

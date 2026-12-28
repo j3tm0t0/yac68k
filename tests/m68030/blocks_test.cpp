@@ -96,6 +96,7 @@ struct Machine : public m68k::Bus {
         if (now == 2) map(9, false, false);
         if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
         if (now == 4) cpu->addCycles(9), cpu->endRun();
+        if (now == 5) map(0, false, false), badPage = CODE & ~0xffu; // a bus error in the next prefetch
         if (!eventEvery || ++calls % eventEvery) return;
         Random r(++eventCount * 2654435761u + eventEvery);
         const uint32_t page = r.below(16) | r.below(16) << 4;
@@ -1053,61 +1054,25 @@ void firstTrap() {
 // Runs of a few clocks: they end before each instruction of a loop
 // One operand through the Bus in the ways that the blocks tell apart: the instruction and its mode, the port and the address,
 // the caches, where run() ends, and what the callback does: nothing, a bus error (RTE makes the access again), another fast
-// page, another word in the block, waits and the end of run()
+// page, another word in the block, waits and the end of run(), a bus error in the prefetch
 void operands() {
-    static const uint16_t kCode[][3] = {
-        // From (a0), the device
-        {0x1010},
-        {0x4a10},
-        {0x3018},
-        {0x4a60},
-        {0x1018},
-        {0x1020},
-        {0x2010},
-        {0x2028, 8},
-        {0x3028, 2},
-        {0xd018},
-        {0xb010},
-        {0xc060},
-        {0x0810, 3},
-        {0x1030, 0x1804},
-        {0x1039, 5, 0x100},
-        {0x3039, 5, 0x102},
-        // To it: MOVE, CLR
-        {0x1080},
-        {0x30c0},
-        {0x3100},
-        {0x1100},
-        {0x10c0},
-        {0x1140, 4},
-        {0x4210},
-        {0x4218},
-        {0x4260},
-        {0x2080},
-        {0x42a0},
-        {0x20c0},
-        {0x2100},
-        {0x13c0, 5, 0x100},
-        // From memory, (a1), to it, and back
-        {0x1099},
-        {0x10d9},
-        {0x3091},
-        {0x10a1},
-        {0x30e1},
-        {0x2099},
-        {0x1290},
-        {0x12d0},
-        {0x32d8},
-        {0x12a0},
-        {0x32e0},
-        {0x22d8},
-        {0x1098},
-        {0x10d8},
+    static const uint16_t kOne[] = {
+        0x1010, 0x4a10, 0x3018, 0x4a60, 0x1018, 0x1020, 0x2010, 0xd018, 0xb010, 0xc060,                 // from (a0)
+        0x1080, 0x30c0, 0x3100, 0x1100, 0x10c0, 0x4210, 0x4218, 0x4260, 0x2080, 0x42a0, 0x20c0, 0x2100, // to it
+        0x1099, 0x10d9, 0x3091, 0x10a1, 0x30e1, 0x2099, 0x1290, 0x12d0, 0x32d8, 0x12a0, 0x32e0, 0x22d8, // and (a1)
+        0x1098, 0x10d8 // from (a0) to it
     };
-    static const uint32_t kCaches[] = {0, 1, 0x101, 0x2101, 0x300};
-    const uint32_t kinds = sizeof kCode / sizeof *kCode;
-    for (uint32_t n = 0; n < kinds * 8 * 5; n++) {
-        const uint16_t* const code = kCode[n % kinds];
+    static const uint16_t kMore[][3] = {// MOVE and BTST from the device, MOVE to it, from memory too
+                                        {0x2028, 8, 0},      {0x3028, 2, 0},      {0x0810, 3, 0},
+                                        {0x1030, 0x1804, 0}, {0x1039, 5, 0x100},  {0x3039, 5, 0x102},
+                                        {0x1140, 4, 0},      {0x13c0, 5, 0x100},  {0x10b9, 0, 0x2014},
+                                        {0x10f8, 0x2014, 0}, {0x30b1, 0x5804, 0}, {0x30e9, 4, 0}};
+    static const uint32_t kCaches[] = {0, 1, 0x100, 0x101, 0x2101, 0x300};
+    const uint32_t ones = sizeof kOne / sizeof *kOne, kinds = ones + sizeof kMore / sizeof *kMore;
+    for (uint32_t n = 0; n < kinds * 8 * 6; n++) {
+        const uint32_t kind = n % kinds;
+        const uint16_t one[3] = {kind < ones ? kOne[kind] : (uint16_t)0, 0, 0};
+        const uint16_t* const code = kind < ones ? one : kMore[kind - ones];
         const uint32_t port = n / kinds % 8, cache = n / (kinds * 8);
         twoMachines(kCaches[cache]);
         for (Machine& m : machines) {
@@ -1115,7 +1080,7 @@ void operands() {
             v.w(0).w(0x3000);
             h.w(0x5287).w(0x4e73);                                              // addq.l #1,d7; rte
             c.w(0x41f9).w(5).w(0x100 + port / 4).w(0x43f8).w(0x2010).w(0x5280); // lea $50100,a0, or odd; lea $2010,a1
-            for (int i = 0; i < 3 && (i == 0 || code[i]); i++) c.w(code[i]);    // (addq.l #1,d0 before it)
+            for (int i = 0; i < 3 && (i == 0 || code[i] || code[2]); i++) c.w(code[i]); // (addq.l #1,d0 before it)
             const uint32_t behind = c.p;
             c.w(0x5282).w(0x40c3).w(0x5284).w(0x6000); // addq.l #1,d2; move sr,d3; addq.l #1,d4; bra
             c.w((CODE - c.p) & 0xffff);
@@ -1130,7 +1095,7 @@ void operands() {
             need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
             enter(m, CODE);
             (void)m.cpu->run(3000);
-            for (uint32_t i = 0; i < 60; i++) {
+            for (uint32_t i = 0; i < 72; i++) {
                 m.badPage = i / 12 == 1 ? 0x50100 : 0xffffffff;
                 m.onceAt = behind;
                 m.once = i % 6 == 0 ? i / 12 : 0;

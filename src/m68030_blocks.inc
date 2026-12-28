@@ -19,6 +19,8 @@
 //   block is left just there
 // - An operand that is not one or two bus cycles to a fast page goes through the core's read() and write(), in the state
 //   that the instruction has there (open()). What a callback may change (README, "Callbacks") is looked at after it
+// - Most bytes and words of such operands take one bus cycle, and call the Bus directly with only the state made that a
+//   callback may see (openLean()). The rest of the state is made if that call ends with a bus error or changes something
 // - All that is not done here (another instruction, a write into the block, ...) goes through execOne(), from the exact
 //   state before the instruction (put()): step()
 // - run() ends before the first instruction that would start at its end or later: each Uop looks. What the saved state has
@@ -173,8 +175,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint8_t w[3] = {}; // the wait states of 1, 2, 4 bytes, with the clock of an asynchronous cycle
         uint8_t kind = 0;  // NO_FILL: not cachable, BURST: termination 2. 0: nobody has asked yet (learn())
     };
-    // DIRECT: no fast page, but its class has a port width. An aligned operand that the port takes in one cycle is one call
-    // of the Bus then, with the wait states w (MORE: more than one cycle)
+    // DIRECT: no fast page, but its class has a port width. A byte or aligned word that the port takes in one cycle is
+    // one call of the Bus then, with the wait states w (MORE: more than one cycle)
     enum : uint8_t { NO_FILL = 1, BURST = 2, KNOWN = 4, DIRECT = 8 };
     enum : uint8_t { MORE = 255 };
     enum { READ, WRITE, FETCH };
