@@ -458,6 +458,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_fast_path_test tests/m68030/fast_path_test.cpp)
     target_link_libraries(yac68k_m68030_fast_path_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_fast_path_test COMMAND yac68k_m68030_fast_path_test)
+    # N and V of CMP2 and CHK2 as on a real MC68030
+    add_executable(yac68k_m68030_cmp2_test tests/m68030/cmp2_test.cpp)
+    target_link_libraries(yac68k_m68030_cmp2_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_cmp2_test COMMAND yac68k_m68030_cmp2_test)
     # The short way for a cycle in a fast page with bus classes, against the same cycles through the Bus
     add_executable(yac68k_m68030_host_cycle_test tests/m68030/host_cycle_test.cpp)
     target_link_libraries(yac68k_m68030_host_cycle_test PRIVATE yac68k::yac68k)
@@ -726,8 +730,8 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_COVERAGE)
     # Every test that executes instructions: those that link the core. Not opcode_test: it looks at the opcode tables
     # that the recorder replaces and executes invalid opcodes only. Not table_thread_test: the recorder constructs a
-    # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests and host_cycle_test:
-    # their random programs run into opcodes by chance, others after each change of the test.
+    # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests and
+    # host_cycle_test: their random programs run into opcodes by chance, others after each change of the test.
     # Not facts_test: it runs every opcode, but compares only the length and the record.
     get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(test ${targets})

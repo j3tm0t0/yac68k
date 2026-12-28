@@ -102,11 +102,13 @@ template <int MODEL> void Core<MODEL>::opChkL(uint16_t op) {
     prefetch();
 }
 
+template <int S> static inline uint32_t extend32(uint32_t v) { return S == 1 ? sext8(v) : S == 2 ? sext16(v) : v; }
+
 // CHK2 / CMP2 <ea>,Rn (PRM 4-71, 4-82): the lower bound at ea, the upper bound after it. For a data register the low
 // S bytes are compared; for An the bounds are sign-extended and all 32 bits compared. The range goes up from the
 // lower bound to the upper bound with wraparound, which is right for signed and for unsigned bounds (the manual asks
-// for the smaller one as the lower bound). Z: equal to a bound; C: out of the range. N and V are left unchanged
-// (undefined)
+// for the smaller one as the lower bound). Z: equal to a bound; C: out of the range. N and V are undefined: the 68030
+// has them from one of the subtractions, as measured (#332); the others leave them unchanged (not measured)
 template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
     const uint16_t ext = readExt();
     t020_.var = (ext >> 11) & 1; // CHK2: the timing's case
@@ -135,11 +137,25 @@ template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
     // Unsigned distances from the lower bound: inside if v - lo <= hi - lo (for the size of the comparison)
     const uint32_t m = (ext & 0x8000) ? 0xffffffffu : Mask<S>::v;
     flagC_ = ((v - lo) & m) > ((hi - lo) & m);
+    if (MODEL == 3) chk2Flags030(extend32<S>(lo), extend32<S>(hi), ext & 0x8000 ? v : extend32<S>(v));
     if ((ext & 0x0800) && flagC_) {
         exception(6, pc_ + 2, 0);
         return;
     }
     prefetch();
+}
+
+// N and V of CHK2 and CMP2 on the 68030, from 32-bit numbers, compared as unsigned: all 6336 results measured on a chip
+// (CMP2 with .B, .W and .L, Dn and An) are these
+template <int MODEL> void Core<MODEL>::chk2Flags030(uint32_t lo, uint32_t hi, uint32_t v) {
+    flagN_ = flagV_ = 0;
+    if (v == lo || v == hi) return;
+    uint32_t a = v, b = lo; // a - b
+    if (lo <= hi && v > lo) a = hi, b = v;
+    if (lo > hi && v < hi) a = lo, b = v;
+    const uint32_t r = a - b;
+    flagN_ = r >> 31;
+    flagV_ = ((a ^ b) & (a ^ r)) >> 31;
 }
 
 // Bcc / BRA / BSR with the 32-bit displacement (8-bit field $FF; PRM 4-25, 4-55, 4-59). The displacement is

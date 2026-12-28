@@ -16,6 +16,8 @@ the changes listed under "Unreleased".
 
 ### Emulated behaviour
 
+- 68030: CMP2 and CHK2 set N and V as a real MC68030 does (6336 results of CMP2 were measured); before, they left them
+  unchanged. The manual calls them undefined, and the 68020 and 68040 still leave them (#332).
 - MC68881 and MC68882, FMOVECR as measured on a real MC68882: 10^64 and larger constants in single precision, and 10^512 and
   larger in double precision, keep their exponent with the mantissa rounded, and set INEX2 but not OVFL. In extended
   precision, log10(2) and e rounded to nearest are one unit in the last place lower, and log10(e) is exact, without INEX2 (#330).

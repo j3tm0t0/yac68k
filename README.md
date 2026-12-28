@@ -432,7 +432,8 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   - MULU.L / MULS.L with a 64-bit result and Dh = Dl: the register holds the high half.
   - DIVx.L: on overflow V = 1, C = 0, and N, Z and the registers are unchanged; on division by zero C = 0, and N, Z
     and V are unchanged. With Dr = Dq only the quotient is kept.
-  - CHK.L sets N, Z, V and C as CHK.W does (N from Dn, Z if Dn = 0, V = C = 0). CHK2 and CMP2 leave N and V unchanged.
+  - CHK.L sets N, Z, V and C as CHK.W does (N from Dn, Z if Dn = 0, V = C = 0). CHK2 and CMP2 leave N and V unchanged
+    on the 68020 and 68040; the 68030 sets them [as a real one does](#choices-of-the-68030).
   - CHK2 / CMP2: the manual asks for the lower bound to be the smaller one (signed or unsigned, as the program
     means them). The range is taken as going up from the lower bound to the upper bound with wraparound, which is
     right for both kinds; bounds in the other order give that wrapped range.
@@ -740,7 +741,7 @@ The sections above give the details.
 | MULU.L, MULS.L | 64-bit result with Dh = Dl: the register holds the high half | PRM MULS, MULU: undefined |
 | DIVx.L | Overflow: V = 1, C = 0, N, Z and the registers unchanged; division by zero: C = 0, N, Z, V unchanged; Dr = Dq keeps the quotient | PRM DIVS, DIVU: undefined |
 | CHK.L | N, Z, V, C as CHK.W | PRM CHK: undefined |
-| CHK2, CMP2 | N and V unchanged; the range goes up from the lower bound with wraparound | PRM CHK2, CMP2: N, V undefined; the order of the bounds is up to the program |
+| CHK2, CMP2 | N and V unchanged (not on the 68030: see [its choices](#choices-of-the-68030)); the range goes up from the lower bound with wraparound | PRM CHK2, CMP2: N, V undefined; the order of the bounds is up to the program |
 | PACK, UNPK | On memory the word side is two byte accesses, low-order byte first | PRM PACK, UNPK do not give the bus cycles |
 | LINK.L A7 | Pushes A7 as it was before the decrement, as LINK.W | PRM LINK (see [Differences from the manual](#differences-from-the-manual)) |
 | BKPT | An answered cycle runs the word read; a BKPT read runs as the next instruction | UM 5.4.2 (5-50) |
@@ -1125,6 +1126,7 @@ details.
 | --- | --- | --- |
 | Instructions | CALLM and RTM are illegal instructions (vector 4), not line F | UM30 12-4 says "unimplemented instruction"; 8-9 and 8-10 use that word for line A and line F only |
 | Interface | The MMUDIS input and the STATUS and REFILL outputs do not exist | signals for debugging hardware; `setMmuRegisters()` can clear TC.E |
+| CHK2, CMP2 | N and V come from a subtraction of 32-bit numbers, whatever they were before. L and U are the bounds and X is the register, bytes and words sign-extended (all of an address register as it is), all compared as unsigned. X = L or X = U: both 0. L <= U: X - L if X < L, else U - X. L > U: L - X if X < U, else X - L | PRM: N, V undefined. Measured on a real MC68030 with 6336 CMP2 instructions; CHK2 was not measured |
 | PMMU instructions | A form with a bit set that the format shows as 0 is line F, except FD in a PMOVE to memory of a register other than MMUSR; so is PTEST with A = 0 and an address register | PRM 6-66: the field "must contain 0"; the rest not given |
 | PMMU instructions | The effective address must be control alterable; PFLUSHA and PFLUSH FC,#mask do not look at the field | UM30 12-5 and the PRM, against UM30 9-63 ("CPU register or memory location") |
 | PMOVE | A TC that fails the check is loaded with E = 0 | UM30 9-54, 9-62, against PRM 6-47 |
