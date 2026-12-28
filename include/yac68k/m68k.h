@@ -883,6 +883,7 @@ public:
         opLock_ = 0xffff;
         rerunDepth_ = 0;
         copDialog_ = false;
+        if (blocks_) blocks_->fault = nullptr;
     }
     // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
     // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
@@ -1107,6 +1108,9 @@ public:
         enum : uint8_t { MOST = 8, ALL = 9 };
         uint8_t changes;
         uint16_t changed[MOST];
+        // Set while the Bus is called for an operand with only the state that a callback may see (Blocks030::Call):
+        // Core<3>::busError() needs the rest
+        void (*fault)(CpuCore* c);
     };
     void mapChanged(int page = -1) {
         if (!blocks_) return;

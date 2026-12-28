@@ -57,6 +57,7 @@ struct Machine : public m68k::Bus {
     uint32_t badPage = 0xffffffff; // accesses to these 256 bytes end with a bus error
     uint32_t eventEvery = 0;       // each so many calls the Bus does something else too
     uint32_t calls = 0, eventCount = 0;
+    uint32_t once = 0, onceAt = 0; // what the next call does (operands())
     bool floating = false;
     uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a read or write
 
@@ -90,6 +91,11 @@ struct Machine : public m68k::Bus {
     }
     // What a callback may do (README, "Callbacks")
     void event() {
+        const uint32_t now = once;
+        once = 0;
+        if (now == 2) map(9, false, false);
+        if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
+        if (now == 4) cpu->addCycles(9), cpu->endRun();
         if (!eventEvery || ++calls % eventEvery) return;
         Random r(++eventCount * 2654435761u + eventEvery);
         const uint32_t page = r.below(16) | r.below(16) << 4;
@@ -189,7 +195,7 @@ struct Machine : public m68k::Bus {
         cpu.reset(new m68k::Cpu(this));
         fpu.reset(new m68k::Mc68881(m68k::FpuModel::MC68882));
         hash = 0;
-        calls = eventCount = eventEvery = 0;
+        calls = eventCount = eventEvery = once = 0;
         badPage = 0xffffffff;
         need("setModel()", cpu->setModel(m68k::Model::M68030));
         if (memory) memset(memory, 0xa5, size < 300000 ? size : 300000); // it need not be cleared
@@ -792,7 +798,6 @@ void steps() {
         return;
     }
 }
-// JSR and BSR push the return address into the first words of the subroutine
 // The same, and setCycles() or loadState() set the clock back to that of the last run(): it does not tell of step() then
 void stepsAndClock() {
     for (uint32_t n = 0; n < 2 * 16; n++) {
@@ -1046,6 +1051,99 @@ void firstTrap() {
     }
 }
 // Runs of a few clocks: they end before each instruction of a loop
+// One operand through the Bus in the ways that the blocks tell apart: the instruction and its mode, the port and the address,
+// the caches, where run() ends, and what the callback does: nothing, a bus error (RTE makes the access again), another fast
+// page, another word in the block, waits and the end of run()
+void operands() {
+    static const uint16_t kCode[][3] = {
+        // From (a0), the device
+        {0x1010},
+        {0x4a10},
+        {0x3018},
+        {0x4a60},
+        {0x1018},
+        {0x1020},
+        {0x2010},
+        {0x2028, 8},
+        {0x3028, 2},
+        {0xd018},
+        {0xb010},
+        {0xc060},
+        {0x0810, 3},
+        {0x1030, 0x1804},
+        {0x1039, 5, 0x100},
+        {0x3039, 5, 0x102},
+        // To it: MOVE, CLR
+        {0x1080},
+        {0x30c0},
+        {0x3100},
+        {0x1100},
+        {0x10c0},
+        {0x1140, 4},
+        {0x4210},
+        {0x4218},
+        {0x4260},
+        {0x2080},
+        {0x42a0},
+        {0x20c0},
+        {0x2100},
+        {0x13c0, 5, 0x100},
+        // From memory, (a1), to it, and back
+        {0x1099},
+        {0x10d9},
+        {0x3091},
+        {0x10a1},
+        {0x30e1},
+        {0x2099},
+        {0x1290},
+        {0x12d0},
+        {0x32d8},
+        {0x12a0},
+        {0x32e0},
+        {0x22d8},
+        {0x1098},
+        {0x10d8},
+    };
+    static const uint32_t kCaches[] = {0, 1, 0x101, 0x2101, 0x300};
+    const uint32_t kinds = sizeof kCode / sizeof *kCode;
+    for (uint32_t n = 0; n < kinds * 8 * 5; n++) {
+        const uint16_t* const code = kCode[n % kinds];
+        const uint32_t port = n / kinds % 8, cache = n / (kinds * 8);
+        twoMachines(kCaches[cache]);
+        for (Machine& m : machines) {
+            Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
+            v.w(0).w(0x3000);
+            h.w(0x5287).w(0x4e73);                                              // addq.l #1,d7; rte
+            c.w(0x41f9).w(5).w(0x100 + port / 4).w(0x43f8).w(0x2010).w(0x5280); // lea $50100,a0, or odd; lea $2010,a1
+            for (int i = 0; i < 3 && (i == 0 || code[i]); i++) c.w(code[i]);    // (addq.l #1,d0 before it)
+            const uint32_t behind = c.p;
+            c.w(0x5282).w(0x40c3).w(0x5284).w(0x6000); // addq.l #1,d2; move sr,d3; addq.l #1,d4; bra
+            c.w((CODE - c.p) & 0xffff);
+            for (uint32_t i = 0; i < 64; i++) m.store(0x2000 + i, 1, 37 * i), m.store(0x500f0 + i, 1, 91 * i);
+            need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+            m68k::BusClass k;
+            k.portWidth = port % 4 == 0 ? 16 : port % 4 == 1 ? 8 : 32;
+            k.cacheInhibit = port % 4 == 3 ? 1 : 2;
+            k.termination = port % 4 == 2 ? 1 : 0;
+            for (int i = 0; i < 6; i++) (&k.waits.read8)[i] = (uint8_t)(i + 1);
+            need("setBusClass()", m.cpu->setBusClass(3, k));
+            need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
+            enter(m, CODE);
+            (void)m.cpu->run(3000);
+            for (uint32_t i = 0; i < 60; i++) {
+                m.badPage = i / 12 == 1 ? 0x50100 : 0xffffffff;
+                m.onceAt = behind;
+                m.once = i % 6 == 0 ? i / 12 : 0;
+                m.mix((uint64_t)m.cpu->run(1 + (n + i * 7) % 90));
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("operand of %04x, port %u, caches %u: differs\n", (unsigned)code[0], port, cache);
+        failures++;
+        return;
+    }
+}
 void shortRuns() {
     for (uint32_t cacr = 0; cacr < 2; cacr++) {
         twoMachines(cacr);
@@ -1355,7 +1453,7 @@ int main(int argc, char** argv) {
     if (argc <= 1)
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
-            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
+            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

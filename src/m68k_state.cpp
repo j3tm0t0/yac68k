@@ -1216,6 +1216,7 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     blocks_->cacheChanged = true;
     blocks_->made = false;
     blocks_->changes = BlockHead::ALL;
+    blocks_->fault = nullptr;
     return true;
 }
 
