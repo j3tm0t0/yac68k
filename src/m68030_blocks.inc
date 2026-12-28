@@ -38,11 +38,20 @@
 extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
 #pragma intrinsic(_AddressOfReturnAddress)
 #endif
-// Without optimization the functions have large frames: deep() is asked after every instruction
-#if (defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG)
-#define B3_LARGE_FRAMES true
+// deep() in the macros below, where the calls can stay on the stack. Without optimization the functions have large frames:
+// it is asked after every instruction then
+#ifdef B3_ALWAYS_TAIL
+#define B3_OR_DEEP
 #else
-#define B3_LARGE_FRAMES false
+#define B3_OR_DEEP || deep(b)
+#endif
+#if !defined(B3_ALWAYS_TAIL) && ((defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG))
+#define B3_OR_DEEP_NEXT || deep(b)
+#define B3_LEAVE_DEEP                                                                                                  \
+    if (deep(b)) B3_TAIL atEnd(B3_PASS)
+#else
+#define B3_OR_DEEP_NEXT
+#define B3_LEAVE_DEEP
 #endif
 #define B3_ARGS Core *c, const Uop *u, uint64_t cyc, uint64_t end, Blocks030 *b, uint64_t f
 #define B3_PASS c, u, cyc, end, b, f
@@ -56,7 +65,7 @@ extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
     do {                                                                                                               \
         cyc += (uint64_t)(time);                                                                                       \
         u++;                                                                                                           \
-        if (B3_LARGE_FRAMES && deep(b)) B3_TAIL atEnd(B3_PASS);                                                        \
+        B3_LEAVE_DEEP;                                                                                                 \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
 // The end of an instruction whose tail grows by w, the wait states of its last write
@@ -66,7 +75,7 @@ extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
         b->late_ = (uint32_t)(w);                                                                                      \
         const unsigned over = u->nh < (unsigned)(w) ? u->nh : (unsigned)(w);                                           \
         u++;                                                                                                           \
-        if (YAC68K_UNLIKELY(cyc >= end) || (B3_LARGE_FRAMES && deep(b))) {                                             \
+        if (YAC68K_UNLIKELY(cyc >= end) B3_OR_DEEP_NEXT) {                                                             \
             cyc -= over;                                                                                               \
             B3_TAIL atEnd(B3_PASS);                                                                                    \
         }                                                                                                              \
@@ -1614,7 +1623,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     do {                                                                                                               \
         const int over = (int8_t)u->xs;                                                                                \
         u = b->local(c, u, cyc, f);                                                                                    \
-        const bool left = cyc >= end || deep(b);                                                                       \
+        const bool left = cyc >= end B3_OR_DEEP;                                                                       \
         cyc -= (uint64_t)(int64_t)over;                                                                                \
         if (YAC68K_UNLIKELY(left)) B3_TAIL atEnd(B3_PASS);                                                             \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
@@ -2637,7 +2646,9 @@ template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) { RunBlocks030
 #undef B3_PASS
 #undef B3_TAIL
 #undef B3_ALWAYS_TAIL
-#undef B3_LARGE_FRAMES
+#undef B3_OR_DEEP
+#undef B3_OR_DEEP_NEXT
+#undef B3_LEAVE_DEEP
 #undef B3_LEARN
 #undef B3_ENTER
 #undef B3_SLOW

@@ -1006,6 +1006,25 @@ void splitMemory() {
         return;
     }
 }
+// Runs of a few clocks: they end before each instruction of a loop
+void shortRuns() {
+    for (uint32_t cacr = 0; cacr < 2; cacr++) {
+        twoMachines(cacr);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            c.w(0xc342).w(0x4841).w(0xc34a).w(0xe389); // exg d1,d2; swap d1; exg a1,a2; lsl.l #1,d1
+            c.w(0x5281).w(0xc58b).w(0x4882);           // addq.l #1,d1; exg d2,a3; ext.w d2
+            c.w(0x4ef8).w(CODE);                       // jmp
+            enter(m, CODE);
+            m.mix((uint64_t)m.cpu->run(1000));
+            for (uint32_t i = 0; i < 400; i++) m.mix((uint64_t)m.cpu->run(1 + i % 7)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("runs of a few clocks: differs (CACR %u)\n", cacr);
+        failures++;
+        return;
+    }
+}
 // Trace with T0: each jump of a loop takes the exception
 void traceT0() {
     twoMachines(0);
@@ -1296,8 +1315,8 @@ int main(int argc, char** argv) {
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
     if (argc <= 1)
         interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), everyOpcode(), badWordBehind(),
-            badEntry(), jumps(), splitMemory(), traceT0(), changedWords(), sharedWord(), trapFar(), movemOverItself(),
-            fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
+            badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(), trapFar(),
+            movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

@@ -109,16 +109,11 @@ all src/m68030_blocks.inc never-false@050 1 if (d.writes && d.kind != GENERIC &&
 
 # Blocks030::deep(): with clang::musttail the calls do not stay on the stack, and it is always false. The other compilers of
 # the CI and the bare metal test need it, but the coverage is measured with Clang.
-all src/m68030_blocks.inc never-true@032 1 if (B3_LARGE_FRAMES && deep(b)) B3_TAIL atEnd(B3_PASS);                                                        \
-all src/m68030_blocks.inc never-false@032 1 if (B3_LARGE_FRAMES && deep(b)) B3_TAIL atEnd(B3_PASS);                                                        \
-all src/m68030_blocks.inc never-true@064 1 if (YAC68K_UNLIKELY(cyc >= end) || (B3_LARGE_FRAMES && deep(b))) {                                             \
-all src/m68030_blocks.inc never-false@064 1 if (YAC68K_UNLIKELY(cyc >= end) || (B3_LARGE_FRAMES && deep(b))) {                                             \
 all src/m68030_blocks.inc never-true@013 1 if (deep(b)) B3_TAIL atEnd(B3_PASS);
 all src/m68030_blocks.inc never-true@061 1 if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
 all src/m68030_blocks.inc never-true@047 1,2 if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
 all src/m68030_blocks.inc never-true@041 1 const bool left = cyc >= end || deep(b);
 all src/m68030_blocks.inc never-true@025 2 if (deep(b)) B3_TAIL atEnd(B3_PASS);
-all src/m68030_blocks.inc never-true@041 1 const bool left = cyc >= end || deep(b);                                                                       \
 
 # Cpu::setBlockMemory(): the offsets in the memory have 32 bits, so of 2 GB and more only the first 2 GB are used. No test
 # has that much.
