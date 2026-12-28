@@ -178,7 +178,7 @@ bool runProgram(bool useRun) {
 }
 
 #if defined(YAC68K_WITH_68030) || defined(YAC68K_WITH_68060)
-// run(), and the stack that it takes, filled with a pattern before
+// run(), and the stack that it takes, filled with a pattern before. ~0 if it takes all that is filled, or more
 const uint32_t kBlockStack = 8 * 1024; // bytes more with memory for decoded instructions than without, as in the README
 __attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu, int64_t clocks) {
     volatile uint32_t* top;
@@ -188,7 +188,8 @@ __attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu, int64_t clocks) {
     cpu.run(clocks);
     p = top - 2 * kBlockStack / 4;
     while (p < top && *p == 0x5ac3a53c) p++;
-    return (uint32_t)(top - p) * 4;
+    const uint32_t used = (uint32_t)(top - p) * 4;
+    return used < 2 * kBlockStack ? used : ~0u;
 }
 // The results of checkBlocks030() and checkBlocks060()
 bool sameEnd(const m68k::Cpu& with, const m68k::Cpu& without) {
@@ -326,7 +327,8 @@ bool checkBlocks030() {
         m68k::Registers a;
         with.getRegisters(a);
         ok = ok && sameEnd(with, without) && (n > 1 || a.d[0] > 1000) && memory[4096] != 0;
-        if (stack[0] > stack[1] + most) most = stack[0] - stack[1];
+        ok = ok && stack[1] != ~0u;
+        if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         if (ok && n > 4 && n < 36) continue;
         putBlocks("68030", ok, stack, most);
     }
@@ -520,7 +522,8 @@ bool checkBlocks060() {
             stack[i] = runDeep(cpu, 200000);
         }
         ok = ok && !with.halted() && sameEnd(with, without);
-        if (stack[0] > stack[1] + most) most = stack[0] - stack[1];
+        ok = ok && stack[1] != ~0u;
+        if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         putBlocks("68060", ok, stack, most);
     }
     return ok && most <= kBlockStack;

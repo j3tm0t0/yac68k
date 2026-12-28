@@ -54,10 +54,17 @@ namespace detail {
 extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
 #pragma intrinsic(_AddressOfReturnAddress)
 #endif
-// B6_LEAVE_DEEP: deep() is asked after every instruction, where all functions have large frames: without optimization,
-// or with the address sanitizer. B6_LEAVE_SLOW: also after an instruction whose function may have a larger frame than
+// B6_LEAVE_DEEP: deep() is asked after every instruction, where all functions have large frames: without optimization
+// (MSVC tells only that it is a debug build), or with the address sanitizer. B6_LEAVE_SLOW: also after an instruction whose function may have a larger frame than
 // those for registers and near operands, where the stack is small
-#if !defined(B6_ALWAYS_TAIL) && ((defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG) || defined(__SANITIZE_ADDRESS__))
+#if (defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG) || defined(__SANITIZE_ADDRESS__)
+#define B6_LARGE_FRAMES
+#elif defined(__has_feature) // Clang
+#if __has_feature(address_sanitizer)
+#define B6_LARGE_FRAMES
+#endif
+#endif
+#if !defined(B6_ALWAYS_TAIL) && defined(B6_LARGE_FRAMES)
 #define B6_LEAVE_DEEP                                                                                                  \
     if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS)
 #else
@@ -229,9 +236,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 #if defined(__aarch64__) || defined(__arm__)
         __asm__("mov %0, sp" : "=r"(sp));
 #elif defined(__x86_64__)
-        __asm__("mov %%rsp, %q0" : "=r"(sp));
+        __asm__("{mov %%rsp, %q0|mov %q0, rsp}" : "=r"(sp)); // AT&T syntax, or that of -masm=intel
 #else
-        __asm__("mov %%esp, %0" : "=r"(sp));
+        __asm__("{mov %%esp, %0|mov %0, esp}" : "=r"(sp));
 #endif
         return sp;
 #elif defined(__GNUC__) || defined(__clang__)
@@ -3746,6 +3753,7 @@ template <int MODEL> void Core<MODEL>::runBlocks(uint64_t end) { RunBlocks<MODEL
 #undef B6_NEXT_SLOW
 #undef B6_ENTER
 #undef B6_ENTER_LAST
+#undef B6_LARGE_FRAMES
 #undef B6_LEAVE_DEEP
 #undef B6_LEAVE_SLOW
 #undef B6_ALWAYS_TAIL
