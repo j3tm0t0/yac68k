@@ -1168,11 +1168,11 @@ void testChoices() {
     CHECK_X(m68k::fpu::log10(c, ext(0x4058, 0xcecb8f27f4200f3aULL)), 0x4003, 0xd800000000000000ULL); // 27
     CHECK_EQ(c.exc, 0);
 
-    // FATANH of 1 and -1
-    CHECK_X(m68k::fpu::atanh(c, fromInteger(1)), 0xffff, 0);
+    // FATANH of 1 and -1: the sign of the operand, as measured on an MC68882
+    CHECK_X(m68k::fpu::atanh(c, fromInteger(1)), 0x7fff, 0);
     CHECK_EQ(c.exc, kDz);
     c.exc = 0;
-    CHECK_X(m68k::fpu::atanh(c, fromInteger(-1)), 0x7fff, 0);
+    CHECK_X(m68k::fpu::atanh(c, fromInteger(-1)), 0xffff, 0);
     CHECK_EQ(c.exc, kDz);
 
     // FSIN, FCOS and FTAN of a large angle: 2^100, compared with MPFR

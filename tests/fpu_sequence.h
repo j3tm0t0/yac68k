@@ -7,7 +7,7 @@
 namespace fpu_sequence {
 
 const uint32_t kSteps = 20000;
-const uint64_t kChecksum = 0xc39d4b1e6eb5d362ULL;
+const uint64_t kChecksum = 0x83bdd786b1d37f72ULL;
 
 struct Step {
     uint16_t word;       // command word, or predicate

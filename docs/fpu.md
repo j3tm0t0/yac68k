@@ -511,7 +511,7 @@ in `tests/fpu_arith_test.cpp` has the 50 results that do not follow from the man
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
 | INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
 | FSIN, FCOS and FTAN of large angles | "may lose accuracy", and "lose all accuracy" above about 10^20 (UM 4-32) | accurate for every operand |
-| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
+| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function; the errata of the PRM do not mention it | as measured on an MC68882: an infinity with the sign of the operand, plus for 1 and minus for -1, with DZ |
 | Move of control registers with an empty list | as FPIAR, but reserved (UM 4-127) | as FPIAR |
 | FMOVEM from memory to FP registers with the list of -(An) | not useful, transferred in the order FP7 to FP0 (UM 4-128) | as stated |
 | FMOVEM to memory with the list type of the other direction: that of (An) for -(An), or the reverse | not stated | the list type gives the order of the registers, the addressing mode that of the addresses |

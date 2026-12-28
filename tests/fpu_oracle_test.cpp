@@ -497,7 +497,7 @@ Result expect(const Case& t) {
     case kAtanh:
         if (mpfr_cmpabs_ui(gSrc, 1) == 0) {
             e.exc |= 0x04;
-            e.x.signExp = mpfr_signbit(gSrc) ? 0x7fff : 0xffff;
+            e.x.signExp = mpfr_signbit(gSrc) ? 0xffff : 0x7fff;
             return e;
         }
         break;
