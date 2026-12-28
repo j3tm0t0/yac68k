@@ -678,7 +678,8 @@ void longRun() {
         {0x4ed3, 0x4e71}, // jmp (a3): the next instruction
         {0x2612, 0x2682}, // move.l (a2),d3; move.l d2,(a3): at 4n + 2, two cycles each
     };
-    // Loops inside one block, through near() and bra() only
+    // Loops inside one block, through near() and bra() only. What they take is seen here only if a call of the Bus follows
+    // at that depth; the bare metal test sees all of it
     static const uint16_t kShort[][4] = {
         {0x5381, 0x66fc, 0x4e71, 0x4e71}, // subq.l #1,d1; bne.b
         {0x51c9, 0xfffe, 0x4e71, 0x4e71}, // dbf d1 to itself
@@ -703,8 +704,9 @@ void longRun() {
         c.w(0x51cf);
         c.w((top - c.p) & 0xffff); // dbf d7
         c.w(0x23c0).w(5).w(0);     // move.l d0,$50000: calls the Bus
-        c.w(0x7e7f).w(0x6000);
-        c.w((CODE - c.p) & 0xffff); // moveq #127,d7; bra
+        // moveq #127,d7, or #0: a short loop calls the Bus after each pass, when the block behind it is known; bra
+        c.w(n < kinds ? 0x7e7f : 0x7e00).w(0x6000);
+        c.w((CODE - c.p) & 0xffff);
         enter(m, CODE);
         m68k::Registers g;
         m.cpu->getRegisters(g);
@@ -715,7 +717,7 @@ void longRun() {
         m.cpu->setRegisters(g);
         m.deepest = ~(uintptr_t)0;
         const uintptr_t here = stackHere();
-        (void)m.cpu->run(n ? 300000 : 20000000);
+        (void)m.cpu->run(!n ? 20000000 : n < kinds ? 300000 : 3000000);
         need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
         stackUsed("a long run()", here - m.deepest, n);
     }
