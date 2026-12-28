@@ -9935,6 +9935,13 @@
 + p += a & 0xffff;
 @ m68030/host_cycle_test
 
+[68030 speed: a long word written in a fast page with a 16-bit port has the wait states of a read]
+- chargeCycle(c, 2, true);
+- chargeCycle(c, 2, true);
++ chargeCycle(c, 2, false);
++ chargeCycle(c, 2, false);
+@ m68030/host_cycle_test
+
 [68030 speed: the first word written through the Bus has the wait states of a long word]
 - chargeCycle(CycleClass{16, waits, 0, 0}, 2, true);
 - bus_->write16(a, (uint16_t)(v >> 16), fc);
