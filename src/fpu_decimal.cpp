@@ -115,6 +115,7 @@ Extended romConstant(Context& c, int offset) {
             const U128 m = {k.high, below ? 1 : offset == 0x0e ? 0 : k.low};
             const int bits = c.precision == kSingle ? 24 : c.precision == kDouble ? 53 : 64;
             int exp = k.exp + kBias;
+            // (it drops m.lo for less than 64 bits: no constant is that near to a number or to the middle of two)
             const uint64_t mant = roundMantissa(c.rounding, bits, false, exp, m);
             if (m.lo || mant != m.hi) c.exc |= kInex2;
             return pack(false, exp, mant);

@@ -68,8 +68,12 @@ long gScale;
 
 int gOffset;
 
-// The constants of FMOVECR (UM 4-71), without a table in between
+// The constants of FMOVECR (UM 4-71), without a table in between. In extended precision the ROM of the MC68882 has less
+// than log10(2) and e, below the middle of two numbers, and log10(e) as a number of 64 bits (measured, #330)
 int evaluateConstant(mpfr_t r, mpfr_rnd_t mode) {
+    const bool wide = mpfr_get_prec(r) == 64;
+    if (wide && (gOffset == 0x0b || gOffset == 0x0c) && mode == MPFR_RNDN) mode = MPFR_RNDZ;
+    if (wide && gOffset == 0x0e) mode = MPFR_RNDZ;
     if (gOffset == 0x00) return mpfr_const_pi(r, mode);
     if (gOffset == 0x30) return mpfr_const_log2(r, mode);
     if (gOffset >= 0x32 && gOffset <= 0x3f) {
@@ -95,7 +99,7 @@ int evaluateConstant(mpfr_t r, mpfr_rnd_t mode) {
         break;
     }
     mpfr_clear(v);
-    return inexact;
+    return wide && gOffset == 0x0e ? 0 : inexact;
 }
 
 // The operation itself, rounded by MPFR to the precision of r
@@ -229,9 +233,9 @@ void expectSingle(const Case& t, Result& e) {
 }
 
 void expectConstant(const Case& t, Result& e) {
-    static const int kBits[] = {64, 24, 53}, kMax[] = {16383, 127, 1023};
+    static const int kBits[] = {64, 24, 53};
     gOffset = (int)t.bits;
-    expectRounded(t, kBits[t.precision], -1022, kMax[t.precision], e); // nothing is near an underflow
+    expectRounded(t, kBits[t.precision], -16383, 16383, e); // no limits of the precision (UM 4-70, #330)
 }
 
 void expectInteger(const Case& t, int bits, Result& e) {
