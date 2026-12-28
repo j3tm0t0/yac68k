@@ -96,9 +96,13 @@ void put16(uint8_t* ram, uint32_t addr, uint32_t v) {
 }
 
 void makeSetup(Setup& s) {
-    static const m68k::Model kModels[] = {m68k::Model::M68030,   m68k::Model::M68030, m68k::Model::M68030,
-                                          m68k::Model::M68EC030, m68k::Model::M68020, m68k::Model::M68EC020};
-    s.model = kModels[rnd() % 6];
+    static const m68k::Model kModels[] = {
+        m68k::Model::M68030, m68k::Model::M68030, m68k::Model::M68030, m68k::Model::M68EC030,
+#ifdef YAC68K_WITH_68020
+        m68k::Model::M68020, m68k::Model::M68EC020,
+#endif
+    };
+    s.model = kModels[rnd() % (sizeof kModels / sizeof kModels[0])];
     for (uint32_t i = 0; i < SIZE; i++) s.ram[i] = (uint8_t)rnd();
     for (uint32_t a = 0x1000; a < 0x10000; a += 2) put16(s.ram, a, opcode());
     for (uint32_t v = 2; v < 256; v++) {
