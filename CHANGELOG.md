@@ -9,6 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
+  shorter way if its bus class is a 32-bit port or has no port width. Hits and fills of the 68030's caches take one too,
+  also without the block. Not while TC.E is set. The bus cycles and the clocks are the same. On a Cortex-A76 three programs
+  on the 68030 run 8 to 33% faster (#328).
+
 ### Emulated behaviour
 
 - MC68881 and MC68882, FMOVECR as measured on a real MC68882: 10^64 and larger constants in single precision, and 10^512 and

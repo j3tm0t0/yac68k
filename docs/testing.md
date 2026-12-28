@@ -242,6 +242,9 @@ cd build && ctest
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
   with and without FD, flush and load the ATC, use more pages than it holds, switch the caches, reset, and change the
   fast pages, bus classes and extension block, also in a Bus callback. A quarter of them also runs without fast pages
+- `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on two machines, with fast pages
+  and through the Bus: after each short `run()` the same registers and clocks, then the same caches, at the end the same
+  memory. With and without translation, on the 68030, 68EC030, 68020 and 68EC020
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU

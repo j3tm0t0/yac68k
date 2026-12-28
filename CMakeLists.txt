@@ -458,6 +458,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_fast_path_test tests/m68030/fast_path_test.cpp)
     target_link_libraries(yac68k_m68030_fast_path_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_fast_path_test COMMAND yac68k_m68030_fast_path_test)
+    # The short way for a cycle in a fast page with bus classes, against the same cycles through the Bus
+    add_executable(yac68k_m68030_host_cycle_test tests/m68030/host_cycle_test.cpp)
+    target_link_libraries(yac68k_m68030_host_cycle_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_host_cycle_test COMMAND yac68k_m68030_host_cycle_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
@@ -722,14 +726,14 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_COVERAGE)
     # Every test that executes instructions: those that link the core. Not opcode_test: it looks at the opcode tables
     # that the recorder replaces and executes invalid opcodes only. Not table_thread_test: the recorder constructs a
-    # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests:
+    # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests and host_cycle_test:
     # their random programs run into opcodes by chance, others after each change of the test.
     # Not facts_test: it runs every opcode, but compares only the length and the record.
     get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(test ${targets})
       get_target_property(libraries ${test} LINK_LIBRARIES)
       if(test MATCHES "^yac68k_.*(_test|_runner)$"
-         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m68060_facts|m680[346]0_fast_path)_test$"
+         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m68060_facts|m680[346]0_fast_path|m68030_host_cycle)_test$"
          AND "yac68k::yac68k" IN_LIST libraries)
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)
