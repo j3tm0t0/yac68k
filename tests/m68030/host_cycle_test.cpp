@@ -176,7 +176,11 @@ int runSeed(uint32_t seed, uint64_t& ran) {
     for (int round = 0; round < 60; round++) {
         const uint32_t cacr = rnd() & (m68030 ? 0x3313 : 3);
         // A transparent translation register, sometimes with CI
-        const uint32_t tt = rnd() % 3 ? 0 : (rnd() & 0x3f) << 24 | 0x00c08107 | (rnd() & 0x3f0600);
+        uint32_t tt = 0;
+        if (rnd() % 3 == 0) {
+            tt = 0x00c08107 | (rnd() & 0x3f0600);
+            tt |= (rnd() & 0x3f) << 24;
+        }
         const bool jump = round % 3 == 0, translated = rnd() % 4 == 0;
         m68k::Registers r;
         fast->cpu.getRegisters(r);
