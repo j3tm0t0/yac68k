@@ -199,11 +199,51 @@ YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
     return readLoop<S, FAST, XLATE>(addr, fc, width);
 }
 
-// Two bus cycles of a word each, of the class c, for a long word at the physical address a, which p says is in a fast page:
-// a 16-bit port and a multiple of 4. Nothing can come between the two
+// Two bus cycles of a word each, of the class c, for a long word at the physical address a: a 16-bit port and a multiple of
+// 4. In a fast page nothing can come between the two
 template <int MODEL>
-YAC68K_ALWAYS_INLINE bool Core<MODEL>::twoWords(const uint8_t* p, const CycleClass& c, uint32_t a) {
-    return p && c.width == 16 && !(a & 3);
+YAC68K_ALWAYS_INLINE bool Core<MODEL>::twoWords(const CycleClass& c, uint32_t a) {
+    return c.width == 16 && !(a & 3);
+}
+
+// The second word cycle of readWords() and writeWords(). The Bus may have changed what is known of the page, for example with
+// setFastPage(). If this cycle goes through the Bus as the first one did, in a page of the first 16 MB: true, and it is
+// counted. TC.E is clear, and a callback may not change that
+template <int MODEL>
+template <bool FAST>
+YAC68K_ALWAYS_INLINE bool Core<MODEL>::secondWord(uint32_t a, int fc, bool write) {
+    const uint32_t page = a >> 16;
+    if (!extMem_ || page >= (uint32_t)FAST_PAGES) return false;
+    const ExtHeader* const e = ext();
+    const int cls = e->lowClass[page], s = (fc >> 2) & 1;
+    if (e->classWidth[cls] != 16 || (FAST && (write ? fastWrite_[s][page] : fastRead_[s][page]))) return false;
+    const int waits = e->classWaits[cls][write ? 4 : 1];
+    if (MODEL == 3) busCycle030(waits + 1, write); // (as in cycle030(): a 16-bit port has termination 0)
+    else busCycle020(waits, write);
+    return true;
+}
+
+// A long word through the Bus as the two words of twoWords(), for the loops below: a is the physical address, the same as the
+// logical one, and waits ExtHeader::classWaits of the class of the first cycle (not the CycleClass itself: a reference to it
+// would keep it in memory and make the loops slower)
+template <int MODEL>
+template <bool FAST, bool XLATE>
+uint32_t Core<MODEL>::readWords(uint32_t a, int fc, const uint8_t* waits) {
+    chargeCycle(CycleClass{16, waits, 0, 0}, 2, false);
+    const uint32_t v = bus_->read16(a, fc);
+    if (FAULT020 && XLATE) opPart_ = v, opDone_ = 2; // (as in readLoop(): nothing is done before a whole long word)
+    if (secondWord<FAST>(a + 2, fc, false)) return v << 16 | bus_->read16(a + 2, fc);
+    return v << 16 | readLoop<2, FAST, XLATE>(a + 2, fc, 0);
+}
+
+template <int MODEL>
+template <bool FAST, bool XLATE>
+void Core<MODEL>::writeWords(uint32_t a, uint32_t v, int fc, const uint8_t* waits) {
+    chargeCycle(CycleClass{16, waits, 0, 0}, 2, true);
+    bus_->write16(a, (uint16_t)(v >> 16), fc);
+    if (FAULT020 && XLATE) opDone_ = 2;
+    if (secondWord<FAST>(a + 2, fc, true)) return bus_->write16(a + 2, (uint16_t)v, fc);
+    writeLoop<2, FAST, XLATE>(a + 2, v, fc, 0);
 }
 
 // width: what the Bus has said for the first cycle, which is not in a fast page; 0: not asked. On the 68030 each bus
@@ -222,11 +262,16 @@ uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST || width) p = nullptr;
-        if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+        if (S == 4 && left == 4 && !tables && p && twoWords(c, a)) {
             chargeCycle(c, 2, false);
             chargeCycle(c, 2, false);
             p += a & 0xffff;
             return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        }
+        if (S == 4 && left == 4 && !tables && !p && twoWords(c, a)) return readWords<FAST, XLATE>(a, fc, c.waits);
+        if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) { // the whole operand
+            chargeCycle(c, 2, false);
+            return bus_->read16(a, fc);
         }
         int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
         width = 0;
@@ -305,12 +350,17 @@ void Core<MODEL>::writeLoop(uint32_t addr, uint32_t v, int fc, int width) {
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST || width) p = nullptr;
-        if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+        if (S == 4 && left == 4 && !tables && p && twoWords(c, a)) {
             chargeCycle(c, 2, true);
             chargeCycle(c, 2, true);
             p += a & 0xffff;
             for (int i = 3; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
             return;
+        }
+        if (S == 4 && left == 4 && !tables && !p && twoWords(c, a)) return writeWords<FAST, XLATE>(a, v, fc, c.waits);
+        if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) { // (as in readLoop())
+            chargeCycle(c, 2, true);
+            return bus_->write16(a, (uint16_t)v, fc);
         }
         int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
         width = 0;

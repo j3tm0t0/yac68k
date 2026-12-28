@@ -9823,64 +9823,193 @@
 @ m68030/host_cycle_test
 
 [68030 speed: a long word on any port is two cycles of a word]
-- return p && c.width == 16 && !(a & 3);
-+ return p && !(a & 3);
+- return c.width == 16 && !(a & 3);
++ return !(a & 3);
 @ m68030/host_cycle_test
 
 [68030 speed: a misaligned long word on a 16-bit port is two cycles of a word]
-- return p && c.width == 16 && !(a & 3);
-+ return p && c.width == 16;
+- return c.width == 16 && !(a & 3);
++ return c.width == 16;
 @ m68030/host_cycle_test
 
 [68030 speed: two words are read at once from a 16-bit port although the first search cleared TC.E]
-- if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+- if (S == 4 && left == 4 && !tables && p && twoWords(c, a)) {
 - chargeCycle(c, 2, false);
-+ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && twoWords(p, c, a)) {
++ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && p && twoWords(c, a)) {
 + chargeCycle(c, 2, false);
+@ m68030/host_cycle_test
+
+[68030 speed: two words are read at once from a 16-bit port through the Bus although the first search cleared TC.E]
+- if (S == 4 && left == 4 && !tables && !p && twoWords(c, a)) return readWords<FAST, XLATE>(a, fc, c.waits);
++ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && !p && twoWords(c, a)) return readWords<FAST, XLATE>(a, fc, c.waits);
 @ m68030/host_cycle_test
 
 [68030 speed: two words are written at once to a 16-bit port although the first search cleared TC.E]
-- if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+- if (S == 4 && left == 4 && !tables && p && twoWords(c, a)) {
 - chargeCycle(c, 2, true);
-+ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && twoWords(p, c, a)) {
++ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && p && twoWords(c, a)) {
 + chargeCycle(c, 2, true);
 @ m68030/host_cycle_test
 
-[68030 speed: a long word read from a 16-bit port is one bus cycle]
-- chargeCycle(c, 2, false);
+[68030 speed: two words are written at once to a 16-bit port through the Bus although the first search cleared TC.E]
+- if (S == 4 && left == 4 && !tables && !p && twoWords(c, a)) return writeWords<FAST, XLATE>(a, v, fc, c.waits);
++ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && !p && twoWords(c, a)) return writeWords<FAST, XLATE>(a, v, fc, c.waits);
+@ m68030/host_cycle_test
+
+[68030 speed: a long word read in a fast page with a 16-bit port is one bus cycle]
 - chargeCycle(c, 2, false);
 - p += a & 0xffff;
++ p += a & 0xffff;
+@ m68030/host_cycle_test
+
+[68030 speed: a long word read in a fast page with a 16-bit port has the wait states of a long word]
+- chargeCycle(c, 2, false);
+- p += a & 0xffff;
++ chargeCycle(c, 4, false);
++ p += a & 0xffff;
+@ m68030/host_cycle_test
+
+[68030 speed: the first word read through the Bus has the wait states of a long word]
+- chargeCycle(CycleClass{16, waits, 0, 0}, 2, false);
+- const uint32_t v = bus_->read16(a, fc);
++ chargeCycle(CycleClass{16, waits, 0, 0}, 4, false);
++ const uint32_t v = bus_->read16(a, fc);
+@ m68030/host_cycle_test
+
+[68030 speed: the last byte of a misaligned word is a word (read)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
+- chargeCycle(c, 2, false);
+- return bus_->read16(a, fc);
++ if (S == 2 && !p && c.width == 16 && !(a & 1)) {
 + chargeCycle(c, 2, false);
-+ p += a & 0xffff;
++ return bus_->read16(a, fc);
 @ m68030/host_cycle_test
 
-[68030 speed: a long word read from a 16-bit port has the wait states of a long word]
+[68030 speed: a word in a fast page goes through the Bus (read)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
 - chargeCycle(c, 2, false);
+- return bus_->read16(a, fc);
++ if (S == 2 && left == 2 && c.width == 16 && !(a & 1)) {
++ chargeCycle(c, 2, false);
++ return bus_->read16(a, fc);
+@ m68030/host_cycle_test
+
+[68030 speed: a word is one cycle on any port (read)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
 - chargeCycle(c, 2, false);
+- return bus_->read16(a, fc);
++ if (S == 2 && left == 2 && !p && !(a & 1)) {
++ chargeCycle(c, 2, false);
++ return bus_->read16(a, fc);
+@ m68030/host_cycle_test
+
+[68030 speed: a misaligned word is one cycle (read)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
+- chargeCycle(c, 2, false);
+- return bus_->read16(a, fc);
++ if (S == 2 && left == 2 && !p && c.width == 16) {
++ chargeCycle(c, 2, false);
++ return bus_->read16(a, fc);
+@ m68030/host_cycle_test
+
+[68030 speed: the second word does not see a fast page that the first call has set (read)]
+- if (secondWord<FAST>(a + 2, fc, false))
++ if (secondWord<false>(a + 2, fc, false))
+@ m68030/host_cycle_test
+
+[68030 speed: the way back to the loop makes the first word again (read)]
+- return v << 16 | readLoop<2, FAST, XLATE>(a + 2, fc, 0);
++ return v << 16 | readLoop<2, FAST, XLATE>(a, fc, 0);
+@ m68030/host_cycle_test
+
+[68030 speed: a long word written in a fast page with a 16-bit port is one bus cycle]
+- chargeCycle(c, 2, true);
 - p += a & 0xffff;
-+ chargeCycle(c, 4, false);
-+ chargeCycle(c, 4, false);
 + p += a & 0xffff;
 @ m68030/host_cycle_test
 
-[68030 speed: a long word written to a 16-bit port is one bus cycle]
+[68030 speed: a long word written in a fast page with a 16-bit port has the wait states of a long word]
 - chargeCycle(c, 2, true);
+- p += a & 0xffff;
++ chargeCycle(c, 4, true);
++ p += a & 0xffff;
+@ m68030/host_cycle_test
+
+[68030 speed: the first word written through the Bus has the wait states of a long word]
+- chargeCycle(CycleClass{16, waits, 0, 0}, 2, true);
+- bus_->write16(a, (uint16_t)(v >> 16), fc);
++ chargeCycle(CycleClass{16, waits, 0, 0}, 4, true);
++ bus_->write16(a, (uint16_t)(v >> 16), fc);
+@ m68030/host_cycle_test
+
+[68030 speed: the last byte of a misaligned word is a word (written)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
 - chargeCycle(c, 2, true);
+- return bus_->write16(a, (uint16_t)v, fc);
++ if (S == 2 && !p && c.width == 16 && !(a & 1)) {
 + chargeCycle(c, 2, true);
++ return bus_->write16(a, (uint16_t)v, fc);
 @ m68030/host_cycle_test
 
-[68030 speed: a long word written to a 16-bit port has the wait states of a long word]
+[68030 speed: a word in a fast page goes through the Bus (written)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
 - chargeCycle(c, 2, true);
-- chargeCycle(c, 2, true);
-+ chargeCycle(c, 4, true);
-+ chargeCycle(c, 4, true);
+- return bus_->write16(a, (uint16_t)v, fc);
++ if (S == 2 && left == 2 && c.width == 16 && !(a & 1)) {
++ chargeCycle(c, 2, true);
++ return bus_->write16(a, (uint16_t)v, fc);
 @ m68030/host_cycle_test
 
-[68030 speed: a long word written to a 16-bit port has the wait states of a read]
+[68030 speed: a word is one cycle on any port (written)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
 - chargeCycle(c, 2, true);
+- return bus_->write16(a, (uint16_t)v, fc);
++ if (S == 2 && left == 2 && !p && !(a & 1)) {
++ chargeCycle(c, 2, true);
++ return bus_->write16(a, (uint16_t)v, fc);
+@ m68030/host_cycle_test
+
+[68030 speed: a misaligned word is one cycle (written)]
+- if (S == 2 && left == 2 && !p && c.width == 16 && !(a & 1)) {
 - chargeCycle(c, 2, true);
-+ chargeCycle(c, 2, false);
-+ chargeCycle(c, 2, false);
+- return bus_->write16(a, (uint16_t)v, fc);
++ if (S == 2 && left == 2 && !p && c.width == 16) {
++ chargeCycle(c, 2, true);
++ return bus_->write16(a, (uint16_t)v, fc);
+@ m68030/host_cycle_test
+
+[68030 speed: the second word does not see a fast page that the first call has set (written)]
+- if (secondWord<FAST>(a + 2, fc, true))
++ if (secondWord<false>(a + 2, fc, true))
+@ m68030/host_cycle_test
+
+[68030 speed: the way back to the loop makes the first word again (written)]
+- writeLoop<2, FAST, XLATE>(a + 2, v, fc, 0);
++ writeLoop<2, FAST, XLATE>(a, v, fc, 0);
+@ m68030/host_cycle_test
+
+[68030 speed: a bus error in the second word read has no bytes done]
+- if (FAULT020 && XLATE) opPart_ = v, opDone_ = 2;
++ if (FAULT020 && XLATE) opPart_ = v;
+@ m68030/host_cycle_test
+
+[68030 speed: a bus error in the second word read does not keep the first one]
+- if (FAULT020 && XLATE) opPart_ = v, opDone_ = 2;
++ if (FAULT020 && XLATE) opDone_ = 2;
+@ m68030/host_cycle_test
+
+[68030 speed: a bus error in the second word written has no bytes done]
+- if (FAULT020 && XLATE) opDone_ = 2;
+@ m68030/host_cycle_test
+
+[68030 speed: the second word has the wait states of the other direction]
+- const int waits = e->classWaits[cls][write ? 4 : 1];
++ const int waits = e->classWaits[cls][write ? 1 : 4];
+@ m68030/host_cycle_test
+
+[68030 speed: the second word has no clock for an asynchronous cycle]
+- busCycle030(waits + 1, write);
++ busCycle030(waits, write);
 @ m68030/host_cycle_test
 
 [68030 speed: a fill from a 16-bit port is one bus cycle]
@@ -9920,8 +10049,8 @@
 @ m68030/host_cycle_test
 
 [68030 speed: a data cache write to a 16-bit port ignores the translation tables]
-- if (!extMem_ || (tc_ & TC_E) || page >= (uint32_t)FAST_PAGES ||
-+ if (!extMem_ || page >= (uint32_t)FAST_PAGES ||
+- if (!extMem_ || (tc_ & TC_E) || page >= (uint32_t)FAST_PAGES) return dcWrite(
++ if (!extMem_ || page >= (uint32_t)FAST_PAGES) return dcWrite(
 @ m68030/host_cycle_test
 
 [68030 speed: a data cache write to a 16-bit port does not change the cache]

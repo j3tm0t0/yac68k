@@ -196,7 +196,10 @@ public:
     template <int S> YAC68K_NOINLINE uint32_t dcReadPort(uint32_t addr, int fc);
     template <int S> YAC68K_NOINLINE void dcWritePort(uint32_t addr, uint32_t v, int fc);
     template <int S> void dcWriteEntry(uint32_t la, uint32_t v, int fc);
-    static bool twoWords(const uint8_t* p, const CycleClass& c, uint32_t a);
+    static bool twoWords(const CycleClass& c, uint32_t a);
+    template <bool FAST> bool secondWord(uint32_t a, int fc, bool write);
+    template <bool FAST, bool XLATE> YAC68K_NOINLINE uint32_t readWords(uint32_t a, int fc, const uint8_t* waits);
+    template <bool FAST, bool XLATE> YAC68K_NOINLINE void writeWords(uint32_t a, uint32_t v, int fc, const uint8_t* waits);
     template <int S, bool FAST, bool XLATE> YAC68K_NOINLINE uint32_t readLoop(uint32_t addr, int fc, int width);
     template <int S, bool FAST, bool XLATE>
     YAC68K_NOINLINE void writeLoop(uint32_t addr, uint32_t v, int fc, int width);
