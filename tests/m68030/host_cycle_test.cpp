@@ -1,10 +1,10 @@
 // The short way for a bus cycle in a fast page with an extension block (hostCycle(), src/m68020_bus.inc; dcReadOne(),
 // dcWriteOne() and fetchLong030(), src/m68030_cache.inc) gives the same as the general one. Random programs run on two
 // machines with the same bus classes: one with fast pages, one where all goes through the Bus, which takes the general
-// way. After each short run() the registers and the clocks are the same, after each round the
-// caches, at the end the memory too. Some
+// way. After each short run() the registers and the clocks are the same, after each round the saved state and the
+// caches, at the end the memory too. At least three of the eight classes are 16-bit ports, one for each value of cacheInhibit. Some
 // pages are fast on no machine, and one of them gives bus errors, also for the second half of an operand that starts in
-// a fast page: its frame then holds the bytes done.
+// a fast page: its frame then holds the bytes done. Before them, a long word whose translation ends between its words.
 #include <stdio.h>
 #include <string.h>
 
@@ -40,6 +40,7 @@ public:
     alignas(void*) unsigned char ext[m68k::Cpu::extensionSize(0)];
 
     bool ok; // the setup
+    uint32_t clearAt = 0xffffffff; // a table search that reads here clears TC.E (this one: never)
 
     Machine(const Setup& s, bool fastPages) : cpu(this), faults(s.faults) {
         memcpy(ram, s.ram, SIZE);
@@ -55,6 +56,12 @@ public:
     }
     uint8_t* at(uint32_t addr, bool write, int fc) {
         if ((addr & 0xffff00) == faults) cpu.busError(addr, write, fc);
+        if (addr == clearAt) {
+            m68k::MmuRegisters mmu;
+            cpu.getMmuRegisters(mmu);
+            mmu.tc = 0;
+            ok = cpu.setMmuRegisters(mmu) && ok;
+        }
         return ram + (addr & (SIZE - 1));
     }
     uint8_t read8(uint32_t addr, int fc) override { return *at(addr, false, fc); }
@@ -116,7 +123,7 @@ void makeSetup(Setup& s) {
     // Not the same page behind the first 64 KB: an access that is not translated goes to other memory
     for (uint32_t i = 0; i < 32; i++) {
         put16(s.ram, TABLE + i * 4, i < 16 ? 0 : (i + 32) >> 4);
-        put16(s.ram, TABLE + i * 4 + 2, i << 12 | 0x19); // M, U, a page
+        put16(s.ram, TABLE + i * 4 + 2, i << 12 | 0x19 | (i % 4 == 3 ? 0x40 : 0)); // M, U, a page; some with CI
     }
     static const uint8_t kWidths[] = {0, 32, 32, 32, 16, 8};
     for (m68k::BusClass& c : s.classes) {
@@ -131,6 +138,11 @@ void makeSetup(Setup& s) {
         }
         c.cacheInhibit = (uint8_t)(rnd() % 3);
         if (rnd() & 1) c.burstRead = (uint8_t)(rnd() % 5);
+    }
+    for (uint8_t i = 0; i < 3; i++) { // always 16-bit ports with each value of cacheInhibit
+        s.classes[i].portWidth = 16;
+        s.classes[i].termination = 0;
+        s.classes[i].cacheInhibit = i;
     }
     for (int i = 0; i < 256; i++) {
         s.pageClass[i] = (uint8_t)(rnd() & 7);
@@ -153,6 +165,13 @@ bool same(Machine& a, Machine& b) {
 }
 
 // (static: padding, if there is any, is 0)
+bool sameState(const Machine& a, const Machine& b) {
+    static m68k::CpuState x, y;
+    a.cpu.saveState(x);
+    b.cpu.saveState(y);
+    return memcmp(&x, &y, sizeof x) == 0;
+}
+
 bool sameCache(const Machine& a, const Machine& b, bool m68030) {
     if (m68030) {
         static m68k::Cache030State x, y;
@@ -227,6 +246,10 @@ int runSeed(uint32_t seed, uint64_t& ran) {
                 return 1;
             }
         }
+        if (!sameState(*fast, *bus)) {
+            printf("FAIL seed %u, round %d: the saved states differ\n", (unsigned)seed, round);
+            return 1;
+        }
         if (!sameCache(*fast, *bus, m68030)) {
             printf("FAIL seed %u, round %d: the caches differ\n", (unsigned)seed, round);
             return 1;
@@ -239,10 +262,68 @@ int runSeed(uint32_t seed, uint64_t& ran) {
     return 0;
 }
 
+// A long word in a fast page with a 16-bit port, whose first bus cycle needs a table search that ends the translation (a
+// Bus callback clears TC.E): the second word is at the address that is not translated. For each value of cacheInhibit
+int clearedInSearch(bool write, uint8_t inhibit) {
+    static Setup s;
+    memset(&s, 0, sizeof s);
+    s.model = m68k::Model::M68030;
+    for (m68k::BusClass& c : s.classes) c = m68k::BusClass();
+    s.classes[1].portWidth = 16;
+    s.classes[1].cacheInhibit = inhibit;
+    memset(s.pageClass, 1, sizeof s.pageClass);
+    memset(s.fast, 2, sizeof s.fast);
+    s.fast[TABLE >> 16] = 0;
+    s.faults = 1; // none
+    const uint32_t from = 0x11000, to = 0x35000, entry = TABLE + (from >> 12) * 4;
+    for (uint32_t i = 0; i < 32; i++) put16(s.ram, TABLE + i * 4 + 2, i << 12 | 0x19);
+    put16(s.ram, entry, to >> 16);
+    put16(s.ram, entry + 2, (to & 0xf000) | 0x19);
+    for (uint32_t i = 0; i < 4; i++) s.ram[from + i] = (uint8_t)(0x10 + i), s.ram[to + i] = (uint8_t)(0x30 + i);
+    put16(s.ram, 2, 0x8000);
+    put16(s.ram, 6, 0x1000);
+    put16(s.ram, 0x1000, write ? 0x2080 : 0x2010); // MOVE.L D0,(A0) or MOVE.L (A0),D0
+    for (uint32_t a = 0x1002; a < 0x1010; a += 2) put16(s.ram, a, 0x4e71);
+    int fails = 0;
+    for (int fastPages = 0; fastPages < 2; fastPages++) {
+        const std::unique_ptr<Machine> m(new Machine(s, fastPages != 0));
+        m68k::MmuRegisters mmu;
+        m->cpu.getMmuRegisters(mmu);
+        mmu.tc = 0x80cf5000; // as in runSeed()
+        mmu.crp = mmu.srp = (uint64_t)0x7fff0002 << 32 | TABLE;
+        bool ok = m->cpu.setMmuRegisters(mmu);
+        m68k::Registers r;
+        m->cpu.getRegisters(r);
+        r.d[0] = 0xa0a1a2a3;
+        r.a[0] = from;
+        m->cpu.setRegisters(r);
+        m->clearAt = entry;
+        m->cpu.step();
+        m->cpu.getRegisters(r);
+        m->cpu.getMmuRegisters(mmu);
+        ok = ok && m->ok && mmu.tc == 0;
+        if (write) {
+            static const uint8_t kFrom[] = {0x10, 0x11, 0xa2, 0xa3}, kTo[] = {0xa0, 0xa1, 0x32, 0x33};
+            ok = ok && memcmp(m->ram + from, kFrom, 4) == 0 && memcmp(m->ram + to, kTo, 4) == 0;
+        } else {
+            ok = ok && r.d[0] == 0x30311213;
+        }
+        if (!ok) {
+            printf("FAIL TC.E cleared in the search of a %s, cacheInhibit %d, fast pages %d: D0 %08x\n",
+                   write ? "write" : "read", inhibit, fastPages, (unsigned)r.d[0]);
+            fails++;
+        }
+    }
+    return fails;
+}
+
 } // namespace
 
 int main() {
     int fails = 0;
+    for (uint8_t inhibit = 0; inhibit < 3; inhibit++)
+        fails += clearedInSearch(false, inhibit) + clearedInSearch(true, inhibit);
+    if (fails) return 1;
     uint64_t ran = 0;
     for (uint32_t seed = 0; seed < 300; seed++) fails += runSeed(seed, ran);
     printf("%d of 300 programs differ, %llu clocks\n", fails, (unsigned long long)ran);
