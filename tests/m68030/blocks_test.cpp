@@ -119,7 +119,11 @@ struct Machine : public m68k::Bus {
         return v;
     }
     void put(uint32_t a, int size, uint32_t v, int fc) {
+#if defined(__GNUC__) || defined(__clang__) // (the address sanitizer can have the variables elsewhere)
+        const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+#else
         const uintptr_t here = (uintptr_t)&v;
+#endif
         if (here < deepest) deepest = here;
         note(a, v, 8 + size, fc);
         if ((a & 0xfff00) == badPage) cpu->busError(a, true, fc);
@@ -132,6 +136,16 @@ struct Machine : public m68k::Bus {
     void write8(uint32_t a, uint8_t v, int fc) override { put(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { put(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { put(a, 4, v, fc); }
+    uint8_t tasRead(uint32_t a, int fc) override {
+        note(a, 0, 14, fc);
+        return (uint8_t)get(a, 1, fc);
+    }
+    void tasWrite(uint32_t a, uint8_t v, int fc) override {
+        note(a, v, 15, fc);
+        put(a, 1, v, fc);
+    }
+    void busLock(bool locked) override { note(locked, 0, 13, 0); }
+    void resetDevices() override { note(0, 0, 11, 0); }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
         const bool ok = fpu->cpuSpaceRead(a, size, v);
         note(a, v, size, 7);
@@ -602,9 +616,14 @@ void longRun() {
     c.w(0x60ee);
     enter(m, CODE);
     m.deepest = ~(uintptr_t)0;
-    int here = 0;
+#if defined(__GNUC__) || defined(__clang__)
+    const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+#else
+    int local = 0;
+    const uintptr_t here = (uintptr_t)&local;
+#endif
     (void)m.cpu->run(20000000);
-    const uintptr_t used = (uintptr_t)&here - m.deepest;
+    const uintptr_t used = here - m.deepest;
     need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
     if (used > 1 << 20) {
         printf("a long run() takes %llu bytes of stack\n", (unsigned long long)used);
@@ -711,6 +730,34 @@ void stepsAndClock() {
         }
         if (machines[0].hash == machines[1].hash) continue;
         printf("step() and the clock set back: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// An odd PC, which loadState() takes: an address error, not the block at the word before
+void oddPc() {
+    for (uint32_t n = 0; n < 4; n++) {
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            for (uint32_t a = CODE; a < CODE + 64; a += 2) m.store(a, 2, 0x4e71); // nop
+            m.store(12, 4, CODE + 32);                                            // the vector of the address error
+            for (int i = 0; i < 8; i++) {
+                enter(m, CODE);
+                static m68k::CpuState s;
+                m.cpu->setCycles(1000);
+                (void)m.cpu->step();
+                (void)m.cpu->run(n & 2 ? 1 : 0);
+                m.cpu->saveState(s);
+                if (i > 3) s.pc |= 1;
+                need("loadState()", m.cpu->loadState(s));
+                (void)m.cpu->run(1);
+                m.seen();
+                (void)m.cpu->run(20);
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("an odd PC: differs (case %u)\n", n);
         failures++;
         return;
     }
@@ -829,7 +876,8 @@ int main(int argc, char** argv) {
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
     if (argc <= 1)
-        interface(), longRun(), lostLongs(), steps(), stepsAndClock(), shortLoops(), trapOverVector(), pushIntoTarget();
+        interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), shortLoops(), trapOverVector(),
+            pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

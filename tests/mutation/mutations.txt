@@ -10110,3 +10110,8 @@
 - core()->clockSet();
 +
 @ m68030/blocks_test
+
+[68030 blocks: an odd PC of loadState() runs the block at the word before]
+- if (busy(c) || (c->pc_ & 1) || c->cycles_ < 256) {
++ if (busy(c) || c->cycles_ < 256) {
+@ m68030/blocks_test

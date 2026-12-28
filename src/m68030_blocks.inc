@@ -812,7 +812,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return true;
     }
     static YAC68K_NOINLINE bool enter(Core* c, Blocks030* b, uint64_t end) {
-        if (busy(c) || c->cycles_ < 256) {
+        if (busy(c) || (c->pc_ & 1) || c->cycles_ < 256) { // (an odd one can come from loadState())
             b->away_ = c->tflag_ || (c->tc_ & TC_E) || ((c->tt0_ | c->tt1_) & TT_E);
             return false;
         }
