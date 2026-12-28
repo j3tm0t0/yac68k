@@ -11,8 +11,8 @@ the changes listed under "Unreleased".
 
 - 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
   shorter way if its bus class is a 32-bit port or has no port width. Hits and fills of the 68030's caches take one too,
-  also without the block. Not while TC.E is set. The bus cycles and the clocks are the same. On a Cortex-A76 three programs
-  on the 68030 run 8 to 33% faster (#328).
+  also without the block. While TC.E is set only data cache hits do. The bus cycles and the clocks are the same. On a
+  Cortex-A76 three programs on the 68030 run 8 to 33% faster (#328).
 
 ### Emulated behaviour
 
