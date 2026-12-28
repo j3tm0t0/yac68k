@@ -132,6 +132,9 @@ public:
 #endif
     struct Blocks; // src/m68060_blocks.inc
     void runBlocks(uint64_t end);
+    struct Blocks030; // src/m68030_blocks.inc
+    YAC68K_NOINLINE void runBlocks030(uint64_t end);
+    YAC68K_NOINLINE void learnCode030(uint32_t addr);
     YAC68K_NOINLINE bool runsOn(int64_t left);
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);

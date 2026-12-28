@@ -1094,6 +1094,24 @@ public:
     uint8_t atcClass_[ATC_ENTRIES] = {};
     static constexpr int ATC_HINTS = 64;
     uint8_t atcHint_[ATC_HINTS] = {};
+    // 68030, decoded blocks (src/m68030_blocks.inc; a prototype): the memory that the program gave, what is in it, and a
+    // number that changes with whatever forgetXlat() is called for. codeKey_: the page (and FC2) of the last instruction
+    // fetch from a fast page that needs no translation, codeHost_ its memory, codeWaits_ the wait states of a long word
+    // (with the clock of an asynchronous cycle), codeFill_: such a long word goes into the cache. 0: none
+    void* blockMemory_ = nullptr;
+    size_t blockSize_ = 0;
+    void* blocks_ = nullptr;
+    const uint8_t* codeHost_ = nullptr;
+    uint32_t mapSerial_ = 1, codeKey_ = 0;
+    uint8_t codeWaits_ = 0;
+    bool codeFill_ = false;
+    bool setBlockMemory(void* memory, size_t size) {
+        blockMemory_ = memory;
+        blockSize_ = size;
+        blocks_ = nullptr;
+        codeKey_ = 0;
+        return true;
+    }
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
@@ -1305,6 +1323,12 @@ public:
     // before setModel(Model::M68060). The 68LC060 and 68EC060 need no FPU: fpu may be nullptr for them. Returns false,
     // and changes nothing, while the model is one of the three.
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) { return core()->set68060(unit, fpu); }
+    // Memory for decoded instructions of the 68030 (a prototype, src/m68030_blocks.inc): at least MIN_BLOCK_MEMORY
+    // bytes, any address, in use until this is called again; nullptr, 0: none. Not from a Bus callback
+    static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
+    bool setBlockMemory(void* memory, size_t size) {
+        return (!memory || size >= MIN_BLOCK_MEMORY) && core()->setBlockMemory(memory, size);
+    }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return
     // false, and change nothing, on another model or for a bit that the register does not have. The identification and
