@@ -1006,8 +1006,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     YAC68K_ALWAYS_INLINE const Uop* local(Core* c, const Uop* u, uint64_t& cyc, uint64_t& f) {
         const Block* const n = cur_;
         if (miss_) {
-            if (icache_) again(c, u, f);
-            else f = bits_ | miss_;
+            const uint32_t below = (u->imm & (0u - u->imm)) - 1, done = (2u << u->over) - 1;
+            if (!icache_) f = bits_ | miss_;
+            else if ((f & FILL) && (below & done) == done) f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
+            else again(c, u, f);
         }
         const unsigned m = (unsigned)f & u->imm, k = (m & (m - 1)) ? 2 : m ? 1 : 0;
         cyc += u->clk + ((u->x * k) >> u->dv) + k * ((unsigned)(f >> 32) & 0xff);
