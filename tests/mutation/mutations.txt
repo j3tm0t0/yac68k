@@ -10090,3 +10090,18 @@
 - if (YAC68K_UNLIKELY(!++gen_)) firstGen();
 + ++gen_;
 @ m68030/blocks_test
+
+[68030 blocks: Dn has its new value in the last prefetch of an instruction whose read unmaps the code]
+- return finish(c, u, b, 0, after ? &R(c, u->rd) : nullptr, old);
++ return finish(c, u, b, 0, after ? nullptr : nullptr, old);
+@ m68030/blocks_test
+
+[68030 blocks: DBcc reads the long word behind it twice when that is its target too]
+- || ((t ^ (at + 4)) & ~3u) == 0)) {
++ )) {
+@ m68030/blocks_test
+
+[68030 blocks: TRAP reads its vector before a frame that goes over it]
+- (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 ||
++
+@ m68030/blocks_test

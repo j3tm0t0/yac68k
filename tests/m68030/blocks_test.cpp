@@ -77,11 +77,14 @@ struct Machine : public m68k::Bus {
         if (!eventEvery || ++calls % eventEvery) return;
         Random r(++eventCount * 2654435761u + eventEvery);
         const uint32_t page = r.below(16) | r.below(16) << 4;
-        switch (r.below(8)) {
+        switch (r.below(9)) {
         case 0: cpu->addCycles(r.below(30)); break;
         case 1: cpu->setIPL((int)r.below(8)); break;
         case 2: cpu->endRun(); break;
         case 3: map(page, true, r.below(2) != 0); break;
+        case 7: // the page of the code: the next instructions come through the Bus, or again from the fast page
+            map(cpu->pc() >> 16 & 255, r.below(3) == 0, true);
+            break;
         case 4: map(page | 2, r.below(2) != 0, r.below(2) != 0); break;
         case 5: store(CODE + (r.below(CODE_END - CODE) & ~1u), 2, 0x7000 | (r.next() & 0xeff)); break; // a DMA, say
         case 6: // into the words of the block that runs
@@ -663,6 +666,54 @@ void steps() {
     }
 }
 // JSR and BSR push the return address into the first words of the subroutine
+// DBcc to a place near it, with the count run out: the long words that it fetches can be the same
+void shortLoops() {
+    for (uint32_t n = 0; n < 2 * 2 * 4 * 24; n++) {
+        const uint32_t at = CODE + 0x20 + 2 * (n & 1);
+        twoMachines(n >> 1 & 1);
+        for (Machine& m : machines) {
+            // (page 0 with n / 4 % 4 wait states)
+            m68k::BusClass k;
+            k.waits.read32 = (uint8_t)(n >> 2 & 3);
+            need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+            need("setBusClass()", m.cpu->setBusClass(1, k));
+            need("setPageClass()", m.cpu->setPageClass(0, 1, 1));
+            Words c = {m, CODE};
+            for (int i = 0; i < 32; i++) c.w(0x5282); // addq.l #1,d2
+            c.w(0x4ef8).w(CODE & 0xffff);
+            c.p = at - 2;
+            c.w(0x7000 | (n & 2)).w(0x51c8).w((2 * (n >> 4) - 24) & 0xffff); // moveq #0 or #2,d0; dbf d0,..
+            enter(m, CODE);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(30 + 7 * i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("DBcc to a place near it: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// TRAP: the frame goes over its own vector, which another page shows too
+void trapOverVector() {
+    for (uint32_t n = 0; n < 64; n++) {
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            const uint32_t vector = 0x80, to = CODE + 0x40;
+            Words c = {m, CODE};
+            c.w(0x21fc).w(to >> 16).w(to & 0xffff).w(vector);        // move.l #to,$80.w
+            c.w(0x2e7c).w(0x0010).w(vector + 2 * (n >> 1 & 15) - 8); // move.l #..,sp: page 16 is page 0 again
+            c.w(0x4e40).w(0x4ef8).w(CODE & 0xffff);                  // trap #0; jmp
+            Words t = {m, to};
+            t.w(0x5283).w(0x4ef8).w(CODE & 0xffff); // addq.l #1,d3; jmp
+            m.map(16, true, true);
+            enter(m, CODE);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(50 + 7 * i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("TRAP writes over its vector: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 void pushIntoTarget() {
     const uint32_t to = CODE + 0x40;
     for (uint32_t n = 0; n < 2 * 2 * 16; n++) {
@@ -728,7 +779,7 @@ int main(int argc, char** argv) {
     const uint64_t count = argc > 1 ? strtoull(argv[1], nullptr, 10) : 300;
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
-    if (argc <= 1) interface(), longRun(), lostLongs(), steps(), pushIntoTarget();
+    if (argc <= 1) interface(), longRun(), lostLongs(), steps(), shortLoops(), trapOverVector(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

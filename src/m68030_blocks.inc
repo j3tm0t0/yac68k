@@ -94,7 +94,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // The most clocks from an entry on until run() is seen again
 #ifdef B3_ALWAYS_TAIL
     static constexpr uint64_t LONGEST = ~(uint64_t)0;
-#elif defined(__OPTIMIZE__) && UINTPTR_MAX > 0xffffffff // most likely it does; if not, there is stack enough
+    // Most likely it does; if not, there is stack enough. (Not with GCC's address sanitizer: its frames are large)
+#elif defined(__OPTIMIZE__) && UINTPTR_MAX > 0xffffffff && !defined(__SANITIZE_ADDRESS__)
     static constexpr uint64_t LONGEST = 8192;
 #else
     static constexpr uint64_t LONGEST = 1024;
@@ -589,8 +590,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     // Whether the rest of the instruction of u, and the block, can go on after the access
     YAC68K_ALWAYS_INLINE bool clean(const Core* c) const { return same(c) && !c->fetchHook_ && rest(cur_); }
-    static YAC68K_NOINLINE void finish(Core* c, const Uop* u, Blocks030* b, unsigned late) {
+    static YAC68K_NOINLINE void finish(Core* c, const Uop* u, Blocks030* b, unsigned late, uint32_t* d = nullptr,
+                                       uint32_t old = 0) {
+        const uint32_t v = d ? *d : 0;
+        if (d) *d = old;
         if (!late) c->prefetch();
+        if (d) *d = v;
         c->endInstr020();
         lastOf(c, b->cur_, u, false);
         b->newGen();
@@ -638,8 +643,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     template <int OP, int S> static YAC68K_NOINLINE void rdBus(B3_ARGS) {
         const Got g = fetchOperand<S>(c, u, cyc, b, f);
+        const uint32_t old = R(c, u->rd);
         operate<OP, S>(c, u, g.v);
-        if (YAC68K_UNLIKELY(!g.clean)) return finish(c, u, b, 0);
+        if (YAC68K_UNLIKELY(!g.clean)) {
+            // These change Dn after the last prefetch, which can call the Bus now
+            const bool after = OP == MOVE || OP == ADD || OP == SUB || OP == AND || OP == OR;
+            return finish(c, u, b, 0, after ? &R(c, u->rd) : nullptr, old);
+        }
         cyc = timeOf(c, u, f, g.x);
         u++;
         if (YAC68K_UNLIKELY(cyc >= end || c->attention_)) B3_TAIL atEnd(B3_PASS);
@@ -1643,7 +1653,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             }
             k = ((uint32_t)f & next) != 0;
         } else {
-            if (YAC68K_UNLIKELY(((t ^ at) & ~3u) == 0)) {
+            // (the long word at l1, or that behind it, is read once then)
+            if (YAC68K_UNLIKELY(((t ^ at) & ~3u) == 0 || ((t ^ (at + 4)) & ~3u) == 0)) {
                 B3_SLOW;
             }
             k = 2 + (longOf(n, n->at(i) + 2u) ==
@@ -1800,7 +1811,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const Page &p = b->wp_[(a >> 16) & 255], &r = b->rp_[(v >> 16) & 255];
         uint8_t* const q = p.host ? p.host + (a & 0xffff) : nullptr;
         if (YAC68K_UNLIKELY((a & 1) || !same64K(a, 8) || !q || (v & 3) || (v >> 24) || !r.host ||
-                            ((f & DATA) && (r.kind & b->odd_)) || a - v + 7 < 11 ||
+                            ((f & DATA) && (r.kind & b->odd_)) ||
+                            (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 ||
                             ((uintptr_t)q + 8 > b->codeLo_ && (uintptr_t)q < b->codeLo_ + b->codeLen_))) {
             B3_LEARN(a, WRITE);
             B3_SLOW;
