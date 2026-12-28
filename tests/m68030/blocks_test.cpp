@@ -966,7 +966,7 @@ void clearInstructionCache(Machine& m) {
 // The same where the page has other memory for reads than for writes, with the data cache on: the vector in the cache is the
 // frame's long word then, the one in memory is not. Also RTS, RTE, UNLK and MOVEM from what was just written
 void splitMemory() {
-    for (uint32_t n = 0; n < 4 * 2 * 24; n++) {
+    for (uint32_t n = 0; n < 2 * 4 * 2 * 24; n++) {
         const uint32_t cacr = n & 1 ? 0x0101 : n & 2 ? 0x2100 : 0x0100;
         twoMachines(cacr);
         for (Machine& m : machines) {
@@ -980,7 +980,10 @@ void splitMemory() {
                 c.w(0x48e7).w(0x7000).w(0x4cdf).w(0x0060);    // movem.l d1-d3,-(sp); movem.l (sp)+,d5-d6
                 c.w(0x4e56).w(0xfffc).w(0x4e5e);              // link a6,#-4; unlk a6
                 c.w(0x2f41).w(4).w(0x5285).w(0x4ef8).w(CODE); // move.l d1,4(sp); addq.l #1,d5; jmp
-                t.w(0x5283).w(0x2417).w(0x4ef8).w(CODE + 8);  // addq.l #1,d3; move.l (sp),d2; jmp behind the trap
+                t.w(0x5283).w(0x2417); // addq.l #1,d3; move.l (sp),d2; rte, with the frame that is read there, or jmp
+                if (n >= 192) t.w(0x4e73);
+                else
+                    t.w(0x4ef8).w(CODE + 8);
             }
             for (uint32_t i = 0; i < 12; i++) { // the blocks are made with the stack elsewhere
                 m68k::ControlRegisters k;
@@ -990,7 +993,7 @@ void splitMemory() {
                 enter(m, CODE);
                 m68k::Registers g;
                 m.cpu->getRegisters(g);
-                g.a[5] = i < 6 ? 0x6000 : 0x78 + 2 * (n >> 3);
+                g.a[5] = i < 6 ? 0x6000 : 0x78 + 2 * (n % 192 >> 3);
                 m.cpu->setRegisters(g);
                 for (int k2 = 0; k2 < 4; k2++) m.mix((uint64_t)m.cpu->run(25 + 40 * k2)), m.seen();
             }
