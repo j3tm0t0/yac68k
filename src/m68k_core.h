@@ -537,6 +537,7 @@ public:
     void opDivL(uint16_t op);
     void opChkL(uint16_t op);
     template <int S> void opChk2(uint16_t op);
+    void chk2Flags030(uint32_t lo, uint32_t hi, uint32_t v);
     template <int S> void opCas(uint16_t op);
     template <int S> void opCas2(uint16_t op);
     void lockBus(bool locked);

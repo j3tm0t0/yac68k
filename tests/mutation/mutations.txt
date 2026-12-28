@@ -9846,3 +9846,29 @@
 - <= 4) && !busLocked_ && !atcBad_) {
 + <= 4) && !busLocked_) {
 @ m68030/dcache_test
+
+[68030: CMP2 leaves N and V as they were]
+- if (MODEL == 3) chk2Flags030(
++ if (false) chk2Flags030(
+@ m68030/cmp2_test
+
+[68030: CMP2 of a data register: the bounds are not sign-extended]
+- chk2Flags030(extend32<S>(lo), extend32<S>(hi),
++ chk2Flags030(lo, hi,
+@ m68030/cmp2_test
+
+[68030: CMP2 at a bound: N and V from the subtraction]
+- if (v == lo || v == hi) return;
+@ m68030/cmp2_test
+
+[68030: CMP2: N and V always from X - L with L <= U]
+- if (lo <= hi && v > lo) a = hi, b = v;
+@ m68030/cmp2_test
+
+[68030: CMP2: N and V always from X - L with L > U]
+- if (lo > hi && v < hi) a = lo, b = v;
+@ m68030/cmp2_test
+
+[68030: CMP2: V is not set]
+- flagV_ = ((a ^ b) & (a ^ r)) >> 31;
+@ m68030/cmp2_test

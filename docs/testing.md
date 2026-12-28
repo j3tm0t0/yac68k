@@ -242,6 +242,8 @@ cd build && ctest
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
   with and without FD, flush and load the ATC, use more pages than it holds, switch the caches, reset, and change the
   fast pages, bus classes and extension block, also in a Bus callback. A quarter of them also runs without fast pages
+- `m68030_cmp2_test` (with `YAC68K_WITH_68030`): N, Z, V and C after CMP2 against 6336 results of a real MC68030
+  (`tests/m68030/cmp2_measured.h`), and CHK2 with the same flags, also in the SR that its exception stacks
 - `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on two machines, with fast pages
   and through the Bus: after each short `run()` the same registers and clocks, then the same caches, at the end the same
   memory. On the 68030 (with and without translation), 68EC030, 68020 and 68EC020
