@@ -580,5 +580,5 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 | FMOVECR with the offsets that the manual defines | results of a real MC68882, in every rounding mode and precision |
 | The other choices in the table above | nothing but the manuals: tests only keep them as they are |
 
-Nothing but FMOVECR was compared with a real MC68881 or MC68882. All lines and branches of the FPU are covered by the unit tests, and every
-operation is executed with every format and every register as its source.
+Nothing but FMOVECR was compared with a real MC68881 or MC68882. All lines and branches of the FPU are
+covered by the unit tests, and every operation is executed with every format and every register as its source.
