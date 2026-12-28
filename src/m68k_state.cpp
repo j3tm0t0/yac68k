@@ -1200,7 +1200,8 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
-// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030
+// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030. (Without endCall():
+// the program may use the old memory for something else already)
 bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     blocks_ = nullptr;
     if (!memory) return true;
