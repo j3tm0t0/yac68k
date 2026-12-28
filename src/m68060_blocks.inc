@@ -54,12 +54,20 @@ namespace detail {
 extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
 #pragma intrinsic(_AddressOfReturnAddress)
 #endif
-// Without optimization all functions have large frames: deep() is asked after every instruction then
-#if !defined(B6_ALWAYS_TAIL) && ((defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG))
+// B6_LEAVE_DEEP: deep() is asked after every instruction, where all functions have large frames: without optimization,
+// or with the address sanitizer. B6_LEAVE_SLOW: also after an instruction whose function may have a larger frame than
+// those for registers and near operands, where the stack is small
+#if !defined(B6_ALWAYS_TAIL) && ((defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG) || defined(__SANITIZE_ADDRESS__))
 #define B6_LEAVE_DEEP                                                                                                  \
-    if (deep(b)) B6_TAIL atEnd(B6_PASS)
+    if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS)
 #else
 #define B6_LEAVE_DEEP
+#endif
+#if !defined(B6_ALWAYS_TAIL) && UINTPTR_MAX <= 0xffffffff
+#define B6_LEAVE_SLOW                                                                                                  \
+    if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS)
+#else
+#define B6_LEAVE_SLOW B6_LEAVE_DEEP
 #endif
 #define B6_ARGS Core *c, const Uop *u, uint64_t cyc, uint64_t end, Blocks *b, uint64_t steps
 #define B6_PASS c, u, cyc, end, b, steps
@@ -70,19 +78,18 @@ extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
         B6_LEAVE_DEEP;                                                                                                 \
         B6_TAIL u->fn(B6_PASS);                                                                                        \
     } while (0)
-// The same after what may have left more on the stack than the functions for near operands do
 #define B6_NEXT_SLOW(time)                                                                                             \
     do {                                                                                                               \
         cyc += (uint64_t)(time);                                                                                       \
         u++;                                                                                                           \
-        if (deep(b)) B6_TAIL atEnd(B6_PASS);                                                                           \
+        B6_LEAVE_SLOW;                                                                                                 \
         B6_TAIL u->fn(B6_PASS);                                                                                        \
     } while (0)
 #define B6_ENTER                                                                                                       \
     if (YAC68K_UNLIKELY(cyc >= end)) B6_TAIL atEnd(B6_PASS)
 // The same for the last Uop of a block
 #define B6_ENTER_LAST                                                                                                  \
-    if (YAC68K_UNLIKELY(cyc >= end) || deep(b)) B6_TAIL atEnd(B6_PASS)
+    if (YAC68K_UNLIKELY((int)(cyc >= end) | (int)deep(b))) B6_TAIL atEnd(B6_PASS)
 #define B6_SLOW B6_TAIL step(B6_PASS)
 #define B6_LEAVE B6_TAIL leaveSlow(B6_PASS)
 // After load() or loadFor(), which may have read a line
@@ -203,18 +210,30 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // Without B6_ALWAYS_TAIL the calls may stay on the stack. deep(): there are STACK bytes of them, so the block has to be
     // left; run() goes on with it at once. Asked by the last Uop of each block (a block has no loop in it), where another
     // one is found for the rest of a block (again(), onward()), and after what takes much stack (B6_NEXT_SLOW, step()). So
-    // from one time to the next it is at most the instructions of one block with near operands, each once, one other, and
-    // what is done to find the next block: less than 5 KB in 32-bit builds.
+    // from one time to the next it is at most the instructions of one block with operands in registers or near ones, each
+    // once, one other, and what is done to find the next block: less than 5 KB in 32-bit builds.
     // The stack has to grow to lower addresses
 #ifdef B6_ALWAYS_TAIL
     static YAC68K_ALWAYS_INLINE void bottom(Blocks*) {}
     static YAC68K_ALWAYS_INLINE bool deep(const Blocks*) { return false; }
 #else
-    static constexpr uintptr_t STACK = UINTPTR_MAX > 0xffffffff ? 48 * 1024 : 3 * 1024;
+    static constexpr uintptr_t STACK = UINTPTR_MAX > 0xffffffff ? 40 * 1024 : 3 * 1024;
     uintptr_t low_;
-    static YAC68K_ALWAYS_INLINE uintptr_t
-    frame() { // (not the address of a variable: a sanitizer can have it elsewhere)
-#if defined(__GNUC__) || defined(__clang__)
+    // Where the stack is now, about. __builtin_frame_address() makes GCC keep a frame pointer in each function that asks,
+    // which costs much of the time of a branch; so the stack pointer itself where its name is known. (Not the address of a
+    // variable: a sanitizer can have it elsewhere)
+    static YAC68K_ALWAYS_INLINE uintptr_t stackNow() {
+#if defined(__GNUC__) && (defined(__aarch64__) || defined(__arm__) || defined(__x86_64__) || defined(__i386__))
+        uintptr_t sp;
+#if defined(__aarch64__) || defined(__arm__)
+        __asm__("mov %0, sp" : "=r"(sp));
+#elif defined(__x86_64__)
+        __asm__("mov %%rsp, %q0" : "=r"(sp));
+#else
+        __asm__("mov %%esp, %0" : "=r"(sp));
+#endif
+        return sp;
+#elif defined(__GNUC__) || defined(__clang__)
         return (uintptr_t)__builtin_frame_address(0);
 #elif defined(_MSC_VER)
         return (uintptr_t)_AddressOfReturnAddress();
@@ -224,10 +243,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
 #endif
     }
     static YAC68K_ALWAYS_INLINE void bottom(Blocks* b) {
-        const uintptr_t at = frame();
+        const uintptr_t at = stackNow();
         b->low_ = at > STACK ? at - STACK : 0;
     }
-    static YAC68K_ALWAYS_INLINE bool deep(const Blocks* b) { return YAC68K_UNLIKELY(frame() < b->low_); }
+    static YAC68K_ALWAYS_INLINE bool deep(const Blocks* b) { return stackNow() < b->low_; }
 #endif
 
     Block* cur_;        // the block that runs
@@ -557,7 +576,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (b->gen_ != gen || !b->goesOn(c, k, u + 1, steps)) return;
         cyc = c->cycles_;
         u++;
-        if (deep(b)) B6_TAIL atEnd(B6_PASS);
+        if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS);
         B6_TAIL u->fn(B6_PASS);
     }
     static uint32_t addrOfUop(const Block* k, const Uop* u) { return k->pc + 2 * ((unsigned)u->w - k->base); }
@@ -1266,7 +1285,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
         c->template setD<S>(u->rd, v);
         c->template logic<S>(v);
-        B6_DONE(N);
+        B6_DONE(N || !inMemory(M));
     }
     enum { TO_A, ADD_A, SUB_A, CMP_A };
     template <int S, int M, int OP, bool N> static void toA(B6_ARGS) {
@@ -1279,7 +1298,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (OP == ADD_A) a += v;
         if (OP == SUB_A) a -= v;
         if (OP == CMP_A) c->template cmp<4>(v, a);
-        B6_DONE(N);
+        B6_DONE(N || !inMemory(M));
     }
     template <int M> static void lea(B6_ARGS) {
         B6_ENTER;
@@ -1565,7 +1584,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t d = c->d_[u->rd];
         if (OP == CMP) c->template cmp<S>(v, d);
         else c->template setD<S>(u->rd, alu<S, OP>(c, v, d));
-        B6_DONE(N);
+        B6_DONE(N || !inMemory(M));
     }
     template <int S, bool REG_SOURCE, int OP, bool N> static void toMem(B6_ARGS) { // Dn or a constant to memory
         B6_ENTER;
@@ -1756,7 +1775,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_SOURCE(2, M, N, v, mulW<M, SIGNED, false>)
         uint32_t& d = c->d_[u->rd];
         d = c->template logic<4>(SIGNED ? (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v) : (d & 0xffff) * (v & 0xffff));
-        B6_DONE_ALONE(N);
+        B6_DONE_ALONE(N || !inMemory(M));
     }
     template <int M, bool N> static void divL(B6_ARGS) { // a dividend of 32 bits; imm2: 1 signed, 2 * Dr
         B6_ENTER;
@@ -1776,7 +1795,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flagN_ = q >> 31;
         c->flagZ_ = q == 0;
         c->flagV_ = c->flagC_ = 0;
-        B6_DONE_ALONE(N);
+        B6_DONE_ALONE(N || !inMemory(M));
     }
     template <int M, bool N> static void mulL(B6_ARGS) { // a product of 32 bits; imm2: 1 signed
         B6_ENTER;
@@ -1790,7 +1809,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flagZ_ = lo == 0;
         c->flagV_ = sgn ? (int64_t)p != (int64_t)(int32_t)lo : (p >> 32) != 0;
         c->flagC_ = 0;
-        B6_DONE_ALONE(N);
+        B6_DONE_ALONE(N || !inMemory(M));
     }
     static YAC68K_ALWAYS_INLINE unsigned lowest(uint32_t mask) { // the place of its lowest 1
 #if defined(__GNUC__)
@@ -1947,7 +1966,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         c->flagN_ = over ? 1 : q >> 15;
         c->flagZ_ = over ? 0 : q == 0;
         if (!over) d = rest << 16 | q;
-        B6_DONE_ALONE(N);
+        B6_DONE_ALONE(N || !inMemory(M));
     }
     template <int S, bool SUBTRACT> static void addx(B6_ARGS) { // Dn,Dn
         B6_ENTER;
@@ -3727,6 +3746,7 @@ template <int MODEL> void Core<MODEL>::runBlocks(uint64_t end) { RunBlocks<MODEL
 #undef B6_ENTER
 #undef B6_ENTER_LAST
 #undef B6_LEAVE_DEEP
+#undef B6_LEAVE_SLOW
 #undef B6_ALWAYS_TAIL
 #undef B6_SLOW
 #undef B6_FINISH

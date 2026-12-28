@@ -438,41 +438,42 @@ bool runLc060() {
 
 // As checkBlocks030(), with the memory of the unit (M68060Unit::setBlockMemory()) and the caches on. Only here all of the
 // stack is seen, also in loops that never call the Bus
+enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 0x20, NO_CACHE = 0x60 };
 struct Loop060 {
-    uint16_t words[4]; // repeated `times` times, then BRA back to the start
+    uint16_t words[5]; // repeated `times` times, then BRA back to the start
     uint8_t count;
     uint8_t times;
-    bool cached; // the data; else each access is one to memory, in a fast page or at $104000 through the Bus
+    uint8_t mode; // of the data: NO_CACHE: each access is one to memory, in a fast page or at $104000 through the Bus
 };
 bool checkBlocks060() {
     // A0: $4000. A1: $104000, which calls the Bus. A2: $5002
     static const Loop060 kLoops[] = {
-        {{0x5280, 0xd480}, 2, 20, true},           // addq.l #1,d0; add.l d0,d2
-        {{0x2210, 0x2401}, 2, 20, true},           // move.l (a0),d1; move.l d1,d2
-        {{0x2080, 0x2401}, 2, 20, true},           // move.l d0,(a0); move.l d1,d2
-        {{0xd190, 0x4a90}, 2, 20, true},           // add.l d0,(a0); tst.l (a0)
-        {{0xc300}, 1, 40, true},                   // abcd d0,d1: through the core
-        {{0x5281, 0xc300}, 2, 20, true},           // addq.l #1,d1; abcd d0,d1
-        {{0x2211, 0x2401}, 2, 20, false},          // move.l (a1),d1; move.l d1,d2
-        {{0x4a11}, 1, 40, false},                  // tst.b (a1)
-        {{0x4a51, 0x4a50}, 2, 20, false},          // tst.w (a1); tst.w (a0)
-        {{0x0811, 0x0003}, 2, 20, false},          // btst #3,(a1)
-        {{0xd291, 0xb291}, 2, 20, false},          // add.l (a1),d1; cmp.l (a1),d1
-        {{0x2280, 0x2401}, 2, 20, false},          // move.l d0,(a1); move.l d1,d2
-        {{0x2290, 0x2091}, 2, 20, false},          // move.l (a0),(a1); move.l (a1),(a0)
-        {{0xd191, 0x50d1}, 2, 20, false},          // add.l d0,(a1); st (a1)
-        {{0x2612, 0x2483}, 2, 20, true},           // move.l (a2),d3; move.l d3,(a2): at 4n + 2
-        {{0x6702, 0x4e71}, 2, 20, true},           // beq.b over the next; nop
-        {{0x6002, 0x4e71}, 2, 20, true},           // bra.b over the next; nop
-        {{0x6100, 0x0002}, 2, 20, true},           // bsr.w to the next, further and further down
-        {{0x487a, 0x0004, 0x4e75}, 3, 20, true},   // pea *+6; rts
-        {{0x487a, 0x0004, 0x4e75}, 3, 20, false},  // the same with the stack in no cache
-        {{0x5381, 0x66fc}, 2, 1, true},            // subq.l #1,d1; bne.b to it: a loop in one block
-        {{0x51c9, 0xfffe}, 2, 1, true},            // dbf d1 to itself
-        {{0x5381, 0x6702, 0x60fa}, 3, 1, true},    // subq.l #1,d1; beq.b behind the next; bra.b to the subq.l
-        // movea.l d1,a4; move.l d0,(a1), which waits; lea 4(a4),a3, which has another time then: no block goes to its end
-        {{0x2841, 0x2280, 0x47ec, 0x0004}, 4, 250, false},
-        {{0x2841, 0x2080, 0x47ec, 0x0004}, 4, 250, false}, // the same with move.l d0,(a0)
+        {{0x5280, 0xd480}, 2, 20, COPYBACK},         // addq.l #1,d0; add.l d0,d2
+        {{0x2210, 0x2401}, 2, 20, COPYBACK},         // move.l (a0),d1; move.l d1,d2
+        {{0x2080, 0x2401}, 2, 20, COPYBACK},         // move.l d0,(a0); move.l d1,d2
+        {{0xd190, 0x4a90}, 2, 20, COPYBACK},         // add.l d0,(a0); tst.l (a0)
+        {{0xc300}, 1, 40, COPYBACK},                 // abcd d0,d1: through the core
+        {{0x5281, 0xc300}, 2, 20, COPYBACK},         // addq.l #1,d1; abcd d0,d1
+        {{0x2211, 0x2401}, 2, 20, NO_CACHE},         // move.l (a1),d1; move.l d1,d2
+        {{0x4a11}, 1, 40, NO_CACHE},                 // tst.b (a1)
+        {{0x4a51, 0x4a50}, 2, 20, NO_CACHE},         // tst.w (a1); tst.w (a0)
+        {{0x0811, 0x0003}, 2, 20, NO_CACHE},         // btst #3,(a1)
+        {{0xd291, 0xb291}, 2, 20, NO_CACHE},         // add.l (a1),d1; cmp.l (a1),d1
+        {{0x2280, 0x2401}, 2, 20, NO_CACHE},         // move.l d0,(a1); move.l d1,d2
+        {{0x2290, 0x2091}, 2, 20, NO_CACHE},         // move.l (a0),(a1); move.l (a1),(a0)
+        {{0xd191, 0x50d1}, 2, 20, NO_CACHE},         // add.l d0,(a1); st (a1)
+        {{0x2612, 0x2483}, 2, 20, COPYBACK},         // move.l (a2),d3; move.l d3,(a2): at 4n + 2
+        {{0x6702, 0x4e71}, 2, 20, COPYBACK},         // beq.b over the next; nop
+        {{0x6002, 0x4e71}, 2, 20, COPYBACK},         // bra.b over the next; nop
+        {{0x6100, 0x0002}, 2, 20, COPYBACK},         // bsr.w to the next, further and further down
+        {{0x487a, 0x0004, 0x4e75}, 3, 20, COPYBACK}, // pea *+6; rts
+        {{0x487a, 0x0004, 0x4e75}, 3, 20, NO_CACHE}, // the same with the stack in no cache
+        {{0x5381, 0x66fc}, 2, 1, COPYBACK},          // subq.l #1,d1; bne.b to it: a loop in one block
+        {{0x51c9, 0xfffe}, 2, 1, COPYBACK},          // dbf d1 to itself
+        {{0x5381, 0x6702, 0x60fa}, 3, 1, COPYBACK},  // subq.l #1,d1; beq.b behind the next; bra.b to the subq.l
+        // move.l d0,(a0); lea 4(a4),a3; movea.l d1,a4; move.l d0,(a1): the writes wait for each other, and the LEA has
+        // another time then. So another block is found for it, and none is gone through to its end
+        {{0x2080, 0x47ec, 0x0004, 0x2841, 0x2280}, 5, 200, WRITE_THROUGH},
     };
     static unsigned char memory[m68k::M68060Unit::MIN_BLOCK_MEMORY];
     static m68k::M68060Unit units[2];
@@ -502,7 +503,7 @@ bool checkBlocks060() {
             cpu.reset();
             m68k::Mmu060Registers m = m68k::Mmu060Registers();
             m.itt0 = 0x00ffc000;
-            m.dtt0 = loop.cached ? 0x00ffc020 : 0x00ffc060; // copyback, or not cachable
+            m.dtt0 = 0x00ffc000 | loop.mode;
             m68k::ControlRegisters c;
             cpu.getControlRegisters(c);
             c.cacr = 0xa0808000;

@@ -783,22 +783,22 @@ void pushToTarget(Machine& m, uint32_t arg) {
 // the core, through the Bus. Where the compiler makes no jumps of the calls from one instruction to the next, it may
 // only grow to a limit. What a loop takes is seen here only in its calls of the Bus; the bare metal test sees all of it
 void longRun() {
-    static const uint16_t kKinds[][4] = { // the last one: how many words
-        {0x5280, 0xd480, 0, 2},      // addq.l #1,d0; add.l d0,d2
-        {0xc300, 0x5281, 0, 2},      // abcd d0,d1: through the core; addq.l #1,d1
-        {0x2211, 0x2401, 0, 2},      // move.l (a1),d1; move.l d1,d2
-        {0x4a11, 0x4a51, 0, 2},      // tst.b (a1); tst.w (a1)
-        {0x0811, 0x0003, 0, 2},      // btst #3,(a1)
-        {0xd291, 0xb291, 0, 2},      // add.l (a1),d1; cmp.l (a1),d1
-        {0x2280, 0x2401, 0, 2},      // move.l d0,(a1); move.l d1,d2
-        {0x2290, 0x2091, 0, 2},      // move.l (a0),(a1); move.l (a1),(a0)
-        {0x2290, 0x2290, 0x2090, 3}, // move.l (a0),(a1) twice; move.l (a0),(a0)
-        {0xd191, 0x50d1, 0, 2},      // add.l d0,(a1); st (a1)
-        {0x2612, 0x2483, 0, 2},      // move.l (a2),d3; move.l d3,(a2): at 4n + 2
-        {0x6702, 0x2280, 0, 2},      // beq.b over the next; move.l d0,(a1)
-        {0x6100, 0x0002, 0x588f, 3}, // bsr.w to the next; addq.l #4,sp
-        {0x487a, 0x0004, 0x4e75, 3}, // pea *+6; rts
-        {0x2841, 0x2280, 0x49ec, 3}, // movea.l d1,a4; move.l d0,(a1), which waits; lea $2841(a4),a4: another time then
+    static const uint16_t kKinds[][6] = { // the last one: how many words
+        {0x5280, 0xd480, 0, 0, 0, 2},      // addq.l #1,d0; add.l d0,d2
+        {0xc300, 0x5281, 0, 0, 0, 2},      // abcd d0,d1: through the core; addq.l #1,d1
+        {0x2211, 0x2401, 0, 0, 0, 2},      // move.l (a1),d1; move.l d1,d2
+        {0x4a11, 0x4a51, 0, 0, 0, 2},      // tst.b (a1); tst.w (a1)
+        {0x0811, 0x0003, 0, 0, 0, 2},      // btst #3,(a1)
+        {0xd291, 0xb291, 0, 0, 0, 2},      // add.l (a1),d1; cmp.l (a1),d1
+        {0x2280, 0x2401, 0, 0, 0, 2},      // move.l d0,(a1); move.l d1,d2
+        {0x2290, 0x2091, 0, 0, 0, 2},      // move.l (a0),(a1); move.l (a1),(a0)
+        {0x2290, 0x2290, 0x2090, 0, 0, 3}, // move.l (a0),(a1) twice; move.l (a0),(a0)
+        {0xd191, 0x50d1, 0, 0, 0, 2},      // add.l d0,(a1); st (a1)
+        {0x2612, 0x2483, 0, 0, 0, 2},      // move.l (a2),d3; move.l d3,(a2): at 4n + 2
+        {0x6702, 0x2280, 0, 0, 0, 2},      // beq.b over the next; move.l d0,(a1)
+        {0x6100, 0x0002, 0x588f, 0, 0, 3}, // bsr.w to the next; addq.l #4,sp
+        {0x487a, 0x0004, 0x4e75, 0, 0, 3}, // pea *+6; rts
+        {0x2080, 0x47ec, 0x0004, 0x2841, 0x2280, 5}, // the writes wait, and the block is left: tests/baremetal/main.cpp
     };
     // Loops inside one block
     static const uint16_t kShort[][3] = {
@@ -816,7 +816,7 @@ void longRun() {
         c.w(0x323c), c.w(0x03ff); // move.w #$3ff,d1
         for (uint32_t i = 0; n >= kinds && i < 3; i++) c.w(kShort[n - kinds][i]);
         for (uint32_t i = 0; n < kinds && i < length; i++)
-            for (uint32_t k = 0; k < kKinds[n / 6][3]; k++) c.w(kKinds[n / 6][k]);
+            for (uint32_t k = 0; k < kKinds[n / 6][5]; k++) c.w(kKinds[n / 6][k]);
         c.w(0x51cf), c.w((n < kinds ? CODE + 4 : CODE) - c.p); // dbf d7
         c.w(0x7e7f);                                           // moveq #127,d7
         c.w(0x2280);                                           // move.l d0,(a1): calls the Bus
