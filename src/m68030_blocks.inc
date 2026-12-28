@@ -678,7 +678,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         unsigned over;  // (put())
         unsigned k, k0; // the long words that the instruction fetches from the Bus; those before the operand
     };
-    static YAC68K_ALWAYS_INLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, unsigned late) {
+    static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, unsigned late) {
         const Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), last = n->at(i + 1) + late, op = word(n, a);
         Access x;
@@ -733,23 +733,37 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         if (mode_ == IX || mode_ == PCX) c->t020_.ixCount = 1, c->t020_.ixKind[0] = K30_IX;
     }
     // rd() with such an operand; mode_: its mode
-    template <int OP, int S> static YAC68K_NOINLINE void rdBus(B3_ARGS) {
-        B3_COUNT(10);
-        B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
-        const Access x = open(c, u, cyc, b, f, 0);
+    struct Got {
+        uint32_t v;
+        bool clean;
+        Access x;
+    };
+    template <int S> static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f) {
+        Got g;
+        g.x = open(c, u, cyc, b, f, 0);
         b->indexed(c);
         const uint32_t a = addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm);
-        const uint32_t v = c->template read<S>(a, b->mode_ >= ABS && u->m);
-        const bool clean = b->clean(c);
-        operate<OP, S>(c, u, v);
-        if (YAC68K_UNLIKELY(!clean)) return finish(c, b, 0);
+        g.v = c->template read<S>(a, b->mode_ >= ABS && u->m);
+        g.clean = b->clean(c);
+        return g;
+    }
+    // The time at the end of an instruction with such a read
+    static YAC68K_NOINLINE uint64_t timeOf(Core* c, const Uop* u, uint64_t f, const Access& x) {
         const Timing020& t = c->t020_;
         const bool hit = t.hitBits030 & 1;
         const unsigned tail = u->tail + t.readWait030[0], cycles = (unsigned)t.reads030 - t.hits030;
         const unsigned over = hit ? u->over : u->hop < tail ? u->hop : tail;
-        cyc = c->cycles_ - (uint64_t)(int64_t)(int)x.over + (hit ? u->hit : u->clk) - over + (((u->x + over) * x.k) >> u->dv) +
-              (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff) + (cycles > 1 ? 2 * (cycles - 1) : 0);
         c->t020_.counting = false;
+        return c->cycles_ - (uint64_t)(int64_t)(int)x.over + (hit ? u->hit : u->clk) - over + (((u->x + over) * x.k) >> u->dv) +
+               (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff) + (cycles > 1 ? 2 * (cycles - 1) : 0);
+    }
+    template <int OP, int S> static YAC68K_NOINLINE void rdBus(B3_ARGS) {
+        B3_COUNT(10);
+        B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
+        const Got g = fetchOperand<S>(c, u, cyc, b, f);
+        operate<OP, S>(c, u, g.v);
+        if (YAC68K_UNLIKELY(!g.clean)) return finish(c, b, 0);
+        cyc = timeOf(c, u, f, g.x);
         u++;
         if (YAC68K_UNLIKELY(cyc >= end || c->attention_)) B3_TAIL atEnd(B3_PASS);
         B3_TAIL u->fn(B3_PASS);
@@ -1571,6 +1585,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         if (YAC68K_UNLIKELY(left)) B3_TAIL atEnd(B3_PASS);                                                             \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
+    // A branch that is taken: to another instruction of the block, to another block
+    static YAC68K_NOINLINE void near(B3_ARGS) { B3_LOCAL; }
+    static YAC68K_NOINLINE void far(B3_ARGS) {
+        cyc += u->clk;
+        u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
+        if (YAC68K_UNLIKELY(!u)) return;
+        B3_TAIL u->fn(B3_PASS);
+    }
     static void bra(B3_ARGS) {
         B3_ENTER;
         B3_LOCAL;
@@ -1580,13 +1602,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     template <int CC, bool LOCAL> static void bcc(B3_ARGS) {
         B3_ENTER;
         if (holds<CC>(c)) {
-            if (LOCAL) B3_LOCAL;
-            cyc += u->clk;
-            const uint64_t g = f & ~((uint64_t)1 << u->sh); // it does not fetch the next word
-            f = g;
-            u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
-            if (YAC68K_UNLIKELY(!u)) return;
-            B3_TAIL u->fn(B3_PASS);
+            if (LOCAL) B3_TAIL near(B3_PASS);
+            f &= ~((uint64_t)1 << u->sh); // it does not fetch the next word
+            B3_TAIL far(B3_PASS);
         }
         const unsigned k = (unsigned)(f >> u->sh) & 1;
         if (u->hop && YAC68K_UNLIKELY(u == b->resumed_ || u->m)) cyc += b->lessHead(u);
@@ -1648,11 +1666,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         uint32_t& d = R(c, u->rs);
         if (YAC68K_UNLIKELY(!(d & 0xffff) || (!ALWAYS && c->cond(u->rd)))) B3_TAIL dbccEnd<LOCAL>(B3_PASS);
         d = (d & 0xffff0000u) | ((d - 1) & 0xffff);
-        if (LOCAL) B3_LOCAL;
-        cyc += u->clk;
-        u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
-        if (YAC68K_UNLIKELY(!u)) return;
-        B3_TAIL u->fn(B3_PASS);
+        if (LOCAL) B3_TAIL near(B3_PASS);
+        B3_TAIL far(B3_PASS);
     }
     // M: BSR and the constant addresses, AI, DI, IX, PCX. imm: the address or displacement; rd: words of the instruction
     template <int M, bool CALL> static void jump(B3_ARGS) {
