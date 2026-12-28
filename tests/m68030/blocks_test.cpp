@@ -161,6 +161,12 @@ struct Machine : public m68k::Bus {
         if (!floating) return; // no program with FP instructions
         memset(static_cast<void*>(&f), 0, sizeof f);
         fpu->saveState(f);
+        for (int i = 0; i < 9; i++) { // copied with their padding
+            m68k::FpuExtended& x = i < 8 ? f.fpu.fp[i] : f.fpu.exceptional;
+            mix(x.mant);
+            mix(x.signExp);
+            memset(static_cast<void*>(&x), 0, sizeof x);
+        }
         mixAll(&f, sizeof f);
     }
     // A long word of the instruction cache is lost. The program cannot do that: the pipeline can hold one then that is not

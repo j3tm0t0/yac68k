@@ -9,7 +9,7 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-`sizeof(Cpu)` grows by 8 bytes on a 64-bit host, 4 on a 32-bit one: compile a program with this library again.
+`sizeof(Cpu)` grows by a pointer and what its alignment adds (16 bytes on macOS arm64): compile a program with this library again.
 
 - New: `Cpu::setBlockMemory(void* memory, size_t size)` and `Cpu::MIN_BLOCK_MEMORY`, for the 68030 and 68EC030. With this memory
   `run()` keeps decoded instructions and goes through them, with the caches on or off. The bus cycles, the clocks and the

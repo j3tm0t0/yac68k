@@ -251,7 +251,7 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 
 | | 1.1.0 | now |
 | --- | ---: | ---: |
-| `sizeof(Cpu)`, 64-bit host | 9,656 | 10,680 |
+| `sizeof(Cpu)`, 64-bit host | 9,656 | 10,688 |
 | `sizeof(Cpu)`, 32-bit host | 5,240 | 6,168 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,776 / 344 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,248 / 336 |
