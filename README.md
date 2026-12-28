@@ -1144,11 +1144,13 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   fields, multiplication and division of long words, memory indirect modes) are executed one at a time, as without the memory.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
-- The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
-  does so with `-O2` and `-O3`. Elsewhere the results are the same, but it is
-  slower and needs more stack: about 100 KB, 200 KB with sanitizers.
-- It adds about 430 KB of code on a small ARM. A program that does not call `setBlockMemory()` is linked without it if the
-  linker removes unused sections ([Memory](docs/platforms.md#memory)).
+- Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and
+  64-bit ARM, and `run()` takes about 1 KB. Other compilers may not, so `run()` returns from the blocks after a number of clocks,
+  which bounds the stack. Measured in a long `run()`, and to be kept free on the stack of a thread: up to 92 KB in optimized
+  64-bit builds (GCC `-O2`: 61 KB), 50 KB in unoptimized ones, 9 KB on an ARM Cortex-M3 (GCC and Clang, `-O2`). Address
+  sanitizers need more, up to 1 MB.
+- Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
+  it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 
 #### Choices of the 68030
 

@@ -262,11 +262,19 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 | `libyac68k.a`, every model | 1,122 KB | 4,836 KB |
 | `libyac68k.a`, every model but the 68060 | - | 2,910 KB |
 
-The blocks of the 68030 add about 430 KB of code for ARM Cortex-M3 to a build with that model, and 164 bytes to one
-without it. The linker leaves them out of a program that does not call `Cpu::setBlockMemory()` if unused sections are
-removed (`-ffunction-sections` with `--gc-sections`, or `-dead_strip` on macOS).
+The blocks of decoded instructions are a large part of the code. On ARM Cortex-M3 (GCC, `-O2`):
 
-The blocks of the 68060 make the library 1.5 MB larger since 1.2.1, also in a program that gives no memory for them.
+| | code of the blocks | the core with that model, all code | most of it |
+| --- | ---: | ---: | --- |
+| 68030 | 428 KB | 716 KB | `rd()`, instructions with an operand in memory and a register: 201 KB; `mm()`, MOVE from memory to memory: 69 KB |
+| 68060 | 1,042 KB | 1,260 KB | `moveToM()`, `toMem()`, `toD()` and `toA()`: 728 KB |
+
+These are templates, with a function for each operation, size and addressing mode.
+
+- 68030: a program that does not call `Cpu::setBlockMemory()` is linked without them if unused sections are removed
+  (`-ffunction-sections` with `--gc-sections`, or `-dead_strip` on macOS). A build without the 68030 has 164 bytes more.
+- 68060: they are in every program with that model, also in one that gives no memory for them. They make the library
+  1.5 MB larger since 1.2.1.
 
 In 1.2.1, with Apple Clang, the `__text` section of `m68k.cpp.o` grew from 110,840 to 118,452 bytes (+6.9%) for the 68000 alone and
 from 1,191,888 to 1,263,112 bytes (+6.0%) for all models, compared with 1.2.0. On Linux arm64 with
