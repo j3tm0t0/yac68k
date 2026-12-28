@@ -10009,6 +10009,20 @@
 - if (FAULT020 && XLATE) opDone_ = 2;
 @ m68030/host_cycle_test
 
+[68030 speed: the second word looks for a fast page of the supervisor level only]
+- const int cls = e->lowClass[page], s = (fc >> 2) & 1;
+- if (e->classWidth[cls] != 16
++ const int cls = e->lowClass[page], s = 1;
++ if (e->classWidth[cls] != 16
+@ m68030/host_cycle_test
+
+[68030 speed: the second word looks for a fast page of the user level only]
+- const int cls = e->lowClass[page], s = (fc >> 2) & 1;
+- if (e->classWidth[cls] != 16
++ const int cls = e->lowClass[page], s = 0;
++ if (e->classWidth[cls] != 16
+@ m68030/host_cycle_test
+
 [68030 speed: the second word has the wait states of the other direction]
 - const int waits = e->classWaits[cls][write ? 4 : 1];
 + const int waits = e->classWaits[cls][write ? 1 : 4];

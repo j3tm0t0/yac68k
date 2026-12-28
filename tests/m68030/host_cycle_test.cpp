@@ -114,11 +114,13 @@ public:
     uint32_t actAt = 0xffffffff; // (this one: never)
     Action action = NOTHING;
     uint8_t* elsewhere = nullptr; // the fast page that it sets
+    int levels = 3;               // and for whom: 1 user, 2 supervisor, 3 both
     m68k::Registers seen;
     void act(bool write) {
         actAt = 0xffffffff;
         if (action == FAST_PAGE) {
-            for (int super = 0; super < 2; super++) cpu.setFastPage(super != 0, 4, write ? nullptr : elsewhere, elsewhere);
+            for (int super = 0; super < 2; super++)
+                if (levels >> super & 1) cpu.setFastPage(super != 0, 4, write ? nullptr : elsewhere, elsewhere);
         } else if (action == ADD_CYCLES) {
             cpu.addCycles(1000);
         } else if (action == REGISTERS) {
@@ -371,8 +373,9 @@ int clearedInSearch(bool write, uint8_t inhibit, bool dataCache) {
 }
 
 // MOVE.L to or from a page with a 16-bit port and cacheInhibit 2 that is not fast: two calls, of a word each. In the first
-// one the Bus does what a callback may do, and the second word has to see it
-int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dataCache) {
+// one the Bus does what a callback may do, and the second word has to see it. A fast page that it sets only for the other
+// privilege level (levels: as in Machine) is not for the second word
+int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dataCache, bool user = false, int levels = 3) {
     static Setup s;
     memset(&s, 0, sizeof s);
     s.model = model;
@@ -442,25 +445,27 @@ int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dat
     m->cpu.getRegisters(r);
     r.d[0] = 0xa0a1a2a3;
     r.a[0] = at;
+    if (user) r.sr = 0;
     m->cpu.setRegisters(r);
+    m->levels = levels;
     m->actAt = at;
     m->action = action;
     m->elsewhere = other;
     m->n = 0;
     m->cpu.step();
     m->cpu.getRegisters(r);
-    const bool toFast = action == Machine::FAST_PAGE;
+    const bool toFast = action == Machine::FAST_PAGE && (levels & (user ? 1 : 2));
     ok = ok && m->n == (toFast ? 1 : 2);
     for (int i = 0; ok && i < m->n; i++) {
         const Call& call = m->list[i];
-        ok = call.addr == at + 2 * (uint32_t)i && call.size == 2 && call.write == write && call.fc == 5;
+        ok = call.addr == at + 2 * (uint32_t)i && call.size == 2 && call.write == write && call.fc == (user ? 1 : 5);
     }
     // One word cycle between the two calls: 3 clocks on the 68020, 2 and 1 for an asynchronous cycle on the 68030; inside
     // an instruction cycles() has only the wait states and that 1 at once
     const uint64_t cycle = (write ? 9u : 5u) + (model == m68k::Model::M68030 ? 1u : 0u);
     if (!toFast)
         ok = ok && m->list[1].cycles - m->list[0].cycles == cycle + (action == Machine::ADD_CYCLES ? 1000 : 0);
-    if (action == Machine::REGISTERS) ok = ok && m->seen.a[0] == at;
+    if (action == Machine::REGISTERS) ok = ok && m->seen.a[0] == at && m->seen.d[0] == 0xa0a1a2a3; // (a read: not yet)
     if (write) {
         static const uint8_t kAll[] = {0xa0, 0xa1, 0xa2, 0xa3}, kFirst[] = {0xa0, 0xa1, 0x12, 0x13},
                              kSecond[] = {0x50, 0x51, 0xa2, 0xa3};
@@ -470,8 +475,8 @@ int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dat
         ok = ok && r.d[0] == (toFast ? 0x10115253u : 0x10111213u);
     }
     if (ok) return 0;
-    printf("FAIL %s of a long word, action %d, data cache %d, 680%d0: %d calls, D0 %08x\n", write ? "write" : "read",
-           (int)action, dataCache, model == m68k::Model::M68030 ? 3 : 2, m->n, (unsigned)r.d[0]);
+    printf("FAIL %s of a long word, action %d, data cache %d, 680%d0, user %d, levels %d: %d calls, D0 %08x\n",
+           write ? "write" : "read", (int)action, dataCache, model == m68k::Model::M68030 ? 3 : 2, user, levels, m->n, (unsigned)r.d[0]);
     return 1;
 }
 
@@ -530,6 +535,14 @@ int main() {
         fails += betweenWords(m68k::Model::M68030, (k & 4) != 0, action, k >= 8);
 #ifdef YAC68K_WITH_68020
         if (k < 8) fails += betweenWords(m68k::Model::M68020, (k & 4) != 0, action, false);
+#endif
+    }
+    for (int k = 0; k < 16; k++) { // a fast page for one level only: the own one, the other one
+        const bool write = (k & 1) != 0, user = (k & 2) != 0;
+        const int levels = k & 4 ? 1 : 2;
+        fails += betweenWords(m68k::Model::M68030, write, Machine::FAST_PAGE, k >= 8, user, levels);
+#ifdef YAC68K_WITH_68020
+        if (k < 8) fails += betweenWords(m68k::Model::M68020, write, Machine::FAST_PAGE, false, user, levels);
 #endif
     }
     if (fails) return 1;

@@ -251,8 +251,9 @@ cd build && ctest
   the same reads and writes of the Bus at the same clocks, then the same saved state and caches, at the end the same
   memory. At least three of the eight classes are 16-bit ports, one for each value of `cacheInhibit`. On the 68030
   (with and without translation), 68EC030, 68020 and 68EC020. Also single long words in a page with a 16-bit port: one
-  whose translation ends between its two words, and ones where the callback of the first word sets a fast page, adds
-  clocks or reads the registers; and writes that TT0 translates with CI, which leave the data cache alone
+  whose translation ends between its two words, and ones where the callback of the first word sets a fast page (for
+  both privilege levels or one), adds clocks or reads the registers; and writes that TT0 translates with CI, which
+  leave the data cache alone
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
