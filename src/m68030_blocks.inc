@@ -61,12 +61,6 @@
         cyc -= over;                                                                                                   \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
-// The lines of the host's cache after the first one of a block
-#if defined(__GNUC__) && !defined(B3_NOPRE)
-#define B3_PREFETCH(n) (__builtin_prefetch(reinterpret_cast<const char*>(n) + 64), __builtin_prefetch(reinterpret_cast<const char*>(n) + 128))
-#else
-#define B3_PREFETCH(n) (void)0
-#endif
 #ifdef YAC68K_COUNTS030
 #define B3_COUNT(n) (void)yac68kCounts030[n]++
 #define B3_ADD(n, v) (void)(yac68kCounts030[n] += (uint64_t)(v))
@@ -526,7 +520,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     // Whether the pipeline would get the words of n; the bits of f for it
     YAC68K_ALWAYS_INLINE bool verify(Core* c, Block* n, uint64_t& f) {
         B3_RUN;
-        B3_PREFETCH(n);
         const uint32_t page = (n->key >> 16) + 1 + ((uint32_t)s_ << 16);
         if (YAC68K_UNLIKELY(codeKey_ != page) && !newPage(c, n->key)) return false;
         if (YAC68K_LIKELY(n->gen == gen_)) {
@@ -673,18 +666,19 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     // state that the instruction has there. If nothing has changed that the block depends on, the rest of the instruction is
     // done here and the block goes on; else its last prefetch and its time are the core's too (finish()). A bus error
     // leaves with a longjmp: the core has all that it needs for it
-    // late: 1 for a write after the last prefetch
     struct Access {
         unsigned over;  // (put())
         unsigned k, k0; // the long words that the instruction fetches from the Bus; those before the operand
+        unsigned late;  // 1: a write after the last prefetch
     };
-    static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, unsigned late) {
+    static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, bool write) {
         const Block* const n = b->cur_;
-        const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), last = n->at(i + 1) + late, op = word(n, a);
+        const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a), late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
         Access x;
         const unsigned carry = b->carryAt(n, u, x.over);
         const uint32_t pc = (n->key & ~1u) + 2 * a;
         const unsigned l0 = longOf(n, a + 1), l1 = longOf(n, last);
+        x.late = late;
         c->t020_.carry = (uint8_t)carry;
         c->pc_ = pc;
         c->ird_ = (uint16_t)op;
@@ -740,7 +734,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     };
     template <int S> static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f) {
         Got g;
-        g.x = open(c, u, cyc, b, f, 0);
+        g.x = open(c, u, cyc, b, f, false);
         b->indexed(c);
         const uint32_t a = addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm);
         g.v = c->template read<S>(a, b->mode_ >= ABS && u->m);
@@ -772,9 +766,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     template <int S> static YAC68K_NOINLINE void stBus(B3_ARGS) {
         B3_COUNT(10);
         B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
-        const unsigned op = word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops())));
-        const unsigned late = op >> 12 == 4 || b->mode_ == PD;
-        const Access x = open(c, u, cyc, b, f, late);
+        const Access x = open(c, u, cyc, b, f, true);
         b->indexed(c);
         const uint32_t v = b->value_;
         const uint32_t a = addressOf<S>(c, b->mode_, u->rd, u->xd, u->imm2);
@@ -782,7 +774,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         flagsOf<S>(c, v);
         c->template write<S>(a, S == 1 ? v & 0xff : S == 2 ? v & 0xffff : v);
         if (b->mode_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
-        if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, b, late);
+        if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, b, x.late);
         const Timing020& t = c->t020_;
         const unsigned w = t.writeWait030, k = x.k;
         const uint64_t time = u->clk + (k == 0 ? 0 : k == 1 ? u->x : u->hit) + (k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
@@ -1164,7 +1156,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             B3_WHYA(S, S, a, false);
             undo<S, M>(c, u->rs);
             b->mode_ = (uint8_t)M;
-            if (S == 4) B3_TAIL rdTwo<OP>(B3_PASS);
+            if (S == 4 && pageOfTwo(b->rp_, a)) B3_TAIL rdTwo<OP>(B3_PASS);
             B3_TAIL rdBus<OP, S>(B3_PASS);
         }
         operate<OP, S>(c, u, v);
@@ -1182,7 +1174,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             undo<S, M>(c, u->rd);
             b->mode_ = (uint8_t)M;
             b->value_ = v;
-            if (S == 4) B3_TAIL stTwo(B3_PASS);
+            if (S == 4 && pageOfTwo(b->wp_, a)) B3_TAIL stTwo(B3_PASS);
             B3_TAIL stBus<S>(B3_PASS);
         }
         flagsOf<S>(c, v);
@@ -1220,7 +1212,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     template <int S> static YAC68K_NOINLINE void mmBus(B3_ARGS) {
         B3_COUNT(10);
         B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
-        const Access x = open(c, u, cyc, b, f, 0);
+        const Access x = open(c, u, cyc, b, f, false);
         b->indexed(c);
         const uint32_t v = c->template read<S>(addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm), b->mode_ >= ABS && u->m);
         flagsOf<S>(c, v);
@@ -1596,12 +1588,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     // xs: how much is taken off the time for the tail of this one, less what is at the end of the one before it
     YAC68K_ALWAYS_INLINE const Uop* local(Core* c, const Uop* u, uint64_t& cyc, uint64_t& f) {
         const Block* const n = cur_;
-        if (miss_) {
-            const uint32_t below = (u->imm & (0u - u->imm)) - 1, done = (2u << u->over) - 1;
-            if (!icache_) f = bits_ | miss_;
-            else if ((f & FILL) && (below & done) == done) f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
-            else again(c, u, f);
-        }
+        // miss_: from the last look at the cache; since then the block has only filled some of them. If none of those that
+        // it has gone through is there, there is nothing to look at again
+        const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
+        const bool forward = (below & done) == done;
+        if (!icache_) f = bits_ | miss_;
+        else if (!forward && (miss_ & done)) again(c, u, f);
+        else if (forward && miss_ && !(f & FILL)) again(c, u, f);
+        else f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
         const unsigned m = (unsigned)f & u->imm, k = (m & (m - 1)) ? 2 : m ? 1 : 0;
         cyc += u->clk + ((u->x * k) >> u->dv) + k * ((unsigned)(f >> 32) & 0xff);
         late_ = u->top;
@@ -1677,7 +1671,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             const DirectCache<16, 4>& ic = c->cache_.c030.inst;
             b->commit(c, n, f, l1);
             f &= ~(uint64_t)((2u << l1) - 1);
-            if (YAC68K_UNLIKELY(!ic.hit(t & ~3u, (t & ~0xffu) | (n->key & 1)))) {
+            // (that at l1 can be in the pipeline and not in the cache)
+            if (YAC68K_UNLIKELY(!ic.hit(t & ~3u, (t & ~0xffu) | (n->key & 1)) || !ic.hit(at, (at & ~0xffu) | (n->key & 1)))) {
                 B3_WHY(W3_COUNT);
                 B3_SLOW;
             }
@@ -1838,8 +1833,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         B3_ENTER;
         const uint32_t a = c->a_[7] - 8, v = c->vbr_ + u->imm;
         const Page &p = b->wp_[(a >> 16) & 255], &r = b->rp_[(v >> 16) & 255];
-        uint8_t* const q = p.host + (a & 0xffff);
-        if (YAC68K_UNLIKELY((a & 1) || !same64K(a, 8) || !p.host || (v & 3) || (v >> 24) || !r.host ||
+        uint8_t* const q = p.host ? p.host + (a & 0xffff) : nullptr;
+        if (YAC68K_UNLIKELY((a & 1) || !same64K(a, 8) || !q || (v & 3) || (v >> 24) || !r.host ||
                             ((f & DATA) && (r.kind & b->odd_)) || a - v + 7 < 11 ||
                             ((uintptr_t)q + 8 > b->codeLo_ && (uintptr_t)q < b->codeLo_ + b->codeLen_))) {
             B3_WHYA(4, 8, a, true);
@@ -2563,7 +2558,6 @@ template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) { RunBlocks030
 #undef B3_NEXT
 #undef B3_WROTE
 #undef B3_COUNT
-#undef B3_PREFETCH
 #undef B3_KIND
 #undef B3_WHY
 #undef B3_WHYA
