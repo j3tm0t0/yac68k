@@ -629,10 +629,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // done here and the block goes on; else its last prefetch and its time are the core's too (finish()). A bus error
     // leaves with a longjmp: the core has all that it needs for it
     struct Access {
-        int16_t over;  // (put())
-        uint8_t k, k0; // the long words that the instruction fetches from the Bus; those before the operand
-        uint8_t late;  // 1: a write after the last prefetch
+        int32_t over;      // (put())
+        uint32_t k;        // the long words that the instruction fetches from the Bus
+        uint16_t k0, late; // those before the operand; 1: a write after the last prefetch
+        uint32_t done;     // the bits of the long words up to the last one that it has fetched
     };
+    Access access_; // of fetchOperand()
     static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t f, bool write) {
         const Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a),
@@ -640,10 +642,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         Access x;
         unsigned over;
         const unsigned carry = b->carryAt(n, u, over);
-        x.over = (int16_t)over;
+        x.over = (int32_t)over;
         const uint32_t pc = (n->key & ~1u) + 2 * a;
         const unsigned l0 = longOf(n, a + 1), l1 = longOf(n, last);
-        x.late = (uint8_t)late;
+        x.late = (uint16_t)late;
         c->t020_.carry = (uint8_t)carry;
         c->pc_ = pc;
         c->ird_ = (uint16_t)op;
@@ -654,8 +656,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         c->beginTiming020();
         c->t020_.op = (uint16_t)op;
         const unsigned m = misses<true>(u, f);
-        x.k = (uint8_t)m;
-        const uint32_t before = (uint32_t)f & ((2u << l1) - 1) & ~((2u << l0) - 1);
+        x.k = m;
+        x.done = (2u << l1) - 1;
+        const uint32_t before = (uint32_t)f & x.done & ~((2u << l0) - 1);
         x.k0 = before ? (before & (before - 1)) ? 2 : 1 : 0;
         c->t020_.fetchLongs = c->t020_.fetchCycles = (uint16_t)x.k0;
         c->cycles_ = cyc + (uint64_t)(int64_t)x.over + x.k0 * ((unsigned)(f >> 32) & 0xff);
@@ -697,12 +700,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     struct Got {
         uint32_t v;
         bool clean;
-        Access x;
     };
     template <int S>
     static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t f) {
         Got g;
-        g.x = open(c, u, cyc, b, f, false);
+        b->access_ = open(c, u, cyc, b, f, false);
         b->indexed(c);
         const uint32_t a = addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm);
         g.v = c->template read<S>(a, b->mode_ >= ABS && u->m);
@@ -730,13 +732,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                        late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
         const unsigned l0 = longOf(n, a + 1), l1 = longOf(n, last);
         Access x;
-        x.late = (uint8_t)late;
-        x.k = (uint8_t)misses<true>(u, f);
-        const uint32_t before = (uint32_t)f & ((2u << l1) - 1) & ~((2u << l0) - 1);
+        x.late = (uint16_t)late;
+        x.k = misses<true>(u, f);
+        x.done = (2u << l1) - 1;
+        const uint32_t before = (uint32_t)f & x.done & ~((2u << l0) - 1);
         x.k0 = before ? (before & (before - 1)) ? 2 : 1 : 0;
         unsigned over;
         c->t020_.carry = (uint8_t)b->carryAt(n, u, over);
-        x.over = (int16_t)over;
+        x.over = (int32_t)over;
         c->cycles_ = cyc + (uint64_t)(int64_t)x.over + x.k0 * ((unsigned)(f >> 32) & 0xff) + w;
         const uint32_t pc = (n->key & ~1u) + 2 * (last - 1);
         c->pc_ = pc;
@@ -870,7 +873,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const bool after = OP == MOVE || OP == ADD || OP == SUB || OP == AND || OP == OR;
             return finish(c, u, b, 0, after ? &R(c, u->rd) : nullptr, old);
         }
-        if (!lone) cyc = timeOf(c, u, f, g.x);
+        if (!lone) cyc = timeOf(c, u, f, b->access_);
         f &= ~(uint64_t)done(b, u, 0);
         u++;
         if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
@@ -902,7 +905,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                                               : u->hit) +
                                   (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff);
             cyc = c->cycles_ - (uint64_t)(int64_t)x.over;
-            f &= ~(uint64_t)done(b, u, x.late);
+            f &= ~(uint64_t)x.done;
             if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
             B3_WROTE(time, w);
         }
@@ -926,7 +929,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                               (k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
                               (t.writes030 > 1 ? 2 * ((unsigned)t.writes030 - 1) : 0);
         cyc = c->cycles_ - (uint64_t)(int64_t)x.over;
-        f &= ~(uint64_t)done(b, u, x.late);
+        f &= ~(uint64_t)x.done;
         c->t020_.counting = false;
         if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
         B3_WROTE(time, w);
@@ -1449,7 +1452,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const unsigned tail = u->tail + w0, over = hit ? u->over : u->hop < tail ? u->hop : tail; // (as timeOf())
             cyc = c->cycles_ - (uint64_t)(int64_t)x.over + (hit ? u->hit : u->clk) - over +
                   (((u->x + over) * x.k) >> u->dv) + (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff);
-            f &= ~(uint64_t)done(b, u, 0);
+            f &= ~(uint64_t)x.done;
             if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
             B3_WROTE(0, ww);
         }
@@ -1481,7 +1484,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const unsigned w = c->t020_.writeWait030,
                        more = c->t020_.writes030 > 1 ? 2 * ((unsigned)c->t020_.writes030 - 1) : 0;
         cyc = timeOf(c, u, f, x);
-        f &= ~(uint64_t)done(b, u, 0);
+        f &= ~(uint64_t)x.done;
         if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
         B3_WROTE(more, w);
     }
