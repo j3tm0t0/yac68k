@@ -9,6 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+## 1.4.0 (2026-12-29)
+
+The 68030 gets faster, most of all with memory that the program gives it, and three results follow a real MC68030 and MC68882.
 `sizeof(Cpu)` grows by a pointer and what its alignment adds (16 bytes on macOS arm64): compile a program with this library again.
 
 - New: `Cpu::setBlockMemory(void* memory, size_t size)` and `Cpu::MIN_BLOCK_MEMORY`, for the 68030 and 68EC030. With this memory
