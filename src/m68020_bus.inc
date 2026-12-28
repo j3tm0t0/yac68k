@@ -199,6 +199,13 @@ YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
     return readLoop<S, FAST, XLATE>(addr, fc, width);
 }
 
+// Two bus cycles of a word each, of the class c, for a long word at the physical address a, which p says is in a fast page:
+// a 16-bit port and a multiple of 4. Nothing can come between the two
+template <int MODEL>
+YAC68K_ALWAYS_INLINE bool Core<MODEL>::twoWords(const uint8_t* p, const CycleClass& c, uint32_t a) {
+    return p && c.width == 16 && !(a & 3);
+}
+
 // width: what the Bus has said for the first cycle, which is not in a fast page; 0: not asked. On the 68030 each bus
 // cycle is translated (src/m68030_mmu.inc): a cycle stays inside its long word, so inside one page, while the operand
 // may not. When the first translated cycle covers the whole operand on the Bus, use its constant size S
@@ -206,6 +213,8 @@ YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
 template <int MODEL>
 template <int S, bool FAST, bool XLATE>
 uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
+    // The tables are asked for each cycle. Looked at before the first one: a Bus callback in its table search can clear TC.E
+    const bool tables = MODEL == 3 && (tc_ & TC_E);
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
@@ -213,6 +222,12 @@ uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST || width) p = nullptr;
+        if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+            chargeCycle(c, 2, false);
+            chargeCycle(c, 2, false);
+            p += a & 0xffff;
+            return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        }
         int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
         width = 0;
         if (n > left) n = left;
@@ -283,12 +298,20 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
 template <int MODEL>
 template <int S, bool FAST, bool XLATE>
 void Core<MODEL>::writeLoop(uint32_t addr, uint32_t v, int fc, int width) {
+    const bool tables = MODEL == 3 && (tc_ & TC_E); // (as in readLoop())
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST || width) p = nullptr;
+        if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+            chargeCycle(c, 2, true);
+            chargeCycle(c, 2, true);
+            p += a & 0xffff;
+            for (int i = 3; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+            return;
+        }
         int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
         width = 0;
         if (n > left) n = left;
