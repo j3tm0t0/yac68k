@@ -120,6 +120,10 @@ all src/m68030_blocks.inc never-false@050 1 if (d.writes && d.kind != GENERIC &&
 # have the bound, but the coverage is measured with Clang.
 all src/m68030_blocks.inc never-true@036 1 if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
 
+# Cpu::setBlockMemory(): the offsets in the memory have 32 bits, so of 2 GB and more only the first 2 GB are used. No test
+# has that much.
+all src/m68k_state.cpp never-false@022 1 blocks_->size = (size < most ? size : most) - (size_t)(start - at);
+
 # noteFact060() gives an opcode the empty record 0 if there are ever more distinct records than facts060_[] has room
 # for (4269 of 4351), and m68060_facts_test fails.
 all src/m68060_timing.inc never-false@015 1 if (!i && factCount060_ < MAX_FACTS060 - 1) { // never more (facts_test): then record 0, which has no opcode

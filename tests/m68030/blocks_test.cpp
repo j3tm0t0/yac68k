@@ -877,6 +877,25 @@ void jumps() {
         return;
     }
 }
+// TRAP to a handler in a page that nothing else reads
+void trapFar() {
+    for (uint32_t n = 0; n < 8; n++) {
+        twoMachines(n & 1 ? 0x0101 : 0);
+        for (Machine& m : machines) {
+            const uint32_t to = 0x70000 + (n & 6);
+            Words v = {m, 0x80}, c = {m, CODE}, t = {m, to};
+            v.w(to >> 16).w(to & 0xffff);
+            c.w(0x5281).w(0x4e40).w(0x60fa); // addq.l #1,d1; trap #0; bra
+            t.w(0x5282).w(0x4e73);           // addq.l #1,d2; rte
+            enter(m, CODE);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(50 + 7 * i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("TRAP to another page: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // MOVEM writes over the instructions behind it, and between two calls of run() the PC goes to another place or S changes
 void movemOverItself() {
     static const uint16_t kMovem[][2] = {{0x48d0, 0x00ff}, {0x4890, 0x00ff}, {0x48e0, 0xff00}, {0x48a0, 0xff00}};
@@ -1052,7 +1071,8 @@ int main(int argc, char** argv) {
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
     if (argc <= 1)
         interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), everyOpcode(), badWordBehind(),
-            badEntry(), jumps(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
+            badEntry(), jumps(), trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(),
+            pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
