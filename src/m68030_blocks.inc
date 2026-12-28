@@ -1855,19 +1855,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     // A jump to an instruction of the same block. imm: the bits of the long words that it fetches there, imm2: its number,
     // xs: how much is taken off the time for the tail of this one, less what is at the end of the one before it
-    YAC68K_ALWAYS_INLINE const Uop* local(Core* c, const Uop* u, uint64_t& cyc, uint64_t& f) {
+    template <bool KNOWN> YAC68K_ALWAYS_INLINE const Uop* local(Core*, const Uop* u, uint64_t& cyc, uint64_t& f) {
         const Block* const n = cur_;
-        // miss_: from the last look at the cache; since then the block has only filled some of them. If none of those that
-        // it has gone through is there, there is nothing to look at again
-        const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
-        const bool forward = (below & done) == done;
-        if (!icache_) f = bits_ | miss_;
-        else if (!forward && (miss_ & done))
-            f = again(c, u, f);
-        else if (forward && miss_ && !(f & FILL))
-            f = again(c, u, f);
-        else
-            f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
+        if (!KNOWN) {
+            const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
+            if (!icache_) f = bits_ | miss_;
+            else
+                f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
+        }
         const unsigned m = (unsigned)f & u->imm, k = (m & (m - 1)) ? 2 : m ? 1 : 0;
         cyc += u->clk + ((u->x * k) >> u->dv) + k * ((unsigned)(f >> 32) & 0xff);
         late_ = u->top;
@@ -1875,22 +1870,37 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         fromBlock_ = n;
         return resumed_ = n->uops() + u->imm2;
     }
+    // Whether again() has to come before it.
+    // miss_: from the last look at the cache; since then the block has only filled some of them. If none of those that
+    // it has gone through is there, there is nothing to look at again
+    YAC68K_ALWAYS_INLINE bool stale(const Uop* u, uint64_t f) const {
+        if (!icache_ || !miss_) return false;
+        const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
+        return (below & done) == done ? !(f & FILL) : (miss_ & done) != 0;
+    }
     YAC68K_NOINLINE uint64_t again(Core* c, const Uop* u, uint64_t f) {
         commit(c, cur_, f, u->over);
         (void)verify(c, cur_, f); // (it is as it was)
         return f & ~(uint64_t)((u->imm & (0u - u->imm)) - 1);
     }
-#define B3_LOCAL                                                                                                       \
+#define B3_LOCAL(KNOWN)                                                                                                \
     do {                                                                                                               \
         const int over = (int8_t)u->xs;                                                                                \
-        u = b->local(c, u, cyc, f);                                                                                    \
+        u = b->template local<KNOWN>(c, u, cyc, f);                                                                    \
         const bool left = cyc >= end B3_OR_DEEP;                                                                       \
         cyc -= (uint64_t)(int64_t)over;                                                                                \
         if (YAC68K_UNLIKELY(left)) B3_TAIL atEnd(B3_PASS);                                                             \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
     // A branch that is taken: to another instruction of the block, to another block
-    static YAC68K_NOINLINE void near(B3_ARGS) { B3_LOCAL; }
+    static YAC68K_NOINLINE void nearAgain(B3_ARGS) { // (apart: near() needs few registers without the call)
+        f = b->again(c, u, f);
+        B3_LOCAL(true);
+    }
+    static YAC68K_NOINLINE void near(B3_ARGS) {
+        if (YAC68K_UNLIKELY(b->stale(u, f))) B3_TAIL nearAgain(B3_PASS);
+        B3_LOCAL(false);
+    }
     static YAC68K_NOINLINE void far(B3_ARGS) {
         cyc += u->clk;
         u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
@@ -1899,7 +1909,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     static void bra(B3_ARGS) {
         B3_ENTER;
-        B3_LOCAL;
+        B3_TAIL near(B3_PASS);
     }
     // Taken: clk, x for 1 << dv fetches, top, over: the number of the last long word fetched before. Not: hit, tail; hop:
     // how much smaller its head is (Bcc.B)
