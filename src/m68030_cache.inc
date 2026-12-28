@@ -164,7 +164,8 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
 }
 
 // dcRead() for an operand of S bytes. A hit, or a miss that reads one long word of a fast page, is done here if the
-// operand lies in one long word; no bus error can happen in it
+// operand lies in one long word. No bus error can happen in it, and none in the operand after it, so its bytes
+// done (opDone_, opPart_) are not counted, as in readCycles020()
 template <int MODEL>
 template <int S, bool FAST>
 uint32_t Core<MODEL>::dcReadOne(uint32_t addr, int fc) {
@@ -187,8 +188,6 @@ uint32_t Core<MODEL>::dcReadOne(uint32_t addr, int fc) {
         } else {
             return dcRead(addr, S, fc, FAST);
         }
-        const uint8_t done = opDone_;
-        dcDone(s, la, S, done, done ? opPart_ : 0);
         const uint32_t v = c.data[s] >> (8 * (4 - (int)(la & 3) - S));
         return S == 4 ? v : v & ((1u << (8 * (S & 3))) - 1);
     }
@@ -363,7 +362,6 @@ void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
     }
     busCycle030(waits, true);
     for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
-    opDone_ = (uint8_t)(opDone_ + S);
 }
 
 // TAS's read (UM30 6-10): always a miss. Its byte is Bus::tasRead() at pa; when cachable (not frozen, no CIOUT: xlatCi_

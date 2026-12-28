@@ -126,7 +126,8 @@ template <int MODEL> YAC68K_HOT bool Core<MODEL>::plainBus() const {
 
 // The same results as cyclePage() and chargeCycle(), for the most frequent cycle with an extension block: in a fast page of
 // the first 16 MB whose class is a 32-bit port (or has no width), without translation tables. The host memory at pa, with
-// waits: what busCycle030() / busCycle020() count for n bytes, and cache: ExtHeader::classCache; nullptr: any other cycle
+// waits: what busCycle030() / busCycle020() count for n bytes, and cache: ExtHeader::classCache; nullptr: any other cycle.
+// TTx keep the address, and who needs their CI bits looks at them (as for plainBus())
 template <int MODEL>
 YAC68K_ALWAYS_INLINE uint8_t* Core<MODEL>::hostCycle(uint32_t pa, int n, int fc, bool write, int& waits,
                                                      unsigned& cache) const {

@@ -1,7 +1,8 @@
 // The short way for a bus cycle in a fast page with an extension block (hostCycle(), src/m68020_bus.inc; dcReadOne(),
 // dcWriteOne() and fetchLong030(), src/m68030_cache.inc) gives the same as the general one. Random programs run on two
 // machines with the same bus classes: one with fast pages, one where all goes through the Bus, which takes the general
-// way. After each short run() the registers and the clocks are the same, at the end the memory too. Some
+// way. After each short run() the registers and the clocks are the same, after each round the
+// caches, at the end the memory too. Some
 // pages are fast on no machine, and one of them gives bus errors, also for the second half of an operand that starts in
 // a fast page: its frame then holds the bytes done.
 #include <stdio.h>
@@ -14,6 +15,7 @@
 namespace {
 
 const uint32_t SIZE = 0x80000; // 8 pages, repeated through the 24 bits that the programs use
+const uint32_t TABLE = 0x70000; // of 32 pages of 4 KB
 
 uint64_t gSeed;
 uint32_t rnd() {
@@ -94,7 +96,9 @@ void put16(uint8_t* ram, uint32_t addr, uint32_t v) {
 }
 
 void makeSetup(Setup& s) {
-    s.model = rnd() % 5 ? m68k::Model::M68030 : m68k::Model::M68020;
+    static const m68k::Model kModels[] = {m68k::Model::M68030,   m68k::Model::M68030, m68k::Model::M68030,
+                                          m68k::Model::M68EC030, m68k::Model::M68020, m68k::Model::M68EC020};
+    s.model = kModels[rnd() % 6];
     for (uint32_t i = 0; i < SIZE; i++) s.ram[i] = (uint8_t)rnd();
     for (uint32_t a = 0x1000; a < 0x10000; a += 2) put16(s.ram, a, opcode());
     for (uint32_t v = 2; v < 256; v++) {
@@ -105,6 +109,11 @@ void makeSetup(Setup& s) {
     put16(s.ram, 2, 0x8000);
     put16(s.ram, 4, 0);
     put16(s.ram, 6, 0x1000);
+    // Not the same page behind the first 64 KB: an access that is not translated goes to other memory
+    for (uint32_t i = 0; i < 32; i++) {
+        put16(s.ram, TABLE + i * 4, i < 16 ? 0 : (i + 32) >> 4);
+        put16(s.ram, TABLE + i * 4 + 2, i << 12 | 0x19); // M, U, a page
+    }
     static const uint8_t kWidths[] = {0, 32, 32, 32, 16, 8};
     for (m68k::BusClass& c : s.classes) {
         c = m68k::BusClass();
@@ -112,7 +121,10 @@ void makeSetup(Setup& s) {
         c.portWidth = c.termination ? 32 : kWidths[rnd() % 6];
         uint8_t* const w[] = {&c.waits.read8,  &c.waits.read16,  &c.waits.read32,
                               &c.waits.write8, &c.waits.write16, &c.waits.write32};
-        for (uint8_t* p : w) *p = (uint8_t)(rnd() % (rnd() % 3 ? 4 : 60));
+        for (uint8_t* p : w) {
+            const uint32_t most = rnd() % 3 ? 4 : 60;
+            *p = (uint8_t)(rnd() % most);
+        }
         c.cacheInhibit = (uint8_t)(rnd() % 3);
         if (rnd() & 1) c.burstRead = (uint8_t)(rnd() % 5);
     }
@@ -136,21 +148,32 @@ bool same(Machine& a, Machine& b) {
     return x.usp == y.usp && x.ssp == y.ssp && x.pc == y.pc && x.sr == y.sr;
 }
 
+// (static: padding, if there is any, is 0)
+bool sameCache(const Machine& a, const Machine& b, bool m68030) {
+    if (m68030) {
+        static m68k::Cache030State x, y;
+        return a.cpu.saveCache030State(x) && b.cpu.saveCache030State(y) && memcmp(&x, &y, sizeof x) == 0;
+    }
+    static m68k::CacheState x, y;
+    return a.cpu.saveCacheState(x) && b.cpu.saveCacheState(y) && memcmp(&x, &y, sizeof x) == 0;
+}
+
 int runSeed(uint32_t seed, uint64_t& ran) {
     gSeed = seed * 7919ull + 13;
     static Setup s;
     makeSetup(s);
     const std::unique_ptr<Machine> fast(new Machine(s, true)), bus(new Machine(s, false));
+    const bool m68030 = s.model == m68k::Model::M68030 || s.model == m68k::Model::M68EC030;
     Machine* const both[] = {fast.get(), bus.get()};
     if (!fast->ok || !bus->ok) {
         printf("FAIL seed %u: the setup\n", (unsigned)seed);
         return 1;
     }
     for (int round = 0; round < 60; round++) {
-        const uint32_t cacr = rnd() & (s.model == m68k::Model::M68030 ? 0x3313 : 3);
+        const uint32_t cacr = rnd() & (m68030 ? 0x3313 : 3);
         // A transparent translation register, sometimes with CI
         const uint32_t tt = rnd() % 3 ? 0 : (rnd() & 0x3f) << 24 | 0x00c08107 | (rnd() & 0x3f0600);
-        const bool jump = round % 3 == 0;
+        const bool jump = round % 3 == 0, translated = rnd() % 4 == 0;
         m68k::Registers r;
         fast->cpu.getRegisters(r);
         if (jump) {
@@ -169,10 +192,14 @@ int runSeed(uint32_t seed, uint64_t& ran) {
             m->cpu.getControlRegisters(c);
             c.cacr = cacr;
             bool ok = m->cpu.setControlRegisters(c);
-            if (s.model == m68k::Model::M68030) {
+            if (m68030) {
                 m68k::MmuRegisters mmu;
                 m->cpu.getMmuRegisters(mmu);
                 mmu.tt0 = tt;
+                if (s.model == m68k::Model::M68030) { // with TC.E: 4 KB, 15 address bits ignored, one table of 32 entries
+                    mmu.tc = translated ? 0x80cf5000 : 0;
+                    mmu.crp = mmu.srp = (uint64_t)0x7fff0002 << 32 | TABLE; // no limit, short descriptors
+                }
                 ok = m->cpu.setMmuRegisters(mmu) && ok;
             }
             if (jump) m->cpu.setRegisters(r);
@@ -191,6 +218,10 @@ int runSeed(uint32_t seed, uint64_t& ran) {
                        round, i, (unsigned long long)fast->cpu.cycles(), (unsigned long long)bus->cpu.cycles());
                 return 1;
             }
+        }
+        if (!sameCache(*fast, *bus, m68030)) {
+            printf("FAIL seed %u, round %d: the caches differ\n", (unsigned)seed, round);
+            return 1;
         }
     }
     if (memcmp(fast->ram, bus->ram, SIZE) != 0) {

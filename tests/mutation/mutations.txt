@@ -9752,12 +9752,12 @@
 - }
 + if (c.hit(la, tag)) {
 + }
-@ m68030/host_cycle_test
+@ m68030/timing_test
 
 [68030 speed: the short data cache read uses a hit in a locked cycle]
 - <= 4) && !busLocked_ && !atcBad_) {
 + <= 4) && !atcBad_) {
-@ m68030/host_cycle_test
+@ m68030/dcache_test
 
 [68030 speed: the short data cache read fills while frozen]
 - } else if (FAST && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) &&
@@ -9780,10 +9780,6 @@
 + (cache & 3) != 2) {
 @ m68030/host_cycle_test
 
-[68030 speed: the short data cache read does not count its bytes]
-- dcDone(s, la, S, done, done ? opPart_ : 0);
-@ m68030/host_cycle_test
-
 [68030 speed: the short data cache write ignores TTx]
 - <= 4) || ((tt0_ | tt1_) & TT_E) ||
 + <= 4) ||
@@ -9804,10 +9800,6 @@
 - if (S == 4) c.store(la, tag, v);
 - else c.valid &= ~((uint64_t)1 << s);
 + if (S == 4) c.store(la, tag, v);
-@ m68030/host_cycle_test
-
-[68030 speed: the short data cache write does not count its bytes]
-- opDone_ = (uint8_t)(opDone_ + S);
 @ m68030/host_cycle_test
 
 [68030 speed: the short instruction fetch ignores TTx]
