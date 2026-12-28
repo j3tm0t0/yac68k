@@ -741,7 +741,7 @@ The sections above give the details.
 | MULU.L, MULS.L | 64-bit result with Dh = Dl: the register holds the high half | PRM MULS, MULU: undefined |
 | DIVx.L | Overflow: V = 1, C = 0, N, Z and the registers unchanged; division by zero: C = 0, N, Z, V unchanged; Dr = Dq keeps the quotient | PRM DIVS, DIVU: undefined |
 | CHK.L | N, Z, V, C as CHK.W | PRM CHK: undefined |
-| CHK2, CMP2 | N and V unchanged; the range goes up from the lower bound with wraparound | PRM CHK2, CMP2: N, V undefined; the order of the bounds is up to the program |
+| CHK2, CMP2 | N and V unchanged (not on the 68030: see [its choices](#choices-of-the-68030)); the range goes up from the lower bound with wraparound | PRM CHK2, CMP2: N, V undefined; the order of the bounds is up to the program |
 | PACK, UNPK | On memory the word side is two byte accesses, low-order byte first | PRM PACK, UNPK do not give the bus cycles |
 | LINK.L A7 | Pushes A7 as it was before the decrement, as LINK.W | PRM LINK (see [Differences from the manual](#differences-from-the-manual)) |
 | BKPT | An answered cycle runs the word read; a BKPT read runs as the next instruction | UM 5.4.2 (5-50) |

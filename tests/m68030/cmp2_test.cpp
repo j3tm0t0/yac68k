@@ -1,10 +1,14 @@
 // CMP2 and CHK2 of the MC68030 against the results of a real one (cmp2_measured.h). CHK2 was not measured: it has to
-// set the same flags, also in the SR that its exception stacks. The 68020 leaves N and V as they were.
+// set the same flags, also in the SR that its exception stacks. The 68020 and the 68040
+// leave N and V as they were.
 #include <stdio.h>
 #include <string.h>
 
 #include "cmp2_measured.h"
 #include "yac68k/m68k.h"
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#endif
 
 namespace {
 
@@ -66,11 +70,23 @@ int run(Ram& bus, m68k::Cpu& cpu, const cmp2_measured::Table& t, bool chk2, uint
     return r.pc == CODE + 4 && !(chk2 && (r.sr & 1)) ? r.sr & 0x1f : -1;
 }
 
-void check(m68k::Model model, bool chk2) {
+void check(m68k::Model model, const char* name, bool chk2) {
     static Ram bus;
     m68k::Cpu cpu(&bus);
-    if (!cpu.setModel(model)) return; // not in this build
     const bool sets = model == m68k::Model::M68030 || model == m68k::Model::M68EC030;
+    if (!sets && !m68k::Cpu::modelAvailable(model)) {
+        printf("  %s: skipped, not in this build\n", name);
+        return;
+    }
+#ifdef YAC68K_WITH_68040
+    static m68k::M68040Unit unit;
+    if (model == m68k::Model::M68LC040) cpu.set68040(&unit, nullptr);
+#endif
+    if (!cpu.setModel(model)) {
+        printf("  %s: FAIL: setModel() refused\n", name);
+        gFails++;
+        return;
+    }
     bus.put(4, 4, CODE);
     bus.put(6 * 4, 4, HANDLER);
     cpu.reset();
@@ -87,8 +103,8 @@ void check(m68k::Model model, bool chk2) {
                     const int want = (before & 0x10) | (sets ? measured : (measured & 5) | (before & 0xa));
                     const int got = run(bus, cpu, t, chk2, lo, hi, v, (uint16_t)before);
                     if (got == want || wrong++ >= 5) continue;
-                    printf("  model %d %s.%c %s, bounds %x %x, value %x, CCR %02x before: got %x, want %x\n",
-                           (int)model, chk2 ? "CHK2" : "CMP2", "BWL"[t.size], t.address ? "An" : "Dn", (unsigned)lo,
+                    printf("  %s %s.%c %s, bounds %x %x, value %x, CCR %02x before: got %x, want %x\n",
+                           name, chk2 ? "CHK2" : "CMP2", "BWL"[t.size], t.address ? "An" : "Dn", (unsigned)lo,
                            (unsigned)hi, (unsigned)v, (unsigned)before, (unsigned)got, (unsigned)want);
                 }
             }
@@ -101,9 +117,10 @@ void check(m68k::Model model, bool chk2) {
 
 int main() {
     for (int chk2 = 0; chk2 < 2; chk2++) {
-        check(m68k::Model::M68030, chk2 != 0);
-        check(m68k::Model::M68EC030, chk2 != 0);
-        check(m68k::Model::M68020, chk2 != 0);
+        check(m68k::Model::M68030, "68030", chk2 != 0);
+        check(m68k::Model::M68EC030, "68EC030", chk2 != 0);
+        check(m68k::Model::M68020, "68020", chk2 != 0);
+        check(m68k::Model::M68LC040, "68LC040", chk2 != 0);
     }
     printf("%d failures\n", gFails);
     return gFails ? 1 : 0;

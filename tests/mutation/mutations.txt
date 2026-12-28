@@ -9872,3 +9872,21 @@
 [68030: CMP2: V is not set]
 - flagV_ = ((a ^ b) & (a ^ r)) >> 31;
 @ m68030/cmp2_test
+
+[68040: CMP2 sets N and V as the 68030]
+- if (MODEL == 3) chk2Flags030(
++ if (MODEL >= 3) chk2Flags030(
+@ m68030/cmp2_test
+
+[68030: CMP2 of a data register: its value is not sign-extended]
+- ext & 0x8000 ? v : extend32<S>(v));
++ v);
+@ m68030/cmp2_test
+
+[68030: CMP2: N is not set]
+- flagN_ = r >> 31;
+@ m68030/cmp2_test
+
+[68030: CMP2 at a bound leaves N and V]
+- flagN_ = flagV_ = 0;
+@ m68030/cmp2_test

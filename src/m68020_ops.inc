@@ -146,7 +146,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
 }
 
 // N and V of CHK2 and CMP2 on the 68030, from 32-bit numbers, compared as unsigned: all 6336 results measured on a chip
-// (CMP2 with .B, .W and .L, Dn and An) are these. C and Z of the subtraction are the instruction's too
+// (CMP2 with .B, .W and .L, Dn and An) are these
 template <int MODEL> void Core<MODEL>::chk2Flags030(uint32_t lo, uint32_t hi, uint32_t v) {
     flagN_ = flagV_ = 0;
     if (v == lo || v == hi) return;
