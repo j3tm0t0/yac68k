@@ -1,4 +1,5 @@
 // yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
+
 #include "yac68k/m68k.h"
 
 #include "yac68k/m68040.h"
@@ -151,10 +152,12 @@ void CpuCore::setFastPage(bool supervisor, int page, const uint8_t* read, uint8_
     fastRead_[supervisor ? 1 : 0][page] = read;
     fastWrite_[supervisor ? 1 : 0][page] = write;
     forgetXlat();
+    mapChanged(page | (supervisor ? 256 : 0));
 }
 
 void CpuCore::clearFastPages() {
     forgetXlat();
+    mapChanged();
     for (int s = 0; s < 2; s++) {
         for (int i = 0; i < FAST_PAGES; i++) {
             fastRead_[s][i] = nullptr;
@@ -181,6 +184,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
         if (size != 0) return false;
         extMem_ = nullptr;
         forgetXlat();
+        mapChanged();
         return true;
     }
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
@@ -195,6 +199,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     e->used = 0;
     extMem_ = static_cast<unsigned char*>(memory);
     forgetXlat();
+    mapChanged();
     return true;
 }
 
@@ -215,6 +220,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.write32 : c.burstWrite;
     ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
     forgetXlat();
+    mapChanged();
     return true;
 }
 
@@ -250,6 +256,7 @@ bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
     }
     if (needed > ext()->blocks - ext()->used) return false;
     forgetXlat();
+    mapChanged();
     for (uint32_t page = firstPage; page <= last;) {
         uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
         if (area == 0) {
@@ -473,6 +480,7 @@ void CpuCore::assignState(const CpuState& s) {
     tflag_ = s.tflag;
     imask_ = s.imask;
     cycles_ = s.cycles;
+    clockSet();
     ipl_ = s.ipl;
     lastIpl_ = s.lastIpl;
     nmiPending_ = s.nmiPending;
@@ -559,6 +567,7 @@ void CpuCore::moveBusy040(uint64_t cycles) {
 void CpuCore::clear030(uint32_t v) {
 #ifdef YAC68K_WITH_68030
     const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 63);
+    if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheChanged = true;
     if (v & CACR_CI) cache_.c030.inst.valid = 0;
     if (v & CACR_CEI) cache_.c030.inst.valid &= ~entry;
     if (v & CACR_CD) cache_.c030.data.valid = 0;
@@ -569,6 +578,7 @@ void CpuCore::clear030(uint32_t v) {
 }
 
 void CpuCore::startCache() {
+    if (blocks_) blocks_->cacheChanged = true;
 #ifdef YAC68K_WITH_68030
     if (is030(model_)) {
         new (&cache_.c030) Caches030;
@@ -691,6 +701,7 @@ bool CpuCore::validCache030State(const Cache030State& s) {
 }
 
 void CpuCore::assignCache030State(const Cache030State& s) {
+    if (blocks_) blocks_->cacheChanged = true;
     const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
     DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
     for (int c = 0; c < 2; c++) {
@@ -1189,6 +1200,25 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
+// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030
+bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
+    blocks_ = nullptr;
+    if (!memory) return true;
+    if (size < least) return false;
+    const uintptr_t at = (uintptr_t)memory, start = (at + 63) & ~(uintptr_t)63;
+    // (an array of unsigned char has an object of a type that is trivial to make where it is first written: P0593)
+    blocks_ = reinterpret_cast<BlockHead*>(start);
+#ifdef YAC68K_WITH_68030
+    blocks_->run = &goBlocks030;
+#endif
+    const size_t most = (size_t)1 << 31; // the blocks have offsets of 32 bits
+    blocks_->size = (size < most ? size : most) - (size_t)(start - at);
+    blocks_->cacheChanged = true;
+    blocks_->made = false;
+    blocks_->changes = BlockHead::ALL;
+    return true;
+}
+
 void CpuCore::forgetXlat() {
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
@@ -1229,6 +1259,7 @@ constexpr uint32_t Mmu060State::VERSION;
 constexpr uint32_t Cache040State::VERSION;
 constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
+constexpr size_t Cpu::MIN_BLOCK_MEMORY;
 constexpr uint8_t BusClass::SAME_WAITS;
 constexpr size_t M68060Unit::MIN_BLOCK_MEMORY;
 #endif

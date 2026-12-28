@@ -1115,6 +1115,45 @@ values):
 - UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is
   SUBA.W): the table's row.
 
+#### Speed of the 68030
+
+Give the 68030 (or 68EC030) memory for decoded instructions if it is to be fast:
+
+```cpp
+static unsigned char blocks[4 << 20];         // MIN_BLOCK_MEMORY (256 KB) at least
+cpu.setBlockMemory(blocks, sizeof blocks);    // false: too small
+```
+
+`run()` then decodes instructions once, with their time, and goes from one to the next without looking them up again,
+with the caches on or off. It is still an interpreter in portable C++: it writes no code for the host. What the program and
+the Bus see is the same with it and without it, to the clock, and so is the saved state.
+
+- Without this call nothing changes. The memory is this `Cpu`'s alone, at any address, until `setBlockMemory()` is called
+  again; `nullptr` gives it back. Do not call it from a Bus callback. It stays set across `reset()`, `loadState()` and
+  `setModel()`; the other models do not use it (the 68060 has [its own](#speed-of-the-68060)). It holds nothing that has to be saved:
+  a state from a `Cpu` with it loads into one without it, and the other way round. A `Cpu` cannot be copied or
+  moved, so neither can what is in the memory.
+- How much: 7 to 15 times the size of the program's code that runs often. 1 MB is enough for a small program, 4 MB for one
+  with 300 KB of code. When the memory is full, all of it is given up and the program is decoded again, but not so often that it is
+  slower than without: until then the blocks that are there are used, and the rest runs as without the memory.
+- It is for programs in [fast pages](#fast-pages) with a 32-bit port and no burst, below 16 MB. Code elsewhere, code while E of TC or of a
+  transparent translation register is set, and code with a trace bit set runs as without the memory (2 to 3% slower).
+  `step()` does not use it.
+- Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
+  TST, CMPI and BTST also do with operands that call the Bus, only not as fast. The rarer ones (the FPU, bit
+  fields, multiplication and division of long words, memory indirect modes) are executed one at a time, as without the memory.
+- A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
+  often; `setFastPage()` for a few pages costs little.
+- Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and
+  64-bit ARM, and `run()` takes about 1 KB more in optimized builds. Other compilers may not, so the blocks look at the
+  stack and return when they have used much of it. `run()` takes at most about 64 KB more than without the memory in 64-bit
+  builds and 8 KB more in 32-bit ones, also without optimization, whatever the program does and however long it runs. Keep
+  that free on the stack of a thread. (A compiler option that makes every frame larger, a stack alignment of many bytes for
+  example, adds to it. The limit is for hosts whose stack grows to lower addresses, as on all but a few old ones such as
+  PA-RISC.)
+- Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
+  it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
+
 #### Choices of the 68030
 
 Where the manual says nothing, contradicts itself, or is unreadable in the copy that was used, and results that it
@@ -2281,7 +2320,7 @@ read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only fro
 `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
 the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
 call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`, `setControlRegisters()`,
-`setMmuRegisters()`, `setBusClass()` or `setPageClass()`: a change in the middle of an operand, a line fill or a burst
+`setMmuRegisters()`, `setBusClass()`, `setPageClass()` or `setBlockMemory()`: a change in the middle of an operand, a line fill or a burst
 would take one part of it from the cache and the other from memory, or translate or end its cycles in two ways. Do not snoop a line in a `read32()` or
 `write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
 the push writes old data over that of the device.

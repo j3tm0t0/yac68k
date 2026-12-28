@@ -177,6 +177,7 @@ static_assert(sizeof(Core<2>) == sizeof(detail::CpuCore) && alignof(Core<2>) == 
               "Core<MODEL> must not add data members");
 #endif
 #ifdef YAC68K_WITH_68030
+void detail::CpuCore::goBlocks030(CpuCore* c, uint64_t end) { static_cast<Core<3>*>(c)->runBlocks030(end); }
 static_assert(sizeof(Core<3>) == sizeof(detail::CpuCore) && alignof(Core<3>) == alignof(detail::CpuCore),
               "Core<MODEL> must not add data members");
 #endif

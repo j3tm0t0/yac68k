@@ -231,8 +231,97 @@ bool check030() {
     semihostPuts(ok ? "68030 states ok\n" : "68030 states FAILED\n");
     return ok;
 }
+
+// A long run() with memory for decoded instructions (Cpu::setBlockMemory()) and one without: the same registers and
+// clocks. Also the stack that the first takes, filled with a pattern before
+const uint32_t kBlockStack = 8 * 1024; // bytes more than without, as in the README
+__attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu, int64_t clocks) {
+    volatile uint32_t* top;
+    __asm__ volatile("mov %0, sp" : "=r"(top));
+    volatile uint32_t* p = top - 2 * kBlockStack / 4;
+    while (p < top) *p++ = 0x5ac3a53c;
+    cpu.run(clocks);
+    p = top - 2 * kBlockStack / 4;
+    while (p < top && *p == 0x5ac3a53c) p++;
+    return (uint32_t)(top - p) * 4;
+}
+bool checkBlocks030() {
+    static const uint16_t kLoop[] = {
+        0x41f8, 0x4000, 0x43f8, 0x5000, 0x72ff, // lea $4000,a0; lea $5000,a1; moveq #-1,d1
+        0x5280, 0x2418, 0xd480, 0x22c2, // addq.l #1,d0; move.l (a0)+,d2; add.l d0,d2; move.l d2,(a1)+
+        0x5988, 0x5989,                 // subq.l #4,a0; subq.l #4,a1
+        0x23c2, 0x0010, 0x4000,         // move.l d2,$104000: calls the Bus
+        0x5341, 0x66ea, 0x60de,         // subq.w #1,d1; bne to the addq.l; bra to the start
+    };
+    // ADDX goes through the core. The loop has the same length
+    static const uint16_t kCore[] = {0x41f8, 0x4000, 0x43f8, 0x5000, 0x72ff, 0x5280, 0xd541, 0xd541, 0xd541,
+                                     0xd541, 0xd541, 0xd541, 0xd541, 0xd541, 0xd541, 0xd541, 0x60e8};
+    static_assert(sizeof kCore == sizeof kLoop, "the same length");
+    static unsigned char memory[m68k::Cpu::MIN_BLOCK_MEMORY];
+    static m68k::Cpu with(&board), without(&board);
+    bool ok = true;
+    uint32_t most = 0;
+    // Loops inside one block
+    static const uint16_t kShort[3][7] = {
+        {0x323c, 0x03ff, 0x5341, 0x66fc, 0x4e71, 0x4e71, 0x60f2}, // move.w #$3ff,d1; subq.w #1,d1; bne to it; bra
+        {0x323c, 0x03ff, 0x51c9, 0xfffe, 0x4e71, 0x4e71, 0x60f2}, // the same with dbf d1 to itself
+        {0x323c, 0x03ff, 0x5341, 0x6702, 0x60fa, 0x4e71, 0x60f2}, // subq.w #1,d1; beq behind the next; bra to the subq.w
+    };
+    // From n = 5 on: the first TRAP into pages of which the blocks know nothing yet, each time at another depth of the stack
+    static uint16_t trap[] = {
+        0x4ff9, 0x0002, 0x8000, 0x7200, 0x4e71, // lea $28000,a7; moveq #n,d1; nop
+        0x5381, 0x66fc, 0x4e40, 0x60fe,         // subq.l #1,d1; bne to it; trap #0; bra *
+    };
+    for (int n = 0; n < 37; n++) {
+        const uint16_t* const code = n > 4 ? trap : n > 1 ? kShort[n - 2] : n ? kCore : kLoop;
+        const unsigned words = (n > 4 ? sizeof trap : n > 1 ? sizeof kShort[0] : sizeof kLoop) / 2;
+        trap[3] = (uint16_t)(0x7200 + n - 3);
+        ok = with.setBlockMemory(memory, sizeof memory) && ok;
+        uint32_t stack[2] = {0, 0};
+        for (int i = 0; i < 2; i++) {
+            m68k::Cpu& cpu = i ? without : with;
+            board.cpu = &cpu;
+            load();
+            for (unsigned k = 0; k < words; k++) {
+                board.ram[0x1000 + 2 * k] = (uint8_t)(code[k] >> 8);
+                board.ram[0x1001 + 2 * k] = (uint8_t)code[k];
+            }
+            if (n > 4) { // the handler: RTE in the last word of page 1
+                static const uint8_t kVector[] = {0, 1, 0xff, 0xfe};
+                for (int k = 0; k < 4; k++) board.ram[0x80 + k] = kVector[k];
+                board.ram[0xfffe] = 0x4e;
+                board.ram[0xffff] = 0x73;
+            }
+            ok = cpu.setModel(m68k::Model::M68030) && ok;
+            cpu.setFastPage(false, 0, board.ram, board.ram);
+            for (int k = 0; k < 3; k++) cpu.setFastPage(true, k, board.ram, board.ram); // the same memory in each
+            cpu.reset();
+            if (n > 4) cpu.setCycles(1000); // (no blocks in the first 256)
+            stack[i] = runDeep(cpu, n > 4 ? 1500 : 1000000);
+        }
+        m68k::Registers a, b;
+        with.getRegisters(a);
+        without.getRegisters(b);
+        ok = ok && with.cycles() == without.cycles() && a.pc == b.pc && a.sr == b.sr && (n > 1 || a.d[0] > 1000) &&
+             memory[4096] != 0;
+        for (int i = 0; i < 8; i++) ok = ok && a.d[i] == b.d[i];
+        for (int i = 0; i < 7; i++) ok = ok && a.a[i] == b.a[i];
+        ok = ok && a.ssp == b.ssp;
+        if (stack[0] > stack[1] + most) most = stack[0] - stack[1];
+        if (ok && n > 4 && n < 36) continue;
+        semihostPuts(ok ? "68030 blocks ok, stack " : "68030 blocks FAILED, stack ");
+        putDec(stack[0]);
+        semihostPuts(" bytes, without them ");
+        putDec(stack[1]);
+        semihostPuts(", at most more ");
+        putDec(most);
+        semihostPuts("\n");
+    }
+    return ok && most <= kBlockStack;
+}
 #else
 bool check030() { return true; }
+bool checkBlocks030() { return true; }
 #endif
 
 #ifndef WITHOUT_FPU
@@ -269,12 +358,11 @@ __attribute__((noinline)) uint32_t stackUse(fpu_cases::Op first, fpu_cases::Op l
 }
 
 bool checkFpu() {
-    const bool ok = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum &&
-                    fpu_sequence::checksum(fpu_sequence::kSteps) == fpu_sequence::kChecksum &&
-                    mc68881_sequence::checksum(mc68881_sequence::kSteps, m68k::FpuModel::MC68881) ==
-                        mc68881_sequence::kChecksum &&
-                    mc68881_sequence::checksum(mc68881_sequence::kSteps, m68k::FpuModel::MC68882) ==
-                        mc68881_sequence::kChecksum82;
+    const bool ok =
+        fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum &&
+        fpu_sequence::checksum(fpu_sequence::kSteps) == fpu_sequence::kChecksum &&
+        mc68881_sequence::checksum(mc68881_sequence::kSteps, m68k::FpuModel::MC68881) == mc68881_sequence::kChecksum &&
+        mc68881_sequence::checksum(mc68881_sequence::kSteps, m68k::FpuModel::MC68882) == mc68881_sequence::kChecksum82;
     semihostPuts(ok ? "fpu ok\n" : "fpu FAILED\n");
     const uint32_t arithmetic = stackUse(fpu_cases::kMove, fpu_cases::kToPacked);
     const uint32_t functions = stackUse(fpu_cases::kEtox, fpu_cases::kTan);
@@ -345,6 +433,7 @@ int testMain() {
     bool ok = runProgram(false);
     ok = runProgram(true) && ok;
     ok = check030() && ok;
+    ok = checkBlocks030() && ok;
     ok = runLc040() && ok;
     ok = runLc060() && ok;
     ok = checkFpu() && ok;

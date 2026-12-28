@@ -49,6 +49,76 @@ all src/m68060_blocks.inc never-false@037 1 if ((k->gen == gen_ || (k->cfg == cf
 # The other models have no blocks, and run() does not call this for them.
 all src/m68060_blocks.inc line 1 static void run(Core<MODEL>* c, uint64_t end) { c->runUntil(end); }
 
+# The other models do not have these blocks: goBlocks030() does not call this for them.
+all src/m68030_blocks.inc line 1 static void run(Core<MODEL>*, uint64_t) {}
+
+# Blocks030::busy() and clean(): a fetch with a mark (fetchHook_) comes with pipeFault_, which is in attention_, and the
+# images of an RTE are only there while the instruction with the bus error runs again. An instruction of a block fetches
+# from its own page, and that this page is not fast any more ends same() first.
+all src/m68030_blocks.inc never-true@060 1 return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->atcBad_ || (c->tc_ & TC_E) ||
+all src/m68030_blocks.inc never-false@078 1 YAC68K_ALWAYS_INLINE bool clean(const Core* c) const { return same(c) && !c->fetchHook_ && rest(cur_); }
+
+# Blocks030::lastOf(): only line 0 has instructions with `bits`, and of line 8 DIVU.W and DIVS.W, for which line & 7 is 0,
+# go through the core.
+all src/m68030_blocks.inc never-false@031 1 (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
+all src/m68030_blocks.inc never-false@051 1 (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
+
+# Blocks030::enter(): a block is compared right after it was made, with the words that build() has just read.
+all src/m68030_blocks.inc never-true@023 1,2 if (!n || !b->verify(c, n, f)) return false;
+
+# Blocks030::holds(): BRA has its own function, bra(), and DBT and TRAPT are not in a block.
+all src/m68030_blocks.inc line 1 case 0: return true;
+
+# The heads of Bcc and the tails before them, and the tail of Bcc before the instruction that it goes to: the rows of Bcc
+# have heads of 4 and more and no tail, and no operation has a tail above 2 (m68030_timing_data.inc).
+all src/m68030_blocks.inc never-true@044 1 return ((h < carry ? h : carry) - (h < folded ? h : folded)) -
+all src/m68030_blocks.inc never-true@044 1 ((l < carry ? l : carry) - (l < folded ? l : folded));
+all src/m68030_blocks.inc never-true@049 1 u.hit = (uint8_t)(cc30(notTaken) - (l < (int)carry ? l : (int)carry));
+all src/m68030_blocks.inc never-true@027 1 u.xs = (uint8_t)((h < u.top ? h : u.top) - (h < folded ? h : folded));
+
+# Blocks030::Maker::ea(): decode() does not go on with an opcode that is illegal. Kept so that a mistake there is safe.
+all src/m68030_blocks.inc never-true@017 1 if (r > 4) return false;
+
+# Blocks030::decode(): build() looks at an instruction only if the word behind it is there, so have(a + 1) is true. Kept
+# with the check that instructions with more words need.
+all src/m68030_blocks.inc never-true@021 1,2,3 if (!k.have(a + 1)) return;
+all src/m68030_blocks.inc never-true@031 1 if (b8 == 0xff || !k.have(a + 1)) return;
+
+# Blocks030::times(): whether the rows of the timing tables have a form that a block can use. All rows of the instructions
+# that decode() finds do; with another table the instruction would go through the core. `return false` is the line of the
+# condition with reads30() and writes30().
+all src/m68030_blocks.inc line 3 return false;
+all src/m68030_blocks.inc never-false@090 1 if (mask > 3 || (d.kind == PLAIN ? fetches < 1 : fetches != 1 && fetches != 2 && fetches != 4)) return false;
+all src/m68030_blocks.inc never-true@013 1 if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;
+all src/m68030_blocks.inc never-true@026 1 if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;
+all src/m68030_blocks.inc never-true@037 1 if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;
+all src/m68030_blocks.inc never-true@085 1 if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;
+all src/m68030_blocks.inc never-true@013 1 if (reads > reads30(ea) + reads30(op) || writes > writes30(ea) + writes30(op) || (d.writes && !writes30(op)))
+all src/m68030_blocks.inc never-true@050 1 if (reads > reads30(ea) + reads30(op) || writes > writes30(ea) + writes30(op) || (d.writes && !writes30(op)))
+all src/m68030_blocks.inc never-true@103 1 if (reads > reads30(ea) + reads30(op) || writes > writes30(ea) + writes30(op) || (d.writes && !writes30(op)))
+all src/m68030_blocks.inc never-true@017 1 if (!(p.how & H30_FETCH) || reads30(ea) != 1) return false;
+all src/m68030_blocks.inc never-true@041 1 if (!(p.how & H30_FETCH) || reads30(ea) != 1) return false;
+all src/m68030_blocks.inc never-true@017 1 if (pre30(notTaken) != 1 || tail30(notTaken) || u.top || l > h) return false;
+all src/m68030_blocks.inc never-true@041 1 if (pre30(notTaken) != 1 || tail30(notTaken) || u.top || l > h) return false;
+all src/m68030_blocks.inc never-true@061 1 if (pre30(notTaken) != 1 || tail30(notTaken) || u.top || l > h) return false;
+all src/m68030_blocks.inc never-true@070 1 if (pre30(notTaken) != 1 || tail30(notTaken) || u.top || l > h) return false;
+all src/m68030_blocks.inc never-true@021 1 if (!p.op || !times(n, a, d, p, notTaken, carry, head)) d.kind = GENERIC;
+
+# Blocks030::build(): no instruction with `writes` is a JUMP (JSR, BSR and TRAP leave it clear).
+all src/m68030_blocks.inc never-false@050 1 if (d.writes && d.kind != GENERIC && d.kind != JUMP) u.nh = 0;
+
+# Blocks030::deep(): with clang::musttail the calls do not stay on the stack, and it is always false. The other compilers of
+# the CI and the bare metal test need it, but the coverage is measured with Clang.
+all src/m68030_blocks.inc never-true@013 1 if (deep(b)) B3_TAIL atEnd(B3_PASS);
+all src/m68030_blocks.inc never-true@061 1 if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
+all src/m68030_blocks.inc never-true@047 1,2 if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+all src/m68030_blocks.inc never-true@041 1 const bool left = cyc >= end || deep(b);
+all src/m68030_blocks.inc never-true@025 2 if (deep(b)) B3_TAIL atEnd(B3_PASS);
+
+# Cpu::setBlockMemory(): the offsets in the memory have 32 bits, so of 2 GB and more only the first 2 GB are used. No test
+# has that much.
+all src/m68k_state.cpp never-false@022 1 blocks_->size = (size < most ? size : most) - (size_t)(start - at);
+
 # noteFact060() gives an opcode the empty record 0 if there are ever more distinct records than facts060_[] has room
 # for (4269 of 4351), and m68060_facts_test fails.
 all src/m68060_timing.inc never-false@015 1 if (!i && factCount060_ < MAX_FACTS060 - 1) { // never more (facts_test): then record 0, which has no opcode

@@ -10148,3 +10148,130 @@
 [68030: CMP2 at a bound leaves N and V]
 - flagN_ = flagV_ = 0;
 @ m68030/cmp2_test
+
+[68030 blocks: DBcc at its end does not look for its second long word in the cache]
+- || !ic.hit(at, (at & ~0xffu) | (n->key & 1))
++
+@ m68030/blocks_test
+
+[68030 blocks: the words of a block are not compared with the memory]
+- return d == 0;
+- }
+- YAC68K_NOINLINE uint64_t verifyCached
++ return true;
++ }
++ YAC68K_NOINLINE uint64_t verifyCached
+@ m68030/blocks_test
+
+[68030 blocks: the words of a block are not compared with the cache]
+- if (d) return ~(uint64_t)0;
++ (void)d;
+@ m68030/blocks_test
+
+[68030 blocks: a callback that writes into the block is not noticed]
+- return same(c) && !c->fetchHook_ && rest(cur_);
++ return same(c) && !c->fetchHook_;
+@ m68030/blocks_test
+
+[68030 blocks: a callback that changes a fast page is not noticed]
+- return (changes | (uint8_t)cacheChanged
++ return ((uint8_t)cacheChanged
+@ m68030/blocks_test
+
+[68030 blocks: one changed page is not forgotten]
+- for (int w = 0; w < 3; w++) pages_[changed[k] >> 8][w][changed[k] & 255] = Page();
++ for (int w = 0; w < 3; w++) pages_[0][w][changed[k] & 255] = Page();
+@ m68030/blocks_test
+
+[68030 blocks: a cleared instruction cache is not noticed]
+- if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheChanged = true;
++
+@ m68030/blocks_test
+
+[68030 blocks: what step() has fetched since the last run() is not noticed]
+- if (c->cycles_ != b->leftAt_) b->newGen();
++
+@ m68030/blocks_test
+
+[68030 blocks: an interrupt that a read brings waits for the end of the run]
+- if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
++ if (YAC68K_UNLIKELY(cyc >= end) || deep(b)) B3_TAIL atEnd(B3_PASS);
+@ m68030/blocks_test
+
+[68030 blocks: a write into the block's own words is not noticed]
+- return YAC68K_UNLIKELY((uintptr_t)q - b->codeLo_ < b->codeLen_) ? nullptr : q;
++ return q;
+@ m68030/blocks_test
+
+[68030 blocks: the wait states of a write do not overlap the next instruction]
+- over = n->uops()[i - 1].nh < late_ ? n->uops()[i - 1].nh : late_;
++ over = 0;
+@ m68030/blocks_test
+
+[68030 blocks: a block that ends at another one has a word too many]
+- if (cut) count = cut, a = at[cut], ended = false;
++ if (cut) count = cut, a = at[cut] + 1, ended = false;
+@ m68030/blocks_test
+
+[68030 blocks: curOp of the saved state is not that of the last instruction]
+- c->curOp_ = (uint16_t)op;
+- c->faultPcSet_ = false;
+- const uint64_t none
++ c->faultPcSet_ = false;
++ const uint64_t none
+@ m68030/blocks_test
+
+[68030 blocks: used with T0 set]
+- return c->attention_ || c->tflag_ || c->t0flag_ ||
++ return c->attention_ || c->tflag_ ||
+@ m68030/blocks_test
+
+[68030 blocks: used with paged translation]
+- c->atcBad_ || (c->tc_ & TC_E) ||
++ c->atcBad_ ||
+@ m68030/blocks_test
+
+[68030 blocks: JSR pushes into the words that it goes to]
+- if (YAC68K_UNLIKELY(!q || (uintptr_t)q - ((uintptr_t)b->rp_[t >> 16].host + (t & 0xfffc) - 3) < 7)) {
++ if (YAC68K_UNLIKELY(!q)) {
+@ m68030/blocks_test
+
+[68030 blocks: the number of a state of the instruction cache can be 0, that of a new block]
+- if (YAC68K_UNLIKELY(!++gen_)) firstGen();
++ ++gen_;
+@ m68030/blocks_test
+
+[68030 blocks: Dn has its new value in the last prefetch of an instruction whose read unmaps the code]
+- return finish(c, u, b, 0, after ? &R(c, u->rd) : nullptr, old);
++ return finish(c, u, b, 0, after ? nullptr : nullptr, old);
+@ m68030/blocks_test
+
+[68030 blocks: DBcc reads the long word behind it twice when that is its target too]
+- || ((t ^ (at + 4)) & ~3u) == 0)) {
++ )) {
+@ m68030/blocks_test
+
+[68030 blocks: TRAP reads its vector before a frame that goes over it]
+- (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 ||
++
+@ m68030/blocks_test
+
+[68030 blocks: TRAP takes the vector from the data cache before a frame that goes over it there]
+- a - v + 7 < 11 ||
++
+@ m68030/blocks_test
+
+[68030 blocks: after DBcc has read a long word into the place of others, the block goes on without a look]
+- if (!b->verify(c, n, f)) return;
++
+@ m68030/blocks_test
+
+[68030 blocks: step() is not noticed when the clock is set back after it]
+- core()->clockSet();
++
+@ m68030/blocks_test
+
+[68030 blocks: an odd PC of loadState() runs the block at the word before]
+- if (busy(c) || (c->pc_ & 1) || c->cycles_ < 256) {
++ if (busy(c) || c->cycles_ < 256) {
+@ m68030/blocks_test

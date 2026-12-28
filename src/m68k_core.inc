@@ -1005,7 +1005,9 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     if (start > ~(uint64_t)0 - RUN_SLACK - n)
         runElapsed(start, n);
     else
-        (MODEL == 6 && unit060_->blockMemory_) ? runBlocks(start + n) : runUntil(start + n);
+        (MODEL == 6 && unit060_->blockMemory_) ? runBlocks(start + n)
+        : (MODEL == 3 && blocks_)              ? blocks_->run(this, start + n)
+                                               : runUntil(start + n);
     running_ = false;
     if (endRequest_) { // the only input of attention_ that changes here
         endRequest_ = false;
@@ -1314,5 +1316,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68060_fault.inc"
 #include "m68060_mmu.inc"
 #include "m68060_blocks.inc"
+#include "m68030_blocks.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

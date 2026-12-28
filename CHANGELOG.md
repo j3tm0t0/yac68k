@@ -9,6 +9,13 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+`sizeof(Cpu)` grows by a pointer and what its alignment adds (16 bytes on macOS arm64): compile a program with this library again.
+
+- New: `Cpu::setBlockMemory(void* memory, size_t size)` and `Cpu::MIN_BLOCK_MEMORY`, for the 68030 and 68EC030. With this memory
+  `run()` keeps decoded instructions and goes through them, with the caches on or off. The bus cycles, the clocks and the
+  saved states are the same with it and without it, and without the call nothing changes. The mixed loop of
+  the benchmark in fast pages takes a fifth of the host instructions with the caches off, and a quarter with them on
+  ([README](README.md#speed-of-the-68030), #335).
 - 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
   shorter way if its bus class is a 32-bit port or has no port width. Data cache hits and the fills of both caches of the
   68030 take one too, also without the block. While TC.E is set only data cache hits do. The bus cycles and the clocks
@@ -20,9 +27,10 @@ the changes listed under "Unreleased".
   and the clocks are the same. On a Cortex-A76 loops on the 68030 that write, read or copy long words in pages with a
   16-bit port run 15 to 66% faster (#334).
 - The same without a fast page, for a page whose class has a 16-bit port: aligned words, and while TC.E is clear aligned long
-  words, call `read16()` or `write16()` with less work before each call; the second word of a long word only in the first
-  16 MB. On the 68030 with the data cache on, under the conditions above, writes in the first 16 MB to pages that are not
-  fast and misses with `cacheInhibit` 2 in such pages take the shorter way too, whatever the port. The calls, their order
+  words, call `read16()` or `write16()` with less work before each call. The second word of a long word is called directly in
+  the first 16 MB; above, it takes the shorter way of an aligned word. On the 68030 with the data cache on, under the
+  conditions above and for an operand inside one aligned long word, writes in the first 16 MB to pages that are not fast and
+  misses with `cacheInhibit` 2 in such pages take the shorter way too, whatever the port. The calls, their order
   and the clocks at each call are the same. On a Cortex-A76 loops on the 68030 that write, read or copy long words in such a
   page with `cacheInhibit` 2 run 34 to 74% faster with the data cache on (#337).
 

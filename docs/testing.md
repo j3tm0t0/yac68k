@@ -254,6 +254,15 @@ cd build && ctest
   whose translation ends between its two words, and ones where the callback of the first word sets a fast page (for
   both privilege levels or one), adds clocks or reads the registers; and writes that TT0 translates with CI, which
   leave the data cache alone
+- `m68030_blocks_test` (with `YAC68K_WITH_68030`): `Cpu::setBlockMemory()`. Two CPUs run the same random programs, one with
+  the memory and one without it. Compared are each call of the Bus with the clock, `pc()` and the registers in it, and
+  after each `run()` the saved states of the CPU, the MMU, both caches and the FPU, at the end the memory. The programs have loops, calls, exceptions,
+  writes into their own code, and every value of CACR; the Bus fails, adds cycles, asks for interrupts, ends the run, changes
+  fast pages and writes into the code. Between two runs long words of the instruction cache are lost, which no
+  program can do. Also every instruction word in a loop and at the end of a page, more code than the memory has room for,
+  and the stack that a long `run()` needs. `m68030_blocks_test COUNT FIRST CLOCKS` runs other programs, with at
+  most so many clocks in a `run()`
+- `m68030_blocks_*_test`: other tests of the 68030 again, where each `Cpu` has this memory (`tests/m68030/with_blocks.h`)
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
