@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+`sizeof(Cpu)` grows by 8 bytes on a 64-bit host, 4 on a 32-bit one: compile a program with this library again.
+
+- New: `Cpu::setBlockMemory(void* memory, size_t size)` and `Cpu::MIN_BLOCK_MEMORY`, for the 68030 and 68EC030. With this memory
+  `run()` keeps decoded instructions and goes through them, with the caches on or off. The bus cycles, the clocks and the
+  saved states are the same with it and without it, and without the call nothing changes. CHANGESPEED
+  ([README](README.md#speed-of-the-68030), #335).
 - 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
   shorter way if its bus class is a 32-bit port or has no port width. Data cache hits and the fills of both caches of the
   68030 take one too, also without the block. While TC.E is set only data cache hits do. The bus cycles and the clocks

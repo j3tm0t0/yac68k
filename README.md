@@ -1115,6 +1115,37 @@ values):
 - UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is
   SUBA.W): the table's row.
 
+#### Speed of the 68030
+
+Give the 68030 (or 68EC030) memory for decoded instructions if it is to be fast:
+
+```cpp
+static unsigned char blocks[4 << 20];         // MIN_BLOCK_MEMORY (256 KB) at least
+cpu.setBlockMemory(blocks, sizeof blocks);    // false: too small
+```
+
+`run()` then decodes instructions once, with their time, and goes from one to the next without looking them up again,
+with the caches on or off. It is still an interpreter in portable C++: it writes no code for the host. What the program and
+the Bus see is the same with it and without it, to the clock, and so is the saved state.
+
+- Without this call nothing changes. The memory is this `Cpu`'s alone, at any address, until `setBlockMemory()` is called
+  again; `nullptr` gives it back. Do not call it from a Bus callback. It stays set across `reset()`, `loadState()` and
+  `setModel()`; the other models do not use it (the 68060 has [its own](#speed-of-the-68060)). It holds nothing that has to be saved:
+  a state from a `Cpu` with it loads into one without it, and the other way round. A `Cpu` cannot be copied or
+  moved, so neither can what is in the memory.
+- How much: 7 to 15 times the size of the program's code that runs often. 1 MB is enough for a small program, 4 MB for one
+  with 300 KB of code. When the memory is full, all of it is given up and the program is decoded again, but not so often that it is
+  slower than without: until then the blocks that are there are used, and the rest runs as without the memory.
+- It is for programs in [fast pages](#fast-pages) with a 32-bit port and no burst, below 16 MB. Code elsewhere, code while E of TC or of a
+  transparent translation register is set, and code with a trace bit set runs as without the memory. So does `step()`.
+- Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
+  TST, CMPI and BTST also do with operands that call the Bus, only not as fast. The rarer ones (the FPU, bit
+  fields, multiplication and division of long words, memory indirect modes) are executed one at a time, as without the memory.
+- A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
+  often; `setFastPage()` for a few pages costs little.
+- The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
+  does so with `-O2` and `-O3`. Elsewhere the results are the same, but it needs up to 100 KB more stack.
+
 #### Choices of the 68030
 
 Where the manual says nothing, contradicts itself, or is unreadable in the copy that was used, and results that it

@@ -1,27 +1,28 @@
-// The MC68030's blocks, a prototype to measure (issue #335): Core<MODEL> with MODEL == 3 (included from m68k_core.inc).
-// Not on the chip; the results are the same without them. In use only if the program gave them memory
-// (Cpu::setBlockMemory()).
+// Blocks of decoded instructions of the MC68030: Core<MODEL> with MODEL == 3 (included from m68k_core.inc). Not on the
+// chip; the results are the same without them. In use only if the program gave them memory (Cpu::setBlockMemory()).
 //
 // A block is a run of decoded instructions from a fast page: one Uop for each, a function and what it needs, with the
-// times of its rows worked out as far as they do not depend on the run. The functions call each other as the last thing
-// that they do.
+// times of its rows (src/m68030_timing.inc) worked out as far as they do not depend on the run. The functions call each
+// other as the last thing that they do. Unlike the blocks of the 68060 (src/m68060_blocks.inc) they do not need the
+// instruction cache: they work with it on or off.
 //
 // What makes the results the same:
 // - verify(): before a block runs, each of its long words is what the pipeline would get now: the one in the emulated
 //   instruction cache if it has it (stale or not), else the one in memory. A write of the block itself into its own
-//   words is left to execOne(), and the block is looked at again after it. Nothing else can write while a block runs, as
-//   nothing in it calls the Bus. So no other write has to be noticed
+//   words is found by its address (codeLo_) and left to execOne(); after it, and after each call of the Bus, the block is
+//   compared again (rest()). So no other write has to be noticed
 // - verify() also tells which long words are not in the instruction cache (bits of f). Each Uop has the bits of those
-//   that it fetches, and adds their time and wait states. They go into the emulated cache when the block is left, as far
-//   as they were fetched (commit()); nothing looks at it before
+//   that it fetches, and adds their time and wait states. They go into the emulated cache when the block is left or the
+//   Bus is called, as far as they were fetched (commit()); nothing looks at it before
 // - A block starts with no overlap from before (Timing020::carry 0); what there really was is taken off when it is
 //   entered, and so are the wait states of a write in the tail of its instruction (B3_WROTE). put() undoes that if the
 //   block is left just there
-// - All that is not done here (an operand that is not one bus cycle to a fast page, another instruction, ...) goes through
-//   execOne(), from the exact state before the instruction (put()): step()
-// - run() ends before the first instruction that would start at its end or later: each Uop looks
-//
-// Not the same: what CpuState has of the last instruction (curOp, faultPc), which nothing uses between instructions.
+// - An operand that is not one or two bus cycles to a fast page goes through the core's read() and write(), in the state
+//   that the instruction has there (open()). What a callback may change (README, "Callbacks") is looked at after it
+// - All that is not done here (another instruction, a write into the block, ...) goes through execOne(), from the exact
+//   state before the instruction (put()): step()
+// - run() ends before the first instruction that would start at its end or later: each Uop looks. What the saved state has
+//   of the last instruction is worked out then (lastOf())
 
 #if defined(__has_cpp_attribute) && defined(__clang__) &&                                                              \
     (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64))
@@ -78,12 +79,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint32_t imm;  // a constant, displacement or address of the source; a branch: its target
         uint32_t imm2; // of the destination; a branch and the end of a block: the block there, as offset (0: not known)
         uint8_t rs, rd, xs, xd; // registers 0-15 (Dn, An); index registers: bits 3-0 Rn, 4 long, 6-5 scale
-        uint8_t clk, x; // its time without a fetch from the Bus, and more with one (reads: the no-cache case less the other)
+        // Its time without a fetch from the Bus, and more with one (reads: the no-cache case less the other)
+        uint8_t clk, x;
         uint8_t hop, tail; // reads: the head of the operation and the tail of the operand's part
-        uint8_t hit, over; // reads: clk if the data cache has it, and the overlap in the instruction then. Others: x of 2 fetches
-        uint8_t top, nh;   // the tail that it leaves; how much more of it the next one can overlap (STATIC: never more)
-        uint8_t sh, mask;  // the bits in f of the long words that it fetches: from sh on, mask (31, 0: none)
-        uint8_t dv, m;     // x is for 1 << dv fetches; 1: the operand is in program space
+        // Reads: clk if the data cache has it, and the overlap in the instruction then. Others: x of 2 fetches
+        uint8_t hit, over;
+        uint8_t top, nh;  // the tail that it leaves; how much more of it the next one can overlap (STATIC: never more)
+        uint8_t sh, mask; // the bits in f of the long words that it fetches: from sh on, mask (31, 0: none)
+        uint8_t dv, m;    // x is for 1 << dv fetches; 1: the operand is in program space
     };
     enum : uint8_t { STATIC = 0xff };
     static_assert(sizeof(void*) > 8 || sizeof(Uop) <= 32, "small Uops");
@@ -91,24 +94,29 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // The most clocks from an entry on until run() is seen again
 #ifdef B3_ALWAYS_TAIL
     static constexpr uint64_t LONGEST = ~(uint64_t)0;
+#elif defined(__OPTIMIZE__) // most likely it does
+    static constexpr uint64_t LONGEST = 8192;
 #else
     static constexpr uint64_t LONGEST = 1024;
 #endif
     // Its long words as numbers follow it, from the start of its first line of 16 bytes on and to the end of its last one,
     // then the Uops, then two bytes for each: its first word, its head
     struct alignas(8) Block {
-        uint32_t key;     // its address | S
-        uint32_t next;    // the next one at the same place of the table
-        uint32_t gen;     // gen_ when all of its long words were found in the instruction cache
-        uint16_t want;    // bit k: long word k is one of the block
-        uint16_t entry;   // the bits of the long words that a jump to it fetches
-        uint8_t n, longs; // Uops, without the last one, which leaves it (fall()) if there is one; the end of its long words
-        uint8_t first;    // the word in the line where it starts
-        uint8_t h0;       // the head of the first instruction
+        uint32_t key;   // its address | S
+        uint32_t next;  // the next one at the same place of the table
+        uint32_t gen;   // gen_ when all of its long words were found in the instruction cache
+        uint16_t want;  // bit k: long word k is one of the block
+        uint16_t entry; // the bits of the long words that a jump to it fetches
+        // Uops, without the last one, which leaves it (fall()) if there is one; the end of its long words
+        uint8_t n, longs;
+        uint8_t first; // the word in the line where it starts
+        uint8_t h0;    // the head of the first instruction
         uint8_t fails;
-        uint8_t ops;      // where the Uops are, in 8 bytes
+        uint8_t ops; // where the Uops are, in 8 bytes
         const uint32_t* code() const { return reinterpret_cast<const uint32_t*>(this + 1); }
-        const Uop* uops() const { return reinterpret_cast<const Uop*>(reinterpret_cast<const char*>(this) + 8 * (size_t)ops); }
+        const Uop* uops() const {
+            return reinterpret_cast<const Uop*>(reinterpret_cast<const char*>(this) + 8 * (size_t)ops);
+        }
         unsigned at(unsigned i) const { return reinterpret_cast<const uint8_t*>(uops() + n + 1)[2 * i]; }
         unsigned hd(unsigned i) const { return reinterpret_cast<const uint8_t*>(uops() + n + 1)[2 * i + 1]; }
         uint32_t val(unsigned k) const { return code()[k]; }
@@ -129,7 +137,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     const Uop* resumed_;
     uintptr_t codeLo_, codeLen_; // where a write is one to the block's words (codeLen_ 0: it runs from the cache)
     Block* cur_;
-    uint64_t bits_;  // of f, without the misses
+    uint64_t bits_; // of f, without the misses
     uint32_t gen_, fc_;
     uint32_t codeKey_; // the page of cur_ (and S), 0: none
     const uint8_t* codeHost_;
@@ -137,8 +145,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     uint8_t odd_;
     uint8_t mode_, to_; // of the operand for rdBus(), stBus(); mmBus()
     uint32_t cacheSerial_, value_;
-    const Uop* rest_;  // the one in cur_ before which the last run() ended, or nullptr
-    uint64_t leftAt_;  // the clock then: if it is another at the next run(), step() may have fetched something
+    const Uop* rest_; // the one in cur_ before which the last run() ended, or nullptr
+    uint64_t leftAt_; // the clock then: if it is another at the next run(), step() may have fetched something
     // The last instruction before resumed_ and its block. 0: the core did it; bit 0: it is just before, not a jump
     uintptr_t from_;
     const Block* fromBlock_;
@@ -201,7 +209,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
 
     YAC68K_NOINLINE bool newConfig(Core* c) {
         if (changes == ALL) {
-            for (int k = 0; k < 2 * 3 * FAST_PAGES; k++) pages_[k / (3 * FAST_PAGES)][k / FAST_PAGES % 3][k % FAST_PAGES] = Page();
+            for (int k = 0; k < 2 * 3 * FAST_PAGES; k++)
+                pages_[k / (3 * FAST_PAGES)][k / FAST_PAGES % 3][k % FAST_PAGES] = Page();
         } else {
             for (int k = 0; k < changes; k++)
                 for (int w = 0; w < 3; w++) pages_[changed[k] >> 8][w][changed[k] & 255] = Page();
@@ -239,7 +248,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         for (int n = 0; n < 3; n++) {
             int waits = 0;
             unsigned cache = 0;
-            p.host = c->hostCycle(page << 16, 1 << n, what == FETCH ? c->fcProg() : c->fcData(), what == WRITE, waits, cache);
+            p.host = c->hostCycle(page << 16, 1 << n, what == FETCH ? c->fcProg() : c->fcData(), what == WRITE, waits,
+                                  cache);
             if (!p.host) break;
             if (waits > 250) {
                 p.host = nullptr;
@@ -321,9 +331,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             d |= ((x ^ ((x ^ two(data)) & both(v))) ^ two(q)) & both(w);
             d |= ((y ^ ((y ^ two(data + 2)) & both(v >> 2))) ^ two(q + 2)) & both(w >> 2);
         }
-        if (d) {
-            return ~(uint64_t)0;
-        }
+        if (d) return ~(uint64_t)0;
         const uint32_t miss = n->want & ~in;
         if (!miss) n->gen = gen_;
         return miss;
@@ -428,7 +436,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // What the saved state has of the last instruction, the one before u: curOp_ and faultPc_
     static void before(Core* c, const Blocks030* b, const Uop* u) {
         if (u != b->resumed_) lastOf(c, b->cur_, u - 1, false);
-        else if (b->from_) lastOf(c, b->fromBlock_, reinterpret_cast<const Uop*>(b->from_ & ~(uintptr_t)1), !(b->from_ & 1));
+        else if (b->from_)
+            lastOf(c, b->fromBlock_, reinterpret_cast<const Uop*>(b->from_ & ~(uintptr_t)1), !(b->from_ & 1));
     }
     // u: the last instruction; jumped: it went to pc_. As its function in m68k_ops.inc leaves them
     static YAC68K_NOINLINE void lastOf(Core* c, const Block* n, const Uop* u, bool jumped) {
@@ -454,19 +463,22 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const bool offset = mode == 5 || mode == 6 || (mode == 7 && (reg == 2 || reg == 3));
             const unsigned length = offset || (mode == 7 && reg == 0) ? 1 : mode == 7 && reg == 1 ? 2 : 0;
             const uint32_t end = pc + 2 * (first + length);
-            const bool isLong = line == 2 || (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
-                                (line == 0 && !bits && sz == 2);
+            const bool isLong =
+                line == 2 ||
+                (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
+                (line == 0 && !bits && sz == 2);
             if (offset) at = end;
             if (mode == 4 && !isLong) at = end + 4;
             if (movem) at = end + 4;
-            if ((op & 0xffc0) == 0x4e80) at = end + 2;                    // JSR
-            if ((op & 0xffc0) == 0x4ec0 && !offset) at = end + 2;         // JMP
+            if ((op & 0xffc0) == 0x4e80) at = end + 2;                          // JSR
+            if ((op & 0xffc0) == 0x4ec0 && !offset) at = end + 2;               // JMP
             if ((op & 0xffc0) == 0x4840 && !(mode == 7 && reg <= 1)) at = none; // PEA
             if (line >= 1 && line <= 3) {
                 const unsigned to = op >> 6 & 7;
                 const unsigned words = mode == 7 && reg == 4 ? (line == 2 ? 2 : 1) : length;
                 if (to == 2 || to == 3) at = pc + 2 * words + 4;
-                else if (to >= 4) at = none;
+                else if (to >= 4)
+                    at = none;
                 if (to == 4 && line != 2) c->curOp_ = word(n, n->at(i + 1));
             }
         }
@@ -495,8 +507,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             return;
         const unsigned reach = longOf(n, n->at(i) + 1u);
         const uint32_t done = (2u << reach) - 1;
-        if (b->icache_ && longs && longs != (unsigned)popcount16((uint16_t)(f & done & ~((2u << longOf(n, n->at(i - 1) + 1u)) - 1)))) {
-            if (!b->verify(c, n, f)) return; // DBcc at its end, for example, reads another word: that may have taken a place here
+        if (b->icache_ && longs &&
+            longs != (unsigned)popcount16((uint16_t)(f & done & ~((2u << longOf(n, n->at(i - 1) + 1u)) - 1)))) {
+            if (!b->verify(c, n, f))
+                return; // DBcc at its end, for example, reads another word: that may have taken a place here
         } else if (!b->rest(n)) {
             return;
         }
@@ -524,7 +538,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     };
     static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, bool write) {
         const Block* const n = b->cur_;
-        const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a), late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
+        const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a),
+                       late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
         Access x;
         const unsigned carry = b->carryAt(n, u, x.over);
         const uint32_t pc = (n->key & ~1u) + 2 * a;
@@ -555,9 +570,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return x;
     }
     // Whether the rest of the instruction of u, and the block, can go on after the access
-    YAC68K_ALWAYS_INLINE bool clean(const Core* c) const {
-        return same(c) && !c->fetchHook_ && rest(cur_);
-    }
+    YAC68K_ALWAYS_INLINE bool clean(const Core* c) const { return same(c) && !c->fetchHook_ && rest(cur_); }
     static YAC68K_NOINLINE void finish(Core* c, const Uop* u, Blocks030* b, unsigned late) {
         if (!late) c->prefetch();
         c->endInstr020();
@@ -584,7 +597,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         bool clean;
         Access x;
     };
-    template <int S> static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f) {
+    template <int S>
+    static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f) {
         Got g;
         g.x = open(c, u, cyc, b, f, false);
         b->indexed(c);
@@ -600,8 +614,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const unsigned tail = u->tail + t.readWait030[0], cycles = (unsigned)t.reads030 - t.hits030;
         const unsigned over = hit ? u->over : u->hop < tail ? u->hop : tail;
         c->t020_.counting = false;
-        return c->cycles_ - (uint64_t)(int64_t)(int)x.over + (hit ? u->hit : u->clk) - over + (((u->x + over) * x.k) >> u->dv) +
-               (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff) + (cycles > 1 ? 2 * (cycles - 1) : 0);
+        return c->cycles_ - (uint64_t)(int64_t)(int)x.over + (hit ? u->hit : u->clk) - over +
+               (((u->x + over) * x.k) >> u->dv) + (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
+               (cycles > 1 ? 2 * (cycles - 1) : 0);
     }
     template <int OP, int S> static YAC68K_NOINLINE void rdBus(B3_ARGS) {
         const Got g = fetchOperand<S>(c, u, cyc, b, f);
@@ -627,7 +642,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, u, b, x.late);
         const Timing020& t = c->t020_;
         const unsigned w = t.writeWait030, k = x.k;
-        const uint64_t time = u->clk + (k == 0 ? 0 : k == 1 ? u->x : u->hit) + (k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
+        const uint64_t time = u->clk +
+                              (k == 0   ? 0
+                               : k == 1 ? u->x
+                                        : u->hit) +
+                              (k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
                               (t.writes030 > 1 ? 2 * ((unsigned)t.writes030 - 1) : 0);
         cyc = c->cycles_ - (uint64_t)(int64_t)(int)x.over;
         c->t020_.counting = false;
@@ -638,7 +657,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // The pipeline holds what n has from its word a on
     bool piped(const Core* c, const Block* n, unsigned a) const {
         return c->ird_ == word(n, a) && c->irc_ == word(n, a + 1) &&
-               c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (n->key & 1)) && c->holdData_ == n->val(longOf(n, a + 1));
+               c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (n->key & 1)) &&
+               c->holdData_ == n->val(longOf(n, a + 1));
     }
     // The block begins, or goes on, at number i, after what the core did
     YAC68K_ALWAYS_INLINE void start(Core* c, Block* n, unsigned i, uint64_t& cyc) {
@@ -662,8 +682,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     // A jump to target, with the tail `top`; the time without the fetches is in cyc. The next Uop, or nullptr when the
     // state is in the core
-    static YAC68K_ALWAYS_INLINE const Uop* go(Core* c, const Uop* u, uint64_t& cyc, uint64_t end, Blocks030* b, uint64_t& f,
-                                              uint32_t target, Block* n, unsigned top) {
+    static YAC68K_ALWAYS_INLINE const Uop* go(Core* c, const Uop* u, uint64_t& cyc, uint64_t end, Blocks030* b,
+                                              uint64_t& f, uint32_t target, Block* n, unsigned top) {
         const unsigned seq = (unsigned)(f >> u->sh) & 1; // before the jump
         b->commit(c, b->cur_, f, u->over);
         b->from_ = (uintptr_t)u;
@@ -785,7 +805,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (!b->piped(c, n, 0)) return b->linkAt_ = nullptr, false;
         if (b->linkAt_) {
             const Uop* const l = b->linkAt_;
-            if (l->imm == c->pc_) b->linkAt_->imm2 = (uint32_t)(reinterpret_cast<char*>(n) - reinterpret_cast<char*>(b));
+            if (l->imm == c->pc_)
+                b->linkAt_->imm2 = (uint32_t)(reinterpret_cast<char*>(n) - reinterpret_cast<char*>(b));
             b->linkAt_ = nullptr;
         }
         f &= ~(uint64_t)n->entry;
@@ -801,15 +822,18 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     template <int S> static YAC68K_ALWAYS_INLINE void set(uint8_t* p, uint32_t v) {
         if (S == 4) p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
-        else if (S == 2) p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v;
-        else p[0] = (uint8_t)v;
+        else if (S == 2)
+            p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v;
+        else
+            p[0] = (uint8_t)v;
     }
-    template <int S> static YAC68K_ALWAYS_INLINE bool split(uint32_t a) { return S == 4 ? (a & 3) : S == 2 ? (a & 3) == 3 : false; }
+    template <int S> static YAC68K_ALWAYS_INLINE bool split(uint32_t a) {
+        return S == 4 ? (a & 3) : S == 2 ? (a & 3) == 3 : false;
+    }
     // dcReadOne() (src/m68030_cache.inc) for an operand that needs one bus cycle at most, to a fast page. False: nothing
     // is done
-    template <int S>
-    static YAC68K_ALWAYS_INLINE bool load(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint32_t prog, uint32_t& v, unsigned& w,
-                                          bool& hit) {
+    template <int S> static YAC68K_ALWAYS_INLINE bool load(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint32_t prog,
+                                                           uint32_t& v, unsigned& w, bool& hit) {
         v = w = 0;
         hit = false;
         if (YAC68K_UNLIKELY(split<S>(a))) return false;
@@ -854,7 +878,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return q;
     }
     // dcWriteOne()
-    template <int S> static YAC68K_ALWAYS_INLINE void store(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint8_t* q, uint32_t v) {
+    template <int S>
+    static YAC68K_ALWAYS_INLINE void store(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint8_t* q, uint32_t v) {
         if (f & DATA) {
             DirectCache<16, 4>& d = c->cache_.c030.data;
             const unsigned s = (a >> 2) & 63;
@@ -865,7 +890,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 d.data[s] = (d.data[s] & ~m) | (v << shift & m);
             } else if ((b->cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) {
                 if (S == 4) d.store(a, tag, v);
-                else d.valid &= ~((uint64_t)1 << s);
+                else
+                    d.valid &= ~((uint64_t)1 << s);
             }
         }
         set<S>(q, v);
@@ -875,7 +901,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // readLoop()). False: nothing is done
     struct Two {
         uint32_t v;
-        unsigned w, more; // the wait states of the first read; the time of the second one, with the 2 clocks of a cycle more
+        unsigned w,
+            more; // the wait states of the first read; the time of the second one, with the 2 clocks of a cycle more
         unsigned w2, bus; // of the second one; how many were on the bus
         bool hit;         // the first
     };
@@ -928,20 +955,25 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(!q) && (q = targetTwo(b, a, w)) != nullptr) more = w + 2;
         return q;
     }
-    static YAC68K_ALWAYS_INLINE void push(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint8_t* q, uint32_t v, unsigned more) {
+    static YAC68K_ALWAYS_INLINE void push(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint8_t* q, uint32_t v,
+                                          unsigned more) {
         if (more) storeTwo(c, b, f, a, q, v);
-        else store<4>(c, b, f, a, q, v);
+        else
+            store<4>(c, b, f, a, q, v);
     }
 
     enum Mode { REG, IMM, AI, PI, PD, DI, IX, ABS, PCX };
-    template <int S> static YAC68K_ALWAYS_INLINE uint32_t stepOf(unsigned r) { return S == 1 ? 1u + (r == 15) : (uint32_t)S; }
+    template <int S> static YAC68K_ALWAYS_INLINE uint32_t stepOf(unsigned r) {
+        return S == 1 ? 1u + (r == 15) : (uint32_t)S;
+    }
     static YAC68K_ALWAYS_INLINE uint32_t index(Core* c, unsigned x) {
         uint32_t v = R(c, x & 15);
         if (!(x & 16)) v = sext16(v);
         return v << (x >> 5 & 3);
     }
     // The address of a mode; (An)+ and -(An) change An
-    template <int S, int M> static YAC68K_ALWAYS_INLINE uint32_t address(Core* c, unsigned r, unsigned x, uint32_t imm) {
+    template <int S, int M>
+    static YAC68K_ALWAYS_INLINE uint32_t address(Core* c, unsigned r, unsigned x, uint32_t imm) {
         switch (M) {
         case AI: return R(c, r);
         case PI: {
@@ -984,7 +1016,29 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
 
     // ------------------------------------------------ the instructions
 
-    enum Op { ADD, SUB, CMP, AND, OR, EOR, MOVE, MOVEA, ADDA, SUBA, CMPA, TST, MULU, MULS, BTST, NEG, NOT, BCHG, BCLR, BSET, CMPI };
+    enum Op {
+        ADD,
+        SUB,
+        CMP,
+        AND,
+        OR,
+        EOR,
+        MOVE,
+        MOVEA,
+        ADDA,
+        SUBA,
+        CMPA,
+        TST,
+        MULU,
+        MULS,
+        BTST,
+        NEG,
+        NOT,
+        BCHG,
+        BCLR,
+        BSET,
+        CMPI
+    };
     template <int S> static YAC68K_ALWAYS_INLINE void flagsOf(Core* c, uint32_t v) {
         c->template setNZ<S>(v);
         c->flagV_ = c->flagC_ = 0;
@@ -998,14 +1052,23 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         case AND: c->template setD<S>(u->rd, c->template logic<S>(d & v)); break;
         case OR: c->template setD<S>(u->rd, c->template logic<S>(d | v)); break;
         case EOR: c->template setD<S>(u->rd, c->template logic<S>(d ^ v)); break;
-        case MOVE: flagsOf<S>(c, v); c->template setD<S>(u->rd, v); break;
+        case MOVE:
+            flagsOf<S>(c, v);
+            c->template setD<S>(u->rd, v);
+            break;
         case MOVEA: d = S == 2 ? sext16(v) : v; break;
         case ADDA: d += S == 2 ? sext16(v) : v; break;
         case SUBA: d -= S == 2 ? sext16(v) : v; break;
         case CMPA: c->template cmp<4>(S == 2 ? sext16(v) : v, d); break;
         case TST: flagsOf<S>(c, v); break;
-        case MULU: d = (d & 0xffff) * v; flagsOf<4>(c, d); break;
-        case MULS: d = (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v); flagsOf<4>(c, d); break;
+        case MULU:
+            d = (d & 0xffff) * v;
+            flagsOf<4>(c, d);
+            break;
+        case MULS:
+            d = (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v);
+            flagsOf<4>(c, d);
+            break;
         case CMPI: c->template cmp<S>(u->imm2, v); break;
         case BTST: c->flagZ_ = !(v >> ((u->xd ? u->imm2 : d) & 7) & 1); break;
         }
@@ -1016,7 +1079,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (M == REG || M == IMM) {
             const uint32_t v = M == REG ? R(c, u->rs) : u->imm;
             operate<OP, S>(c, u, S == 1 ? v & 0xff : S == 2 ? v & 0xffff : v);
-            B3_NEXT((time<M == IMM && S == 4>(u, f)));
+            B3_NEXT((time < M == IMM && S == 4 > (u, f)));
         }
         const uint32_t a = address<S, M>(c, u->rs, u->xs, u->imm);
         uint32_t v;
@@ -1030,7 +1093,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             B3_TAIL rdBus<OP, S>(B3_PASS);
         }
         operate<OP, S>(c, u, v);
-        B3_NEXT((timeRead<M == ABS || OP == BTST || OP == CMPI>(u, f, w, hit)));
+        B3_NEXT((timeRead < M == ABS || OP == BTST || OP == CMPI > (u, f, w, hit)));
     }
     // MOVE to memory from a register or a constant, and CLR
     template <int S, int V, int M> static void st(B3_ARGS) {
@@ -1049,7 +1112,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
         flagsOf<S>(c, v);
         store<S>(c, b, f, a, q, v);
-        B3_WROTE((time<V == IMM || M == ABS>(u, f)) + w, w);
+        B3_WROTE((time < V == IMM || M == ABS > (u, f)) + w, w);
     }
     static YAC68K_ALWAYS_INLINE void undoOf(Core* c, unsigned mode, unsigned r) {
         if (mode == PI) undo<4, PI>(c, r);
@@ -1082,12 +1145,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     template <int S> static YAC68K_NOINLINE void mmBus(B3_ARGS) {
         const Access x = open(c, u, cyc, b, f, false);
         b->indexed(c);
-        const uint32_t v = c->template read<S>(addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm), b->mode_ >= ABS && u->m);
+        const uint32_t v =
+            c->template read<S>(addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm), b->mode_ >= ABS && u->m);
         flagsOf<S>(c, v);
         c->template write<S>(R(c, u->rd), v);
         if (b->to_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
         if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, u, b, 0);
-        const unsigned w = c->t020_.writeWait030, more = c->t020_.writes030 > 1 ? 2 * ((unsigned)c->t020_.writes030 - 1) : 0;
+        const unsigned w = c->t020_.writeWait030,
+                       more = c->t020_.writes030 > 1 ? 2 * ((unsigned)c->t020_.writes030 - 1) : 0;
         cyc = timeOf(c, u, f, x);
         if (YAC68K_UNLIKELY(c->attention_)) end = 0;
         B3_WROTE(more, w);
@@ -1104,7 +1169,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             undo<S, D>(c, u->rd);
             undo<S, M>(c, u->rs);
             if (q) B3_LEARN(a, READ);
-            else B3_LEARN(t, WRITE);
+            else
+                B3_LEARN(t, WRITE);
             if (D == AI || D == PI) {
                 b->mode_ = (uint8_t)M;
                 b->to_ = (uint8_t)D;
@@ -1127,7 +1193,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(!q || !load<S>(c, b, f, a, 0, v, w, hit))) {
             undo<S, M>(c, u->rs);
             if (q) B3_LEARN(a, READ);
-            else B3_LEARN(a, WRITE);
+            else
+                B3_LEARN(a, WRITE);
             B3_SLOW;
         }
         const uint32_t s = u->xd & 0x80 ? u->imm2 : R(c, u->rd);
@@ -1179,7 +1246,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             c->template setD<(S == 1 ? 4 : S)>(u->rd, r);
             break;
         }
-        case SUB: R(c, u->rd) = v >> 16 | v << 16; flagsOf<4>(c, v >> 16 | v << 16); break;
+        case SUB:
+            R(c, u->rd) = v >> 16 | v << 16;
+            flagsOf<4>(c, v >> 16 | v << 16);
+            break;
         }
         B3_NEXT((time<false>(u, f)));
     }
@@ -1242,7 +1312,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         B3_ENTER;
         B3_NEXT((time<false>(u, f)));
     }
-    static uint32_t& control(Core* c, uint32_t code) { return code == 0x800 ? c->inactiveSp_ : code == 0x801 ? c->vbr_ : c->caar_; }
+    static uint32_t& control(Core* c, uint32_t code) {
+        return code == 0x800 ? c->inactiveSp_ : code == 0x801 ? c->vbr_ : c->caar_;
+    }
     static void fromControl(B3_ARGS) {
         B3_ENTER;
         const uint32_t code = u->imm;
@@ -1253,8 +1325,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         B3_ENTER;
         const uint32_t code = u->imm, v = R(c, u->rs);
         if (code >= 0x800) control(c, code) = v;
-        else if (code) c->dfc_ = v & 7;
-        else c->sfc_ = v & 7;
+        else if (code)
+            c->dfc_ = v & 7;
+        else
+            c->sfc_ = v & 7;
         B3_NEXT((time<false>(u, f)));
     }
     static void exg(B3_ARGS) {
@@ -1264,7 +1338,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         R(c, u->rd) = v;
         B3_NEXT((time<false>(u, f)));
     }
-    static YAC68K_ALWAYS_INLINE bool same64K(uint32_t a, uint32_t bytes) { return (a >> 16) == ((a + bytes - 1) >> 16) && !(a >> 24); }
+    static YAC68K_ALWAYS_INLINE bool same64K(uint32_t a, uint32_t bytes) {
+        return (a >> 16) == ((a + bytes - 1) >> 16) && !(a >> 24);
+    }
     // MOVEM.L at 4n + 2
     static YAC68K_NOINLINE void movemLoadTwo(B3_ARGS) {
         const unsigned mode = b->mode_, n = u->rd;
@@ -1370,7 +1446,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint32_t t = a;
         const uint32_t m0 = u->imm2;
         if (M == PD && (m0 >> u->rs & 1)) R(c, u->rs) -= S; // as it is stored
-        if (M == PD && (f & DATA) && (b->cacr_ & CACR_WA)) { // in the order of the chip: it decides what stays in the cache
+        if (M == PD && (f & DATA) &&
+            (b->cacr_ & CACR_WA)) { // in the order of the chip: it decides what stays in the cache
             t = a + S * n;
             q += S * n;
             for (int r = 15; r >= 0; r--) {
@@ -1456,9 +1533,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
         const bool forward = (below & done) == done;
         if (!icache_) f = bits_ | miss_;
-        else if (!forward && (miss_ & done)) again(c, u, f);
-        else if (forward && miss_ && !(f & FILL)) again(c, u, f);
-        else f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
+        else if (!forward && (miss_ & done))
+            again(c, u, f);
+        else if (forward && miss_ && !(f & FILL))
+            again(c, u, f);
+        else
+            f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
         const unsigned m = (unsigned)f & u->imm, k = (m & (m - 1)) ? 2 : m ? 1 : 0;
         cyc += u->clk + ((u->x * k) >> u->dv) + k * ((unsigned)(f >> 32) & 0xff);
         late_ = u->top;
@@ -1508,10 +1588,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // The time was taken off for the head of the branch when it is taken; it is 2 clocks smaller when it is not
     YAC68K_NOINLINE unsigned lessHead(const Uop* u) const {
         unsigned over;
-        const unsigned carry = carryAt(cur_, u, over), i = (unsigned)(u - cur_->uops()), folded = i ? cur_->uops()[i - 1].top : 0;
+        const unsigned carry = carryAt(cur_, u, over), i = (unsigned)(u - cur_->uops()),
+                       folded = i ? cur_->uops()[i - 1].top : 0;
         const unsigned h = cur_->hd((unsigned)(i)), l = h - u->hop;
         // clk and hit have their own heads with `folded`; the difference between the two for the real one
-        return ((h < carry ? h : carry) - (h < folded ? h : folded)) - ((l < carry ? l : carry) - (l < folded ? l : folded));
+        return ((h < carry ? h : carry) - (h < folded ? h : folded)) -
+               ((l < carry ? l : carry) - (l < folded ? l : folded));
     }
     // DBcc that does not branch: the condition is true, or the count is at its end. Then it reads the long word of the
     // target too, in place of the one that the pipeline holds
@@ -1525,7 +1607,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             B3_SLOW;
         }
         unsigned k;
-        const uint32_t next = ((2u << l3) - 1) & ~((2u << l1) - 1); // the long words of the next two words, but that one
+        const uint32_t next =
+            ((2u << l3) - 1) & ~((2u << l1) - 1); // the long words of the next two words, but that one
         if (yes) {
             k = ((uint32_t)f & next) != 0;
             const uint64_t e = instr030[R30_DBCC_CC_TRUE];
@@ -1536,7 +1619,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             b->commit(c, n, f, l1);
             f &= ~(uint64_t)((2u << l1) - 1);
             // (that at l1 can be in the pipeline and not in the cache)
-            if (YAC68K_UNLIKELY(!ic.hit(t & ~3u, (t & ~0xffu) | (n->key & 1)) || !ic.hit(at, (at & ~0xffu) | (n->key & 1)))) {
+            if (YAC68K_UNLIKELY(!ic.hit(t & ~3u, (t & ~0xffu) | (n->key & 1)) ||
+                                !ic.hit(at, (at & ~0xffu) | (n->key & 1)))) {
                 B3_SLOW;
             }
             k = ((uint32_t)f & next) != 0;
@@ -1544,7 +1628,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if (YAC68K_UNLIKELY(((t ^ at) & ~3u) == 0)) {
                 B3_SLOW;
             }
-            k = 2 + (longOf(n, n->at(i) + 2u) == l1); // the target; the long word at l1 again if it has the next word; the next
+            k = 2 + (longOf(n, n->at(i) + 2u) ==
+                     l1); // the target; the long word at l1 again if it has the next word; the next
         }
         uint32_t& d = R(c, u->rs);
         d |= 0xffff;
@@ -1577,9 +1662,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             uint8_t* const q = pushAt(b, a, w, more);
             // (JSR reads its first long word there before the push)
             if (YAC68K_UNLIKELY(!q || (uintptr_t)q - ((uintptr_t)b->rp_[t >> 16].host + (t & 0xfffc) - 3) < 7)) {
-            B3_LEARN(a, WRITE);
-            B3_SLOW;
-        }
+                B3_LEARN(a, WRITE);
+                B3_SLOW;
+            }
             const Block* const n = b->cur_;
             c->a_[7] = a;
             push(c, b, f, a, q, (n->key & ~1u) + 2u * (n->at((unsigned)(u - n->uops())) + u->rd), more);
@@ -1627,7 +1712,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const DirectCache<16, 4>& d = c->cache_.c030.data;
             const uint8_t* const h = b->rp_[a >> 16].host;
             if (d.hit(a, (a & ~0xffu) | b->fc_)) t = d.data[d.slot(a)];
-            else if (h) t = long32(h + (a & 0xffff));
+            else if (h)
+                t = long32(h + (a & 0xffff));
             else {
                 B3_LEARN(a, READ);
                 B3_SLOW;
@@ -1702,7 +1788,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             B3_SLOW;
         }
         const uint32_t t = long32(r.host + (v & 0xffff));
-        if (YAC68K_UNLIKELY(peek(c, b, f, v, r.host) != t || !b->plain(t))) { // (the frame may take its place in the cache)
+        if (YAC68K_UNLIKELY(peek(c, b, f, v, r.host) != t ||
+                            !b->plain(t))) { // (the frame may take its place in the cache)
             B3_LEARN(t, READ);
             B3_SLOW;
         }
@@ -1754,7 +1841,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const uint32_t x = w[i], at = pc + 2 * i;
             if (mode == 5) return e.mode = DI, e.imm = sext16(x), true;
             if (mode == 6 || r == 3) {
-    if (x & 0x100) return full = true, false;
+                if (x & 0x100) return full = true, false;
                 e.mode = mode == 6 ? IX : PCX;
                 e.prog = mode != 6;
                 e.x = (uint8_t)(x >> 12 | (x & 0x800 ? 16 : 0) | (x >> 9 & 3) << 5);
@@ -1802,7 +1889,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         default: return rdOf<TST>(size, m);
         }
     }
-    template <int M> static Fn rdEor(int size) { return size == 1 ? &rd<EOR, 1, M> : size == 2 ? &rd<EOR, 2, M> : &rd<EOR, 4, M>; }
+    template <int M> static Fn rdEor(int size) {
+        return size == 1 ? &rd<EOR, 1, M> : size == 2 ? &rd<EOR, 2, M> : &rd<EOR, 4, M>;
+    }
     template <int S, int V> static Fn stMode(int m) {
         switch (m) {
         case AI: return &st<S, V, AI>;
@@ -1835,7 +1924,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         default: return nullptr;
         }
     }
-    static Fn mmOf(int size, int m, int to) { return size == 1 ? mmFrom<1>(m, to) : size == 2 ? mmFrom<2>(m, to) : mmFrom<4>(m, to); }
+    static Fn mmOf(int size, int m, int to) {
+        return size == 1 ? mmFrom<1>(m, to) : size == 2 ? mmFrom<2>(m, to) : mmFrom<4>(m, to);
+    }
     template <int S> static Fn rmwMode(int m) {
         switch (m) {
         case AI: return &rmw<S, AI>;
@@ -1859,13 +1950,23 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
     }
     template <bool L> static Fn bccOf(int cc) {
-        static const Fn t[16] = {nullptr,     nullptr,     &bcc<2, L>,  &bcc<3, L>,  &bcc<4, L>,  &bcc<5, L>,  &bcc<6, L>,  &bcc<7, L>,
-                                 &bcc<8, L>,  &bcc<9, L>,  &bcc<10, L>, &bcc<11, L>, &bcc<12, L>, &bcc<13, L>, &bcc<14, L>, &bcc<15, L>};
+        static const Fn t[16] = {nullptr,     nullptr,     &bcc<2, L>,  &bcc<3, L>, &bcc<4, L>,  &bcc<5, L>,
+                                 &bcc<6, L>,  &bcc<7, L>,  &bcc<8, L>,  &bcc<9, L>, &bcc<10, L>, &bcc<11, L>,
+                                 &bcc<12, L>, &bcc<13, L>, &bcc<14, L>, &bcc<15, L>};
         return t[cc];
     }
     template <int S> static Fn movemOf(bool toReg, int m) {
-        if (toReg) return m == PI ? &movemLoad<S, PI> : m == AI ? &movemLoad<S, AI> : m == DI ? &movemLoad<S, DI> : m == ABS ? &movemLoad<S, ABS> : nullptr;
-        return m == PD ? &movemStore<S, PD> : m == AI ? &movemStore<S, AI> : m == DI ? &movemStore<S, DI> : m == ABS ? &movemStore<S, ABS> : nullptr;
+        if (toReg)
+            return m == PI    ? &movemLoad<S, PI>
+                   : m == AI  ? &movemLoad<S, AI>
+                   : m == DI  ? &movemLoad<S, DI>
+                   : m == ABS ? &movemLoad<S, ABS>
+                              : nullptr;
+        return m == PD    ? &movemStore<S, PD>
+               : m == AI  ? &movemStore<S, AI>
+               : m == DI  ? &movemStore<S, DI>
+               : m == ABS ? &movemStore<S, ABS>
+                          : nullptr;
     }
 
     // What an instruction does besides its rows
@@ -1873,10 +1974,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     struct Made {
         Uop u;
         Kind kind = GENERIC;
-        int words = 0;    // its length, 0: not known (a GENERIC one ends the block then)
+        int words = 0; // its length, 0: not known (a GENERIC one ends the block then)
         bool writes = false;
-        int bits = -1;    // the registers of a MOVEM
-        uint8_t var = 0;  // (Timing020)
+        int bits = -1;   // the registers of a MOVEM
+        uint8_t var = 0; // (Timing020)
     };
     static bool store(Made& d, const Ea& e, Fn fn) {
         d.u.fn = fn;
@@ -1909,7 +2010,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         switch (op >> 12) {
         case 0: {
             const unsigned o = op >> 9 & 7;
-            if (op & 0x100 || o == 4) { // bits
+            if (op & 0x100 || o == 4) {                              // bits
                 if ((op & 0x138) == 0x108) return void(d.words = 2); // MOVEP
                 const int c = op & 0x100 ? 0 : 1;
                 static const int kOps[4] = {BTST, BCHG, BCLR, BSET};
@@ -1929,7 +2030,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 return;
             }
             if (o == 7 && sz != 3 && k.have(a + 2) && k.ea(op, a + 2, size, e)) d.words = 2 + e.words; // MOVES
-            if ((op & 0x3f) == 0x3c && sz < 2) d.words = 2;                                              // to SR, CCR
+            if ((op & 0x3f) == 0x3c && sz < 2) d.words = 2;                                            // to SR, CCR
             if (sz == 3 || o == 7 || ((op & 0x3f) == 0x3c)) return;
             static const int kOps[8] = {OR, AND, SUB, ADD, 0, EOR, CMP, 0};
             if (!k.ea(0x3c, a + 1, size, t) || !k.ea(op, a + 1 + (unsigned)t.words, size, e)) return;
@@ -1949,7 +2050,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         case 2:
         case 3: {
             const int s = op >> 12 == 1 ? 1 : op >> 12 == 2 ? 4 : 2;
-            if (!k.ea(op, a + 1, s, e) || !k.ea(sz << 3 | (op >> 5 & 8) << 2 | r9, a + 1 + (unsigned)e.words, s, t)) return;
+            if (!k.ea(op, a + 1, s, e) || !k.ea(sz << 3 | (op >> 5 & 8) << 2 | r9, a + 1 + (unsigned)e.words, s, t))
+                return;
             d.words = 1 + e.words + t.words;
             if (t.mode == REG) {
                 source(d, e, t.r < 8 ? rdOp(MOVE, s, e.mode) : rdAn<MOVEA>(s, e.mode));
@@ -1968,16 +2070,23 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if (op == 0x4e71) return d.words = 1, d.kind = PLAIN, void(u.fn = &nop);
             if (op == 0x4e75) return d.words = 1, d.kind = JUMP, void(u.fn = &rts);
             if (op == 0x4e73 && k.super) return d.words = 1, d.kind = JUMP, void(u.fn = &rte);
-            if ((op & 0xfff0) == 0x4e40 && k.super) return d.words = 1, d.kind = JUMP, u.fn = &trap, void(u.imm = 4 * (32 + (op & 15)));
+            if ((op & 0xfff0) == 0x4e40 && k.super)
+                return d.words = 1, d.kind = JUMP, u.fn = &trap, void(u.imm = 4 * (32 + (op & 15)));
             if ((op & 0xfff8) == 0x4e50) {
                 if (!k.have(a + 1)) return;
-                return d.words = 2, d.kind = PLAIN, d.writes = true, u.fn = &link, u.rs = (uint8_t)(8 + r), void(u.imm = sext16(k.w[a + 1]));
+                return d.words = 2, d.kind = PLAIN, d.writes = true, u.fn = &link, u.rs = (uint8_t)(8 + r),
+                       void(u.imm = sext16(k.w[a + 1]));
             }
-            if ((op & 0xfff8) == 0x4e58) return d.words = 1, d.kind = PLAIN, u.fn = &unlk, void(u.rs = (uint8_t)(8 + r));
-            if ((op & 0xfff8) == 0x4840) return d.words = 1, d.kind = PLAIN, u.fn = &unary<SUB, 4>, void(u.rd = (uint8_t)r);
-            if ((op & 0xfff8) == 0x4880) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 2>, void(u.rd = (uint8_t)r);
-            if ((op & 0xfff8) == 0x48c0) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 4>, void(u.rd = (uint8_t)r);
-            if ((op & 0xfff8) == 0x49c0) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 1>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x4e58)
+                return d.words = 1, d.kind = PLAIN, u.fn = &unlk, void(u.rs = (uint8_t)(8 + r));
+            if ((op & 0xfff8) == 0x4840)
+                return d.words = 1, d.kind = PLAIN, u.fn = &unary<SUB, 4>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x4880)
+                return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 2>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x48c0)
+                return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 4>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x49c0)
+                return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 1>, void(u.rd = (uint8_t)r);
             if ((op & 0xfffe) == 0x4e7a) { // MOVEC, in supervisor mode; not to CACR, MSP, ISP
                 if (!k.have(a + 1)) return;
                 const unsigned x = k.w[a + 1], code = x & 0xfff;
@@ -1993,7 +2102,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if ((op & 0xf1c0) == 0x41c0) {
                 if (!k.ea(op, a + 1, 4, e)) return;
                 d.words = 1 + e.words;
-                source(d, e, e.mode == ABS ? &rd<MOVEA, 4, IMM> : e.mode == AI ? &lea<AI> : e.mode == DI ? &lea<DI> : e.mode == IX ? &lea<IX> : &lea<PCX>);
+                source(d, e,
+                       e.mode == ABS  ? &rd<MOVEA, 4, IMM>
+                       : e.mode == AI ? &lea<AI>
+                       : e.mode == DI ? &lea<DI>
+                       : e.mode == IX ? &lea<IX>
+                                      : &lea<PCX>);
                 d.kind = PLAIN;
                 u.rd = (uint8_t)(8 + r9);
                 return;
@@ -2001,7 +2115,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if ((op & 0xffc0) == 0x4840) {
                 if (!k.ea(op, a + 1, 4, e)) return;
                 d.words = 1 + e.words;
-                source(d, e, e.mode == ABS ? &pea<ABS> : e.mode == AI ? &pea<AI> : e.mode == DI ? &pea<DI> : e.mode == IX ? &pea<IX> : &pea<PCX>);
+                source(d, e,
+                       e.mode == ABS  ? &pea<ABS>
+                       : e.mode == AI ? &pea<AI>
+                       : e.mode == DI ? &pea<DI>
+                       : e.mode == IX ? &pea<IX>
+                                      : &pea<PCX>);
                 d.kind = PLAIN;
                 d.writes = true;
                 return;
@@ -2010,11 +2129,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 if (!k.ea(op, a + 1, 4, e)) return;
                 const bool call = !(op & 0x40);
                 d.words = 1 + e.words;
-                source(d, e, e.mode == ABS ? (call ? &jump<ABS, true> : &jump<ABS, false>)
-                             : e.mode == AI ? (call ? &jump<AI, true> : &jump<AI, false>)
-                             : e.mode == IX ? (call ? &jump<IX, true> : &jump<IX, false>)
-                             : e.mode == PCX ? (call ? &jump<PCX, true> : &jump<PCX, false>)
-                                            : (call ? &jump<DI, true> : &jump<DI, false>));
+                source(d, e,
+                       e.mode == ABS   ? (call ? &jump<ABS, true> : &jump<ABS, false>)
+                       : e.mode == AI  ? (call ? &jump<AI, true> : &jump<AI, false>)
+                       : e.mode == IX  ? (call ? &jump<IX, true> : &jump<IX, false>)
+                       : e.mode == PCX ? (call ? &jump<PCX, true> : &jump<PCX, false>)
+                                       : (call ? &jump<DI, true> : &jump<DI, false>));
                 d.kind = JUMP;
                 u.rd = (uint8_t)d.words;
                 return;
@@ -2057,8 +2177,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                     u.imm = 0;
                 } else if (e.mode == REG) {
                     d.kind = PLAIN, u.rd = (uint8_t)r;
-                    u.fn = r9 == 2 ? (size == 1 ? &unary<NEG, 1> : size == 2 ? &unary<NEG, 2> : &unary<NEG, 4>)
-                                   : (size == 1 ? &unary<NOT, 1> : size == 2 ? &unary<NOT, 2> : &unary<NOT, 4>);
+                    u.fn = r9 == 2 ? (size == 1   ? &unary<NEG, 1>
+                                      : size == 2 ? &unary<NEG, 2>
+                                                  : &unary<NEG, 4>)
+                                   : (size == 1   ? &unary<NOT, 1>
+                                      : size == 2 ? &unary<NOT, 2>
+                                                  : &unary<NOT, 4>);
                 } else {
                     change(d, e, size, r9 == 2 ? NEG : NOT, true, 0, 0);
                 }
@@ -2067,8 +2191,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if ((op & 0xf1c0) == 0x4180 || (op & 0xffc0) == 0x4800 || (op & 0xffc0) == 0x4ac0) // CHK, NBCD, TAS
                 if (k.ea(op, a + 1, 2, e)) d.words = 1 + e.words;
             if ((op & 0xf9c0) == 0x40c0 && k.ea(op, a + 1, 2, e)) d.words = 1 + e.words; // MOVE from and to SR, CCR
-            if ((op & 0xfff0) == 0x4e60) d.words = 1;                                     // MOVE USP
-            if ((op & 0xff80) == 0x4c00 && k.have(a + 2) && k.ea(op, a + 2, 4, e)) d.words = 2 + e.words; // MULx.L, DIVx.L
+            if ((op & 0xfff0) == 0x4e60) d.words = 1;                                    // MOVE USP
+            if ((op & 0xff80) == 0x4c00 && k.have(a + 2) && k.ea(op, a + 2, 4, e))
+                d.words = 2 + e.words; // MULx.L, DIVx.L
             return;
         case 5:
             if (sz == 3 && mode == 1) {
@@ -2083,7 +2208,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 return;
             }
             if (sz == 3) {
-                if (mode == 7 && r >= 2) return; // TRAPcc
+                if (mode == 7 && r >= 2) return;                  // TRAPcc
                 if (k.ea(op, a + 1, 1, e)) d.words = 1 + e.words; // Scc
                 return;
             }
@@ -2132,7 +2257,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 d.words = 1 + e.words;
                 if (line == 8) return; // DIVx.W
                 if (line == 12) source(d, e, om == 3 ? rdMode<MULU, 2>(e.mode) : rdMode<MULS, 2>(e.mode));
-                else source(d, e, line == 9 ? rdAn<SUBA>(s, e.mode) : line == 11 ? rdAn<CMPA>(s, e.mode) : rdAn<ADDA>(s, e.mode));
+                else
+                    source(d, e,
+                           line == 9    ? rdAn<SUBA>(s, e.mode)
+                           : line == 11 ? rdAn<CMPA>(s, e.mode)
+                                        : rdAn<ADDA>(s, e.mode));
                 u.rd = (uint8_t)(line == 12 ? r9 : 8 + r9);
                 return;
             }
@@ -2170,7 +2299,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             }
             d.words = 1;
             const int type = (int)(op >> 3 & 3);
-            Fn const fn = size == 1 ? shiftOf<1>(type, (op & 0x100) != 0) : size == 2 ? shiftOf<2>(type, (op & 0x100) != 0) : shiftOf<4>(type, (op & 0x100) != 0);
+            Fn const fn = size == 1   ? shiftOf<1>(type, (op & 0x100) != 0)
+                          : size == 2 ? shiftOf<2>(type, (op & 0x100) != 0)
+                                      : shiftOf<4>(type, (op & 0x100) != 0);
             if (!fn) return;
             d.kind = PLAIN, u.fn = fn, u.rd = (uint8_t)r, u.rs = (uint8_t)r9;
             if (!(op & 0x20)) u.xd = 1, u.imm = r9 ? r9 : 8;
@@ -2181,14 +2312,18 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     static bool inPage(uint32_t pc, uint32_t to) { return !((pc ^ to) >> 16) && !(to & 1) && (to & 0xffff) != 0xfffe; }
 
     // The times of d, an instruction at word a of n, whose rows are p, after a tail of `carry`. False: not here
-    static bool times(const Block* n, unsigned a, Made& d, const Parts030& p, uint64_t notTaken, unsigned carry, uint8_t& head) {
+    static bool times(const Block* n, unsigned a, Made& d, const Parts030& p, uint64_t notTaken, unsigned carry,
+                      uint8_t& head) {
         Uop& u = d.u;
         const uint64_t ea = p.ea, op = p.op;
         const int hop = head30(op), hea = head30(ea) + (opHead30(ea) ? hop : 0), h = ea ? hea : hop;
         const int fetches = pre30(ea) + pre30(op), extra = ncc30(ea) + ncc30(op) - cc30(ea) - cc30(op);
         const int sum = cc30(ea) + cc30(op), tea = tail30(ea);
         // The words that it fetches
-        const int from = (int)a + 2, count = d.kind == LOOP ? 0 : d.kind != JUMP ? d.words : isBra(n, a) ? 0 : d.words - 1;
+        const int from = (int)a + 2, count = d.kind == LOOP   ? 0
+                                             : d.kind != JUMP ? d.words
+                                             : isBra(n, a)    ? 0
+                                                              : d.words - 1;
         unsigned mask = 0, first = 31;
         for (int i = from; i < from + count; i++) {
             if ((i + n->first) & 1) continue;
@@ -2207,7 +2342,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         u.nh = STATIC;
         const int reads = d.kind == READS || u.fn == &rts || u.fn == &unlk ? 1 : d.bits >= 0 && !d.writes ? d.bits : 0;
         const int writes = d.writes || (d.kind == JUMP && writes30(op)) ? (d.bits >= 0 ? d.bits : 1) : 0;
-        if (reads > reads30(ea) + reads30(op) || writes > writes30(ea) + writes30(op) || (d.writes && !writes30(op))) return false;
+        if (reads > reads30(ea) + reads30(op) || writes > writes30(ea) + writes30(op) || (d.writes && !writes30(op)))
+            return false;
         if (d.kind == READS) {
             if (!(p.how & H30_FETCH) || reads30(ea) != 1) return false;
             const int less = tea == 1 ? 1 : tea > 1 ? tea - 1 : 0, t = tea > 1 ? 1 : 0;
@@ -2251,7 +2387,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         u.xs = (uint8_t)((h < u.top ? h : u.top) - (h < folded ? h : folded));
         u.imm = ((at[j] + n->first) & 1 ? 3u : 1u) << longOf(n, at[j]);
         u.imm2 = j;
-        u.fn = db ? (u.fn == &dbcc<true, false> ? &dbcc<true, true> : &dbcc<false, true>) : (op >> 8 & 15) ? bccOf<true>((int)(op >> 8 & 15)) : &bra;
+        u.fn = db               ? (u.fn == &dbcc<true, false> ? &dbcc<true, true> : &dbcc<false, true>)
+               : (op >> 8 & 15) ? bccOf<true>((int)(op >> 8 & 15))
+                                : &bra;
     }
 
     Block* build(Core* c, uint32_t key, unsigned fails) {
@@ -2402,7 +2540,7 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         if (!b->made) B::make(b);
         b->linkAt_ = nullptr;
         if (c->cycles_ != b->leftAt_) b->gen_++; // step() may have changed the instruction cache
-        b->leftAt_ = ~(uint64_t)0; // (a callback can leave with longjmp())
+        b->leftAt_ = ~(uint64_t)0;               // (a callback can leave with longjmp())
         do {
             while (c->cycles_ < end) {
                 if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
