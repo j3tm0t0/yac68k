@@ -1103,6 +1103,7 @@ public:
     void* blocks_ = nullptr;
     const uint8_t* codeHost_ = nullptr;
     uint32_t mapSerial_ = 1, codeKey_ = 0;
+    uint32_t cacheSerial_ = 0; // changes when entries of the instruction cache are cleared or set, other than by a fetch
     uint8_t codeWaits_ = 0;
     bool codeFill_ = false;
     bool setBlockMemory(void* memory, size_t size) {

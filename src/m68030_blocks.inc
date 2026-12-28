@@ -39,7 +39,6 @@
     B3_COUNT(0)
 #define B3_SLOW                                                                                                        \
     do {                                                                                                               \
-        B3_COUNT(10);                                                                                                  \
         B3_TAIL step(B3_PASS);                                                                                         \
     } while (0)
 #define B3_NEXT(time)                                                                                                  \
@@ -80,7 +79,7 @@ enum Why030 : uint8_t {
     W3_OUTSIDE, W3_BUSY, W3_OTHER, W3_REASONS
 };
 uint64_t yac68kCounts030[16];
-static uint64_t yac68kKinds030[W3_REASONS][0x10000];
+static uint64_t yac68kKinds030[2 * W3_REASONS][0x10000]; // second half: the access through the core, but in the block
 static uint64_t yac68kRuns030[17]; // Uops from an entry with a look at the words to the next one: 0 to 15, more
 static uint64_t yac68kRunFrom030;
 
@@ -180,25 +179,19 @@ static void yac68kName030(char* t, size_t size, unsigned op) {
     }
     snprintf(t, size, "%s%s %s%s%s", name, z, a ? a : "", b ? "," : "", b ? b : "");
 }
-void yac68kPrintBlocks030() {
-    static const char* const kNames[16] = {"instructions begun in blocks", "through step()", "left at the end of run()", "entries: from the cache",
-                                           "entries: words compared", "long words from memory", "words differ, cache on", "words differ, cache off",
-                                           "blocks made", "all dropped", "operands left to step()", "writes to own code", "refused (state)",
-                                           "jumps to a block", "entries from the core", "falls to a block"};
+static void yac68kPrintKinds030(int first) {
     static const char* const kWhy[W3_REASONS] = {"no function for it", "its words are not in the block", "full-format index", "page calls the Bus",
                                                  "narrow port", "burst or frozen cache", "odd address, crosses a long word", "crosses a long word",
                                                  "crosses a page", "writes the block's own code", "above 16 MB", "count or condition", "jump target",
                                                  "outside: no block yet, or words differ", "outside: state of the CPU", "other"};
-    for (int i = 0; i < 16; i++) fprintf(stderr, "%-30s %llu\n", kNames[i], (unsigned long long)yac68kCounts030[i]);
-    fprintf(stderr, "Uops from one entry to the next, 0 to 15 and more:");
-    for (int i = 0; i < 17; i++) fprintf(stderr, " %llu", (unsigned long long)yac68kRuns030[i]);
     uint64_t total = 0;
     for (int w = 0; w < W3_REASONS; w++)
-        for (int i = 0; i < 0x10000; i++) total += yac68kKinds030[w][i];
-    fprintf(stderr, "\nthrough execOne(): %llu\n", (unsigned long long)total);
+        for (int i = 0; i < 0x10000; i++) total += yac68kKinds030[first + w][i];
+    fprintf(stderr, "%s: %llu\n", first ? "operands through the core, in the block" : "through execOne()",
+            (unsigned long long)total);
     for (int w = 0; w < W3_REASONS; w++) {
         uint64_t n = 0;
-        for (int i = 0; i < 0x10000; i++) n += yac68kKinds030[w][i];
+        for (int i = 0; i < 0x10000; i++) n += yac68kKinds030[first + w][i];
         if (n) fprintf(stderr, "  %-40s %12llu %5.1f%%\n", kWhy[w], (unsigned long long)n, 100.0 * (double)n / (double)total);
     }
     struct Kind {
@@ -207,12 +200,13 @@ void yac68kPrintBlocks030() {
         uint64_t n;
     };
     static Kind k[4096];
+    if (!total) return;
     int count = 0;
     uint64_t lost = 0;
     for (int w = 0; w < W3_REASONS; w++) {
         const int from = count;
         for (int i = 0; i < 0x10000; i++) {
-            const uint64_t n = yac68kKinds030[w][i];
+            const uint64_t n = yac68kKinds030[first + w][i];
             if (!n) continue;
             char name[48];
             yac68kName030(name, sizeof name, (unsigned)i);
@@ -247,6 +241,18 @@ void yac68kPrintBlocks030() {
         k[best].n = 0;
     }
     if (lost) fprintf(stderr, "(not in the list: %llu)\n", (unsigned long long)lost);
+}
+void yac68kPrintBlocks030() {
+    static const char* const kNames[16] = {"instructions begun in blocks", "through step()", "left at the end of run()", "entries: from the cache",
+                                           "entries: words compared", "long words from memory", "words differ, cache on", "words differ, cache off",
+                                           "blocks made", "all dropped", "operands through the core", "writes to own code", "refused (state)",
+                                           "jumps to a block", "entries from the core", "falls to a block"};
+    for (int i = 0; i < 16; i++) fprintf(stderr, "%-30s %llu\n", kNames[i], (unsigned long long)yac68kCounts030[i]);
+    fprintf(stderr, "Uops from one entry to the next, 0 to 15 and more:");
+    for (int i = 0; i < 17; i++) fprintf(stderr, " %llu", (unsigned long long)yac68kRuns030[i]);
+    fprintf(stderr, "\n");
+    yac68kPrintKinds030(0);
+    yac68kPrintKinds030(W3_REASONS);
 }
 #define B3_KIND(why, op) (void)yac68kKinds030[why][(uint16_t)(op)]++
 #define B3_WHY(x) (void)(b->why_ = (uint8_t)(x))
@@ -338,6 +344,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     uint32_t codeKey_;
     uint32_t miss_; // the long words of cur_ that are not in the cache, when it was looked at last
     uint8_t odd_;
+    uint8_t mode_; // of the operand for rdBus(), stBus()
+    uint32_t cacheSerial_;
 #ifdef YAC68K_COUNTS030
     uint8_t why_ = 0;
     // Why an operand (or n bytes of them) at a is not for load() or target()
@@ -418,6 +426,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             serial_[c->sflag_] = c->mapSerial_;
         }
         serialNow_ = c->mapSerial_;
+        cacheSerial_ = c->cacheSerial_;
         s_ = c->sflag_;
         cacr_ = c->cacr_;
         disabled_ = c->cacheDisabled_;
@@ -432,7 +441,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         return true;
     }
     YAC68K_ALWAYS_INLINE bool same(const Core* c) const {
-        return ((serialNow_ ^ c->mapSerial_) | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
+        return ((serialNow_ ^ c->mapSerial_) | (cacheSerial_ ^ c->cacheSerial_) | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
                 (uint32_t)(disabled_ ^ (uint8_t)c->cacheDisabled_)) == 0;
     }
     static YAC68K_ALWAYS_INLINE bool busy(const Core* c) {
@@ -620,20 +629,150 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         put(B3_PASS);
         B3_COUNT(1);
         B3_KIND(b->why_, c->ird_);
-        const Timing020& t = c->t020_;
-        const uint64_t valid = c->cache_.c030.inst.valid;
         stepCore(c);
-        if (valid != c->cache_.c030.inst.valid || t.special || t.fetchLongs || t.op != word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops())))) b->gen_++;
-        cyc = c->cycles_;
         Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()) + 1;
-        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at((unsigned)(i)) || busy(c) || !b->same(c)) return;
-        if (!b->verify(c, n, f) || !b->piped(c, n, n->at((unsigned)(i)))) return;
-        f &= ~(uint64_t)((2u << longOf(n, n->at((unsigned)(i)) + 1u)) - 1);
+        const unsigned longs = c->t020_.fetchLongs;
+        if (longs) b->gen_++;
+        if (c->t020_.special) {
+            b->gen_++;
+            return;
+        }
+        cyc = c->cycles_;
+        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at(i) || busy(c) || !b->same(c) ||
+            !b->piped(c, n, n->at(i)))
+            return;
+        const unsigned reach = longOf(n, n->at(i) + 1u);
+        const uint32_t done = (2u << reach) - 1;
+        if (b->icache_ && longs && longs != (unsigned)popcount16((uint16_t)(f & done & ~((2u << longOf(n, n->at(i - 1) + 1u)) - 1)))) {
+            if (!b->verify(c, n, f)) return; // DBcc at its end, for example, reads another word: that may have taken a place here
+        } else if (!b->rest(n)) {
+            return;
+        }
+        f &= ~(uint64_t)done; // (what it has fetched is in the cache)
         b->start(c, n, i, cyc);
         u = n->uops() + i;
         B3_TAIL u->fn(B3_PASS);
     }
+    // After something that may have written to memory: whether the long words of the block are still those there, as far as
+    // it may still take them from there. All of them: a branch can go back
+    YAC68K_ALWAYS_INLINE bool rest(const Block* n) const {
+        return !codeLen_ || equal(reinterpret_cast<const uint8_t*>(codeLo_ + 3), n->code(), n->longs);
+    }
+
+    // ------------------------------------------------ operands that need the core's bus cycles
+
+    // The Bus, a narrow port, an operand in two long words, the block's own words: the core's read() or write(), in the
+    // state that the instruction has there. If nothing has changed that the block depends on, the rest of the instruction is
+    // done here and the block goes on; else its last prefetch and its time are the core's too (finish()). A bus error
+    // leaves with a longjmp: the core has all that it needs for it
+    // late: 1 for a write after the last prefetch
+    struct Access {
+        unsigned over;  // (put())
+        unsigned k, k0; // the long words that the instruction fetches from the Bus; those before the operand
+    };
+    static YAC68K_ALWAYS_INLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, unsigned late) {
+        const Block* const n = b->cur_;
+        const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), last = n->at(i + 1) + late, op = word(n, a);
+        Access x;
+        const unsigned carry = b->carryAt(n, u, x.over);
+        const uint32_t pc = (n->key & ~1u) + 2 * a;
+        const unsigned l0 = longOf(n, a + 1), l1 = longOf(n, last);
+        c->t020_.carry = (uint8_t)carry;
+        c->pc_ = pc;
+        c->ird_ = (uint16_t)op;
+        c->irc_ = word(n, a + 1);
+        c->beginInstr020((uint16_t)op);
+        c->curOp_ = (uint16_t)op;
+        c->noTrace_ = c->faultPcSet_ = false;
+        c->beginTiming020();
+        c->t020_.op = (uint16_t)op;
+        const unsigned m = misses<true>(u, f);
+        x.k = m;
+        const uint32_t before = (uint32_t)f & ((2u << l1) - 1) & ~((2u << l0) - 1);
+        x.k0 = before ? (before & (before - 1)) ? 2 : 1 : 0;
+        c->t020_.fetchLongs = c->t020_.fetchCycles = (uint16_t)x.k0;
+        c->cycles_ = cyc + (uint64_t)(int64_t)(int)x.over + x.k0 * ((unsigned)(f >> 32) & 0xff);
+        c->pc_ = pc + 2 * (last - a - 1);
+        c->irc_ = word(n, last);
+        if (late) c->ird_ = word(n, last - 1);
+        c->holdKey_ = ((c->pc_ + 2) & ~3u) | HOLD_VALID | (n->key & 1);
+        c->holdData_ = n->val(l1);
+        b->commit(c, n, f, l1);
+        f &= ~(uint64_t)((2u << l1) - 1);
+        return x;
+    }
+    // Whether the rest of the instruction of u, and the block, can go on after the access
+    YAC68K_ALWAYS_INLINE bool clean(const Core* c) const {
+        return same(c) && !c->fetchHook_ && rest(cur_);
+    }
+    static YAC68K_NOINLINE void finish(Core* c, Blocks030* b, unsigned late) {
+        if (!late) c->prefetch();
+        c->endInstr020();
+        b->gen_++;
+    }
+    template <int S> static uint32_t addressOf(Core* c, unsigned mode, unsigned r, unsigned x, uint32_t imm) {
+        switch (mode) {
+        case AI: return address<S, AI>(c, r, x, imm);
+        case PI: return address<S, PI>(c, r, x, imm);
+        case PD: return address<S, PD>(c, r, x, imm);
+        case DI: return address<S, DI>(c, r, x, imm);
+        case IX: return address<S, IX>(c, r, x, imm);
+        case PCX: return address<S, PCX>(c, r, x, imm);
+        default: return imm;
+        }
+    }
+    YAC68K_ALWAYS_INLINE void indexed(Core* c) const {
+        if (mode_ == IX || mode_ == PCX) c->t020_.ixCount = 1, c->t020_.ixKind[0] = K30_IX;
+    }
+    // rd() with such an operand; mode_: its mode
+    template <int OP, int S> static YAC68K_NOINLINE void rdBus(B3_ARGS) {
+        B3_COUNT(10);
+        B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
+        const Access x = open(c, u, cyc, b, f, 0);
+        b->indexed(c);
+        const uint32_t a = addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm);
+        const uint32_t v = c->template read<S>(a, b->mode_ >= ABS && u->m);
+        const bool clean = b->clean(c);
+        operate<OP, S>(c, u, v);
+        if (YAC68K_UNLIKELY(!clean)) return finish(c, b, 0);
+        const Timing020& t = c->t020_;
+        const bool hit = t.hitBits030 & 1;
+        const unsigned tail = u->tail + t.readWait030[0], cycles = (unsigned)t.reads030 - t.hits030;
+        const unsigned over = hit ? u->over : u->hop < tail ? u->hop : tail;
+        cyc = c->cycles_ - (uint64_t)(int64_t)(int)x.over + (hit ? u->hit : u->clk) - over + (((u->x + over) * x.k) >> u->dv) +
+              (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff) + (cycles > 1 ? 2 * (cycles - 1) : 0);
+        c->t020_.counting = false;
+        u++;
+        if (YAC68K_UNLIKELY(cyc >= end || c->attention_)) B3_TAIL atEnd(B3_PASS);
+        B3_TAIL u->fn(B3_PASS);
+    }
+    // st()
+    template <int S> static YAC68K_NOINLINE void stBus(B3_ARGS) {
+        B3_COUNT(10);
+        B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
+        const unsigned op = word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops())));
+        const bool constant = op >> 12 == 4 || (op & 0x3f) == 0x3c; // (CLR)
+        const unsigned late = op >> 12 == 4 || b->mode_ == PD;
+        const Access x = open(c, u, cyc, b, f, late);
+        b->indexed(c);
+        const uint32_t v = constant ? u->imm : R(c, u->rs);
+        const uint32_t a = addressOf<S>(c, b->mode_, u->rd, u->xd, u->imm2);
+        if (b->mode_ == PI) undo<S, PI>(c, u->rd);
+        flagsOf<S>(c, v);
+        c->template write<S>(a, S == 1 ? v & 0xff : S == 2 ? v & 0xffff : v);
+        if (b->mode_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
+        if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, b, late);
+        const Timing020& t = c->t020_;
+        const unsigned w = t.writeWait030, k = x.k;
+        const uint64_t time = u->clk + (k == 0 ? 0 : k == 1 ? u->x : u->hit) + (k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
+                              (t.writes030 > 1 ? 2 * ((unsigned)t.writes030 - 1) : 0);
+        cyc = c->cycles_ - (uint64_t)(int64_t)(int)x.over;
+        c->t020_.counting = false;
+        if (YAC68K_UNLIKELY(c->attention_)) end = 0;
+        B3_WROTE(time, w);
+    }
+
     // The pipeline holds what n has from its word a on
     bool piped(const Core* c, const Block* n, unsigned a) const {
         return c->ird_ == word(n, a) && c->irc_ == word(n, a + 1) &&
@@ -942,7 +1081,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         if (YAC68K_UNLIKELY(!load<S>(c, b, f, a, M == ABS || M == PCX ? u->m : 0u, v, w, hit))) {
             B3_WHYA(S, S, a, false);
             undo<S, M>(c, u->rs);
-            B3_SLOW;
+            b->mode_ = (uint8_t)M;
+            B3_TAIL rdBus<OP, S>(B3_PASS);
         }
         operate<OP, S>(c, u, v);
         B3_NEXT((timeRead<M == ABS || OP == BTST || OP == CMPI>(u, f, w, hit)));
@@ -957,7 +1097,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         if (YAC68K_UNLIKELY(!q)) {
             B3_WHYA(S, S, a, true);
             undo<S, M>(c, u->rd);
-            B3_SLOW;
+            b->mode_ = (uint8_t)M;
+            B3_TAIL stBus<S>(B3_PASS);
         }
         flagsOf<S>(c, v);
         store<S>(c, b, f, a, q, v);
@@ -1510,7 +1651,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     }
 
     // What an instruction does besides its rows
-    enum Kind { GENERIC, PLAIN, READS, BRANCH, JUMP };
+    enum Kind { GENERIC, PLAIN, READS, BRANCH, JUMP, LOOP };
     struct Made {
         Uop u;
         Kind kind = GENERIC;
@@ -1568,6 +1709,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
                 }
                 return;
             }
+            if (o == 7 && sz != 3 && k.have(a + 2) && k.ea(op, a + 2, size, e)) d.words = 2 + e.words; // MOVES
+            if ((op & 0x3f) == 0x3c && sz < 2) d.words = 2;                                              // to SR, CCR
             if (sz == 3 || o == 7 || ((op & 0x3f) == 0x3c)) return;
             static const int kOps[8] = {OR, AND, SUB, ADD, 0, EOR, CMP, 0};
             if (!k.ea(0x3c, a + 1, size, t) || !k.ea(op, a + 1 + (unsigned)t.words, size, e)) return;
@@ -1688,6 +1831,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             }
             if ((op & 0xf1c0) == 0x4180 || (op & 0xffc0) == 0x4800 || (op & 0xffc0) == 0x4ac0) // CHK, NBCD, TAS
                 if (k.ea(op, a + 1, 2, e)) d.words = 1 + e.words;
+            if ((op & 0xf9c0) == 0x40c0 && k.ea(op, a + 1, 2, e)) d.words = 1 + e.words; // MOVE from and to SR, CCR
+            if ((op & 0xfff0) == 0x4e60) d.words = 1;                                     // MOVE USP
+            if ((op & 0xfffe) == 0x4e7a) d.words = 2;                                     // MOVEC
             if ((op & 0xff80) == 0x4c00 && k.have(a + 2) && k.ea(op, a + 2, 4, e)) d.words = 2 + e.words; // MULx.L, DIVx.L
             return;
         case 5:
@@ -1697,7 +1843,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
                 const uint32_t to = k.pc + 2 * a + 2 + sext16(k.w[a + 1]);
                 const unsigned cc = op >> 8 & 15;
                 if (cc == 0 || !inPage(k.pc, to)) return;
-                d.kind = JUMP;
+                d.kind = LOOP;
                 u.fn = cc == 1 ? &dbcc<true, false> : &dbcc<false, false>;
                 u.rs = (uint8_t)r, u.rd = (uint8_t)cc, u.imm = to;
                 return;
@@ -1780,7 +1926,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             return;
         }
         case 14: {
-            if ((op & 0xf8c0) == 0xe8c0) return; // bit fields
+            if ((op & 0xf8c0) == 0xe8c0) { // bit fields
+                if (k.have(a + 2) && k.ea(op, a + 2, 4, e)) d.words = 2 + e.words;
+                return;
+            }
             if (sz == 3) {
                 if (k.ea(op, a + 1, 2, e)) d.words = 1 + e.words;
                 return;
@@ -1805,8 +1954,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         const int fetches = pre30(ea) + pre30(op), extra = ncc30(ea) + ncc30(op) - cc30(ea) - cc30(op);
         const int sum = cc30(ea) + cc30(op), tea = tail30(ea);
         // The words that it fetches
-        const bool dbcc = (word(n, a) & 0xf0f8) == 0x50c8;
-        const int from = (int)a + 2, count = d.kind != JUMP ? d.words : dbcc || isBra(n, a) ? 0 : d.words - 1;
+        const int from = (int)a + 2, count = d.kind == LOOP ? 0 : d.kind != JUMP ? d.words : isBra(n, a) ? 0 : d.words - 1;
         unsigned mask = 0, first = 31;
         for (int i = from; i < from + count; i++) {
             if ((i + n->first) & 1) continue;
@@ -1946,7 +2094,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             u = d.u;
             at[count] = (uint8_t)a;
             hd[count] = head;
-            if (d.kind == JUMP || d.kind == BRANCH) u.imm2 = nowhere();
+            if (d.kind >= BRANCH) u.imm2 = nowhere();
             if (count && us[count - 1].nh != STATIC) {
                 us[count - 1].nh = (uint8_t)(head > us[count - 1].top ? head - us[count - 1].top : 0);
                 if (d.kind == BRANCH) u.m = 1;

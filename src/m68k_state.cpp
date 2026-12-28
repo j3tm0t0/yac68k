@@ -559,6 +559,7 @@ void CpuCore::moveBusy040(uint64_t cycles) {
 void CpuCore::clear030(uint32_t v) {
 #ifdef YAC68K_WITH_68030
     const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 63);
+    if (v & (CACR_CI | CACR_CEI)) cacheSerial_++;
     if (v & CACR_CI) cache_.c030.inst.valid = 0;
     if (v & CACR_CEI) cache_.c030.inst.valid &= ~entry;
     if (v & CACR_CD) cache_.c030.data.valid = 0;
@@ -569,6 +570,7 @@ void CpuCore::clear030(uint32_t v) {
 }
 
 void CpuCore::startCache() {
+    cacheSerial_++;
 #ifdef YAC68K_WITH_68030
     if (is030(model_)) {
         new (&cache_.c030) Caches030;
@@ -691,6 +693,7 @@ bool CpuCore::validCache030State(const Cache030State& s) {
 }
 
 void CpuCore::assignCache030State(const Cache030State& s) {
+    cacheSerial_++;
     const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
     DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
     for (int c = 0; c < 2; c++) {
