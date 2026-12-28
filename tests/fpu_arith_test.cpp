@@ -541,6 +541,9 @@ void testMeasuredConstants() {
         CHECK_X(romConstant(c, t.offset), t.signExp, t.mant);
         CHECK_EQ(c.exc, t.offset == 0x0e ? 0 : kInex2);
     }
+    Context c = ctx(kToNearest, kSingle); // 10^16: exact in extended precision, not in single
+    CHECK_X(romConstant(c, 0x37), 0x4034, 0x8e1bca0000000000ULL);
+    CHECK_EQ(c.exc, kInex2);
 }
 
 // Three long words of packed decimal
