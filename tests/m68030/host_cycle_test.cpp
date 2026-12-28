@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
 #include <memory>
 
 #include "yac68k/m68k.h"
