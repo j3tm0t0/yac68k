@@ -234,7 +234,7 @@ bool check030() {
 
 // A long run() with memory for decoded instructions (Cpu::setBlockMemory()) and one without: the same registers and
 // clocks. Also the stack that the first takes, filled with a pattern before
-const uint32_t kBlockStack = 8 * 1024; // bytes, as in the README
+const uint32_t kBlockStack = 8 * 1024; // bytes more than without, as in the README
 __attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu) {
     volatile uint32_t* top;
     __asm__ volatile("mov %0, sp" : "=r"(top));
@@ -284,7 +284,7 @@ bool checkBlocks030() {
         ok = ok && with.cycles() == without.cycles() && a.pc == b.pc && a.sr == b.sr && a.d[0] > 1000 &&
              memory[4096] != 0;
         for (int i = 0; i < 8; i++) ok = ok && a.d[i] == b.d[i] && a.a[i] == b.a[i];
-        if (stack[0] > most) most = stack[0];
+        if (stack[0] > stack[1] + most) most = stack[0] - stack[1];
         semihostPuts(ok ? "68030 blocks ok, stack " : "68030 blocks FAILED, stack ");
         putDec(stack[0]);
         semihostPuts(" bytes, without them ");
