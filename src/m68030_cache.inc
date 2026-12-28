@@ -61,6 +61,23 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
     if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
+    int waits = 0;
+    unsigned cache = 0;
+    if (!((tt0_ | tt1_) & TT_E)) {
+        if (const uint8_t* const p = hostCycle(addr & busMask(), 4, fc, false, waits, cache)) {
+            const bool fill = !(cacr_ & 2) && (cache & 3) != 2;
+            if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) { // no burst: the same as below
+                t020_.fetching = true; // (as in busFetch020())
+                fetchLa_ = addr;
+                busCycle030(waits, false);
+                t020_.fetching = false;
+                t020_.fetchLongs++;
+                const uint32_t v = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+                if (fill) c.store(addr, tag, v);
+                return v;
+            }
+        }
+    }
     const uint32_t pa = translate(addr, fc, false, false);
     const bool fill = !(cacr_ & 2) && !xlatCi_ && cachable(pa, fc, true);
     const bool cbreq = fill && (cacr_ & CACR_IBE) && burstLine(c, addr, tag);
@@ -149,6 +166,38 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
         size -= n;
     }
     return v;
+}
+
+// dcRead() for an operand of S bytes. A hit, or a miss that reads one long word of a fast page, is done here if the
+// operand lies in one long word; no bus error can happen in it
+template <int MODEL>
+template <int S, bool FAST>
+uint32_t Core<MODEL>::dcReadOne(uint32_t addr, int fc) {
+    const uint32_t la = addr & busMask();
+    if ((S == 1 || (int)(la & 3) + S <= 4) && !busLocked_ && !atcBad_) {
+        DirectCache<16, 4>& c = cache_.c030.data;
+        const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
+        const int s = c.slot(la);
+        int waits = 0;
+        unsigned cache = 0;
+        const uint8_t* p;
+        if (c.hit(la, tag)) {
+            hitRead030();
+        } else if (FAST && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) &&
+                   (p = hostCycle(la & ~3u, 4, fc, false, waits, cache)) != nullptr && (cache & 3) != 2 &&
+                   !((cacr_ & CACR_DBE) && cache >> 2 == 2)) {
+            xlatCi_ = false;
+            busCycle030(waits, false);
+            c.store(la, tag, (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]);
+        } else {
+            return dcRead(addr, S, fc, FAST);
+        }
+        const uint8_t done = opDone_;
+        dcDone(s, la, S, done, done ? opPart_ : 0);
+        const uint32_t v = c.data[s] >> (8 * (4 - (int)(la & 3) - S));
+        return S == 4 ? v : v & ((1u << (8 * (S & 3))) - 1);
+    }
+    return dcRead(addr, S, fc, FAST);
 }
 
 // The first k of the n bytes at la that the entry of slot s holds are done: for a bus error after them, the operand's
@@ -292,6 +341,34 @@ template <int MODEL> void Core<MODEL>::dcWrite(uint32_t addr, int size, uint32_t
         addr += (uint32_t)n;
         size -= n;
     }
+}
+
+// dcWrite() for an operand of S bytes: here if it lies in one long word of a fast page and nothing translates
+template <int MODEL>
+template <int S, bool FAST>
+void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
+    const uint32_t la = addr & busMask();
+    int waits = 0;
+    unsigned cache = 0;
+    uint8_t* p;
+    if (!FAST || !(S == 1 || (int)(la & 3) + S <= 4) || ((tt0_ | tt1_) & TT_E) ||
+        (p = hostCycle(la, S, fc, true, waits, cache)) == nullptr)
+        return dcWrite(addr, S, v, fc, FAST);
+    DirectCache<16, 4>& c = cache_.c030.data;
+    const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
+    const int s = c.slot(la);
+    xlatCi_ = false;
+    if (c.hit(la, tag)) {
+        const int shift = 8 * (4 - (int)(la & 3) - S);
+        const uint32_t m = (S == 4 ? 0xffffffffu : (1u << (8 * (S & 3))) - 1) << shift;
+        c.data[s] = (c.data[s] & ~m) | (v << shift & m);
+    } else if ((cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) {
+        if (S == 4) c.store(la, tag, v);
+        else c.valid &= ~((uint64_t)1 << s);
+    }
+    busCycle030(waits, true);
+    for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+    opDone_ = (uint8_t)(opDone_ + S);
 }
 
 // TAS's read (UM30 6-10): always a miss. Its byte is Bus::tasRead() at pa; when cachable (not frozen, no CIOUT: xlatCi_
