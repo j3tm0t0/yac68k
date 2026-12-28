@@ -144,11 +144,16 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     const Block* fromBlock_;
     bool icache_;
     // config()
-    uint32_t cacr_, serial_[2], serialNow_;
+    uint32_t cacr_;
     uint8_t s_, disabled_;
     Uop* linkAt_;
     char *arena_, *free_, *top_;
     Block nowhere_;
+    // The least time between two times that the memory is given up, by its size. To make a block takes the host as long as
+    // some hundred clocks of the 68030
+    enum { CLOCKS_A_BYTE = 16 };
+    uint64_t emptyAt_; // the clock at the last time
+    bool full_;        // no blocks are made
     uint32_t table_[TABLE];
     uint8_t seen_[SEEN];
     Page pages_[2][3][FAST_PAGES]; // S; read, write, instruction fetch
@@ -157,14 +162,24 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->arena_ = reinterpret_cast<char*>(((uintptr_t)(b + 1) + 63) & ~(uintptr_t)63);
         b->top_ = reinterpret_cast<char*>(b) + b->size;
         b->gen_ = 1;
-        b->serial_[0] = b->serial_[1] = b->serialNow_ = b->mapSerial - 1;
         b->cacheSerial_ = b->cacheSerial;
         b->leftAt_ = 0;
+        b->emptyAt_ = 0;
+        b->full_ = false;
         b->s_ = 2;
         b->nowhere_ = Block();
         b->nowhere_.key = ~0u;
         b->drop();
         b->made = true;
+    }
+    // The memory is full: all of it is given up, but not so often that the program is slower than without. If it was filled
+    // in a short time, the blocks that are there stay in use for a while, and the core does the rest
+    bool room(const Core* c) {
+        full_ = c->cycles_ - emptyAt_ < (uint64_t)(top_ - arena_) * CLOCKS_A_BYTE;
+        if (full_) return false;
+        drop();
+        emptyAt_ = c->cycles_;
+        return true;
     }
     void drop() {
         rest_ = nullptr;
@@ -185,12 +200,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // ------------------------------------------------ the state of the CPU and of the memory map
 
     YAC68K_NOINLINE bool newConfig(Core* c) {
-        if (serial_[c->sflag_] != mapSerial) {
-            for (int w = 0; w < 3; w++)
-                for (int i = 0; i < FAST_PAGES; i++) pages_[c->sflag_][w][i] = Page();
-            serial_[c->sflag_] = mapSerial;
+        if (changes == ALL) {
+            for (int k = 0; k < 2 * 3 * FAST_PAGES; k++) pages_[k / (3 * FAST_PAGES)][k / FAST_PAGES % 3][k % FAST_PAGES] = Page();
+        } else {
+            for (int k = 0; k < changes; k++)
+                for (int w = 0; w < 3; w++) pages_[changed[k] >> 8][w][changed[k] & 255] = Page();
         }
-        serialNow_ = mapSerial;
+        changes = 0;
         cacheSerial_ = cacheSerial;
         s_ = c->sflag_;
         cacr_ = c->cacr_;
@@ -206,7 +222,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return true;
     }
     YAC68K_ALWAYS_INLINE bool same(const Core* c) const {
-        return ((serialNow_ ^ mapSerial) | (cacheSerial_ ^ cacheSerial) | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
+        return (changes | (cacheSerial_ ^ cacheSerial) | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
                 (uint32_t)(disabled_ ^ (uint8_t)c->cacheDisabled_)) == 0;
     }
     static YAC68K_ALWAYS_INLINE bool busy(const Core* c) {
@@ -2241,7 +2257,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     Block* build(Core* c, uint32_t key, unsigned fails) {
         const uint32_t pc = key & ~1u;
         if (codeKey_ != (pc >> 16) + 1 + ((uint32_t)s_ << 16) && !newPage(c, pc)) return nullptr;
-        if (free_ + sizeof(Block) + 4 * 16 + 8 + (MAXI + 1) * (sizeof(Uop) + 2) > top_) drop();
+        if (free_ + sizeof(Block) + 4 * 16 + 8 + (MAXI + 1) * (sizeof(Uop) + 2) > top_ && !room(c)) return nullptr;
         Block* const n = reinterpret_cast<Block*>(free_);
         uint32_t* const code = reinterpret_cast<uint32_t*>(n + 1);
         Uop us[MAXI + 1];
@@ -2373,6 +2389,12 @@ template <int MODEL, bool HAS> struct RunBlocks030 {
     static void run(Core<MODEL>*, uint64_t) {}
 };
 template <int MODEL> struct RunBlocks030<MODEL, true> {
+    static bool one(Core<MODEL>* c, typename Core<MODEL>::Blocks030* b) {
+        const uint64_t valid = c->cache_.c030.inst.valid;
+        const bool on = c->execOne();
+        if (c->t020_.special || c->t020_.fetchLongs || valid != c->cache_.c030.inst.valid || c->attention_) b->gen_++;
+        return on;
+    }
     static void run(Core<MODEL>* c, uint64_t end) {
         typedef typename Core<MODEL>::Blocks030 B;
         B* const b = static_cast<B*>(c->blocks_);
@@ -2383,9 +2405,12 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         do {
             while (c->cycles_ < end) {
                 if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
-                const uint64_t valid = c->cache_.c030.inst.valid;
-                const bool on = c->execOne();
-                if (c->t020_.special || c->t020_.fetchLongs || valid != c->cache_.c030.inst.valid || c->attention_) b->gen_++;
+                bool on;
+                uint32_t pc;
+                do { // no block here. If none is made now, look again after a jump: most blocks begin at the target of one
+                    pc = c->pc_;
+                    on = one(c, b);
+                } while (on && b->full_ && c->pc_ - pc <= 10 && c->cycles_ < end);
                 if (!on) break;
             }
         } while (c->runsOn((int64_t)(end - c->cycles_)));

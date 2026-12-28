@@ -1098,10 +1098,18 @@ public:
     // src/m68030_blocks.inc
     struct BlockHead {
         size_t size;
-        uint32_t mapSerial;   // changes with whatever forgetXlat() is called for
         uint32_t cacheSerial; // changes when entries of the instruction cache are cleared or set, other than by a fetch
         bool made;
+        // What has changed in the map of the fast pages and bus classes since the last look: pages, with S in bit 8, or ALL
+        enum : uint8_t { MOST = 8, ALL = 9 };
+        uint8_t changes;
+        uint16_t changed[MOST];
     };
+    void mapChanged(int page = -1) {
+        if (!blocks_) return;
+        if (page < 0 || blocks_->changes >= BlockHead::MOST) blocks_->changes = BlockHead::ALL;
+        else blocks_->changed[blocks_->changes++] = (uint16_t)page;
+    }
     BlockHead* blocks_ = nullptr;
     bool setBlockMemory(void* memory, size_t size, size_t least);
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two

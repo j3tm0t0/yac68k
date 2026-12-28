@@ -153,10 +153,12 @@ void CpuCore::setFastPage(bool supervisor, int page, const uint8_t* read, uint8_
     fastRead_[supervisor ? 1 : 0][page] = read;
     fastWrite_[supervisor ? 1 : 0][page] = write;
     forgetXlat();
+    mapChanged(page | (supervisor ? 256 : 0));
 }
 
 void CpuCore::clearFastPages() {
     forgetXlat();
+    mapChanged();
     for (int s = 0; s < 2; s++) {
         for (int i = 0; i < FAST_PAGES; i++) {
             fastRead_[s][i] = nullptr;
@@ -183,6 +185,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
         if (size != 0) return false;
         extMem_ = nullptr;
         forgetXlat();
+        mapChanged();
         return true;
     }
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
@@ -197,6 +200,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     e->used = 0;
     extMem_ = static_cast<unsigned char*>(memory);
     forgetXlat();
+    mapChanged();
     return true;
 }
 
@@ -217,6 +221,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[7] = c.burstWrite == BusClass::SAME_WAITS ? w.write32 : c.burstWrite;
     ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
     forgetXlat();
+    mapChanged();
     return true;
 }
 
@@ -252,6 +257,7 @@ bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
     }
     if (needed > ext()->blocks - ext()->used) return false;
     forgetXlat();
+    mapChanged();
     for (uint32_t page = firstPage; page <= last;) {
         uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
         if (area == 0) {
@@ -1202,14 +1208,13 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     const uintptr_t at = (uintptr_t)memory, start = (at + 63) & ~(uintptr_t)63;
     blocks_ = new (reinterpret_cast<void*>(start)) BlockHead;
     blocks_->size = size - (size_t)(start - at);
-    blocks_->mapSerial = 1;
     blocks_->cacheSerial = 1;
     blocks_->made = false;
+    blocks_->changes = BlockHead::ALL;
     return true;
 }
 
 void CpuCore::forgetXlat() {
-    if (blocks_) blocks_->mapSerial++;
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
     if (is040(model_)) unit040_->forgetXlat();
