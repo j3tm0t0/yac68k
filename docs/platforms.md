@@ -260,7 +260,7 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 | `libyac68k.a`, 68000 only | 331 KB | 351 KB |
 | `libyac68k.a`, 68000 only with the 68060 | - | 2,277 KB |
 | `libyac68k.a`, every model | 1,122 KB | 4,836 KB |
-| `libyac68k.a`, every model but the 68060 | - | 2,323 KB |
+| `libyac68k.a`, every model but the 68060 | - | 2,910 KB |
 
 The blocks of the 68030 add about 430 KB of code for ARM Cortex-M3 to a build with that model, and 164 bytes to one
 without it. The linker leaves them out of a program that does not call `Cpu::setBlockMemory()` if unused sections are
