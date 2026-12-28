@@ -34,9 +34,9 @@ the changes listed under "Unreleased".
   and the clocks at each call are the same. On a Cortex-A76 loops on the 68030 that write, read or copy long words in such a
   page with `cacheInhibit` 2 run 34 to 74% faster with the data cache on (#337).
 - 68060 with `M68060Unit::setBlockMemory()`: the stack that `run()` takes has a limit, about 64 KB more than without that
-  memory in 64-bit builds and 8 KB in 32-bit ones, with any compiler and any optimization. Before, it depended on the compiler and its
-  options: with GCC on 64-bit ARM 17 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Builds with Clang on x86-64
-  and 64-bit ARM are the same as before ([README](README.md#speed-of-the-68060), #341).
+  memory in 64-bit builds and 8 KB in 32-bit ones, with any optimization. Before, it depended on the compiler and its
+  options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Builds with Clang on x86-64 and
+  64-bit ARM are the same as before ([README](README.md#speed-of-the-68060), #341).
 
 ### Emulated behaviour
 

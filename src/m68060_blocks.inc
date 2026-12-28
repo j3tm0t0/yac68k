@@ -209,9 +209,10 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     enum { LONGEST = 8192 };
     // Without B6_ALWAYS_TAIL the calls may stay on the stack. deep(): there are STACK bytes of them, so the block has to be
     // left; run() goes on with it at once. Asked by the last Uop of each block (a block has no loop in it), where another
-    // one is found for the rest of a block (again(), onward()), and after what takes much stack (B6_NEXT_SLOW, step()). So
-    // from one time to the next it is at most the instructions of one block with operands in registers or near ones, each
-    // once, one other, and what is done to find the next block: less than 5 KB in 32-bit builds.
+    // one is found for the rest of a block (again(), onward()), and after an instruction in the core (step()). So from one
+    // time to the next it is at most the instructions of one block, each once, and what is done to find the next block.
+    // 32-bit builds, where that has to be less than 5 KB, also ask after each one with an operand in memory that is not
+    // near (B6_LEAVE_SLOW).
     // The stack has to grow to lower addresses
 #ifdef B6_ALWAYS_TAIL
     static YAC68K_ALWAYS_INLINE void bottom(Blocks*) {}
