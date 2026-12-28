@@ -683,9 +683,11 @@ void longRun() {
             else
                 c.w(kKinds[kind][i & 1]);
         }
-        c.w(0x51cf).w((top - c.p) & 0xffff);            // dbf d7
-        c.w(0x23c0).w(5).w(0);                          // move.l d0,$50000: calls the Bus
-        c.w(0x7e7f).w(0x6000).w((CODE - c.p) & 0xffff); // moveq #127,d7; bra
+        c.w(0x51cf);
+        c.w((top - c.p) & 0xffff); // dbf d7
+        c.w(0x23c0).w(5).w(0);     // move.l d0,$50000: calls the Bus
+        c.w(0x7e7f).w(0x6000);
+        c.w((CODE - c.p) & 0xffff); // moveq #127,d7; bra
         enter(m, CODE);
         m68k::Registers g;
         m.cpu->getRegisters(g);
