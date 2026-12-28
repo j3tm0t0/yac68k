@@ -263,9 +263,9 @@ bool checkBlocks030() {
     uint32_t most = 0;
     // Loops inside one block
     static const uint16_t kShort[3][7] = {
-        {0x323c, 0x03ff, 0x5381, 0x66fc, 0x4e71, 0x4e71, 0x60f2}, // move.w #$3ff,d1; subq.l #1,d1; bne to it; bra
+        {0x323c, 0x03ff, 0x5341, 0x66fc, 0x4e71, 0x4e71, 0x60f2}, // move.w #$3ff,d1; subq.w #1,d1; bne to it; bra
         {0x323c, 0x03ff, 0x51c9, 0xfffe, 0x4e71, 0x4e71, 0x60f2}, // the same with dbf d1 to itself
-        {0x323c, 0x03ff, 0x5381, 0x6702, 0x60fa, 0x4e71, 0x60f2}, // subq.l #1,d1; beq behind the next; bra to the subq.l
+        {0x323c, 0x03ff, 0x5341, 0x6702, 0x60fa, 0x4e71, 0x60f2}, // subq.w #1,d1; beq behind the next; bra to the subq.w
     };
     // From n = 5 on: the first TRAP into pages of which the blocks know nothing yet, each time at another depth of the stack
     static uint16_t trap[] = {
