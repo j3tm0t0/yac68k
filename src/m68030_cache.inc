@@ -63,8 +63,9 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     int waits = 0;
     unsigned cache = 0;
+    bool twice = false;
     if (!((tt0_ | tt1_) & TT_E)) {
-        if (hostCycle(addr & busMask(), 4, fc, false, waits, cache)) {
+        if (hostCycle(addr & busMask(), 4, fc, false, waits, cache, twice)) {
             const bool fill = !(cacr_ & 2) && (cache & 3) != 2;
             if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) { // no burst: as below, without a bus error
                 const uint32_t v = busFetch020(addr, fc);
@@ -176,14 +177,16 @@ uint32_t Core<MODEL>::dcReadOne(uint32_t addr, int fc) {
         const int s = c.slot(la);
         int waits = 0;
         unsigned cache = 0;
+        bool twice = false;
         const uint8_t* p;
         if (c.hit(la, tag)) {
             hitRead030();
         } else if (FAST && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) &&
-                   (p = hostCycle(la & ~3u, 4, fc, false, waits, cache)) != nullptr && (cache & 3) != 2 &&
+                   (p = hostCycle(la & ~3u, 4, fc, false, waits, cache, twice)) != nullptr &&
                    !((cacr_ & CACR_DBE) && cache >> 2 == 2)) {
             xlatCi_ = false;
-            busCycle030(waits, false);
+            if ((cache & 3) == 2) return plainRead(la, S, fc, true); // no fill: the operand's bytes
+            chargeHost(waits, false, twice);
             c.store(la, tag, (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]);
         } else {
             return dcRead(addr, S, fc, FAST);
@@ -344,9 +347,10 @@ void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
     const uint32_t la = addr & busMask();
     int waits = 0;
     unsigned cache = 0;
+    bool twice = false;
     uint8_t* p;
     if (!FAST || !(S == 1 || (int)(la & 3) + S <= 4) || ((tt0_ | tt1_) & TT_E) ||
-        (p = hostCycle(la, S, fc, true, waits, cache)) == nullptr)
+        (p = hostCycle(la, S, fc, true, waits, cache, twice)) == nullptr)
         return dcWrite(addr, S, v, fc, FAST);
     DirectCache<16, 4>& c = cache_.c030.data;
     const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
@@ -360,7 +364,7 @@ void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
         if (S == 4) c.store(la, tag, v);
         else c.valid &= ~((uint64_t)1 << s);
     }
-    busCycle030(waits, true);
+    chargeHost(waits, true, twice);
     for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
 }
 

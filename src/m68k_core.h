@@ -190,7 +190,8 @@ public:
     bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
     uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const;
     YAC68K_HOT bool plainBus() const;
-    uint8_t* hostCycle(uint32_t pa, int n, int fc, bool write, int& waits, unsigned& cache) const;
+    uint8_t* hostCycle(uint32_t pa, int n, int fc, bool write, int& waits, unsigned& cache, bool& twice) const;
+    void chargeHost(int waits, bool write, bool twice);
     template <int S, bool FAST> YAC68K_NOINLINE uint32_t dcReadOne(uint32_t addr, int fc); // src/m68030_cache.inc
     template <int S, bool FAST> YAC68K_NOINLINE void dcWriteOne(uint32_t addr, uint32_t v, int fc);
     template <int S, bool FAST, bool XLATE> YAC68K_NOINLINE uint32_t readLoop(uint32_t addr, int fc, int width);

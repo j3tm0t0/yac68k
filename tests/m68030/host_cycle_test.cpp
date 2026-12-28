@@ -1,8 +1,8 @@
 // The short way for a bus cycle in a fast page with an extension block (hostCycle(), src/m68020_bus.inc; dcReadOne(),
 // dcWriteOne() and fetchLong030(), src/m68030_cache.inc) gives the same as the general one. Random programs run on two
 // machines with the same bus classes: one with fast pages, one where all goes through the Bus, which takes the general
-// way. After each short run() the registers and the clocks are the same, after each round the
-// caches, at the end the memory too. Some
+// way. After each short run() the registers and the clocks are the same, after each round the saved state and the
+// caches, at the end the memory too. Pages with a 16-bit port and each value of cacheInhibit always take part. Some
 // pages are fast on no machine, and one of them gives bus errors, also for the second half of an operand that starts in
 // a fast page: its frame then holds the bytes done.
 #include <stdio.h>
@@ -132,6 +132,11 @@ void makeSetup(Setup& s) {
         c.cacheInhibit = (uint8_t)(rnd() % 3);
         if (rnd() & 1) c.burstRead = (uint8_t)(rnd() % 5);
     }
+    for (uint8_t i = 0; i < 3; i++) { // always 16-bit ports with each value of cacheInhibit
+        s.classes[i].portWidth = 16;
+        s.classes[i].termination = 0;
+        s.classes[i].cacheInhibit = i;
+    }
     for (int i = 0; i < 256; i++) {
         s.pageClass[i] = (uint8_t)(rnd() & 7);
         const uint32_t k = rnd() % 5;
@@ -153,6 +158,13 @@ bool same(Machine& a, Machine& b) {
 }
 
 // (static: padding, if there is any, is 0)
+bool sameState(const Machine& a, const Machine& b) {
+    static m68k::CpuState x, y;
+    a.cpu.saveState(x);
+    b.cpu.saveState(y);
+    return memcmp(&x, &y, sizeof x) == 0;
+}
+
 bool sameCache(const Machine& a, const Machine& b, bool m68030) {
     if (m68030) {
         static m68k::Cache030State x, y;
@@ -226,6 +238,10 @@ int runSeed(uint32_t seed, uint64_t& ran) {
                        round, i, (unsigned long long)fast->cpu.cycles(), (unsigned long long)bus->cpu.cycles());
                 return 1;
             }
+        }
+        if (!sameState(*fast, *bus)) {
+            printf("FAIL seed %u, round %d: the saved states differ\n", (unsigned)seed, round);
+            return 1;
         }
         if (!sameCache(*fast, *bus, m68030)) {
             printf("FAIL seed %u, round %d: the caches differ\n", (unsigned)seed, round);
