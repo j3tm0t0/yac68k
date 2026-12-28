@@ -19,7 +19,7 @@ MODELS ?=
 # (spaces between several flags become nothing: "-DYAC68K_WITH_68020 -DYAC68K_WITH_68030" builds in ...-68020-68030)
 empty :=
 space := $(empty) $(empty)
-BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst $(space),,$(subst -DYAC68K_WITH_,-,$(MODELS)))$(filter-out -O2,$(OPT))
+BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst $(space),,$(subst -DYAC68K_WITH_,-,$(MODELS)))$(filter-out -O2,$(subst $(space),,$(or $(OPT),-none)))
 
 ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ifeq ($(COMPILER),clang)
