@@ -247,7 +247,7 @@ cd build && ctest
   68020 and the 68040 leave N and V
 - `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on two machines, with fast pages
   and through the Bus: after each short `run()` the same registers and clocks, then the same saved state and caches, at
-  the end the same memory. Pages with a 16-bit port and each value of `cacheInhibit` always take part. On the 68030 (with
+  the end the same memory. At least three of the eight classes are 16-bit ports, one for each value of `cacheInhibit`. On the 68030 (with
   and without translation), 68EC030, 68020 and 68EC020. Also a long word in a page with a 16-bit port whose translation
   ends between its two words
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every

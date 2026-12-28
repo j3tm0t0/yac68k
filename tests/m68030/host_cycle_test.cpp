@@ -2,7 +2,7 @@
 // dcWriteOne() and fetchLong030(), src/m68030_cache.inc) gives the same as the general one. Random programs run on two
 // machines with the same bus classes: one with fast pages, one where all goes through the Bus, which takes the general
 // way. After each short run() the registers and the clocks are the same, after each round the saved state and the
-// caches, at the end the memory too. Pages with a 16-bit port and each value of cacheInhibit always take part. Some
+// caches, at the end the memory too. At least three of the eight classes are 16-bit ports, one for each value of cacheInhibit. Some
 // pages are fast on no machine, and one of them gives bus errors, also for the second half of an operand that starts in
 // a fast page: its frame then holds the bytes done. Before them, a long word whose translation ends between its words.
 #include <stdio.h>
