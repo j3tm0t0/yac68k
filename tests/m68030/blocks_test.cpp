@@ -40,6 +40,14 @@ void need(const char* what, bool ok) {
     if (++failures <= 20) printf("%s: failed\n", what);
 }
 
+#if defined(__GNUC__) || defined(__clang__) // (the address sanitizer can have the variables elsewhere)
+#define stackHere() ((uintptr_t)__builtin_frame_address(0))
+#else
+uintptr_t stackHere() {
+    volatile char here = 0;
+    return (uintptr_t)&here;
+}
+#endif
 struct Machine : public m68k::Bus {
     uint8_t ram[RAM];
     std::unique_ptr<m68k::Cpu> cpu;
@@ -127,13 +135,8 @@ struct Machine : public m68k::Bus {
         event();
         return v;
     }
-    void look() {                           // how deep the stack is
-#if defined(__GNUC__) || defined(__clang__) // (the address sanitizer can have the variables elsewhere)
-        const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
-#else
-        int local = 0;
-        const uintptr_t here = (uintptr_t)&local;
-#endif
+    void look() { // how deep the stack is
+        const uintptr_t here = stackHere();
         if (here < deepest) deepest = here;
     }
     void put(uint32_t a, int size, uint32_t v, int fc) {
@@ -652,6 +655,13 @@ void plainMap(Machine& m) {
     memset(m.ram, 0, sizeof m.ram);
     for (uint32_t i = 0; i < 16; i++) m.map(i, i != 5, i != 5);
 }
+// The limit of README, "Speed of the 68030", with what the core and the test's own functions take
+void stackUsed(const char* what, uint64_t used, uint32_t n) {
+    const uint64_t limit = (sizeof(void*) > 4 ? 64 : 8) * 1024 + 2048;
+    if (used > limit || getenv("VERBOSE"))
+        printf("%s takes %llu bytes of stack (loop %u)\n", what, (unsigned long long)used, n);
+    if (used > limit) failures++;
+}
 // The functions of the blocks call each other. Where the compiler makes no jumps of that, the stack may only grow to a
 // limit, however long run() is
 // The stack that a long run() takes (README, "Speed of the 68030"), in loops of many kinds: in blocks, through the core,
@@ -668,8 +678,6 @@ void longRun() {
         {0x4ed3, 0x4e71}, // jmp (a3): the next instruction
         {0x2612, 0x2682}, // move.l (a2),d3; move.l d2,(a3): at 4n + 2, two cycles each
     };
-    // What the test's own functions take is in it too
-    const uint64_t limit = (sizeof(void*) > 4 ? 64 : 8) * 1024 + 2048;
     for (uint32_t n = 0; n < 3 * sizeof kKinds / sizeof *kKinds; n++) {
         const uint32_t kind = n / 3, length = n % 3 == 0 ? 3 : n % 3 == 1 ? 14 : 40;
         Machine& m = machines[0];
@@ -697,18 +705,10 @@ void longRun() {
         g.a[3] = DATA + 0x202;
         m.cpu->setRegisters(g);
         m.deepest = ~(uintptr_t)0;
-#if defined(__GNUC__) || defined(__clang__)
-        const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
-#else
-        int local = 0;
-        const uintptr_t here = (uintptr_t)&local;
-#endif
+        const uintptr_t here = stackHere();
         (void)m.cpu->run(n ? 300000 : 20000000);
-        const uint64_t used = here - m.deepest;
         need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
-        if (used > limit || getenv("VERBOSE"))
-            printf("a long run() takes %llu bytes of stack (loop %u)\n", (unsigned long long)used, n);
-        if (used > limit) failures++;
+        stackUsed("a long run()", here - m.deepest, n);
     }
 }
 // A long word of the instruction cache is lost at each point of a loop with DBcc: the pipeline can still hold it
@@ -1002,6 +1002,33 @@ void splitMemory() {
         }
         if (machines[0].hash == machines[1].hash) continue;
         printf("a page with other memory for reads than for writes: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// The first TRAP into pages of which the blocks know nothing yet, at any depth of the stack: it begins again for each page,
+// then the core does it, and calls the Bus for the word behind the handler
+void firstTrap() {
+    for (uint32_t n = 0; n < 4 * 128; n++) {
+        twoMachines(0);
+        for (Machine& m : machines) {
+            Words c = {m, CODE}, v = {m, 0x80}, t = {m, 0x4fffe};
+            v.w(4).w(0xfffe);
+            t.w(0x4e73);                  // rte
+            c.w(0x7201 + (n >> 2) % 127); // moveq #n,d1
+            for (uint32_t i = 0; i < (n & 3); i++) c.w(0x4e71);
+            c.w(0x5381).w(0x66fc); // subq.l #1,d1; bne
+            c.w(0x4e40).w(0x60fe); // trap #0; bra *
+            enter(m, CODE);
+            m.deepest = ~(uintptr_t)0;
+            const uintptr_t here = stackHere();
+            m.mix((uint64_t)m.cpu->run(2500));
+            m.seen();
+            need("a call of the Bus in the first TRAP", m.deepest != ~(uintptr_t)0);
+            if (&m == machines) stackUsed("the first TRAP", here - m.deepest, n);
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("the first TRAP: differs (case %u)\n", n);
         failures++;
         return;
     }
@@ -1314,9 +1341,9 @@ int main(int argc, char** argv) {
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
     if (argc <= 1)
-        interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), everyOpcode(), badWordBehind(),
-            badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(), trapFar(),
-            movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
+        interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
+            badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
+            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

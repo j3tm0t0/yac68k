@@ -4,6 +4,7 @@
 #   make -C tests/baremetal check-without-fpu   # a program without the FPU must not link any of it
 #   make -C tests/baremetal run COMPILER=clang  # Clang (links with arm-none-eabi-g++ for libgcc)
 #   make -C tests/baremetal run MODELS=-DYAC68K_WITH_68020   # with other CPU models in the core
+#   make -C tests/baremetal run OPT=-O0         # with another optimization
 #   make -C tests/baremetal sizes               # sizeof(m68k::Cpu) and the sizes of the core's objects
 YAC68K_DIR := ../..
 include $(YAC68K_DIR)/yac68k.mk
@@ -11,13 +12,14 @@ include $(YAC68K_DIR)/yac68k.mk
 CROSS ?= arm-none-eabi-
 COMPILER ?= gcc
 CXXSTD ?= -std=c++11
+OPT ?= -O2
 QEMU ?= qemu-system-arm
 # CPU models besides the 68000, as -D flags (e.g. -DYAC68K_WITH_68020); each set gets its own build directory
 MODELS ?=
 # (spaces between several flags become nothing: "-DYAC68K_WITH_68020 -DYAC68K_WITH_68030" builds in ...-68020-68030)
 empty :=
 space := $(empty) $(empty)
-BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst $(space),,$(subst -DYAC68K_WITH_,-,$(MODELS)))
+BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst $(space),,$(subst -DYAC68K_WITH_,-,$(MODELS)))$(filter-out -O2,$(OPT))
 
 ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ifeq ($(COMPILER),clang)
@@ -36,7 +38,7 @@ AR := $(CROSS)ar
 
 # -nostdinc keeps the C library's headers out: only the compiler's own freestanding headers (stdint.h, stddef.h)
 # can be included.
-CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreestanding -fno-exceptions -fno-rtti \
+CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) $(OPT) -Wall -Wextra -Werror -ffreestanding -fno-exceptions -fno-rtti \
 	-nostdinc -isystem $(FREESTANDING_INCLUDE) \
 	$(YAC68K_INCLUDES) -I . -DYAC68K_SETJMP_HEADER='"baremetal_setjmp.h"' $(MODELS)
 # Only libgcc (the compiler's helper routines, here 64-bit division) is linked: no libc, no libstdc++.

@@ -235,12 +235,12 @@ bool check030() {
 // A long run() with memory for decoded instructions (Cpu::setBlockMemory()) and one without: the same registers and
 // clocks. Also the stack that the first takes, filled with a pattern before
 const uint32_t kBlockStack = 8 * 1024; // bytes more than without, as in the README
-__attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu) {
+__attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu, int64_t clocks) {
     volatile uint32_t* top;
     __asm__ volatile("mov %0, sp" : "=r"(top));
     volatile uint32_t* p = top - 2 * kBlockStack / 4;
     while (p < top) *p++ = 0x5ac3a53c;
-    cpu.run(1000000);
+    cpu.run(clocks);
     p = top - 2 * kBlockStack / 4;
     while (p < top && *p == 0x5ac3a53c) p++;
     return (uint32_t)(top - p) * 4;
@@ -259,36 +259,53 @@ bool checkBlocks030() {
     static_assert(sizeof kCore == sizeof kLoop, "the same length");
     static unsigned char memory[m68k::Cpu::MIN_BLOCK_MEMORY];
     static m68k::Cpu with(&board), without(&board);
-    bool ok = with.setBlockMemory(memory, sizeof memory);
+    bool ok = true;
     uint32_t most = 0;
-    for (int n = 0; n < 2; n++) {
+    // From n = 2 on: the first TRAP into pages of which the blocks know nothing yet, each time at another depth of the stack
+    static uint16_t trap[] = {
+        0x4ff9, 0x0002, 0x8000, 0x7200, 0x4e71, // lea $28000,a7; moveq #n,d1; nop
+        0x5381, 0x66fc, 0x4e40, 0x60fe,         // subq.l #1,d1; bne to it; trap #0; bra *
+    };
+    for (int n = 0; n < 34; n++) {
+        const uint16_t* const code = n > 1 ? trap : n ? kCore : kLoop;
+        const unsigned words = (n > 1 ? sizeof trap : sizeof kLoop) / 2;
+        trap[3] = (uint16_t)(0x7200 + n);
+        ok = with.setBlockMemory(memory, sizeof memory) && ok;
         uint32_t stack[2] = {0, 0};
         for (int i = 0; i < 2; i++) {
             m68k::Cpu& cpu = i ? without : with;
             board.cpu = &cpu;
             load();
-            for (unsigned k = 0; k < sizeof kLoop / 2; k++) {
-                const uint16_t v = n ? kCore[k] : kLoop[k];
-                board.ram[0x1000 + 2 * k] = (uint8_t)(v >> 8);
-                board.ram[0x1001 + 2 * k] = (uint8_t)v;
+            for (unsigned k = 0; k < words; k++) {
+                board.ram[0x1000 + 2 * k] = (uint8_t)(code[k] >> 8);
+                board.ram[0x1001 + 2 * k] = (uint8_t)code[k];
+            }
+            if (n > 1) { // the handler: RTE in the last word of page 1
+                static const uint8_t kVector[] = {0, 1, 0xff, 0xfe};
+                for (int k = 0; k < 4; k++) board.ram[0x80 + k] = kVector[k];
+                board.ram[0xfffe] = 0x4e;
+                board.ram[0xffff] = 0x73;
             }
             ok = cpu.setModel(m68k::Model::M68030) && ok;
             cpu.setFastPage(false, 0, board.ram, board.ram);
-            cpu.setFastPage(true, 0, board.ram, board.ram);
+            for (int k = 0; k < 3; k++) cpu.setFastPage(true, k, board.ram, board.ram); // the same memory in each
             cpu.reset();
-            stack[i] = runDeep(cpu);
+            stack[i] = runDeep(cpu, n > 1 ? 1500 : 1000000);
         }
         m68k::Registers a, b;
         with.getRegisters(a);
         without.getRegisters(b);
-        ok = ok && with.cycles() == without.cycles() && a.pc == b.pc && a.sr == b.sr && a.d[0] > 1000 &&
+        ok = ok && with.cycles() == without.cycles() && a.pc == b.pc && a.sr == b.sr && (n > 1 || a.d[0] > 1000) &&
              memory[4096] != 0;
         for (int i = 0; i < 8; i++) ok = ok && a.d[i] == b.d[i] && a.a[i] == b.a[i];
         if (stack[0] > stack[1] + most) most = stack[0] - stack[1];
+        if (ok && n > 1 && n < 33) continue;
         semihostPuts(ok ? "68030 blocks ok, stack " : "68030 blocks FAILED, stack ");
         putDec(stack[0]);
         semihostPuts(" bytes, without them ");
         putDec(stack[1]);
+        semihostPuts(", at most more ");
+        putDec(most);
         semihostPuts("\n");
     }
     return ok && most <= kBlockStack;

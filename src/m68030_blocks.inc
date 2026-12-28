@@ -42,8 +42,11 @@ extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
 // it is asked after every instruction then
 #ifdef B3_ALWAYS_TAIL
 #define B3_OR_DEEP
+#define B3_LEAVE_LEARNT
 #else
 #define B3_OR_DEEP || deep(b)
+#define B3_LEAVE_LEARNT                                                                                                \
+    if (deep(b)) B3_TAIL atEnd(B3_PASS)
 #endif
 #if !defined(B3_ALWAYS_TAIL) && ((defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG))
 #define B3_OR_DEEP_NEXT || deep(b)
@@ -82,10 +85,14 @@ extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
         cyc -= over;                                                                                                   \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
-// Before something else is done about the access at a: what is known of its page, and once more
+// Before something else is done about the access at a: what is known of its page, and once more. Nothing has changed since
+// the start of the instruction, and each page is new, so it ends
 #define B3_LEARN(a, what)                                                                                              \
     do {                                                                                                               \
-        if (YAC68K_UNLIKELY(b->learn(c, a, what))) B3_TAIL u->fn(B3_PASS);                                             \
+        if (YAC68K_UNLIKELY(b->learn(c, a, what))) {                                                                   \
+            B3_LEAVE_LEARNT;                                                                                           \
+            B3_TAIL u->fn(B3_PASS);                                                                                    \
+        }                                                                                                              \
     } while (0)
 
 namespace m68k {
@@ -113,7 +120,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     enum { MAXI = 16, MAXL = 12, TABLE = 4096, SEEN = 16384 };
     // Without B3_ALWAYS_TAIL the calls may stay on the stack. deep(): there are STACK bytes of them, so the block has to be
     // left; run() goes on with it at once. Asked wherever the way through the blocks can come by again, and after what
-    // takes much stack. From one time to the next it is at most the instructions of one block.
+    // takes much stack, also before an instruction begins again (B3_LEARN: up to three times for TRAP). So from one time to
+    // the next it is at most the instructions of one block, each once.
     // The stack has to grow to lower addresses
 #ifdef B3_ALWAYS_TAIL
     static YAC68K_ALWAYS_INLINE void bottom(Blocks030*) {}
@@ -2648,6 +2656,7 @@ template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) { RunBlocks030
 #undef B3_ALWAYS_TAIL
 #undef B3_OR_DEEP
 #undef B3_OR_DEEP_NEXT
+#undef B3_LEAVE_LEARNT
 #undef B3_LEAVE_DEEP
 #undef B3_LEARN
 #undef B3_ENTER
