@@ -61,6 +61,12 @@
         cyc -= over;                                                                                                   \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
+// The lines of the host's cache after the first one of a block
+#if defined(__GNUC__) && !defined(B3_NOPRE)
+#define B3_PREFETCH(n) (__builtin_prefetch(reinterpret_cast<const char*>(n) + 64), __builtin_prefetch(reinterpret_cast<const char*>(n) + 128))
+#else
+#define B3_PREFETCH(n) (void)0
+#endif
 #ifdef YAC68K_COUNTS030
 #define B3_COUNT(n) (void)yac68kCounts030[n]++
 #define B3_ADD(n, v) (void)(yac68kCounts030[n] += (uint64_t)(v))
@@ -273,20 +279,6 @@ void yac68kPrintBlocks030() {
 namespace m68k {
 namespace detail {
 
-// What fetchMiss020() needs of the page of addr, if its long words need no more than a look at the host's memory
-template <int MODEL> void Core<MODEL>::learnCode030(uint32_t addr) {
-    codeKey_ = 0;
-    if ((tt0_ | tt1_) & TT_E) return;
-    int waits = 0;
-    unsigned cache = 0;
-    const uint8_t* const p = hostCycle(addr & busMask() & ~3u, 4, fcProg(), false, waits, cache);
-    if (!p || cache >> 2 == 2 || waits > 250) return; // a burst: the general way
-    codeHost_ = p - (addr & 0xfffc);
-    codeWaits_ = (uint8_t)waits;
-    codeFill_ = (cache & 3) != 2;
-    codeKey_ = (addr >> 16) + 1 + ((uint32_t)sflag_ << 16);
-}
-
 template <int MODEL> struct Core<MODEL>::Blocks030 {
     struct Uop;
     typedef void (*Fn)(B3_ARGS);
@@ -344,7 +336,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     Block* cur_;
     uint64_t bits_;  // of f, without the misses
     uint32_t gen_, fc_;
-    uint32_t codeKey_;
+    uint32_t codeKey_; // the page of cur_ (and S), 0: none
+    const uint8_t* codeHost_;
     uint32_t miss_; // the long words of cur_ that are not in the cache, when it was looked at last
     uint8_t odd_;
     uint8_t mode_; // of the operand for rdBus(), stBus()
@@ -372,7 +365,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     Block nowhere_;
     uint32_t table_[TABLE];
     uint8_t seen_[SEEN];
-    Page pages_[2][2][FAST_PAGES]; // S, write
+    Page pages_[2][3][FAST_PAGES]; // S; read, write, instruction fetch
 
     static void make(Core* c) {
         const uintptr_t at = ((uintptr_t)c->blockMemory_ + 63) & ~(uintptr_t)63;
@@ -407,7 +400,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
 
     YAC68K_NOINLINE bool newConfig(Core* c) {
         if (serial_[c->sflag_] != c->mapSerial_) {
-            for (int w = 0; w < 2; w++) {
+            for (int w = 0; w < 3; w++) {
                 for (int i = 0; i < FAST_PAGES; i++) {
                     Page& p = pages_[c->sflag_][w][i];
                     p.host = nullptr;
@@ -415,7 +408,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
                     for (int n = 0; n < 3; n++) {
                         int waits = 0;
                         unsigned cache = 0;
-                        uint8_t* const h = c->hostCycle((uint32_t)i << 16, 1 << n, c->fcData(), w != 0, waits, cache);
+                        uint8_t* const h = c->hostCycle((uint32_t)i << 16, 1 << n, w == 2 ? c->fcProg() : c->fcData(), w == 1, waits, cache);
                         if (!h || waits > 250) {
                             p.host = nullptr;
                             break;
@@ -451,13 +444,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->atcBad_ || (c->tc_ & TC_E) ||
                ((c->tt0_ | c->tt1_) & TT_E);
     }
-    bool newPage(Core* c, uint32_t pc) {
-        const uint32_t page = (pc >> 16) + 1 + ((uint32_t)c->sflag_ << 16);
-        if (c->codeKey_ != page) c->learnCode030(pc);
-        if (c->codeKey_ != page) return false;
-        codeKey_ = page;
-        bits_ = (uint64_t)c->codeWaits_ << 32 | (c->dataCacheOn() ? (uint64_t)DATA : 0) |
-                (icache_ && c->codeFill_ && !(cacr_ & 2) ? (uint64_t)FILL : 0);
+    YAC68K_NOINLINE bool newPage(Core* c, uint32_t pc) {
+        if (pc >> 24) return false;
+        const Page& p = pages_[s_][2][pc >> 16];
+        if (!p.host || (p.kind & BURST)) return false; // a burst: the general way
+        codeKey_ = (pc >> 16) + 1 + ((uint32_t)s_ << 16);
+        codeHost_ = p.host;
+        bits_ = (uint64_t)p.w[2] << 32 | (c->dataCacheOn() ? (uint64_t)DATA : 0) |
+                (icache_ && !(p.kind & NO_FILL) && !(cacr_ & 2) ? (uint64_t)FILL : 0);
         return true;
     }
 
@@ -532,6 +526,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     // Whether the pipeline would get the words of n; the bits of f for it
     YAC68K_ALWAYS_INLINE bool verify(Core* c, Block* n, uint64_t& f) {
         B3_RUN;
+        B3_PREFETCH(n);
         const uint32_t page = (n->key >> 16) + 1 + ((uint32_t)s_ << 16);
         if (YAC68K_UNLIKELY(codeKey_ != page) && !newPage(c, n->key)) return false;
         if (YAC68K_LIKELY(n->gen == gen_)) {
@@ -541,7 +536,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             codeLen_ = 0;
             return true;
         }
-        const uint8_t* const host = c->codeHost_ + (n->key & 0xfff0);
+        const uint8_t* const host = codeHost_ + (n->key & 0xfff0);
         codeLo_ = (uintptr_t)host + 4 * (uintptr_t)n->lead() - 3;
         codeLen_ = 4 * (uintptr_t)(n->longs - n->lead()) + 3;
         if (icache_) {
@@ -2271,7 +2266,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         n->first = (uint8_t)(pc >> 1 & 7);
         n->entry = (uint16_t)((n->first & 1 ? 3 : 1) << n->lead());
         // The words as the pipeline would get them now
-        const uint8_t* const host = c->codeHost_ + (pc & 0xfff0);
+        const uint8_t* const host = codeHost_ + (pc & 0xfff0);
         const DirectCache<16, 4>& i = c->cache_.c030.inst;
         unsigned longs = (0x10000 - (pc & 0xfffc)) / 4;
         if (longs > MAXL) longs = MAXL;
@@ -2420,6 +2415,7 @@ template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) { RunBlocks030
 #undef B3_NEXT
 #undef B3_WROTE
 #undef B3_COUNT
+#undef B3_PREFETCH
 #undef B3_KIND
 #undef B3_WHY
 #undef B3_WHYA

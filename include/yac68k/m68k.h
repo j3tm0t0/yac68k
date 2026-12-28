@@ -1095,22 +1095,16 @@ public:
     static constexpr int ATC_HINTS = 64;
     uint8_t atcHint_[ATC_HINTS] = {};
     // 68030, decoded blocks (src/m68030_blocks.inc; a prototype): the memory that the program gave, what is in it, and a
-    // number that changes with whatever forgetXlat() is called for. codeKey_: the page (and FC2) of the last instruction
-    // fetch from a fast page that needs no translation, codeHost_ its memory, codeWaits_ the wait states of a long word
-    // (with the clock of an asynchronous cycle), codeFill_: such a long word goes into the cache. 0: none
+    // number that changes with whatever forgetXlat() is called for
     void* blockMemory_ = nullptr;
     size_t blockSize_ = 0;
     void* blocks_ = nullptr;
-    const uint8_t* codeHost_ = nullptr;
-    uint32_t mapSerial_ = 1, codeKey_ = 0;
+    uint32_t mapSerial_ = 1;
     uint32_t cacheSerial_ = 0; // changes when entries of the instruction cache are cleared or set, other than by a fetch
-    uint8_t codeWaits_ = 0;
-    bool codeFill_ = false;
     bool setBlockMemory(void* memory, size_t size) {
         blockMemory_ = memory;
         blockSize_ = size;
         blocks_ = nullptr;
-        codeKey_ = 0;
         return true;
     }
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two

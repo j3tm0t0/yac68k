@@ -1194,7 +1194,6 @@ void CpuCore::updateTranslate060() {
 
 void CpuCore::forgetXlat() {
     mapSerial_++;
-    codeKey_ = 0;
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
     if (is040(model_)) unit040_->forgetXlat();
