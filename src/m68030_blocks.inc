@@ -769,7 +769,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const uint16_t curOp = c->curOp_;
         const uint32_t flags[4] = {c->snapFlags_[1], c->snapFlags_[2], c->snapFlags_[3], c->snapFlags_[4]};
         if (k.an) *k.an -= k.by;
-        (void)open(c, k.u, k.cyc, b, k.f, k.write && !k.both);
+        // (without FILL: the cache has them already, and may have been cleared since)
+        (void)open(c, k.u, k.cyc, b, k.f & ~(uint64_t)FILL, k.write && !k.both);
         b->indexed(c);
         if (k.an) *k.an += k.by;
         if (k.write)

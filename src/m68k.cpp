@@ -489,7 +489,7 @@ template <int MODEL> int stepCore(Core<MODEL>* c) {
         c->aborted();
         return (int)(c->cycles_ - start);
     }
-    if (MODEL == 3 && c->blocks_) c->blocks_->fault = nullptr; // of a callback that has left run() with longjmp()
+    if (MODEL == 3 && c->blocks_ && c->blocks_->fault) c->blocks_->fault(c); // (as in Core::run())
     c->execOne();
     return (int)(c->cycles_ - start);
 }

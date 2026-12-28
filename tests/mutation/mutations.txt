@@ -10278,6 +10278,8 @@
 
 [68030 blocks: a bus error in a direct call finds the state of the instruction before]
 - if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
+- group0(2, addr, write, fc);
++ group0(2, addr, write, fc);
 @ m68030/blocks_test
 
 [68030 blocks: a callback that ends a block in a direct read: without what the read leaves]
@@ -10404,13 +10406,13 @@
 @ m68030/blocks_test
 
 [68030 blocks: run() takes a bus error for that of a direct call that a callback has left with longjmp()]
-- if (MODEL == 3 && blocks_) blocks_->fault = nullptr;
+- if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
 - if (start >
 + if (start >
 @ m68030/blocks_test
 
 [68030 blocks: step() takes a bus error for that of a direct call that a callback has left with longjmp()]
-- if (MODEL == 3 && c->blocks_) c->blocks_->fault = nullptr;
+- if (MODEL == 3 && c->blocks_ && c->blocks_->fault) c->blocks_->fault(c);
 @ m68030/blocks_test
 
 [68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]

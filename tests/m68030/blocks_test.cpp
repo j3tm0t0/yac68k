@@ -1100,7 +1100,7 @@ void operands() {
             enter(m, CODE);
             (void)m.cpu->run(3000);
             for (uint32_t i = 0; i < 72; i++) {
-                m.badPage = i / 12 == 1 ? 0x50100 : 0xffffffff;
+                m.badPage = i / 12 == 1 ? i % 2 ? 0x50100 : 0x50000 : 0xffffffff;
                 m.onceAt = behind;
                 m.once = i % 6 == 0 ? i / 12 : 0;
                 m.mix((uint64_t)m.cpu->run(1 + (n + i * 7) % 90));
@@ -1116,16 +1116,15 @@ void operands() {
 // The callback of such an operand leaves run() with longjmp(). A bus error of the next step(), reset() or run() is that
 // of its own access then
 void leaveCall() {
-    static const uint16_t kCode[] = {0x1018, 0x3100, 0x10d9, 0x12d8}; // reads, writes, both
-    for (uint32_t n = 0; n < 4 * 3; n++) {
+    static const uint16_t kCode[] = {0x1018, 0x3100, 0x10d9, 0x12d8, 0x4210}; // reads, writes, both
+    for (uint32_t n = 0; n < 5 * 5; n++) {
         twoMachines(0);
         for (Machine& m : machines) {
             Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
             v.w(0).w(0x3000);
             h.w(0x5287).w(0x60fc); // addq.l #1,d7; bra
-            c.w(0x41f9).w(5).w(0x120).w(0x43f8).w(0x2010).w(0x5280).w(kCode[n % 4]).w(0x5281);
-            c.w(0x1410).w(
-                0x60ec); // (a0)+, -(a0) or (a1) and (a0) with a word of kCode; move.b (a0),d2; bra to the start
+            c.w(0x41f9).w(5).w(0x120).w(0x43f8).w(0x2010).w(0x5280).w(kCode[n % 5]).w(0x5281);
+            c.w(0x4e71).w(0x1410).w(0x60ea); // the word of kCode; addq.l #1,d1; nop; move.b (a0),d2; bra to the start
             need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
             m68k::BusClass k;
             k.portWidth = 16;
@@ -1136,21 +1135,22 @@ void leaveCall() {
             m.once = 6;
             if (setjmp(m.out) == 0) (void)m.cpu->run(2000);
             need("the callback has left run()", m.once == 0);
-            if (n / 4 == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
+            if (n / 5 == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
             m68k::Registers g;
             m.cpu->getRegisters(g);
             m.mix(g.pc), m.mix(g.a[0]), m.mix(g.a[1]), m.mix(g.sr), m.mix(m.cpu->cycles());
-            if (n / 4 == 2) {
+            if (n / 5 == 2) {
                 m.badPage = 0;
                 m.map(0, false, false);
                 m.cpu->reset();
             }
             m.badPage = 0x50100;
-            for (int i = 0; i < 9; i++) m.mix(n / 4 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
+            if (n / 5 >= 3) m.map(0, false, false), m.badPage = CODE; // the next prefetch
+            for (int i = 0; i < 9; i++) m.mix(n / 5 % 3 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
             m.seen();
         }
-        if (machines[0].hash == machines[1].hash && !memcmp(machines[0].ram, machines[1].ram, RAM))
-            continue; // the frame
+        // The frame too
+        if (machines[0].hash == machines[1].hash && !memcmp(machines[0].ram, machines[1].ram, RAM)) continue;
         printf("a callback that leaves run(): differs (case %u)\n", n);
         failures++;
         return;
