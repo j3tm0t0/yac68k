@@ -718,14 +718,14 @@ void testExceptionalOperand() {
     set(fpu, 3, kLargest);
     runWord(fpu, 0x6400 | 3 << 7, data); // to single precision
     CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x7fff, kOne}), 1);
-    // FMOVECR: the constant, as the inexact result or, after an overflow, before it was made to fit
+    // FMOVECR: the constant, as the inexact result; one above the range of the precision does not overflow
     writeControl(fpu, 0, 0, 0);
     runWord(fpu, 0x5c00); // pi
     CHECK_EQ(equal(fpu.exceptionalOperand(), stateOf(fpu).fp[0]), 1);
     writeControl(fpu, 0x1040, 0, 0); // single precision
     runWord(fpu, 0x5c39);            // 10^64
-    CHECK_EQ(fpu.pendingException(), kVectorOverflow);
-    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x3fff + 212 - 0x6000 + 0x8000, 0xc2781f49ffcfa6d5ULL}), 1);
+    CHECK_EQ(fpu.pendingException(), kNoException);
+    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x40d3, 0xc2781f0000000000ULL}), 1);
     fpu.reset();
     CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x7fff, ~(uint64_t)0}), 1);
 }

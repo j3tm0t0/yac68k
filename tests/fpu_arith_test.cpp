@@ -464,8 +464,8 @@ void testConstants() {
     CHECK_EQ(c.exc, 0);
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c235ULL);
     CHECK_EQ(c.exc, kInex2);
-    CHECK_X(romConstant(c, 0x0b), 0x3ffd, 0x9a209a84fbcff799ULL); // log10(2)
-    CHECK_X(romConstant(c, 0x0c), 0x4000, 0xadf85458a2bb4a9bULL); // e
+    CHECK_X(romConstant(c, 0x0b), 0x3ffd, 0x9a209a84fbcff798ULL); // log10(2): 0.56 more, but not in the ROM
+    CHECK_X(romConstant(c, 0x0c), 0x4000, 0xadf85458a2bb4a9aULL); // e: 0.69 more
     CHECK_X(romConstant(c, 0x0d), 0x3fff, 0xb8aa3b295c17f0bcULL); // log2(e)
     CHECK_X(romConstant(c, 0x0e), 0x3ffd, 0xde5bd8a937287195ULL); // log10(e)
     CHECK_X(romConstant(c, 0x30), 0x3ffe, 0xb17217f7d1cf79acULL); // ln(2)
@@ -474,6 +474,73 @@ void testConstants() {
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fda0000000000ULL);
     c = ctx(kToPlusInfinity, kDouble);
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c800ULL);
+}
+
+// What a real MC68882 gave (#330) where the exact constant, rounded into the range of the precision, is something else
+void testMeasuredConstants() {
+    const struct {
+        int offset;
+        Precision precision;
+        Rounding rounding;
+        uint16_t signExp;
+        uint64_t mant;
+    } kMeasured[] = {
+        {0x0b, kExtended, kToNearest, 0x3ffd, 0x9a209a84fbcff798ULL},
+        {0x0c, kExtended, kToNearest, 0x4000, 0xadf85458a2bb4a9aULL},
+        {0x0e, kExtended, kToNearest, 0x3ffd, 0xde5bd8a937287195ULL},
+        {0x0e, kExtended, kToZero, 0x3ffd, 0xde5bd8a937287195ULL},
+        {0x0e, kExtended, kToMinusInfinity, 0x3ffd, 0xde5bd8a937287195ULL},
+        {0x0e, kExtended, kToPlusInfinity, 0x3ffd, 0xde5bd8a937287195ULL},
+        {0x39, kSingle, kToNearest, 0x40d3, 0xc2781f0000000000ULL},
+        {0x3a, kSingle, kToNearest, 0x41a8, 0x93ba480000000000ULL},
+        {0x3b, kSingle, kToNearest, 0x4351, 0xaa7eec0000000000ULL},
+        {0x3c, kSingle, kToNearest, 0x46a3, 0xe319a10000000000ULL},
+        {0x3d, kSingle, kToNearest, 0x4d48, 0xc976760000000000ULL},
+        {0x3e, kSingle, kToNearest, 0x5a92, 0x9e8b3b0000000000ULL},
+        {0x3f, kSingle, kToNearest, 0x7525, 0xc460520000000000ULL},
+        {0x39, kSingle, kToZero, 0x40d3, 0xc2781f0000000000ULL},
+        {0x3a, kSingle, kToZero, 0x41a8, 0x93ba470000000000ULL},
+        {0x3b, kSingle, kToZero, 0x4351, 0xaa7eeb0000000000ULL},
+        {0x3c, kSingle, kToZero, 0x46a3, 0xe319a00000000000ULL},
+        {0x3d, kSingle, kToZero, 0x4d48, 0xc976750000000000ULL},
+        {0x3e, kSingle, kToZero, 0x5a92, 0x9e8b3b0000000000ULL},
+        {0x3f, kSingle, kToZero, 0x7525, 0xc460520000000000ULL},
+        {0x39, kSingle, kToMinusInfinity, 0x40d3, 0xc2781f0000000000ULL},
+        {0x3a, kSingle, kToMinusInfinity, 0x41a8, 0x93ba470000000000ULL},
+        {0x3b, kSingle, kToMinusInfinity, 0x4351, 0xaa7eeb0000000000ULL},
+        {0x3c, kSingle, kToMinusInfinity, 0x46a3, 0xe319a00000000000ULL},
+        {0x3d, kSingle, kToMinusInfinity, 0x4d48, 0xc976750000000000ULL},
+        {0x3e, kSingle, kToMinusInfinity, 0x5a92, 0x9e8b3b0000000000ULL},
+        {0x3f, kSingle, kToMinusInfinity, 0x7525, 0xc460520000000000ULL},
+        {0x39, kSingle, kToPlusInfinity, 0x40d3, 0xc278200000000000ULL},
+        {0x3a, kSingle, kToPlusInfinity, 0x41a8, 0x93ba480000000000ULL},
+        {0x3b, kSingle, kToPlusInfinity, 0x4351, 0xaa7eec0000000000ULL},
+        {0x3c, kSingle, kToPlusInfinity, 0x46a3, 0xe319a10000000000ULL},
+        {0x3d, kSingle, kToPlusInfinity, 0x4d48, 0xc976760000000000ULL},
+        {0x3e, kSingle, kToPlusInfinity, 0x5a92, 0x9e8b3c0000000000ULL},
+        {0x3f, kSingle, kToPlusInfinity, 0x7525, 0xc460530000000000ULL},
+        {0x3c, kDouble, kToNearest, 0x46a3, 0xe319a0aea60e9000ULL},
+        {0x3d, kDouble, kToNearest, 0x4d48, 0xc976758681751000ULL},
+        {0x3e, kDouble, kToNearest, 0x5a92, 0x9e8b3b5dc53d6000ULL},
+        {0x3f, kDouble, kToNearest, 0x7525, 0xc46052028a209800ULL},
+        {0x3c, kDouble, kToZero, 0x46a3, 0xe319a0aea60e9000ULL},
+        {0x3d, kDouble, kToZero, 0x4d48, 0xc976758681750800ULL},
+        {0x3e, kDouble, kToZero, 0x5a92, 0x9e8b3b5dc53d5800ULL},
+        {0x3f, kDouble, kToZero, 0x7525, 0xc46052028a209000ULL},
+        {0x3c, kDouble, kToMinusInfinity, 0x46a3, 0xe319a0aea60e9000ULL},
+        {0x3d, kDouble, kToMinusInfinity, 0x4d48, 0xc976758681750800ULL},
+        {0x3e, kDouble, kToMinusInfinity, 0x5a92, 0x9e8b3b5dc53d5800ULL},
+        {0x3f, kDouble, kToMinusInfinity, 0x7525, 0xc46052028a209000ULL},
+        {0x3c, kDouble, kToPlusInfinity, 0x46a3, 0xe319a0aea60e9800ULL},
+        {0x3d, kDouble, kToPlusInfinity, 0x4d48, 0xc976758681751000ULL},
+        {0x3e, kDouble, kToPlusInfinity, 0x5a92, 0x9e8b3b5dc53d6000ULL},
+        {0x3f, kDouble, kToPlusInfinity, 0x7525, 0xc46052028a209800ULL},
+    };
+    for (const auto& t : kMeasured) {
+        Context c = ctx(t.rounding, t.precision);
+        CHECK_X(romConstant(c, t.offset), t.signExp, t.mant);
+        CHECK_EQ(c.exc, t.offset == 0x0e ? 0 : kInex2);
+    }
 }
 
 // Three long words of packed decimal
@@ -774,7 +841,7 @@ void testLogarithms() {
     } kConstants[] = {{logn(c, two), romConstant(d, 0x30)},
                       {lognp1(c, one), romConstant(d, 0x30)},
                       {logn(c, fromInteger(10)), romConstant(d, 0x31)},
-                      {m68k::fpu::log10(c, two), romConstant(d, 0x0b)},
+                      {m68k::fpu::log10(c, two), ext(0x3ffd, 0x9a209a84fbcff799ULL)}, // (the ROM has less)
                       {m68k::fpu::log2(c, fromInteger(10)), ext(0x4000, 0xd49a784bcd1b8afeULL)},
                       {m68k::fpu::atan(c, one), ext(0x3ffe, 0xc90fdaa22168c235ULL)}};
     for (const auto& t : kConstants) CHECK_X(t.result, t.expected.signExp, t.expected.mant);
@@ -1021,23 +1088,19 @@ void testChoices() {
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c234ULL);
     CHECK_EQ(c.exc, kInex2);
 
-    // OVFL after FMOVECR
-    c = ctx(kToNearest, kSingle);
-    CHECK_X(romConstant(c, 0x3f), 0x7fff, 0);
-    CHECK_EQ(c.exc & kOvfl, kOvfl);
     // The last power in the range of single and double precision, and the first one outside
     c = ctx(kToZero, kSingle);
     CHECK_X(romConstant(c, 0x38), 0x4069, 0x9dc5ad0000000000ULL);
     CHECK_EQ(c.exc, kInex2);
     c.exc = 0;
-    CHECK_X(romConstant(c, 0x39), 0x407e, 0xffffff0000000000ULL);
-    CHECK_EQ(c.exc, kOvfl | kInex2);
+    CHECK_X(romConstant(c, 0x39), 0x40d3, 0xc2781f0000000000ULL);
+    CHECK_EQ(c.exc, kInex2);
     c = ctx(kToZero, kDouble);
     CHECK_X(romConstant(c, 0x3b), 0x4351, 0xaa7eebfb9df9d800ULL);
     CHECK_EQ(c.exc, kInex2);
     c.exc = 0;
-    CHECK_X(romConstant(c, 0x3c), 0x43fe, 0xfffffffffffff800ULL);
-    CHECK_EQ(c.exc, kOvfl | kInex2);
+    CHECK_X(romConstant(c, 0x3c), 0x46a3, 0xe319a0aea60e9000ULL);
+    CHECK_EQ(c.exc, kInex2);
 
     // Undefined offsets
     c = ctx();
@@ -1216,6 +1279,7 @@ int main() {
     testSingle();
     testConditions();
     testConstants();
+    testMeasuredConstants();
     testPacked();
     testPackedHard();
     testExponential();

@@ -98,6 +98,9 @@ U128 decimalInteger(const Number& s, int p) {
 
 } // namespace
 
+// Rounded as an MC68882 does it (measured, #330): to the bits of the selected precision, with the exponent of the
+// extended format, so that no constant overflows (UM 4-70: OVFL is cleared). Its ROM has less of some constants than
+// they have: log10(2) and e are below the middle of two extended numbers, log10(e) is an extended number
 Extended romConstant(Context& c, int offset) {
     static const struct {
         uint8_t offset;
@@ -108,8 +111,13 @@ Extended romConstant(Context& c, int offset) {
     };
     for (const auto& k : kConstants) {
         if (k.offset == offset) {
-            const U128 m = {k.high, k.low};
-            return finish(c, c.precision, false, k.exp + kBias, m);
+            const bool below = offset == 0x0b || offset == 0x0c;
+            const U128 m = {k.high, below ? 1 : offset == 0x0e ? 0 : k.low};
+            const int bits = c.precision == kSingle ? 24 : c.precision == kDouble ? 53 : 64;
+            int exp = k.exp + kBias;
+            const uint64_t mant = roundMantissa(c.rounding, bits, false, exp, m);
+            if (m.lo || mant != m.hi) c.exc |= kInex2;
+            return pack(false, exp, mant);
         }
     }
     return zero(false); // 0.0 at offset 0x0f, and undefined offsets

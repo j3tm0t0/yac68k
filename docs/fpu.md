@@ -497,9 +497,9 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Results of FSGLMUL and FSGLDIV below the normalized numbers | UM 4-15: extended precision mantissa; UM 6-11: rounded to the selected precision | rounded as extended precision |
 | Largest number after an overflow of FSGLMUL or FSGLDIV | "largest magnitude number", with an extended precision exponent (UM 6-9) | that of extended precision, with a mantissa of 64 ones |
 | Equation of the condition UGE | UM 4-10 and PRM Table 3-23 print "NAN or Z or N", which is ULE; the equation of NLT has "not N" | NAN or Z or not N |
-| Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | the exact constant, rounded once with the selected mode and precision; INEX2 if that is inexact, also in extended precision |
-| OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | set |
-| Undefined offsets of FMOVECR | reserved, "may be different on various mask sets" (UM 4-71); PRM 5-84: 0.0 in the software for the MC68040 | 0.0 |
+| Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | as measured on an MC68882: the exact constant, rounded once with the selected mode and precision, INEX2 if that is inexact, also in extended precision; but $0B (log10(2)) and $0C (e) are rounded down to nearest in extended precision, and $0E (log10(e)) is exact there |
+| OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | cleared; the mantissa is rounded to the precision, the exponent stays (measured on an MC68882) |
+| Undefined offsets of FMOVECR | reserved, "may be different on various mask sets" (UM 4-71); PRM 5-84: 0.0 in the software for the MC68040 | 0.0 (the measured MC68882 gives other values) |
 | k-factor up to 0 that asks for more than 17 digits | not stated | 17 digits, OPERR not set |
 | k-factor up to 0, and the number is smaller than the last digit asked for | not stated | rounded there as well, to 0 or 1 unit |
 | k-factor above 17 for zero, infinity or a NAN | "set if the k-factor > +17" (UM 4-65), no exception named | OPERR set |

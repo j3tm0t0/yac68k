@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+### Emulated behaviour
+
+- MC68881 and MC68882, FMOVECR as measured on a real MC68882: 10^64 and larger constants in single precision, and 10^512 and
+  larger in double precision, keep their exponent with the mantissa rounded, and set INEX2 but not OVFL. In extended
+  precision, log10(2) and e rounded to nearest end in a bit less, and log10(e) is exact, without INEX2 (#330).
+
 ## 1.3.0 (2026-12-28)
 
 The 68060 gets faster, most of all with memory that the program gives it, and its branches take other clocks.
