@@ -30,7 +30,8 @@ public:
 
 const uint32_t CODE = 0x1000, BOUNDS = 0x2000, STACK = 0x8000, HANDLER = 0x3000;
 
-// The CCR after CMP2 or CHK2 (A0),D1 or A1; the CCR in the stacked SR if CHK2 traps
+// The CCR after CMP2 or CHK2 (A0),D1 or A1. CHK2 has to trap if C is set (in the stacked SR), and nothing else traps:
+// -1 if not
 int run(Ram& bus, m68k::Cpu& cpu, const cmp2_measured::Table& t, bool chk2, uint32_t lo, uint32_t hi, uint32_t v,
         uint16_t ccr) {
     const int bytes = 1 << t.size;
@@ -58,8 +59,11 @@ int run(Ram& bus, m68k::Cpu& cpu, const cmp2_measured::Table& t, bool chk2, uint
     cpu.setRegisters(r);
     cpu.step();
     cpu.getRegisters(r);
-    if (r.pc == HANDLER) return bus.read16(r.ssp, 5) & 0x1f;
-    return r.pc == CODE + 4 ? r.sr & 0x1f : -1;
+    if (r.pc == HANDLER) {
+        const int sr = bus.read16(r.ssp, 5);
+        return chk2 && (sr & 1) ? sr & 0x1f : -1;
+    }
+    return r.pc == CODE + 4 && !(chk2 && (r.sr & 1)) ? r.sr & 0x1f : -1;
 }
 
 void check(m68k::Model model, bool chk2) {

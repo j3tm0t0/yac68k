@@ -356,6 +356,12 @@ bool readsWithin(const Mem& a, const Mem& b, bool relative) {
     return true;
 }
 
+// CMP2 (or CHK2) with an addressing mode that it has
+bool isCmp2(uint16_t op) {
+    const int mode = op >> 3 & 7, reg = op & 7;
+    return (op & 0xf9c0) == 0x00c0 && op < 0x0600 && (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3));
+}
+
 void testOpcodeMap() {
     const bool with30 = has(Model::M68030); // without it, only the exceptions that rule040() names
     if (with30 && !expect("opcode map", "setModel(68030)", cpu30.setModel(Model::M68030))) return;
@@ -413,7 +419,7 @@ void testOpcodeMap() {
                             cpu30.getControlRegisters(c30);
                             cpu40.getControlRegisters(c40);
                             // CMP2: N and V are the 68030's own (tests/m68030/cmp2_test.cpp)
-                            const bool cmp2 = (op & 0xf9c0) == 0x00c0 && op < 0x0600;
+                            const bool cmp2 = isCmp2(op);
                             expect(name, "the 68040 differs from the 68030 (registers)",
                                    memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
                                        a.usp == b.usp && a.ssp == b.ssp &&

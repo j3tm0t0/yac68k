@@ -210,6 +210,12 @@ int rule030(uint16_t op, bool supervisor) {
     return 0;
 }
 
+// CMP2 (or CHK2) with an addressing mode that it has
+bool isCmp2(uint16_t op) {
+    const int mode = op >> 3 & 7, reg = op & 7;
+    return (op & 0xf9c0) == 0x00c0 && op < 0x0600 && (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3));
+}
+
 void testOpcodeMap() {
     if (!has(Model::M68020)) {
         printf("  (the opcode map against the 68020: not in this build)\n");
@@ -254,7 +260,7 @@ void testOpcodeMap() {
                         cpu20.getRegisters(a);
                         cpu30.getRegisters(b);
                         // CMP2: N and V are the 68030's own (cmp2_test)
-                        const bool cmp2 = (op & 0xf9c0) == 0x00c0 && op < 0x0600;
+                        const bool cmp2 = isCmp2(op);
                         bool same = memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
                                     a.usp == b.usp && a.ssp == b.ssp && ((a.sr ^ b.sr) & (cmp2 ? ~0xa : ~0)) == 0 &&
                                     a.pc == b.pc &&
