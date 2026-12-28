@@ -248,7 +248,8 @@ cd build && ctest
 - `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on two machines, with fast pages
   and through the Bus: after each short `run()` the same registers and clocks, then the same saved state and caches, at
   the end the same memory. Pages with a 16-bit port and each value of `cacheInhibit` always take part. On the 68030 (with
-  and without translation), 68EC030, 68020 and 68EC020
+  and without translation), 68EC030, 68020 and 68EC020. Also a long word in a page with a 16-bit port whose translation
+  ends between its two words
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU

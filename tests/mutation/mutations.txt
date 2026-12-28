@@ -9823,13 +9823,27 @@
 @ m68030/host_cycle_test
 
 [68030 speed: a long word on any port is two cycles of a word]
-- return p && c.width == 16 && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
-+ return p && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
+- return p && c.width == 16 && !(a & 3);
++ return p && !(a & 3);
 @ m68030/host_cycle_test
 
 [68030 speed: a misaligned long word on a 16-bit port is two cycles of a word]
-- return p && c.width == 16 && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
-+ return p && c.width == 16 && !(MODEL == 3 && (tc_ & TC_E));
+- return p && c.width == 16 && !(a & 3);
++ return p && c.width == 16;
+@ m68030/host_cycle_test
+
+[68030 speed: two words are read at once from a 16-bit port although the first search cleared TC.E]
+- if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+- chargeCycle(c, 2, false);
++ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && twoWords(p, c, a)) {
++ chargeCycle(c, 2, false);
+@ m68030/host_cycle_test
+
+[68030 speed: two words are written at once to a 16-bit port although the first search cleared TC.E]
+- if (S == 4 && left == 4 && !tables && twoWords(p, c, a)) {
+- chargeCycle(c, 2, true);
++ if (S == 4 && left == 4 && !(MODEL == 3 && (tc_ & TC_E)) && twoWords(p, c, a)) {
++ chargeCycle(c, 2, true);
 @ m68030/host_cycle_test
 
 [68030 speed: a long word read from a 16-bit port is one bus cycle]
