@@ -1,0 +1,524 @@
+// Cpu::setBlockMemory(): run() on the 68030 with memory for decoded instructions does what it does without it. Two CPUs
+// run the same programs, one with the memory and one without it, and everything that can be seen is compared: the calls
+// of the Bus with their clocks and registers, the saved state, the caches and the memory after every run(). So this says
+// nothing about whether the results are right: that is in the other tests.
+//
+// The programs are made by chance: routines with loops, calls, branches both ways and writes into the code, on a map of
+// fast pages and of pages that call the Bus, with random bus classes and values of CACR. The Bus calls all that it may.
+//
+// Arguments: the number of random programs, the first one, and the most clocks of a run() (1: one instruction each)
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <memory>
+#include <new>
+#ifdef XX
+#include <vector>
+#endif
+
+#include "yac68k/m68k.h"
+
+namespace {
+
+struct Random {
+    uint64_t s;
+    explicit Random(uint64_t seed) : s(seed * 0x9e3779b97f4a7c15ull + 1) {}
+    uint32_t next() {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        return (uint32_t)(s >> 33);
+    }
+    uint32_t below(uint32_t n) { return next() % n; }
+    bool oneIn(uint32_t n) { return below(n) == 0; }
+};
+
+const uint32_t RAM = 0x100000; // it repeats in the 16 Mbytes of the fast pages
+const uint32_t CODE = 0x1000, CODE_END = 0x4000, DATA = 0x20000, SSP = 0x2c000, USP = 0x28000;
+
+int failures = 0;
+void need(const char* what, bool ok) {
+    if (ok) return;
+    if (++failures <= 20) printf("%s: failed\n", what);
+}
+
+struct Machine : public m68k::Bus {
+    uint8_t ram[RAM];
+    std::unique_ptr<m68k::Cpu> cpu;
+    alignas(16) unsigned char extension[m68k::Cpu::extensionSize(2)];
+    uint64_t hash = 0;
+#ifdef XX
+    struct L { char t[400]; };
+    std::vector<L> log;
+    void put_(const char* k, uint64_t a, uint64_t b) {
+        m68k::Registers r;
+        cpu->getRegisters(r);
+        L l;
+        int n = snprintf(l.t, 400, "%s %llx %llx cy %llu pc %x sr %x", k, (unsigned long long)a, (unsigned long long)b, (unsigned long long)cpu->cycles(), r.pc, r.sr);
+        for (int i = 0; i < 8; i++) n += snprintf(l.t + n, 400 - n, " %x", r.d[i]);
+        for (int i = 0; i < 7; i++) n += snprintf(l.t + n, 400 - n, " %x", r.a[i]);
+        n += snprintf(l.t + n, 400 - n, " %x %x | %x %x", r.usp, r.ssp, r.prefetch[0], r.prefetch[1]);
+        if (k[0] == 'r') { static m68k::CpuState s; cpu->saveState(s); snprintf(l.t + n, 400 - n, " curOp %x faultPc %x", s.curOp, s.faultPc); }
+        log.push_back(l);
+    }
+#endif
+    uint32_t badPage = 0xffffffff; // accesses to these 256 bytes end with a bus error
+    uint32_t eventEvery = 0;       // each so many calls the Bus does something else too
+    uint32_t calls = 0, eventCount = 0;
+    bool lost = false; // a callback left run() with longjmp()
+
+    void mix(uint64_t v) {
+        hash = (hash ^ v) * 0x9fb21c651e98df25ull;
+        hash ^= hash >> 32;
+    }
+    void mixAll(const void* p, size_t n) {
+        const uint8_t* const b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; i += 4) {
+            uint32_t v = 0;
+            memcpy(&v, b + i, n - i < 4 ? n - i : 4);
+            mix(v);
+        }
+    }
+    void store(uint32_t a, int size, uint32_t v) {
+        for (int i = size - 1; i >= 0; i--, v >>= 8) ram[(a + (uint32_t)i) % RAM] = (uint8_t)v;
+    }
+    void map(uint32_t page, bool read, bool write) {
+        uint8_t* const p = ram + ((page << 16) % RAM);
+        for (int s = 0; s < 2; s++) (void)cpu->setFastPage(s != 0, (int)page, read ? p : nullptr, write ? p : nullptr);
+    }
+    // What a callback may do (README, "Callbacks")
+    void event() {
+        if (!eventEvery || ++calls % eventEvery) return;
+        Random r(++eventCount * 2654435761u + eventEvery);
+        const uint32_t page = r.below(16) | r.below(16) << 4;
+        switch (r.below(8)) {
+        case 0: cpu->addCycles(r.below(30)); break;
+        case 1: cpu->setIPL((int)r.below(8)); break;
+        case 2: cpu->endRun(); break;
+        case 3: map(page, true, r.below(2) != 0); break;
+        case 4: map(page | 2, r.below(2) != 0, r.below(2) != 0); break;
+        case 5: store(CODE + (r.below(CODE_END - CODE) & ~1u), 2, 0x7000 | (r.next() & 0xeff)); break; // a DMA, say
+        case 6: // into the words of the block that runs
+            store((cpu->pc() + 2 * r.below(12) - 8) & ~1u, 2, 0x5280 | (r.next() & 0xe07));
+            break;
+        default:
+            cpu->clearFastPages();
+            for (uint32_t i = 0; i < 256; i++) map(i, (i & 15) != 3, (i & 15) != 3);
+        }
+    }
+    void note(uint32_t a, uint32_t v, int kind, int fc) {
+#ifdef XX
+        put_("bus", (uint64_t)a << 32 | v, kind << 4 | fc);
+#endif
+        mix((uint64_t)a << 32 | v);
+        mix(cpu->cycles() << 8 ^ (uint64_t)(kind << 4 | fc));
+        mix(cpu->pc());
+        m68k::Registers r;
+        cpu->getRegisters(r);
+        mixAll(r.d, sizeof r.d);
+        mixAll(r.a, sizeof r.a);
+        mix((uint64_t)r.usp << 32 | r.ssp);
+        mix((uint64_t)r.pc << 32 | r.sr);
+    }
+    uint32_t get(uint32_t a, int size, int fc) {
+        if ((a & 0xfff00) == badPage) cpu->busError(a, false, fc);
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | ram[(a + (uint32_t)i) % RAM];
+        note(a, v, size, fc);
+        event();
+        return v;
+    }
+    void put(uint32_t a, int size, uint32_t v, int fc) {
+        note(a, v, 8 + size, fc);
+        if ((a & 0xfff00) == badPage) cpu->busError(a, true, fc);
+        store(a, size, v);
+        event();
+    }
+    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)get(a, 1, fc); }
+    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)get(a, 2, fc); }
+    uint32_t read32(uint32_t a, int fc) override { return get(a, 4, fc); }
+    void write8(uint32_t a, uint8_t v, int fc) override { put(a, 1, v, fc); }
+    void write16(uint32_t a, uint16_t v, int fc) override { put(a, 2, v, fc); }
+    void write32(uint32_t a, uint32_t v, int fc) override { put(a, 4, v, fc); }
+    int portWidth(uint32_t a, int) override { return (a >> 16 & 3) == 1 ? 16 : (a >> 16 & 3) == 2 ? 8 : 32; }
+    bool cacheInhibit(uint32_t a, int) override { return (a >> 17 & 1) != 0; }
+    int interruptAck(int) override {
+        cpu->setIPL(0);
+        return -1;
+    }
+
+    void fresh(void* memory, size_t size) {
+        cpu.reset(new m68k::Cpu(this));
+        hash = 0;
+        calls = eventCount = eventEvery = 0;
+        badPage = 0xffffffff;
+        need("setModel()", cpu->setModel(m68k::Model::M68030));
+        need("setBlockMemory()", cpu->setBlockMemory(memory, size));
+    }
+    // Everything that can be seen between two calls of run()
+    void seen() {
+        static m68k::CpuState s;
+        static m68k::Cache030State k;
+        memset(static_cast<void*>(&s), 0, sizeof s);
+        memset(static_cast<void*>(&k), 0, sizeof k);
+        cpu->saveState(s);
+        need("saveCache030State()", cpu->saveCache030State(k));
+        if (getenv("LOOSE")) s.curOp = 0, s.faultPc = 0; // XX
+        mixAll(&s, sizeof s);
+        mixAll(&k, sizeof k);
+    }
+};
+
+Machine machines[2]; // 0 has the memory
+alignas(16) unsigned char memory[2 << 20];
+
+// ---------------------------------------------------------------- programs
+
+struct Program {
+    Machine& m;
+    Random& r;
+    uint32_t p = CODE;
+    uint32_t entry[256];
+    uint32_t entries = 0;
+
+    Program(Machine& machine, Random& random) : m(machine), r(random) {}
+    void w(uint32_t v) { m.store(p, 2, v), p += 2; }
+    uint32_t dn() { return r.below(8); }
+    uint32_t an() { return r.below(7); } // not the stack pointer
+    // An instruction with the operand size in bits 7-6 or elsewhere, and an effective address
+    void ea(uint32_t base, bool alterable) {
+        const uint32_t reg = an();
+        switch (r.below(alterable ? 8 : 12)) {
+        case 0: case 1: w(base | 0x10 | reg); break;
+        case 2: case 3: w(base | 0x18 | reg); break;
+        case 4: w(base | 0x20 | reg); break;
+        case 5: w(base | 0x28 | reg), w((r.next() & 0x3e) - 16); break;
+        case 6: w(base | 0x30 | reg), w(dn() << 12 | (r.next() & 0x61e) | (r.oneIn(8) ? 0x800 : 0)); break;
+        case 7: w(base | 0x39), w(r.below(4)), w(CODE + (r.next() & 0x3ffe)); break;
+        case 8: w(base | 0x3a), w((r.next() & 0x3e) - 16); break;
+        case 9: w(base | 0x3b), w(dn() << 12 | (r.next() & 0x1e)); break;
+        case 10: w(base | 0x38), w(CODE + (r.next() & 0x3ffe)); break;
+        default: w(base | dn());
+        }
+    }
+    void instruction() {
+        static const uint32_t kMove[3] = {0x1000, 0x3000, 0x2000};
+        const uint32_t d = dn(), e = dn(), z = r.below(3), size = z << 6, quick = r.next() & 0xf00, move = kMove[z];
+        switch (r.below(50)) {
+        case 0: w(0x7000 | d << 9 | (r.next() & 255)); break;                            // MOVEQ
+        case 1: w(0x5000 | quick | size | e); break;                                     // ADDQ, SUBQ
+        case 2: w(0x5048 | quick | an()); break;
+        case 3: w(0xd000 | d << 9 | size | e); break;                                    // ADD, SUB, CMP, AND, OR
+        case 4: w(0x9000 | d << 9 | size | e); break;
+        case 5: w(0xb000 | d << 9 | size | e); break;
+        case 6: w(0xc000 | d << 9 | size | e); break;
+        case 7: w(0x8000 | d << 9 | size | e); break;
+        case 8: w(0xe000 | quick | size | (r.next() & 0x38) | e); break;                 // shifts
+        case 9: w(0xe000 | quick | size | (r.next() & 0x18) | e); break;
+        case 10: case 11: case 12: case 13: ea(move | d << 9, false); break;             // MOVE to Dn
+        case 14: case 15: case 16: w(move | an() << 9 | (2 + r.below(3)) << 6 | dn()); break; // to memory
+        case 17: w(move | an() << 9 | 0x140 | d), w((r.next() & 0x3e) - 16); break;
+        case 18: w(move | an() << 9 | 0x180 | d), w(e << 12 | (r.next() & 0x1e)); break;
+        case 19: case 20: w(move | an() << 9 | 0xd8 | an()); break;                      // MOVE (An)+,(An)+
+        case 21: w(move | an() << 9 | 0xa8 | an()), w(r.next() & 0x1e); break;
+        case 22: ea(0xd000 | d << 9 | size, false); break;
+        case 23: ea(0x9000 | d << 9 | size, false); break;
+        case 24: ea(0xb000 | d << 9 | size, false); break;
+        case 25: ea(0xc000 | d << 9 | size, false); break;
+        case 26: ea(0x4a00 | size, true); break;                                         // TST
+        case 27: ea(0x5000 | quick | size, true); break;
+        case 28: ea(0xd100 | d << 9 | size, true); break;                                // ADD Dn,<ea>
+        case 29: ea(0x4200 | size, true); break;                                         // CLR
+        case 30: w(0x41e8 | an() << 9 | an()), w(r.next() & 0x3e); break;                // LEA
+        case 31: {
+            static const uint32_t kImmediate[6] = {0x0c00, 0x0200, 0x0600, 0x0400, 0, 0x0a00};
+            w(kImmediate[r.below(6)] | size | e);
+            if (z == 2) w(r.below(3) ? 0 : r.next());
+            w(r.next());
+            break;
+        }
+        case 32: w(0x203c | d << 9), w(r.next()), w(r.next()); break;
+        case 33: w(0x4840 | e); break;                                                   // SWAP
+        case 34: w(0x4880 | (r.next() & 0x40) | e); break;                               // EXT
+        case 35: w(0x48e7), w(r.next() & r.next()); break;                               // MOVEM
+        case 36: w(0x4cdf), w(r.next() & r.next() & 0x7fff); break;
+        case 37:
+            if (r.below(2)) w(0x4e7b), w(0x0002); // MOVEC D0,CACR
+            else w(0x4e71);
+            break;
+        case 38: w(0x41fa | an() << 9), w((r.next() & 0x7e) - 64); break; // an address in the code: writes to it follow
+        case 39: w(0x33fc), w((r.next() & 0xeff) | 0x7000), w(0), w(p + (r.next() & 0x3e) - 20); break; // MOVEQ, near here
+        case 40: w(0x41f9 | an() << 9), w(r.oneIn(8) ? r.next() & 15 : 2), w(r.next() & 0xfffc); break;
+        case 41: ea(0xc0c0 | d << 9, false); break;                                      // MULU
+        case 42: ea(0x3040 | an() << 9, false); break;                                   // MOVEA.W
+        case 43: w(0xd0c0 | an() << 9 | e); break;                                       // ADDA.W
+        case 44: {
+            static const uint32_t kBit[4] = {0x0800, 0x0880, 0x08c0, 0x0840};
+            w(kBit[r.below(4)] | e), w(r.next() & 31);
+            break;
+        }
+        case 45: stack(d); break;
+        case 46: system(d); break;
+        case 47: ea(0x4000 | r.below(4) << 9 | size, true); break;                       // NEGX, CLR, NEG, NOT
+        case 48: ea(0x0100 | d << 9 | r.below(4) << 6, true); break;                     // bits in memory
+        default:
+            if (r.oneIn(6)) w(r.next()); // anything
+            else w(0x4680 | e);          // NOT.L
+        }
+    }
+    void stack(uint32_t d) {
+        switch (r.below(5)) {
+        case 0: w(0x4850 | an()); break; // PEA
+        case 1: w(0x4868 | an()), w(r.next()); break;
+        case 2: w(0x4e50 | an()), w(0u - (r.next() & 30)); break; // LINK
+        case 3: w(0x4e58 | an()); break;                          // UNLK
+        default: w(0x4870 | an()), w(d << 12 | (r.next() & 0x7e));
+        }
+    }
+    void system(uint32_t d) {
+        static const uint32_t kControl[6] = {0x801, 0x802, 0, 1, 0x800, 0x802};
+        switch (r.below(6)) {
+        case 0: w(0x4e40 | (r.next() & 15)); break; // TRAP
+        case 1:
+            if (r.below(3)) { // RTE from a frame of its own
+                w(0x4267), w(0x4878), w(entry[r.below(entries)]), w(0x3f3c);
+                w(r.below(6) ? 0x2000 | (r.next() & 0x71f) : r.next());
+            }
+            w(0x4e73);
+            break;
+        case 2: { // MOVEC
+            w(0x4e7a), w(d << 12 | 0x801);
+            if (r.below(2)) break;
+            const uint32_t k = r.below(6);
+            w(0x4e7b), w((k ? r.next() & 0x7000 : d << 12) | kControl[k]);
+            if (r.below(2)) w(0x4e7a), w((r.next() & 0x7000) | kControl[r.below(6)]);
+            break;
+        }
+        case 3: w(0x4e7a), w(d << 12 | 2); break;
+        case 4: w(0x4850 | an()), w(0x4878), w(entry[0] + 4 * (r.next() & 63)), w(0x4e75); break; // RTS to there
+        default: w(0x48d0 | an()), w(r.next() & r.next());
+        }
+    }
+    void branchForward() {
+        const uint32_t at = p, skip = 1 + r.below(2);
+        const bool wide = r.oneIn(4);
+        w(0x6000 | (2 + r.below(14)) << 8);
+        if (wide) w(0);
+        const uint32_t from = p;
+        for (uint32_t i = 0; i < skip; i++) instruction();
+        if (wide) m.store(at + 2, 2, p - at - 2);
+        else if (p != from) m.ram[at + 1] = (uint8_t)(p - at - 2);
+        else m.store(at, 2, 0x4e71);
+    }
+    void call() {
+        const uint32_t to = entry[r.below(entries - 1)], q = dn(), y = an();
+        switch (r.below(6)) {
+        case 0: w(0x6100), w(to - p); break;
+        case 1: w(0x4eb9), w(0), w(to); break;
+        case 2: w(0x7000 | q << 9), w(0x41f8 | y << 9), w(to), w(0x4eb0 | y), w(q << 12); break;
+        case 3: w(0x303c | q << 9), w(to - p - 4), w(0x4ebb), w(q << 12); break;
+        case 4: w(0x41f8 | y << 9), w(to), w(0x4e90 | y); break;
+        default: w(0x4eb8), w(to);
+        }
+    }
+    void part() {
+        const uint32_t count = dn(), n = 1 + r.below(9);
+        const bool loop = r.below(3) != 0;
+        if (loop) w(0x7000 | count << 9 | r.below(12));
+        const uint32_t top = p;
+        for (uint32_t i = 0; i < n; i++) {
+            if (r.oneIn(5)) branchForward();
+            else if (r.oneIn(12) && entries > 1) call();
+            else instruction();
+        }
+        if (!loop) return;
+        if (r.below(3)) w(0x51c8 | (r.oneIn(8) ? r.next() & 0xf00 : 0) | count), w(top - p); // DBcc, mostly DBRA
+        else w(0x5380 | count), w(0x6600), w(top - p);
+    }
+    void make() {
+        for (uint32_t i = 0; i < RAM; i++) m.ram[i] = (uint8_t)(r.next() & r.next());
+        while (p < CODE_END && entries < 200) {
+            entry[entries++] = p;
+            for (uint32_t i = 1 + r.below(4); i; i--) part();
+            if (r.below(5)) w(r.below(4) ? 0x4e75 : 0x4e73);
+            else w(0x4ef8), w(entry[r.below(entries)]);
+        }
+        while (p < 0x10000) w(0x4ef8), w(entry[r.below(entries)]);
+        for (uint32_t v = 2; v < 256; v++) m.store(4 * v, 4, entry[r.below(entries)]);
+        m.store(0, 4, 0x8000);
+        m.store(4, 4, CODE);
+    }
+};
+
+// Words by chance, most of them instructions that read and write memory: many exceptions
+void wildProgram(Machine& m, Random& r) {
+    static const uint16_t kBase[][2] = {{0x2018, 0xe07}, {0x1010, 0xe07}, {0x3010, 0xe07}, {0x2080, 0xe07}, {0x10c0, 0xe07},
+                                        {0x3100, 0xe07}, {0xd090, 0xe07}, {0xd190, 0xe07}, {0x20d8, 0xe07}, {0x1290, 0xe07},
+                                        {0x6002, 0xf0c}, {0x51c8, 7},     {0x48e7, 0},     {0x4cdf, 0},     {0x4ad0, 7},
+                                        {0x0ed0, 0x207}, {0xe9d0, 0x607}, {0x2028, 0xe07}, {0x7000, 0xeff}};
+    for (uint32_t i = 0; i < RAM; i++) m.ram[i] = (uint8_t)r.next();
+    for (uint32_t a = CODE; a < 0x10000; a += 2) {
+        const uint32_t k = r.below(20);
+        m.store(a, 2, k < 19 ? kBase[k][0] | (r.next() & kBase[k][1]) : r.next());
+    }
+    for (uint32_t v = 2; v < 256; v++) m.store(4 * v, 4, CODE + (r.next() & 0x3ffe));
+    m.store(0, 4, 0x8000);
+    m.store(4, 4, CODE);
+}
+
+void busClasses(Machine& m, Random& r, bool wild) {
+    need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+    for (int i = 0; i < 16; i++) {
+        m68k::BusClass c;
+        c.portWidth = wild ? (int)(r.below(4) * 8) : r.below(8) ? 32 : 16;
+        if (c.portWidth == 24) c.portWidth = 32;
+        uint8_t* const w = &c.waits.read8;
+        for (int j = 0; j < 6; j++) w[j] = (uint8_t)(r.oneIn(40) ? r.below(120) : r.below(5));
+        c.cacheInhibit = wild ? r.below(3) : r.below(4) ? 1 : 2;
+        c.termination = c.portWidth == 32 ? r.below(3) : 0;
+        if (r.below(2)) c.burstRead = (int16_t)r.below(5);
+        need("setBusClass()", m.cpu->setBusClass(i, c));
+    }
+    for (int i = 0; i < 256; i++) need("setPageClass()", m.cpu->setPageClass(i, 1, r.next() & 15));
+}
+
+const uint32_t kCacr[] = {0, 1, 0x101, 0x2101, 0x3111, 0x100, 3, 0x303, 0x3313};
+
+struct Case {
+    uint64_t seed;
+    uint32_t most; // clocks of a run()
+    bool wild, events;
+};
+uint32_t entryOf(const Program& p, Random& r, bool wild) { return wild ? CODE + (r.next() & 0xeffe) : p.entry[r.below(p.entries)]; }
+
+void setUp(Machine& m, Random& r, Program& p, const Case& c) {
+    if (c.wild) wildProgram(m, r);
+    else p.make();
+    m.badPage = r.below(2) ? 0xffffffff : c.wild ? 0x40000 + (r.below(0x400) << 8) : 0x30000 + (r.below(0x100) << 8);
+    m.eventEvery = c.events ? 1 + r.below(20) : 0;
+    if (r.below(7)) busClasses(m, r, c.wild);
+    for (uint32_t i = 0; i < 256; i++) {
+        const uint32_t kind = (i & 15) < 3 ? 1 + r.below(9) : r.below(4); // 0: the Bus, 1: ROM
+        const bool ram = kind == 1 ? (i & 15) == 0 && r.below(8) != 0 : kind != 0;
+        m.map(i, kind != 0, ram);
+    }
+    m.cpu->reset();
+}
+// Before a few calls of run(): other registers, caches, interrupts, map
+void change(Machine& m, Random& r, Program& p, const Case& c, uint32_t round) {
+    m68k::Cpu& cpu = *m.cpu;
+    if (round % 2 == 0) {
+        m68k::ControlRegisters k;
+        cpu.getControlRegisters(k);
+        k.cacr = c.wild ? r.next() & 0x3313 : kCacr[r.below(sizeof kCacr / sizeof *kCacr)];
+        need("setControlRegisters()", cpu.setControlRegisters(k));
+    }
+    if (round % 8 == 0) {
+        m68k::MmuRegisters k;
+        cpu.getMmuRegisters(k);
+        k.tt0 = r.below(4) ? 0 : (r.next() & 0x3f) << 24 | 0x00ff8707 | (r.next() & 0x700);
+        need("setMmuRegisters()", cpu.setMmuRegisters(k));
+    }
+    if (round % 2 == 0 || cpu.halted()) {
+        if (cpu.halted()) cpu.reset();
+        m68k::Registers g;
+        cpu.getRegisters(g);
+        for (int i = 0; i < 8; i++) {
+            g.d[i] = r.below(2) ? r.next() & 0x3f : r.next() | r.next() << 16;
+            const uint32_t kind = r.below(8);
+            if (i < 7) g.a[i] = kind < 5 ? DATA + (r.next() & 0xfffe) : kind == 5 ? CODE + (r.next() & 0x3ffe)
+                              : kind == 6 ? r.next() & 0xfffff : 0x30000 + (r.next() & 0xffff);
+        }
+        g.d[0] = r.next() & 0x3f1f; // for MOVEC D0,CACR
+        g.usp = USP + (r.next() & 2);
+        g.ssp = r.below(4) ? SSP + (r.next() & 2) : 0x8000 + (r.next() & 0x3fff);
+        g.pc = entryOf(p, r, c.wild);
+        g.sr = (uint16_t)(r.below(4) ? 0x2000 : r.below(2) ? 0 : r.next() & 0xa71f);
+        const bool same = r.below(4) != 0; // else the first two words are others than those in memory
+        for (uint32_t i = 0; i < 2 && same; i++) {
+            const uint8_t* const q = m.ram + (g.pc + 2 * i) % RAM;
+            g.prefetch[i] = (uint16_t)(q[0] << 8 | q[1]);
+        }
+        cpu.setRegisters(g);
+    }
+    if (r.oneIn(4)) cpu.setIPL((int)r.below(8));
+    if (r.oneIn(16)) m.map(2, true, r.below(2) != 0);
+    if (r.oneIn(16)) need("setCacheDisabled()", cpu.setCacheDisabled(r.below(2) != 0));
+    if (r.oneIn(16)) { // the same again, or an older state
+        static m68k::CpuState s;
+        static m68k::Cache030State k;
+        cpu.saveState(s);
+        need("saveCache030State()", cpu.saveCache030State(k));
+        if (r.below(2)) (void)cpu.run(100);
+        if (r.below(2)) need("setModel()", cpu.setModel(m68k::Model::M68000) && cpu.setModel(m68k::Model::M68030));
+        need("loadState()", cpu.loadState(s));
+        if (r.below(2)) need("loadCache030State()", cpu.loadCache030State(k));
+    }
+    if (r.oneIn(16)) for (uint32_t i = r.below(20); i; i--) cpu.step();
+}
+void compare(const Case& c, size_t size, size_t offset) {
+    std::unique_ptr<Program> program[2];
+    Random r[2] = {Random(c.seed), Random(c.seed)};
+    for (int i = 0; i < 2; i++) {
+        Machine& m = machines[i];
+        m.fresh(i ? nullptr : memory + offset, i ? 0 : size);
+        program[i].reset(new Program(m, r[i]));
+        setUp(m, r[i], *program[i], c);
+    }
+    for (uint32_t round = 0; round < 40; round++) {
+        for (int i = 0; i < 2; i++) change(machines[i], r[i], *program[i], c, round);
+        const uint32_t most = c.most ? c.most : 1 + r[0].below(r[0].oneIn(8) ? 5000 : 400);
+        if (!c.most) (void)r[1].below(r[1].oneIn(8) ? 5000 : 400);
+        for (int k = 0; k < 30; k++) {
+            const int64_t n = 1 + r[0].below(most);
+            (void)r[1].below(most);
+            for (int i = 0; i < 2; i++) {
+                machines[i].mix((uint64_t)machines[i].cpu->run(n));
+                machines[i].seen();
+            }
+#ifdef XX
+            for (int i = 0; i < 2; i++) machines[i].put_("run", n, machines[i].hash);
+#endif
+#ifdef XX
+            if (machines[0].hash == machines[1].hash) for (int i = 0; i < 2; i++) machines[i].log.clear();
+#endif
+            if (machines[0].hash == machines[1].hash) continue;
+#ifdef XX
+            for (size_t i = 0; i < machines[0].log.size() && i < machines[1].log.size(); i++)
+                if (strcmp(machines[0].log[i].t, machines[1].log[i].t)) {
+                    for (size_t j = i < 6 ? 0 : i - 6; j < i; j++) printf("   %s\n", machines[0].log[j].t);
+                    for (size_t j = i; j < i + 2; j++) for (int q = 0; q < 2; q++) if (j < machines[q].log.size()) printf(q ? "-- %s\n" : "bl %s\n", machines[q].log[j].t);
+                    printf("code");
+                    uint32_t pc = machines[1].cpu->pc();
+                    for (uint32_t a = pc - 32; a != pc + 16; a += 2) printf(a == pc ? " [%02x%02x]" : " %02x%02x", machines[1].ram[a % RAM], machines[1].ram[(a + 1) % RAM]);
+                    printf("\n");
+                    break;
+                }
+            for (int i = 0; i < 2; i++) machines[i].log.clear();
+#endif
+            if (++failures <= 20)
+                printf("%s program %llu, most %u, round %u, run %d: differs with the memory\n", c.wild ? "wild" : "random",
+                       (unsigned long long)c.seed, c.most, round, k);
+            return;
+        }
+    }
+    if (memcmp(machines[0].ram, machines[1].ram, RAM) != 0 && ++failures <= 20)
+        printf("program %llu: the memory differs\n", (unsigned long long)c.seed);
+}
+void randomProgram(uint64_t seed, uint32_t most) {
+    static const size_t kSizes[] = {m68k::Cpu::MIN_BLOCK_MEMORY, 500000, sizeof memory - 64};
+    const Case c = {seed, most, seed % 4 == 3, seed % 8 >= 4};
+    compare(c, kSizes[seed % 3], seed % 61);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const uint64_t count = argc > 1 ? strtoull(argv[1], nullptr, 10) : 300;
+    const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
+    const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
+    for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
+    if (failures) printf("%d differences\n", failures);
+    else printf("the 68030 with memory for decoded instructions: PASS\n");
+    return failures != 0;
+}

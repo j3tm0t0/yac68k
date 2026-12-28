@@ -1,4 +1,6 @@
 // yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
+#include <new>
+
 #include "yac68k/m68k.h"
 
 #include "yac68k/m68040.h"
@@ -559,7 +561,7 @@ void CpuCore::moveBusy040(uint64_t cycles) {
 void CpuCore::clear030(uint32_t v) {
 #ifdef YAC68K_WITH_68030
     const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 63);
-    if (v & (CACR_CI | CACR_CEI)) cacheSerial_++;
+    if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheSerial++;
     if (v & CACR_CI) cache_.c030.inst.valid = 0;
     if (v & CACR_CEI) cache_.c030.inst.valid &= ~entry;
     if (v & CACR_CD) cache_.c030.data.valid = 0;
@@ -570,7 +572,7 @@ void CpuCore::clear030(uint32_t v) {
 }
 
 void CpuCore::startCache() {
-    cacheSerial_++;
+    if (blocks_) blocks_->cacheSerial++;
 #ifdef YAC68K_WITH_68030
     if (is030(model_)) {
         new (&cache_.c030) Caches030;
@@ -693,7 +695,7 @@ bool CpuCore::validCache030State(const Cache030State& s) {
 }
 
 void CpuCore::assignCache030State(const Cache030State& s) {
-    cacheSerial_++;
+    if (blocks_) blocks_->cacheSerial++;
     const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
     DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
     for (int c = 0; c < 2; c++) {
@@ -1192,8 +1194,22 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
+// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030
+bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
+    blocks_ = nullptr;
+    if (!memory) return true;
+    if (size < least) return false;
+    const uintptr_t at = (uintptr_t)memory, start = (at + 63) & ~(uintptr_t)63;
+    blocks_ = new (reinterpret_cast<void*>(start)) BlockHead;
+    blocks_->size = size - (size_t)(start - at);
+    blocks_->mapSerial = 1;
+    blocks_->cacheSerial = 1;
+    blocks_->made = false;
+    return true;
+}
+
 void CpuCore::forgetXlat() {
-    mapSerial_++;
+    if (blocks_) blocks_->mapSerial++;
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
     if (is040(model_)) unit040_->forgetXlat();

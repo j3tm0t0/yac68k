@@ -1094,19 +1094,16 @@ public:
     uint8_t atcClass_[ATC_ENTRIES] = {};
     static constexpr int ATC_HINTS = 64;
     uint8_t atcHint_[ATC_HINTS] = {};
-    // 68030, decoded blocks (src/m68030_blocks.inc; a prototype): the memory that the program gave, what is in it, and a
-    // number that changes with whatever forgetXlat() is called for
-    void* blockMemory_ = nullptr;
-    size_t blockSize_ = 0;
-    void* blocks_ = nullptr;
-    uint32_t mapSerial_ = 1;
-    uint32_t cacheSerial_ = 0; // changes when entries of the instruction cache are cleared or set, other than by a fetch
-    bool setBlockMemory(void* memory, size_t size) {
-        blockMemory_ = memory;
-        blockSize_ = size;
-        blocks_ = nullptr;
-        return true;
-    }
+    // 68030: the memory of Cpu::setBlockMemory(), nullptr without. This is at its start; the rest is in
+    // src/m68030_blocks.inc
+    struct BlockHead {
+        size_t size;
+        uint32_t mapSerial;   // changes with whatever forgetXlat() is called for
+        uint32_t cacheSerial; // changes when entries of the instruction cache are cleared or set, other than by a fetch
+        bool made;
+    };
+    BlockHead* blocks_ = nullptr;
+    bool setBlockMemory(void* memory, size_t size, size_t least);
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
@@ -1318,12 +1315,13 @@ public:
     // before setModel(Model::M68060). The 68LC060 and 68EC060 need no FPU: fpu may be nullptr for them. Returns false,
     // and changes nothing, while the model is one of the three.
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) { return core()->set68060(unit, fpu); }
-    // Memory for decoded instructions of the 68030 (a prototype, src/m68030_blocks.inc): at least MIN_BLOCK_MEMORY
-    // bytes, any address, in use until this is called again; nullptr, 0: none. Not from a Bus callback
+    // Memory for decoded instructions, which make the 68030 and 68EC030 several times as fast (README, "Speed of the
+    // 68030"); what they do is the same with it, to the clock. size: at least MIN_BLOCK_MEMORY bytes, better 1 Mbyte; any
+    // address. The memory is this CPU's until this is called again, with nullptr to go on without. In any build and on
+    // any model, but only the two use it (the 68060 has its own: M68060Unit::setBlockMemory()); it stays set across
+    // setModel(). Not from a Bus callback. False if size is too small: then it has none
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
-    bool setBlockMemory(void* memory, size_t size) {
-        return (!memory || size >= MIN_BLOCK_MEMORY) && core()->setBlockMemory(memory, size);
-    }
+    bool setBlockMemory(void* memory, size_t size) { return core()->setBlockMemory(memory, size, MIN_BLOCK_MEMORY); }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return
     // false, and change nothing, on another model or for a bit that the register does not have. The identification and
