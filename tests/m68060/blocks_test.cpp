@@ -40,6 +40,14 @@ const uint32_t HANDLER = 0x800, CODE = 0x10000, DATA = 0x20000, SSP = 0xf000, US
 const uint32_t TT_ALL = 0xc000; // enabled, user and supervisor
 const uint32_t CACR_ALL = 0xa0808000u, CACR_NO_BUFFER = 0x80808000u;
 
+#if defined(__GNUC__) || defined(__clang__) // (the address sanitizer can have the variables elsewhere)
+#define stackHere() ((uintptr_t)__builtin_frame_address(0))
+#else
+uintptr_t stackHere() {
+    volatile char here = 0;
+    return (uintptr_t)&here;
+}
+#endif
 struct Machine : public m68k::Bus {
     uint8_t ram[RAM];
     m68k::Cpu cpu;
@@ -55,6 +63,7 @@ struct Machine : public m68k::Bus {
     uint32_t snoopEvery = 0;            // or takes the line that it writes to out of the caches
     uint32_t snoopAt = 0;               // if not 0, always this line
     uint32_t badPage = 0xffffffff;      // all accesses to these 64 KB fail
+    uintptr_t deepest = ~(uintptr_t)0;  // the lowest address of the stack in a read or write
 
     Machine() : cpu(this) {}
     void mix(uint64_t v) {
@@ -62,6 +71,8 @@ struct Machine : public m68k::Bus {
         hash ^= hash >> 32;
     }
     void note(uint32_t a, uint32_t v, int size, int fc, bool write) {
+        const uintptr_t here = stackHere();
+        if (here < deepest) deepest = here;
         calls++;
         mix((uint64_t)a << 32 | v);
         mix(cpu.cycles() << 8 ^ (uint64_t)(size << 4 | fc | (write ? 8 : 0)));
@@ -768,6 +779,62 @@ void pushToTarget(Machine& m, uint32_t arg) {
         m.seen(false);
     }
 }
+// The stack that a long run() takes (README, "Speed of the 68060"), in loops of many kinds: with near operands, through
+// the core, through the Bus. Where the compiler makes no jumps of the calls from one instruction to the next, it may
+// only grow to a limit. What a loop takes is seen here only in its calls of the Bus; the bare metal test sees all of it
+void longRun() {
+    static const uint16_t kKinds[][4] = { // the last one: how many words
+        {0x5280, 0xd480, 0, 2},      // addq.l #1,d0; add.l d0,d2
+        {0xc300, 0x5281, 0, 2},      // abcd d0,d1: through the core; addq.l #1,d1
+        {0x2211, 0x2401, 0, 2},      // move.l (a1),d1; move.l d1,d2
+        {0x4a11, 0x4a51, 0, 2},      // tst.b (a1); tst.w (a1)
+        {0x0811, 0x0003, 0, 2},      // btst #3,(a1)
+        {0xd291, 0xb291, 0, 2},      // add.l (a1),d1; cmp.l (a1),d1
+        {0x2280, 0x2401, 0, 2},      // move.l d0,(a1); move.l d1,d2
+        {0x2290, 0x2091, 0, 2},      // move.l (a0),(a1); move.l (a1),(a0)
+        {0x2290, 0x2290, 0x2090, 3}, // move.l (a0),(a1) twice; move.l (a0),(a0)
+        {0xd191, 0x50d1, 0, 2},      // add.l d0,(a1); st (a1)
+        {0x2612, 0x2483, 0, 2},      // move.l (a2),d3; move.l d3,(a2): at 4n + 2
+        {0x6702, 0x2280, 0, 2},      // beq.b over the next; move.l d0,(a1)
+        {0x6100, 0x0002, 0x588f, 3}, // bsr.w to the next; addq.l #4,sp
+        {0x487a, 0x0004, 0x4e75, 3}, // pea *+6; rts
+        {0x2841, 0x2280, 0x49ec, 3}, // movea.l d1,a4; move.l d0,(a1), which waits; lea $2841(a4),a4: another time then
+    };
+    // Loops inside one block
+    static const uint16_t kShort[][3] = {
+        {0x5381, 0x66fc, 0x4e71}, // subq.l #1,d1; bne.b
+        {0x51c9, 0xfffe, 0x4e71}, // dbf d1 to itself
+        {0x5381, 0x6702, 0x60fa}, // subq.l #1,d1; beq.b behind the bra.b; bra.b back to the subq.l
+    };
+    const uint32_t kinds = 6 * sizeof kKinds / sizeof *kKinds, count = kinds + sizeof kShort / sizeof *kShort;
+    const uint64_t limit = (sizeof(void*) > 4 ? 64 : 8) * 1024 + 2048; // (with what the core and note() take)
+    for (uint32_t n = 0; n < count; n++) {
+        const uint32_t length = n / 2 % 3 == 0 ? 3 : n / 2 % 3 == 1 ? 14 : 120;
+        Machine& m = machines[0];
+        need("start()", m.start(memory, sizeof memory) && begin(m, CACR_ALL, 0, 0x00ff0000 | TT_ALL | (n & 1 ? 0x40 : 0)));
+        Code c = {m, CODE};
+        c.w(0x323c), c.w(0x03ff); // move.w #$3ff,d1
+        for (uint32_t i = 0; n >= kinds && i < 3; i++) c.w(kShort[n - kinds][i]);
+        for (uint32_t i = 0; n < kinds && i < length; i++)
+            for (uint32_t k = 0; k < kKinds[n / 6][3]; k++) c.w(kKinds[n / 6][k]);
+        c.w(0x51cf), c.w((n < kinds ? CODE + 4 : CODE) - c.p); // dbf d7
+        c.w(0x7e7f);                                           // moveq #127,d7
+        c.w(0x2280);                                           // move.l d0,(a1): calls the Bus
+        c.w(0x6000), c.w(CODE - c.p);
+        m68k::Registers g = entry(CODE, true);
+        g.a[0] = DATA;
+        g.a[1] = 0x1040000;
+        g.a[2] = DATA + 0x102;
+        m.enter(g);
+        m.deepest = ~(uintptr_t)0;
+        const uintptr_t here = stackHere();
+        m.cpu.run(!n ? 20000000 : n < kinds ? 200000 : 3000000);
+        need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
+        const uint64_t used = here - m.deepest;
+        if (used > limit || getenv("VERBOSE")) printf("a long run() takes %llu bytes of stack (loop %u)\n", (unsigned long long)used, n);
+        if (used > limit) failures++;
+    }
+}
 // STOP and an interrupt that ends it: run() passes the time of a stopped CPU at once, step() 4 clocks at a time
 void stopped() {
     for (int64_t n = 1; n < 60; n++) {
@@ -794,6 +861,7 @@ void stopped() {
     }
 }
 void cases() {
+    longRun();
     stopped();
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));

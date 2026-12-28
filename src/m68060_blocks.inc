@@ -38,9 +38,8 @@ namespace m68k {
 namespace detail {
 
 // The calls from one Uop to the next are the last thing that each function does, so an optimizing compiler makes jumps of
-// them. Where it does not, the stack grows until the block engine returns to run(), so that is often (LONGEST).
-// Clang is told to on x86-64 and 64-bit ARM; on others, as 32-bit ARM, it can stop with an error at a call that has
-// arguments on the stack
+// them. Where it does not, the stack grows until the block engine returns to run() (deep()). Clang is told to on x86-64
+// and 64-bit ARM; on others, as 32-bit ARM, it can stop with an error at a call that has arguments on the stack
 #if defined(__has_cpp_attribute) && defined(__clang__) &&                                                              \
     (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64))
 #if __has_cpp_attribute(clang::musttail)
@@ -51,16 +50,39 @@ namespace detail {
 #ifndef B6_TAIL
 #define B6_TAIL return
 #endif
+#if !defined(B6_ALWAYS_TAIL) && defined(_MSC_VER) && !defined(__clang__)
+extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
+#pragma intrinsic(_AddressOfReturnAddress)
+#endif
+// Without optimization all functions have large frames: deep() is asked after every instruction then
+#if !defined(B6_ALWAYS_TAIL) && ((defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG))
+#define B6_LEAVE_DEEP                                                                                                  \
+    if (deep(b)) B6_TAIL atEnd(B6_PASS)
+#else
+#define B6_LEAVE_DEEP
+#endif
 #define B6_ARGS Core *c, const Uop *u, uint64_t cyc, uint64_t end, Blocks *b, uint64_t steps
 #define B6_PASS c, u, cyc, end, b, steps
 #define B6_NEXT(time)                                                                                                  \
     do {                                                                                                               \
         cyc += (uint64_t)(time);                                                                                       \
         u++;                                                                                                           \
+        B6_LEAVE_DEEP;                                                                                                 \
+        B6_TAIL u->fn(B6_PASS);                                                                                        \
+    } while (0)
+// The same after what may have left more on the stack than the functions for near operands do
+#define B6_NEXT_SLOW(time)                                                                                             \
+    do {                                                                                                               \
+        cyc += (uint64_t)(time);                                                                                       \
+        u++;                                                                                                           \
+        if (deep(b)) B6_TAIL atEnd(B6_PASS);                                                                           \
         B6_TAIL u->fn(B6_PASS);                                                                                        \
     } while (0)
 #define B6_ENTER                                                                                                       \
     if (YAC68K_UNLIKELY(cyc >= end)) B6_TAIL atEnd(B6_PASS)
+// The same for the last Uop of a block
+#define B6_ENTER_LAST                                                                                                  \
+    if (YAC68K_UNLIKELY(cyc >= end) || deep(b)) B6_TAIL atEnd(B6_PASS)
 #define B6_SLOW B6_TAIL step(B6_PASS)
 #define B6_LEAVE B6_TAIL leaveSlow(B6_PASS)
 // After load() or loadFor(), which may have read a line
@@ -177,10 +199,35 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // MAXW (from its long word on) are enough
     enum { MAXI = 16, MAXW = 32, PLACES = Unit040::NEARS, TABLE = 8192, PASTS = 2048, SEEN = 4096 };
     // Clocks until run() is seen again. At most so many that no field of steps overflows
-#ifdef B6_ALWAYS_TAIL
     enum { LONGEST = 8192 };
+    // Without B6_ALWAYS_TAIL the calls may stay on the stack. deep(): there are STACK bytes of them, so the block has to be
+    // left; run() goes on with it at once. Asked by the last Uop of each block (a block has no loop in it), where another
+    // one is found for the rest of a block (again(), onward()), and after what takes much stack (B6_NEXT_SLOW, step()). So
+    // from one time to the next it is at most the instructions of one block with near operands, each once, one other, and
+    // what is done to find the next block: less than 5 KB in 32-bit builds.
+    // The stack has to grow to lower addresses
+#ifdef B6_ALWAYS_TAIL
+    static YAC68K_ALWAYS_INLINE void bottom(Blocks*) {}
+    static YAC68K_ALWAYS_INLINE bool deep(const Blocks*) { return false; }
 #else
-    enum { LONGEST = 512 };
+    static constexpr uintptr_t STACK = UINTPTR_MAX > 0xffffffff ? 48 * 1024 : 3 * 1024;
+    uintptr_t low_;
+    static YAC68K_ALWAYS_INLINE uintptr_t
+    frame() { // (not the address of a variable: a sanitizer can have it elsewhere)
+#if defined(__GNUC__) || defined(__clang__)
+        return (uintptr_t)__builtin_frame_address(0);
+#elif defined(_MSC_VER)
+        return (uintptr_t)_AddressOfReturnAddress();
+#else
+        volatile char here;
+        return (uintptr_t)&here;
+#endif
+    }
+    static YAC68K_ALWAYS_INLINE void bottom(Blocks* b) {
+        const uintptr_t at = frame();
+        b->low_ = at > STACK ? at - STACK : 0;
+    }
+    static YAC68K_ALWAYS_INLINE bool deep(const Blocks* b) { return YAC68K_UNLIKELY(frame() < b->low_); }
 #endif
 
     Block* cur_;        // the block that runs
@@ -510,6 +557,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         if (b->gen_ != gen || !b->goesOn(c, k, u + 1, steps)) return;
         cyc = c->cycles_;
         u++;
+        if (deep(b)) B6_TAIL atEnd(B6_PASS);
         B6_TAIL u->fn(B6_PASS);
     }
     static uint32_t addrOfUop(const Block* k, const Uop* u) { return k->pc + 2 * ((unsigned)u->w - k->base); }
@@ -535,7 +583,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         (void)steps;
         b->why_ = AGAIN;
         const uint16_t past = b->number(pastOf(c));
-        if (b->full_ || cyc >= end) return;
+        if (b->full_ || cyc >= end || deep(b)) return;
         Block* const k = b->find(c, c->pc_, past);
         if (!k) return;
         b->cur_ = k;
@@ -546,7 +594,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // The Uop at the end of a block without a branch
     static void stop(B6_ARGS) {
-        B6_ENTER;
+        B6_ENTER_LAST;
         const Way& w = wayOf(u, 0);
         const uintptr_t last = b->last_;
         // (the last dispatch waited longer than the next block expects: run() looks for the one after this past)
@@ -1003,7 +1051,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         const uint32_t past = b->after(v->past, b->waitedFor_);
         const uint32_t pc = k.pc + 2u * ((unsigned)v->w - k.base);
         const Found& f = b->found_[hash(pc, past, b->cfg_) >> 7 & (FOUNDS - 1)];
-        if (YAC68K_LIKELY(f.pc == pc && f.past == past && f.block->gen == b->gen_ && !b->full_ && cyc < end && !more(c, *f.block))) {
+        if (YAC68K_LIKELY(f.pc == pc && f.past == past && f.block->gen == b->gen_ && !b->full_ && cyc < end && !deep(b) && !more(c, *f.block))) {
             // as put() and onward()
             c->curOp_ = k.code()[u->odd & OPCODE ? v->w : u->w];
             c->noTrace_ = c->flow_ = false;
@@ -1025,7 +1073,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             cyc += time;                                                                                               \
             B6_TAIL again(B6_PASS);                                                                                    \
         }                                                                                                              \
-        B6_NEXT(time);                                                                                                 \
+        B6_NEXT_SLOW(time);                                                                                            \
     } while (0)
 
     uint32_t linesAt(uint32_t a) const { return near_[2 * PLACES + ((a >> 4) & (PLACES - 1))].steps; }
@@ -1199,7 +1247,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     do {                                                                                                               \
         uint32_t time;                                                                                                 \
         (void)finish(c, u, b, t, time);                                                                                \
-        B6_NEXT(time);                                                                                                 \
+        B6_NEXT_SLOW(time);                                                                                            \
     } while (0)
 #define B6_DONE_ALONE(N)                                                                                               \
     if (N) B6_NEXT(u->clk);                                                                                            \
@@ -2396,7 +2444,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
 
     template <int CC, int CACHE> static void bcc(B6_ARGS) {
-        B6_ENTER;
+        B6_ENTER_LAST;
         const uint32_t N = c->flagN_, Z = c->flagZ_, V = c->flagV_, C = c->flagC_;
         const bool yes = CC == 0   ? true
                          : CC == 2 ? !(C | Z)
@@ -2426,7 +2474,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         B6_GO(w, 0, w.clk);
     }
     template <bool ALWAYS_COUNTS, bool CACHE> static void dbcc(B6_ARGS) { // ALWAYS_COUNTS: DBRA
-        B6_ENTER;
+        B6_ENTER_LAST;
         const uint32_t d = c->d_[u->rd];
         const bool count = ALWAYS_COUNTS || !c->cond(u->rs);
         if (count && (d & 0xffff) != 0) {
@@ -2520,7 +2568,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // CACHE: the branch cache is on, and this one can be in it
     template <int OP, bool N, bool CACHE> static void jumps(B6_ARGS) {
-        B6_ENTER;
+        B6_ENTER_LAST;
         if (CACHE && !takenAsExpected(b, u)) B6_TAIL surprised(B6_PASS);
         Late t;
         uint32_t to;
@@ -3622,6 +3670,7 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static YAC68K_NOINLINE void run(Core* c, uint64_t end, Blocks* b) {
         bool slow = false;
+        bottom(b);
         while (c->cycles_ < end) {
             if (!slow && usable(c)) {
                 if (b->full_) b->drop();
@@ -3674,7 +3723,11 @@ template <int MODEL> void Core<MODEL>::runBlocks(uint64_t end) { RunBlocks<MODEL
 
 #undef B6_ARGS
 #undef B6_NEXT
+#undef B6_NEXT_SLOW
 #undef B6_ENTER
+#undef B6_ENTER_LAST
+#undef B6_LEAVE_DEEP
+#undef B6_ALWAYS_TAIL
 #undef B6_SLOW
 #undef B6_FINISH
 #undef B6_PASS
