@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
+  shorter way if its bus class is a 32-bit port or has no port width, and with the 68030's caches on so do their hits and
+  fills. The bus cycles and the clocks are the same. On a Cortex-A76 three programs on the 68030 run 8 to 33% faster (#328).
+
 ## 1.3.0 (2026-12-28)
 
 The 68060 gets faster, most of all with memory that the program gives it, and its branches take other clocks.

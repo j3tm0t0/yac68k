@@ -2413,8 +2413,8 @@
 
 [68030: a fetch keeps the CI of an earlier translation]
 - xlatCi_ = false; // translate() sets it when TTx or the ATC translates
-- const uint32_t pa = translate(addr, fc, false, false);
-+ const uint32_t pa = translate(addr, fc, false, false);
+- int waits = 0;
++ int waits = 0;
 @ m68030/icache_test
 
 [68030: a bus error in an instruction cache fill keeps the entry]
@@ -2422,7 +2422,7 @@
 @ m68030/icache_test
 
 [68030: the data cache is never used]
-- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
+- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcReadOne<S, FAST>(addr, fc); // src/m68030_cache.inc
 @ m68030/dcache_test
 
 [68030: the data cache ignores CDIS]
@@ -2431,15 +2431,15 @@
 @ m68030/dcache_test
 
 [68030: the data cache serves table searches]
-- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
-+ if (MODEL == 3 && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
+- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcReadOne<S, FAST>(addr, fc); // src/m68030_cache.inc
++ if (MODEL == 3 && DATA && dataCacheOn()) return dcReadOne<S, FAST>(addr, fc); // src/m68030_cache.inc
 @ m68030/dcache_test
 
 [68030: writes bypass the data cache]
 - if (MODEL == 3 && XLATE && DATA && dataCacheOn()) {
-- dcWrite(addr, S, v, fc, FAST);
+- dcWriteOne<S, FAST>(addr, v, fc);
 + if (false) {
-+ dcWrite(addr, S, v, fc, FAST);
++ dcWriteOne<S, FAST>(addr, v, fc);
 @ m68030/dcache_test
 
 [68030: the data cache does not compare the function code]
@@ -9523,7 +9523,7 @@
 @ m68030/pmmu_test
 
 [68020 speed: a misaligned read is one bus cycle]
-- if ((S == 1 || (int)(addr & 3) + S <= 4) && plainBus()) {
+- if (one && plainBus()) {
 - const uint32_t a = addr & busMask(), page = a >> 16;
 - const uint8_t* p
 + if (plainBus()) {
@@ -9717,3 +9717,107 @@
 - updateTranslate060();
 + updateTranslate060();
 @ m68060/branch_cache_test
+
+[68030 speed: a misaligned read in a fast page is one bus cycle]
+- if (FAST && MODEL < 4 && one && extMem_) {
++ if (FAST && MODEL < 4 && extMem_) {
+@ m68030/host_cycle_test
+
+[68030 speed: a misaligned write in a fast page is one bus cycle]
+- if (FAST && one && extMem_) {
++ if (FAST && extMem_) {
+@ m68030/host_cycle_test
+
+[68030 speed: the short way takes narrow ports]
+- if (e->classWidth[cls] & 31) return nullptr;
+@ m68030/host_cycle_test
+
+[68030 speed: the short way ignores the translation tables]
+- if (page >= (uint32_t)FAST_PAGES || (MODEL == 3 && (tc_ & TC_E))) return nullptr;
++ if (page >= (uint32_t)FAST_PAGES) return nullptr;
+@ m68030/host_cycle_test
+
+[68030 speed: the short way takes the wait states of a read for a write]
+- waits = e->classWaits[cls][(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)];
++ waits = e->classWaits[cls][n == 1 ? 0 : n == 2 ? 1 : 2];
+@ m68030/host_cycle_test
+
+[68030 speed: the short way has no clock for an asynchronous cycle]
+- if (MODEL == 3 && cache >> 2 == 0) waits++;
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache hit does not count for the time]
+- if (c.hit(la, tag)) {
+- hitRead030();
+- }
++ if (c.hit(la, tag)) {
++ }
+@ m68030/timing_test
+
+[68030 speed: the short data cache read uses a hit in a locked cycle]
+- <= 4) && !busLocked_ && !atcBad_) {
++ <= 4) && !atcBad_) {
+@ m68030/dcache_test
+
+[68030 speed: the short data cache read fills while frozen]
+- } else if (FAST && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) &&
++ } else if (FAST && !((tt0_ | tt1_) & TT_E) &&
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache read ignores TTx]
+- } else if (FAST && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) &&
++ } else if (FAST && !(cacr_ & CACR_FD) &&
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache read ignores CIIN]
+- != nullptr && (cache & 3) != 2 &&
++ != nullptr &&
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache read makes no burst]
+- (cache & 3) != 2 &&
+- !((cacr_ & CACR_DBE) && cache >> 2 == 2)) {
++ (cache & 3) != 2) {
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache write ignores TTx]
+- <= 4) || ((tt0_ | tt1_) & TT_E) ||
++ <= 4) ||
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache write does not change a hit]
+- c.data[s] = (c.data[s] & ~m) | (v << shift & m);
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache write allocates while frozen]
+- } else if ((cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) {
+- if (S == 4)
++ } else if (cacr_ & CACR_WA) {
++ if (S == 4)
+@ m68030/host_cycle_test
+
+[68030 speed: the short data cache write keeps the entry of a smaller miss]
+- if (S == 4) c.store(la, tag, v);
+- else c.valid &= ~((uint64_t)1 << s);
++ if (S == 4) c.store(la, tag, v);
+@ m68030/host_cycle_test
+
+[68030 speed: the short instruction fetch ignores TTx]
+- if (!((tt0_ | tt1_) & TT_E)) {
++ {
+@ m68030/host_cycle_test
+
+[68030 speed: the short instruction fetch fills while frozen]
+- const bool fill = !(cacr_ & 2) && (cache & 3) != 2;
++ const bool fill = (cache & 3) != 2;
+@ m68030/host_cycle_test
+
+[68030 speed: the short instruction fetch ignores CIIN]
+- const bool fill = !(cacr_ & 2) && (cache & 3) != 2;
++ const bool fill = !(cacr_ & 2);
+@ m68030/host_cycle_test
+
+[68030 speed: the short instruction fetch makes no burst]
+- if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) {
++ {
+@ m68030/host_cycle_test
