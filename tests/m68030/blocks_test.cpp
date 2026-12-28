@@ -1026,15 +1026,15 @@ void firstTrap() {
             Words c = {m, CODE}, v = {m, 0x80}, t = {m, 0x4fffe};
             v.w(4).w(0xfffe);
             t.w(0x4e73);                  // rte
-            c.w(0x7201 + (n >> 2) % 127); // moveq #n,d1
+            c.w(0x7202 + (n >> 2) % 126); // moveq #n,d1
             for (uint32_t i = 0; i < (n & 3); i++) c.w(0x4e71);
-            c.w(0x5381).w(0x66fc);  // subq.l #1,d1; bne
-            c.w(0x4e40).w(0x60fe);  // trap #0; bra *
-            m.cpu->setCycles(1000); // (no blocks in the first 256)
+            c.w(0x5381).w(0x66fc - 2 * (n & 3)); // subq.l #1,d1; bne to the first nop
+            c.w(0x4e40).w(0x60fe);               // trap #0; bra *
+            m.cpu->setCycles(1000);              // (no blocks in the first 256)
             enter(m, CODE);
             m.deepest = ~(uintptr_t)0;
             const uintptr_t here = stackHere();
-            m.mix((uint64_t)m.cpu->run(2500));
+            m.mix((uint64_t)m.cpu->run(5000));
             m.seen();
             need("a call of the Bus in the first TRAP", m.deepest != ~(uintptr_t)0);
             if (&m == machines) stackUsed("the first TRAP", here - m.deepest, n);
