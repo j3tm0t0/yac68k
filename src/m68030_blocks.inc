@@ -272,22 +272,30 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     YAC68K_NOINLINE uint64_t verifyCached(Core* c, Block* n, const uint8_t* host) {
         DirectCache<16, 4>& i = c->cache_.c030.inst;
         B3_COUNT(4);
-        const uint32_t base = n->key & ~3u, s = n->key & 1;
-        uint32_t miss = 0, bad = 0;
-        unsigned k = 0;
-        while (k < n->longs) {
-            const uint32_t a = base + 4 * k;
+        const uint32_t base = n->key & ~3u, s = n->key & 1, all = (1u << n->longs) - 1;
+        const uint32_t* const code = n->code();
+        // Bit k: long word k is in the cache. By lines, the first one from its long word `from` on
+        uint32_t in = 0;
+        const unsigned from = (base >> 2) & 3;
+        for (unsigned k = 0; k < n->longs + from; k += 4) {
+            const uint32_t a = (base & ~15u) + 4 * k;
             const unsigned line = (a >> 4) & 15;
-            uint32_t have = i.tag[line] == ((a & ~0xffu) | s) ? (uint32_t)(i.valid >> (4 * line)) & 15 : 0;
-            unsigned j = (a >> 2) & 3;
-            for (; j < 4 && k < n->longs; j++, k++) {
-                if (have >> j & 1) {
-                    bad |= i.data[4 * line + j] ^ n->val(k);
+            if (i.tag[line] == ((a & ~0xffu) | s)) in |= ((uint32_t)(i.valid >> (4 * line)) & 15) << k;
+        }
+        in = in >> from & all;
+        uint32_t miss = all & ~in, bad = 0;
+        if (!in) {
+            bad = !equal(host, code, n->longs);
+        } else {
+            const uint32_t* const data = i.data;
+            const unsigned slot = (base >> 2) & 63;
+            for (unsigned k = 0; k < n->longs; k++) {
+                uint32_t v;
+                if (in >> k & 1) {
+                    bad |= data[(slot + k) & 63] ^ n->val(k);
                 } else {
-                    uint32_t v;
                     YAC68K_MEMCPY(&v, host + 4 * k, 4);
-                    bad |= v ^ n->code()[k];
-                    miss |= 1u << k;
+                    bad |= v ^ code[k];
                 }
             }
         }
@@ -339,8 +347,20 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     YAC68K_NOINLINE void fill(Core* c, const Block* n, uint32_t m) {
         DirectCache<16, 4>& i = c->cache_.c030.inst;
         const uint32_t base = n->key & ~3u, s = n->key & 1;
-        for (uint32_t k = 0; m; k++, m >>= 1)
-            if (m & 1) i.store(base + 4 * k, ((base + 4 * k) & ~0xffu) | s, n->val(k));
+        const unsigned slot = (base >> 2) & 63;
+        for (uint32_t q = m, k = 0; q; k++, q >>= 1)
+            if (q & 1) i.data[(slot + k) & 63] = n->val(k);
+        uint64_t q = (uint64_t)m << (slot & 3);
+        for (uint32_t a = base & ~15u; q; a += 16, q >>= 4) {
+            if (!(q & 15)) continue;
+            const unsigned line = (a >> 4) & 15;
+            const uint32_t tag = (a & ~0xffu) | s;
+            if (i.tag[line] != tag) {
+                i.tag[line] = tag;
+                i.valid &= ~((uint64_t)15 << (4 * line));
+            }
+            i.valid |= (q & 15) << (4 * line);
+        }
         gen_++;
     }
     static YAC68K_ALWAYS_INLINE unsigned longOf(const Block* n, unsigned word) { return (word + n->first) >> 1; }
