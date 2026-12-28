@@ -566,7 +566,7 @@ void CpuCore::moveBusy040(uint64_t cycles) {
 void CpuCore::clear030(uint32_t v) {
 #ifdef YAC68K_WITH_68030
     const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 63);
-    if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheSerial++;
+    if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheChanged = true;
     if (v & CACR_CI) cache_.c030.inst.valid = 0;
     if (v & CACR_CEI) cache_.c030.inst.valid &= ~entry;
     if (v & CACR_CD) cache_.c030.data.valid = 0;
@@ -577,7 +577,7 @@ void CpuCore::clear030(uint32_t v) {
 }
 
 void CpuCore::startCache() {
-    if (blocks_) blocks_->cacheSerial++;
+    if (blocks_) blocks_->cacheChanged = true;
 #ifdef YAC68K_WITH_68030
     if (is030(model_)) {
         new (&cache_.c030) Caches030;
@@ -700,7 +700,7 @@ bool CpuCore::validCache030State(const Cache030State& s) {
 }
 
 void CpuCore::assignCache030State(const Cache030State& s) {
-    if (blocks_) blocks_->cacheSerial++;
+    if (blocks_) blocks_->cacheChanged = true;
     const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
     DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
     for (int c = 0; c < 2; c++) {
@@ -1212,7 +1212,7 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
 #endif
     const size_t most = (size_t)1 << 31; // the blocks have offsets of 32 bits
     blocks_->size = (size < most ? size : most) - (size_t)(start - at);
-    blocks_->cacheSerial = 1;
+    blocks_->cacheChanged = true;
     blocks_->made = false;
     blocks_->changes = BlockHead::ALL;
     return true;

@@ -145,7 +145,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     uint32_t miss_; // the long words of cur_ that are not in the cache, when it was looked at last
     uint8_t odd_;
     uint8_t mode_, to_; // of the operand for rdBus(), stBus(); mmBus()
-    uint32_t cacheSerial_, value_;
+    uint32_t value_;
     const Uop* rest_; // the one in cur_ before which the last run() ended, or nullptr
     uint64_t leftAt_; // the clock then: if it is another at the next run(), step() may have fetched something
     // The last instruction before resumed_ and its block. 0: the core did it; bit 0: it is just before, not a jump
@@ -176,7 +176,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->gen_ = ~0u - 1000; // (so that each program comes to the end of the numbers: newGen())
         b->cacr_ = 0;
         b->disabled_ = 0;
-        b->cacheSerial_ = b->cacheSerial;
         b->leftAt_ = 0;
         b->emptyAt_ = 0;
         b->full_ = false;
@@ -233,7 +232,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 for (int w = 0; w < 3; w++) pages_[changed[k] >> 8][w][changed[k] & 255] = Page();
         }
         changes = 0;
-        cacheSerial_ = cacheSerial;
+        cacheChanged = false;
         s_ = c->sflag_;
         cacr_ = c->cacr_;
         disabled_ = c->cacheDisabled_;
@@ -248,7 +247,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return true;
     }
     YAC68K_ALWAYS_INLINE bool same(const Core* c) const {
-        return (changes | (cacheSerial_ ^ cacheSerial) | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
+        return (changes | (uint8_t)cacheChanged | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
                 (uint32_t)(disabled_ ^ (uint8_t)c->cacheDisabled_)) == 0;
     }
     static YAC68K_ALWAYS_INLINE bool busy(const Core* c) {

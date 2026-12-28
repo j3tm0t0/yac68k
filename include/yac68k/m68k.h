@@ -1101,7 +1101,7 @@ public:
         // without the code (--gc-sections)
         void (*run)(CpuCore* c, uint64_t end);
         size_t size;
-        uint32_t cacheSerial; // changes when entries of the instruction cache are cleared or set, other than by a fetch
+        bool cacheChanged; // entries of the instruction cache were cleared or set since the last look, not by a fetch
         bool made;
         // What has changed in the map of the fast pages and bus classes since the last look: pages, with S in bit 8, or ALL
         enum : uint8_t { MOST = 8, ALL = 9 };

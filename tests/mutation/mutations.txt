@@ -10024,8 +10024,8 @@
 @ m68030/blocks_test
 
 [68030 blocks: a callback that changes a fast page is not noticed]
-- return (changes | (cacheSerial_ ^ cacheSerial)
-+ return ((cacheSerial_ ^ cacheSerial)
+- return (changes | (uint8_t)cacheChanged
++ return ((uint8_t)cacheChanged
 @ m68030/blocks_test
 
 [68030 blocks: one changed page is not forgotten]
@@ -10034,7 +10034,7 @@
 @ m68030/blocks_test
 
 [68030 blocks: a cleared instruction cache is not noticed]
-- if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheSerial++;
+- if (blocks_ && (v & (CACR_CI | CACR_CEI))) blocks_->cacheChanged = true;
 +
 @ m68030/blocks_test
 
