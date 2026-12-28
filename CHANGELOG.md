@@ -13,8 +13,10 @@ the changes listed under "Unreleased".
   shorter way if its bus class is a 32-bit port or has no port width. Data cache hits and the fills of both caches of the
   68030 take one too, also without the block. While TC.E is set only data cache hits do. The bus cycles and the clocks
   are the same. On a Cortex-A76 three programs on the 68030 run 8 to 33% faster (#328).
-- The same way for a 16-bit port, for operands that are aligned to their size: a long word is two bus cycles there, as
-  before. On a Cortex-A76 loops on the 68030 that write or read long words in such pages run XX faster (#334).
+- 68020 and 68030 with an extension block: an aligned long word in a fast page with a 16-bit port takes a shorter way too, still
+  as two bus cycles. On the 68030 so do data cache misses and writes with the data cache on in fast pages with a 16-bit or
+  8-bit port, and reads from pages with `cacheInhibit` 2; not while TC.E is set. The bus cycles and the clocks are the same.
+  On a Cortex-A76 loops on the 68030 that write, read or copy long words in such pages run 16 to 67% faster (#334).
 
 ### Emulated behaviour
 

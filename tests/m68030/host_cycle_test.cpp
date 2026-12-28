@@ -116,7 +116,7 @@ void makeSetup(Setup& s) {
     // Not the same page behind the first 64 KB: an access that is not translated goes to other memory
     for (uint32_t i = 0; i < 32; i++) {
         put16(s.ram, TABLE + i * 4, i < 16 ? 0 : (i + 32) >> 4);
-        put16(s.ram, TABLE + i * 4 + 2, i << 12 | 0x19); // M, U, a page
+        put16(s.ram, TABLE + i * 4 + 2, i << 12 | 0x19 | (i % 4 == 3 ? 0x40 : 0)); // M, U, a page; some with CI
     }
     static const uint8_t kWidths[] = {0, 32, 32, 32, 16, 8};
     for (m68k::BusClass& c : s.classes) {

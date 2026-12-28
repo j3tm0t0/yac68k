@@ -63,9 +63,8 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     int waits = 0;
     unsigned cache = 0;
-    bool twice = false;
     if (!((tt0_ | tt1_) & TT_E)) {
-        if (hostCycle(addr & busMask(), 4, fc, false, waits, cache, twice)) {
+        if (hostCycle(addr & busMask(), 4, fc, false, waits, cache)) {
             const bool fill = !(cacr_ & 2) && (cache & 3) != 2;
             if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) { // no burst: as below, without a bus error
                 const uint32_t v = busFetch020(addr, fc);
@@ -177,24 +176,46 @@ uint32_t Core<MODEL>::dcReadOne(uint32_t addr, int fc) {
         const int s = c.slot(la);
         int waits = 0;
         unsigned cache = 0;
-        bool twice = false;
         const uint8_t* p;
         if (c.hit(la, tag)) {
             hitRead030();
         } else if (FAST && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) &&
-                   (p = hostCycle(la & ~3u, 4, fc, false, waits, cache, twice)) != nullptr &&
+                   (p = hostCycle(la & ~3u, 4, fc, false, waits, cache)) != nullptr && (cache & 3) != 2 &&
                    !((cacr_ & CACR_DBE) && cache >> 2 == 2)) {
             xlatCi_ = false;
-            if ((cache & 3) == 2) return plainRead(la, S, fc, true); // no fill: the operand's bytes
-            chargeHost(waits, false, twice);
+            busCycle030(waits, false);
             c.store(la, tag, (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]);
         } else {
-            return dcRead(addr, S, fc, FAST);
+            return FAST ? dcReadPort<S>(addr, fc) : dcRead(addr, S, fc, false);
         }
         const uint32_t v = c.data[s] >> (8 * (4 - (int)(la & 3) - S));
         return S == 4 ? v : v & ((1u << (8 * (S & 3))) - 1);
     }
     return dcRead(addr, S, fc, FAST);
+}
+
+// The misses that dcReadOne() leaves, of an operand inside one long word. In a fast page, with an extension block and
+// nothing that translates, two of them are frequent: the operand's bus cycles without a fill (CIIN), and the two cycles of
+// a fill from a 16-bit port. The rest, and all that goes through the Bus, is for dcRead()
+template <int MODEL> template <int S> uint32_t Core<MODEL>::dcReadPort(uint32_t addr, int fc) {
+    if (extMem_ && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) && !(tc_ & TC_E)) {
+        const uint32_t la = addr & busMask();
+        CycleClass c;
+        const uint8_t* p = cyclePage(la & ~3u, fc, false, c);
+        if (!p) return dcRead(addr, S, fc, true);
+        xlatCi_ = false;
+        if (c.inhibit == 2) return readLoop<S, true, true>(la, fc, 0);
+        if (twoWords(p, c, 0)) {
+            chargeCycle(c, 2, false);
+            chargeCycle(c, 2, false);
+            p += la & 0xfffc;
+            const uint32_t e = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+            cache_.c030.data.store(la, (la & ~0xffu) | (uint32_t)fc, e);
+            const uint32_t v = e >> (8 * (4 - (int)(la & 3) - S));
+            return S == 4 ? v : v & ((1u << (8 * (S & 3))) - 1);
+        }
+    }
+    return dcRead(addr, S, fc, true);
 }
 
 // The first k of the n bytes at la that the entry of slot s holds are done: for a bus error after them, the operand's
@@ -340,18 +361,36 @@ template <int MODEL> void Core<MODEL>::dcWrite(uint32_t addr, int size, uint32_t
     }
 }
 
-// dcWrite() for an operand of S bytes: here if it lies in one long word of a fast page and nothing translates
+// dcWrite() for an operand of S bytes: here if it lies in one long word of a fast page with a 32-bit port and nothing
+// translates
 template <int MODEL>
 template <int S, bool FAST>
 void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
     const uint32_t la = addr & busMask();
     int waits = 0;
     unsigned cache = 0;
-    bool twice = false;
-    uint8_t* p;
-    if (!FAST || !(S == 1 || (int)(la & 3) + S <= 4) || ((tt0_ | tt1_) & TT_E) ||
-        (p = hostCycle(la, S, fc, true, waits, cache, twice)) == nullptr)
-        return dcWrite(addr, S, v, fc, FAST);
+    if (!FAST || !(S == 1 || (int)(la & 3) + S <= 4) || ((tt0_ | tt1_) & TT_E)) return dcWrite(addr, S, v, fc, FAST);
+    uint8_t* const p = hostCycle(la, S, fc, true, waits, cache);
+    if (!p) return dcWritePort<S>(addr, v, fc);
+    dcWriteEntry<S>(la, v, fc);
+    busCycle030(waits, true);
+    for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+}
+
+// The other ports: in a fast page with an extension block and without translation tables writeLoop() has the class of the
+// page anyway, so nothing else looks for it. What goes through the Bus is for dcWrite()
+template <int MODEL> template <int S> void Core<MODEL>::dcWritePort(uint32_t addr, uint32_t v, int fc) {
+    const uint32_t la = addr & busMask(), page = la >> 16;
+    if (!extMem_ || (tc_ & TC_E) || page >= (uint32_t)FAST_PAGES || !fastWrite_[(fc >> 2) & 1][page])
+        return dcWrite(addr, S, v, fc, true);
+    dcWriteEntry<S>(la, v, fc);
+    writeLoop<S, true, true>(la, v, fc, 0);
+}
+
+// What a write of S bytes inside one long word does to the cache if nothing translates its address
+template <int MODEL>
+template <int S>
+YAC68K_ALWAYS_INLINE void Core<MODEL>::dcWriteEntry(uint32_t la, uint32_t v, int fc) {
     DirectCache<16, 4>& c = cache_.c030.data;
     const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
     const int s = c.slot(la);
@@ -364,8 +403,6 @@ void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
         if (S == 4) c.store(la, tag, v);
         else c.valid &= ~((uint64_t)1 << s);
     }
-    chargeHost(waits, true, twice);
-    for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
 }
 
 // TAS's read (UM30 6-10): always a miss. Its byte is Bus::tasRead() at pa; when cachable (not frozen, no CIOUT: xlatCi_

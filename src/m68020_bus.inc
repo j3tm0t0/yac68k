@@ -124,15 +124,13 @@ template <int MODEL> YAC68K_HOT bool Core<MODEL>::plainBus() const {
     return !extMem_ && !(MODEL == 3 && (tc_ & TC_E));
 }
 
-// The same results as cyclePage() and chargeCycle(), for the most frequent cycles with an extension block: n bytes inside
-// one long word, in a fast page of the first 16 MB, without translation tables. The class is a 32-bit port (or has no
-// width), or a 16-bit port and pa a multiple of n; twice: a long word there, which is two cycles of a word each. The host
-// memory at pa, with waits: what busCycle030() / busCycle020() count for each cycle (chargeHost()), and cache:
-// ExtHeader::classCache; nullptr: any other cycle. TTx keep the address, and who needs their CI bits looks at them (as
-// for plainBus())
+// The same results as cyclePage() and chargeCycle(), for the most frequent cycle with an extension block: in a fast page of
+// the first 16 MB whose class is a 32-bit port (or has no width), without translation tables. The host memory at pa, with
+// waits: what busCycle030() / busCycle020() count for n bytes, and cache: ExtHeader::classCache; nullptr: any other cycle.
+// TTx keep the address, and who needs their CI bits looks at them (as for plainBus())
 template <int MODEL>
 YAC68K_ALWAYS_INLINE uint8_t* Core<MODEL>::hostCycle(uint32_t pa, int n, int fc, bool write, int& waits,
-                                                     unsigned& cache, bool& twice) const {
+                                                     unsigned& cache) const {
     const uint32_t page = pa >> 16;
     if (page >= (uint32_t)FAST_PAGES || (MODEL == 3 && (tc_ & TC_E))) return nullptr;
     const int s = (fc >> 2) & 1;
@@ -140,30 +138,15 @@ YAC68K_ALWAYS_INLINE uint8_t* Core<MODEL>::hostCycle(uint32_t pa, int n, int fc,
     if (!p) return nullptr;
     cache = 0;
     waits = 0;
-    twice = false;
     if (extMem_) {
         const ExtHeader* const e = ext();
         const int cls = e->lowClass[page];
-        const int width = e->classWidth[cls];
-        if (width & 31) { // 8 or 16
-            if (width != 16 || n == 3 || (pa & (uint32_t)(n - 1))) return nullptr;
-            twice = n == 4;
-            if (twice) n = 2;
-        }
+        if (e->classWidth[cls] & 31) return nullptr; // 8 or 16
         cache = e->classCache[cls];
         waits = e->classWaits[cls][(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)];
     }
     if (MODEL == 3 && cache >> 2 == 0) waits++; // (as in cycle030())
     return p + (pa & 0xffff);
-}
-
-// The bus cycle, or the two, of hostCycle()
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::chargeHost(int waits, bool write, bool twice) {
-    do {
-        if (MODEL == 3) busCycle030(waits, write);
-        else busCycle020(waits, write);
-        twice = !twice;
-    } while (!twice);
 }
 
 // An operand of S bytes at any address. Most are one bus cycle, made here; the others, and all with an extension block
@@ -185,9 +168,9 @@ YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
     if (FAST && MODEL < 4 && one && extMem_) {
         int waits = 0;
         unsigned cache = 0;
-        bool twice = false;
-        if (const uint8_t* p = hostCycle(addr & busMask(), S, fc, false, waits, cache, twice)) {
-            chargeHost(waits, false, twice);
+        if (const uint8_t* p = hostCycle(addr & busMask(), S, fc, false, waits, cache)) {
+            if (MODEL == 3) busCycle030(waits, false);
+            else busCycle020(waits, false);
             uint32_t v = p[0];
             for (int i = 1; i < S; i++) v = (v << 8) | p[i];
             return v;
@@ -216,6 +199,14 @@ YAC68K_HOT uint32_t Core<MODEL>::readCycles020(uint32_t addr, int fc) {
     return readLoop<S, FAST, XLATE>(addr, fc, width);
 }
 
+// Two bus cycles of a word each, of the class c, for a long word at the physical address a, which p says is in a fast page:
+// a 16-bit port and a multiple of 4. Nothing can come between the two. Not with translation tables: they are asked
+// for each cycle
+template <int MODEL>
+YAC68K_ALWAYS_INLINE bool Core<MODEL>::twoWords(const uint8_t* p, const CycleClass& c, uint32_t a) const {
+    return p && c.width == 16 && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
+}
+
 // width: what the Bus has said for the first cycle, which is not in a fast page; 0: not asked. On the 68030 each bus
 // cycle is translated (src/m68030_mmu.inc): a cycle stays inside its long word, so inside one page, while the operand
 // may not. When the first translated cycle covers the whole operand on the Bus, use its constant size S
@@ -230,6 +221,12 @@ uint32_t Core<MODEL>::readLoop(uint32_t addr, int fc, int width) {
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST || width) p = nullptr;
+        if (S == 4 && left == 4 && twoWords(p, c, a)) {
+            chargeCycle(c, 2, false);
+            chargeCycle(c, 2, false);
+            p += a & 0xffff;
+            return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        }
         int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
         width = 0;
         if (n > left) n = left;
@@ -269,9 +266,9 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     if (FAST && one && extMem_) {
         int waits = 0;
         unsigned cache = 0;
-        bool twice = false;
-        if (uint8_t* p = hostCycle(addr & busMask(), S, fc, true, waits, cache, twice)) {
-            chargeHost(waits, true, twice);
+        if (uint8_t* p = hostCycle(addr & busMask(), S, fc, true, waits, cache)) {
+            if (MODEL == 3) busCycle030(waits, true);
+            else busCycle020(waits, true);
             for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
             return;
         }
@@ -306,6 +303,13 @@ void Core<MODEL>::writeLoop(uint32_t addr, uint32_t v, int fc, int width) {
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST || width) p = nullptr;
+        if (S == 4 && left == 4 && twoWords(p, c, a)) {
+            chargeCycle(c, 2, true);
+            chargeCycle(c, 2, true);
+            p += a & 0xffff;
+            for (int i = 3; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+            return;
+        }
         int n = cycleBytes(a, fc, p != nullptr, width ? width : c.width);
         width = 0;
         if (n > left) n = left;

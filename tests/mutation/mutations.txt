@@ -9748,46 +9748,8 @@
 + if (FAST && extMem_) {
 @ m68030/host_cycle_test
 
-[68030 speed: the short way takes 8-bit ports]
-- if (width != 16 || n == 3 || (pa & (uint32_t)(n - 1))) return nullptr;
-+ if (n == 3 || (pa & (uint32_t)(n - 1))) return nullptr;
-@ m68030/host_cycle_test
-
-[68030 speed: the short way takes a 16-bit port for a 32-bit one]
-- if (width & 31) {
-+ if (width & 15) {
-@ m68030/host_cycle_test
-
-[68030 speed: a misaligned word or three bytes on a 16-bit port are one bus cycle]
-- if (width != 16 || n == 3 || (pa & (uint32_t)(n - 1))) return nullptr;
-+ if (width != 16) return nullptr;
-@ m68030/host_cycle_test
-
-[68030 speed: a misaligned word on a 16-bit port is one bus cycle]
-- if (width != 16 || n == 3 || (pa & (uint32_t)(n - 1))) return nullptr;
-+ if (width != 16 || n == 3) return nullptr;
-@ m68030/host_cycle_test
-
-[68030 speed: three bytes on a 16-bit port are one bus cycle]
-- if (width != 16 || n == 3 || (pa & (uint32_t)(n - 1))) return nullptr;
-+ if (width != 16 || (pa & (uint32_t)(n - 1))) return nullptr;
-@ m68030/host_cycle_test
-
-[68030 speed: a long word on a 16-bit port is one bus cycle]
-- twice = n == 4;
-- if (twice) n = 2;
-+ if (n == 4) n = 2;
-@ m68030/host_cycle_test
-
-[68030 speed: a long word on a 16-bit port has the wait states of a long word]
-- if (twice) n = 2;
-@ m68030/host_cycle_test
-
-[68030 speed: a cycle on a 16-bit port is always made twice]
-- twice = n == 4;
-- if (twice) n = 2;
-+ twice = true;
-+ if (n == 4) n = 2;
+[68030 speed: the short way takes narrow ports]
+- if (e->classWidth[cls] & 31) return nullptr;
 @ m68030/host_cycle_test
 
 [68030 speed: the short way ignores the translation tables]
@@ -9828,23 +9790,19 @@
 @ m68030/host_cycle_test
 
 [68030 speed: the short data cache read ignores CIIN]
-- if ((cache & 3) == 2) return plainRead(la, S, fc, true);
+- != nullptr && (cache & 3) != 2 &&
++ != nullptr &&
 @ m68030/host_cycle_test
 
 [68030 speed: the short data cache read makes no burst]
-- waits, cache, twice)) != nullptr &&
+- (cache & 3) != 2 &&
 - !((cacr_ & CACR_DBE) && cache >> 2 == 2)) {
-+ waits, cache, twice)) != nullptr) {
-@ m68030/host_cycle_test
-
-[68030 speed: the short data cache read without a fill reads a long word]
-- return plainRead(la, S, fc, true);
-+ return plainRead(la & ~3u, 4, fc, true) >> (8 * (4 - (int)(la & 3) - S)) & (S == 4 ? 0xffffffffu : (1u << (8 * (S & 3))) - 1);
++ (cache & 3) != 2) {
 @ m68030/host_cycle_test
 
 [68030 speed: the short data cache write ignores TTx]
-- <= 4) || ((tt0_ | tt1_) & TT_E) ||
-+ <= 4) ||
+- <= 4) || ((tt0_ | tt1_) & TT_E)) return dcWrite(
++ <= 4)) return dcWrite(
 @ m68030/host_cycle_test
 
 [68030 speed: the short data cache write does not change a hit]
@@ -9862,6 +9820,100 @@
 - if (S == 4) c.store(la, tag, v);
 - else c.valid &= ~((uint64_t)1 << s);
 + if (S == 4) c.store(la, tag, v);
+@ m68030/host_cycle_test
+
+[68030 speed: a long word on any port is two cycles of a word]
+- return p && c.width == 16 && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
++ return p && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
+@ m68030/host_cycle_test
+
+[68030 speed: a misaligned long word on a 16-bit port is two cycles of a word]
+- return p && c.width == 16 && !(a & 3) && !(MODEL == 3 && (tc_ & TC_E));
++ return p && c.width == 16 && !(MODEL == 3 && (tc_ & TC_E));
+@ m68030/host_cycle_test
+
+[68030 speed: a long word read from a 16-bit port is one bus cycle]
+- chargeCycle(c, 2, false);
+- chargeCycle(c, 2, false);
+- p += a & 0xffff;
++ chargeCycle(c, 2, false);
++ p += a & 0xffff;
+@ m68030/host_cycle_test
+
+[68030 speed: a long word read from a 16-bit port has the wait states of a long word]
+- chargeCycle(c, 2, false);
+- chargeCycle(c, 2, false);
+- p += a & 0xffff;
++ chargeCycle(c, 4, false);
++ chargeCycle(c, 4, false);
++ p += a & 0xffff;
+@ m68030/host_cycle_test
+
+[68030 speed: a long word written to a 16-bit port is one bus cycle]
+- chargeCycle(c, 2, true);
+- chargeCycle(c, 2, true);
++ chargeCycle(c, 2, true);
+@ m68030/host_cycle_test
+
+[68030 speed: a long word written to a 16-bit port has the wait states of a long word]
+- chargeCycle(c, 2, true);
+- chargeCycle(c, 2, true);
++ chargeCycle(c, 4, true);
++ chargeCycle(c, 4, true);
+@ m68030/host_cycle_test
+
+[68030 speed: a long word written to a 16-bit port has the wait states of a read]
+- chargeCycle(c, 2, true);
+- chargeCycle(c, 2, true);
++ chargeCycle(c, 2, false);
++ chargeCycle(c, 2, false);
+@ m68030/host_cycle_test
+
+[68030 speed: a fill from a 16-bit port is one bus cycle]
+- chargeCycle(c, 2, false);
+- chargeCycle(c, 2, false);
+- p += la & 0xfffc;
++ chargeCycle(c, 2, false);
++ p += la & 0xfffc;
+@ m68030/host_cycle_test
+
+[68030 speed: a fill from a 16-bit port while frozen]
+- if (extMem_ && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) && !(tc_ & TC_E)) {
++ if (extMem_ && !((tt0_ | tt1_) & TT_E) && !(tc_ & TC_E)) {
+@ m68030/host_cycle_test
+
+[68030 speed: a miss on a 16-bit port ignores TTx]
+- if (extMem_ && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) && !(tc_ & TC_E)) {
++ if (extMem_ && !(cacr_ & CACR_FD) && !(tc_ & TC_E)) {
+@ m68030/host_cycle_test
+
+[68030 speed: a miss on a 16-bit port ignores the translation tables]
+- if (extMem_ && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) && !(tc_ & TC_E)) {
++ if (extMem_ && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E)) {
+@ m68030/host_cycle_test
+
+[68030 speed: a miss on a 16-bit port ignores CIIN]
+- if (c.inhibit == 2) return readLoop<S, true, true>(la, fc, 0);
+@ m68030/host_cycle_test
+
+[68030 speed: a miss in every page of a class is read without a fill]
+- if (c.inhibit == 2) return readLoop<
++ if (c.inhibit) return readLoop<
+@ m68030/host_cycle_test
+
+[68030 speed: a miss on a 16-bit port does not fill the entry]
+- cache_.c030.data.store(la, (la & ~0xffu) | (uint32_t)fc, e);
+@ m68030/host_cycle_test
+
+[68030 speed: a data cache write to a 16-bit port ignores the translation tables]
+- if (!extMem_ || (tc_ & TC_E) || page >= (uint32_t)FAST_PAGES ||
++ if (!extMem_ || page >= (uint32_t)FAST_PAGES ||
+@ m68030/host_cycle_test
+
+[68030 speed: a data cache write to a 16-bit port does not change the cache]
+- dcWriteEntry<S>(la, v, fc);
+- writeLoop<
++ writeLoop<
 @ m68030/host_cycle_test
 
 [68030 speed: the short instruction fetch ignores TTx]
