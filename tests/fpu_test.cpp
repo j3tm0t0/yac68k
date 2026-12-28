@@ -730,6 +730,21 @@ void testExceptionalOperand() {
     CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x7fff, ~(uint64_t)0}), 1);
 }
 
+// FATANH.X of 1 and -1 as measured on an MC68882, in the four rounding modes: the opposite signs of the manuals
+void testMeasuredPoles() {
+    for (uint32_t mode = 0; mode < 0x40; mode += 0x10) {
+        for (int negative = 0; negative < 2; negative++) {
+            Fpu fpu;
+            writeControl(fpu, mode, 0, 0);
+            uint32_t data[3] = {negative ? 0xbfff0000 : 0x3fff0000, 0x80000000, 0};
+            CHECK_EQ(runWord(fpu, 0x480d, data), 0); // FATANH.X <ea>,FP0
+            const FpuState s = stateOf(fpu);
+            CHECK_EQ(equal(s.fp[0], Extended{(uint16_t)(negative ? 0xffff : 0x7fff), 0}), 1);
+            CHECK_EQ(s.fpsr, negative ? 0x0a000410 : 0x02000410);
+        }
+    }
+}
+
 // EXC and ENABLE decide at the time of the report which exception is pending (UM 6-33, 6-34)
 void testPendingVector() {
     Fpu fpu;
@@ -790,6 +805,7 @@ int main() {
     testSincos();
     testRedundantCodes();
     testExceptionalOperand();
+    testMeasuredPoles();
     testPendingVector();
     testSequence();
     if (failures) {

@@ -475,7 +475,8 @@ FADD (51 clocks in UM Table 8-2).
 These choices hold until results from real hardware show otherwise. Each has its own test, in `testChoices()` in
 `tests/fpu_arith_test.cpp`, in `tests/fpu_test.cpp`, or, for the peripheral, in `tests/mc68881_test.cpp`. The constants
 of FMOVECR and their exceptions are no choices any more: they were measured on an MC68882, and `testMeasuredConstants()`
-in `tests/fpu_arith_test.cpp` has the 50 results that do not follow from the manuals.
+in `tests/fpu_arith_test.cpp` has the 50 results that do not follow from the manuals. FATANH of 1 and -1 is none either:
+`testMeasuredPoles()` in `tests/fpu_test.cpp` has the measured results.
 
 | Subject | The manuals | Chosen |
 | --- | --- | --- |
@@ -511,7 +512,7 @@ in `tests/fpu_arith_test.cpp` has the 50 results that do not follow from the man
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
 | INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
 | FSIN, FCOS and FTAN of large angles | "may lose accuracy", and "lose all accuracy" above about 10^20 (UM 4-32) | accurate for every operand |
-| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
+| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function; the errata of the PRM do not mention it | as measured on an MC68882: an infinity with the sign of the operand, plus for 1 and minus for -1, with DZ (measured with DZ not enabled) |
 | Move of control registers with an empty list | as FPIAR, but reserved (UM 4-127) | as FPIAR |
 | FMOVEM from memory to FP registers with the list of -(An) | not useful, transferred in the order FP7 to FP0 (UM 4-128) | as stated |
 | FMOVEM to memory with the list type of the other direction: that of (An) for -(An), or the reverse | not stated | the list type gives the order of the registers, the addressing mode that of the addresses |
@@ -578,7 +579,8 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 | Execution times | the tables of UM section 8 and the example of Table 8-5 |
 | The common operations, operand types and exceptions together with a 68020 or 68030 | Motorola's `ftest` for the MC68060, with a list of the results that differ |
 | FMOVECR with the offsets that the manual defines | results of a real MC68882, in every rounding mode and precision |
+| FATANH of 1 and -1 | results of a real MC68882 with DZ not enabled, in extended precision and every rounding mode |
 | The other choices in the table above | nothing but the manuals: tests only keep them as they are |
 
-Nothing but FMOVECR was compared with a real MC68881 or MC68882. All lines and branches of the FPU are
+Nothing but FMOVECR and FATANH of 1 and -1 was compared with a real MC68881 or MC68882. All lines and branches of the FPU are
 covered by the unit tests, and every operation is executed with every format and every register as its source.

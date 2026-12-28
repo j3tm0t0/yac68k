@@ -531,6 +531,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x99633c18ee4467f8ULL;
+const uint64_t kChecksum = 0xc2c0107fb1261a41ULL;
 
 } // namespace fpu_cases
