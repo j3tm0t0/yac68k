@@ -777,7 +777,7 @@ void everyOpcode() {
             // Not at one place: a block is not made there again and again
             const uint32_t at = set < 2 ? 0x60000 + n % 0x4000 * 32 : ((6 + n % 9) << 16) + 0xfffe - 2 * (set - 2);
             Words h = {m, CODE}, c = {m, at};
-            h.w(0x5287).w(0x4ef9).w(at >> 16).w((at + 8) & 0xffff); // addq.l #1,d7; jmp behind the instruction
+            h.w(0x5287).w(0x4ef9).w((at + 8) >> 16).w((at + 8) & 0xffff); // addq.l #1,d7; jmp behind the instruction
             const uint16_t* const e = extensions[set & 1];
             c.w(n & 0xffff).w(e[0]).w(e[1]).w(e[2]).w(0x5281).w(0x5282).w(0x5283).w(0x4ef9).w(at >> 16).w(at & 0xffff);
             m68k::ControlRegisters k;
