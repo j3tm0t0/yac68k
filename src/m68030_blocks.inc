@@ -1,5 +1,79 @@
 // The MC68030's blocks, a prototype to measure (issue #335): Core<MODEL> with MODEL == 3 (included from m68k_core.inc).
-// In use only if the program gave them memory (Cpu::setBlockMemory()).
+// Not on the chip; the results are the same without them. In use only if the program gave them memory
+// (Cpu::setBlockMemory()).
+//
+// A block is a run of decoded instructions from a fast page: one Uop for each, a function and what it needs, with the
+// times of its rows worked out as far as they do not depend on the run. The functions call each other as the last thing
+// that they do.
+//
+// What makes the results the same:
+// - verify(): before a block runs, each of its long words is what the pipeline would get now: the one in the emulated
+//   instruction cache if it has it (stale or not), else the one in memory. A write of the block itself into its own
+//   words is left to execOne(), and the block is looked at again after it. Nothing else can write while a block runs, as
+//   nothing in it calls the Bus. So no other write has to be noticed
+// - verify() also tells which long words are not in the instruction cache (bits of f). Each Uop has the bits of those
+//   that it fetches, and adds their time and wait states. They go into the emulated cache when the block is left, as far
+//   as they were fetched (commit()); nothing looks at it before
+// - A block starts with no overlap from before (Timing020::carry 0); what there really was is taken off when it is
+//   entered, and so are the wait states of a write in the tail of its instruction (B3_WROTE). put() undoes that if the
+//   block is left just there
+// - All that is not done here (an operand that is not one bus cycle to a fast page, another instruction, ...) goes through
+//   execOne(), from the exact state before the instruction (put()): step()
+// - run() ends before the first instruction that would start at its end or later: each Uop looks
+//
+// Not the same: what CpuState has of the last instruction (curOp, faultPc), which nothing uses between instructions.
+
+#if defined(__has_cpp_attribute) && defined(__clang__) &&                                                              \
+    (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64))
+#if __has_cpp_attribute(clang::musttail)
+#define B3_TAIL [[clang::musttail]] return
+#endif
+#endif
+#ifndef B3_TAIL
+#define B3_TAIL return
+#endif
+#define B3_ARGS Core *c, const Uop *u, uint64_t cyc, uint64_t end, Blocks030 *b, uint64_t f
+#define B3_PASS c, u, cyc, end, b, f
+#define B3_ENTER                                                                                                       \
+    if (YAC68K_UNLIKELY(cyc >= end)) B3_TAIL atEnd(B3_PASS);                                                           \
+    B3_COUNT(0)
+#define B3_SLOW                                                                                                        \
+    do {                                                                                                               \
+        B3_COUNT(10);                                                                                                  \
+        B3_TAIL step(B3_PASS);                                                                                         \
+    } while (0)
+#define B3_NEXT(time)                                                                                                  \
+    do {                                                                                                               \
+        cyc += (uint64_t)(time);                                                                                       \
+        u++;                                                                                                           \
+        B3_TAIL u->fn(B3_PASS);                                                                                        \
+    } while (0)
+// The end of an instruction whose tail grows by w, the wait states of its last write
+#define B3_WROTE(time, w)                                                                                              \
+    do {                                                                                                               \
+        cyc += (uint64_t)(time);                                                                                       \
+        b->late_ = (uint32_t)(w);                                                                                      \
+        const unsigned over = u->nh < (unsigned)(w) ? u->nh : (unsigned)(w);                                           \
+        u++;                                                                                                           \
+        if (YAC68K_UNLIKELY(cyc >= end)) {                                                                             \
+            cyc -= over;                                                                                               \
+            B3_TAIL atEnd(B3_PASS);                                                                                    \
+        }                                                                                                              \
+        cyc -= over;                                                                                                   \
+        B3_TAIL u->fn(B3_PASS);                                                                                        \
+    } while (0)
+#ifdef YAC68K_COUNTS030
+#define B3_COUNT(n) (void)yac68kCounts030[n]++
+#define B3_ADD(n, v) (void)(yac68kCounts030[n] += (uint64_t)(v))
+#else
+#define B3_COUNT(n) (void)0
+#define B3_ADD(n, v) (void)0
+#endif
+
+#ifdef YAC68K_COUNTS030
+extern uint64_t yac68kCounts030[16];
+uint64_t yac68kCounts030[16];
+#endif
 
 namespace m68k {
 namespace detail {
@@ -11,65 +85,1595 @@ template <int MODEL> void Core<MODEL>::learnCode030(uint32_t addr) {
     int waits = 0;
     unsigned cache = 0;
     const uint8_t* const p = hostCycle(addr & busMask() & ~3u, 4, fcProg(), false, waits, cache);
-    if (!p || cache >> 2 == 2) return; // a burst: the general way
+    if (!p || cache >> 2 == 2 || waits > 250) return; // a burst: the general way
     codeHost_ = p - (addr & 0xfffc);
     codeWaits_ = (uint8_t)waits;
     codeFill_ = (cache & 3) != 2;
     codeKey_ = (addr >> 16) + 1 + ((uint32_t)sflag_ << 16);
 }
 
-// Step 1: a list of handlers with their rows, by the address. The handlers make their fetches
 template <int MODEL> struct Core<MODEL>::Blocks030 {
-    struct Uop {
-        Handler fn;
-        uint64_t ea, row;
-        uint16_t op;
-        uint8_t how, kind; // kind: 0 rows, 1: endInstr020()
+    struct Uop;
+    typedef void (*Fn)(B3_ARGS);
+    struct alignas(8) Uop {
+        Fn fn;
+        uint32_t imm;  // a constant, displacement or address of the source; a branch: its target
+        uint32_t imm2; // of the destination; a branch and the end of a block: the block there, as offset (0: not known)
+        uint8_t rs, rd, xs, xd; // registers 0-15 (Dn, An); index registers: bits 3-0 Rn, 4 long, 6-5 scale
+        uint8_t clk, x; // its time without a fetch from the Bus, and more with one (reads: the no-cache case less the other)
+        uint8_t hop, tail; // reads: the head of the operation and the tail of the operand's part
+        uint8_t hit, over; // reads: clk if the data cache has it, and the overlap in the instruction then. Others: x of 2 fetches
+        uint8_t top, nh;   // the tail that it leaves; how much more of it the next one can overlap (STATIC: never more)
+        uint8_t sh, mask;  // the bits in f of the long words that it fetches: from sh on, mask (31, 0: none)
+        uint8_t dv, m;     // x is for 1 << dv fetches; 1: the operand is in program space
     };
-    enum : uint32_t { SIZE = 4096 };
-    Uop u[SIZE];
-    static void make(Core* c, Uop& u, uint16_t op) {
-        u.op = op;
-        u.fn = handlers_[index_[op]];
-        const unsigned sel = (unsigned)(timeEntry_[index_[op]] >> 56);
-        unsigned how = 0;
-        u.kind = sel == SEL30_BCC || sel == SEL30_DBCC || !c->quickTime030(op, u.ea, u.row, how);
-        u.how = (uint8_t)how;
+    enum : uint8_t { STATIC = 0xff };
+    static_assert(sizeof(void*) > 8 || sizeof(Uop) <= 32, "small Uops");
+    enum { MAXI = 16, MAXL = 8, TABLE = 4096, SEEN = 4096 };
+    struct alignas(8) Block {
+        uint32_t key;     // its address | S
+        uint32_t gen;     // gen_ when all of its long words were found in the instruction cache
+        uint8_t n, longs; // Uops, without the last one, which leaves it (fall()) if there is one
+        uint8_t first;    // 1: it starts in the second word of a long word
+        uint8_t entry;    // the bits of the long words that a jump to it fetches
+        uint8_t h0;       // the head of the first instruction
+        uint8_t fails;
+        uint8_t at[MAXI + 1], hd[MAXI + 1]; // for each Uop: its first word; its head
+        uint32_t code[MAXL], val[MAXL];     // its long words: as in memory, and as numbers
+        Uop u[1];
+        const Uop* uops() const { return u; }
+    };
+    struct Page { // of 64 KB
+        uint8_t* host;
+        uint8_t w[3]; // the wait states of 1, 2, 4 bytes, with the clock of an asynchronous cycle
+        uint8_t kind; // NO_FILL: not cachable, BURST: termination 2, 4: always
+    };
+    enum : uint8_t { NO_FILL = 1, BURST = 2 };
+    // f: from bit 32 the wait states of a fetch, then these
+    enum : uint64_t { DATA = (uint64_t)1 << 40, FILL = (uint64_t)1 << 41 };
+
+    Page *rp_, *wp_; // of the current S
+    uint32_t late_;  // the wait states of the last write; at resumed_: the tail there
+    const Uop* resumed_;
+    uintptr_t codeLo_, codeLen_; // where a write is one to the block's words (codeLen_ 0: it runs from the cache)
+    Block* cur_;
+    uint64_t bits_;  // of f, without the misses
+    uint32_t gen_, fc_;
+    uint32_t codeKey_;
+    uint8_t odd_;
+    bool icache_;
+    // config()
+    uint32_t cacr_, serial_[2], serialNow_;
+    uint8_t s_, disabled_;
+    Uop* linkAt_;
+    char *arena_, *free_, *top_;
+    Block nowhere_;
+    uint32_t table_[TABLE];
+    uint8_t seen_[SEEN];
+    Page pages_[2][2][FAST_PAGES]; // S, write
+
+    static void make(Core* c) {
+        const uintptr_t at = ((uintptr_t)c->blockMemory_ + 63) & ~(uintptr_t)63;
+        Blocks030* const b = reinterpret_cast<Blocks030*>(at);
+        b->arena_ = reinterpret_cast<char*>((at + sizeof(Blocks030) + 63) & ~(uintptr_t)63);
+        b->top_ = static_cast<char*>(c->blockMemory_) + c->blockSize_;
+        b->gen_ = 1;
+        b->serial_[0] = b->serial_[1] = b->serialNow_ = c->mapSerial_ - 1;
+        b->s_ = 2;
+        b->nowhere_ = Block();
+        b->nowhere_.key = ~0u;
+        b->drop();
+        c->blocks_ = b;
+    }
+    void drop() {
+        free_ = arena_;
+        linkAt_ = nullptr;
+        cur_ = nullptr;
+        for (int i = 0; i < TABLE; i++) table_[i] = 0;
+        for (int i = 0; i < SEEN; i++) seen_[i] = 0;
+        B3_COUNT(9);
+    }
+    YAC68K_ALWAYS_INLINE Block* block(uint32_t offset) {
+        return reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + offset);
+    }
+    uint32_t nowhere() { return (uint32_t)(reinterpret_cast<char*>(&nowhere_) - reinterpret_cast<char*>(this)); }
+    static YAC68K_ALWAYS_INLINE uint32_t& R(Core* c, unsigned i) { // d_ and a_ follow each other
+        return *reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(c->d_) + 4 * (size_t)i);
+    }
+
+    // ------------------------------------------------ the state of the CPU and of the memory map
+
+    YAC68K_NOINLINE bool newConfig(Core* c) {
+        if (serial_[c->sflag_] != c->mapSerial_) {
+            for (int w = 0; w < 2; w++) {
+                for (int i = 0; i < FAST_PAGES; i++) {
+                    Page& p = pages_[c->sflag_][w][i];
+                    p.host = nullptr;
+                    p.kind = 4;
+                    for (int n = 0; n < 3; n++) {
+                        int waits = 0;
+                        unsigned cache = 0;
+                        uint8_t* const h = c->hostCycle((uint32_t)i << 16, 1 << n, c->fcData(), w != 0, waits, cache);
+                        if (!h || waits > 250) {
+                            p.host = nullptr;
+                            break;
+                        }
+                        p.host = h;
+                        p.w[n] = (uint8_t)waits;
+                        p.kind = (uint8_t)(4 | ((cache & 3) == 2 ? NO_FILL : 0) | (cache >> 2 == 2 ? BURST : 0));
+                    }
+                }
+            }
+            serial_[c->sflag_] = c->mapSerial_;
+        }
+        serialNow_ = c->mapSerial_;
+        s_ = c->sflag_;
+        cacr_ = c->cacr_;
+        disabled_ = c->cacheDisabled_;
+        rp_ = pages_[s_][0];
+        wp_ = pages_[s_][1];
+        fc_ = (uint32_t)c->fcData();
+        icache_ = (cacr_ & 1) && !disabled_;
+        odd_ = cacr_ & CACR_FD ? 7 : cacr_ & CACR_DBE ? NO_FILL | BURST : NO_FILL;
+        codeKey_ = 0;
+        bits_ = 0;
+        gen_++;
+        return true;
+    }
+    YAC68K_ALWAYS_INLINE bool same(const Core* c) const {
+        return ((serialNow_ ^ c->mapSerial_) | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
+                (uint32_t)(disabled_ ^ (uint8_t)c->cacheDisabled_)) == 0;
+    }
+    static YAC68K_ALWAYS_INLINE bool busy(const Core* c) {
+        return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->atcBad_ || (c->tc_ & TC_E) ||
+               ((c->tt0_ | c->tt1_) & TT_E);
+    }
+    bool newPage(Core* c, uint32_t pc) {
+        const uint32_t page = (pc >> 16) + 1 + ((uint32_t)c->sflag_ << 16);
+        if (c->codeKey_ != page) c->learnCode030(pc);
+        if (c->codeKey_ != page) return false;
+        codeKey_ = page;
+        bits_ = (uint64_t)c->codeWaits_ << 32 | (c->dataCacheOn() ? (uint64_t)DATA : 0) |
+                (icache_ && c->codeFill_ && !(cacr_ & 2) ? (uint64_t)FILL : 0);
+        return true;
+    }
+
+    // ------------------------------------------------ the words of a block
+
+    static YAC68K_ALWAYS_INLINE uint32_t long32(const uint8_t* p) {
+        return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    }
+    static YAC68K_ALWAYS_INLINE bool equal(const uint8_t* p, const uint32_t* code, unsigned longs) {
+        const uint8_t* q = reinterpret_cast<const uint8_t*>(code);
+        uint64_t d = 0;
+        for (; longs >= 2; longs -= 2, p += 8, q += 8) {
+            uint64_t x, y;
+            YAC68K_MEMCPY(&x, p, 8);
+            YAC68K_MEMCPY(&y, q, 8);
+            d |= x ^ y;
+        }
+        if (longs) {
+            uint32_t x, y;
+            YAC68K_MEMCPY(&x, p, 4);
+            YAC68K_MEMCPY(&y, q, 4);
+            d |= x ^ y;
+        }
+        return d == 0;
+    }
+    // The cache is on and may not have all of n
+    YAC68K_NOINLINE uint64_t verifyCached(Core* c, Block* n, const uint8_t* host) {
+        DirectCache<16, 4>& i = c->cache_.c030.inst;
+        B3_COUNT(4);
+        const uint32_t base = n->key & ~3u, s = n->key & 1;
+        uint32_t miss = 0, bad = 0;
+        unsigned k = 0;
+        while (k < n->longs) {
+            const uint32_t a = base + 4 * k;
+            const unsigned line = (a >> 4) & 15;
+            uint32_t have = i.tag[line] == ((a & ~0xffu) | s) ? (uint32_t)(i.valid >> (4 * line)) & 15 : 0;
+            unsigned j = (a >> 2) & 3;
+            for (; j < 4 && k < n->longs; j++, k++) {
+                if (have >> j & 1) {
+                    bad |= i.data[4 * line + j] ^ n->val[k];
+                } else {
+                    uint32_t v;
+                    YAC68K_MEMCPY(&v, host + 4 * k, 4);
+                    bad |= v ^ n->code[k];
+                    miss |= 1u << k;
+                }
+            }
+        }
+        if (bad) {
+            B3_COUNT(6);
+            return ~(uint64_t)0;
+        }
+        if (!miss) n->gen = gen_;
+        B3_ADD(5, __builtin_popcount(miss));
+        return miss;
+    }
+    // Whether the pipeline would get the words of n; the bits of f for it
+    YAC68K_ALWAYS_INLINE bool verify(Core* c, Block* n, uint64_t& f) {
+        const uint32_t page = (n->key >> 16) + 1 + ((uint32_t)s_ << 16);
+        if (YAC68K_UNLIKELY(codeKey_ != page) && !newPage(c, n->key)) return false;
+        if (YAC68K_LIKELY(n->gen == gen_)) {
+            B3_COUNT(3);
+            f = bits_;
+            codeLen_ = 0;
+            return true;
+        }
+        const uint8_t* const host = c->codeHost_ + (n->key & 0xfffc);
+        codeLo_ = (uintptr_t)host - 3;
+        codeLen_ = 4 * (uintptr_t)n->longs + 3;
+        if (icache_) {
+            const uint64_t miss = verifyCached(c, n, host);
+            if (miss == ~(uint64_t)0) return false;
+            if (!miss) codeLen_ = 0;
+            f = bits_ | miss;
+            return true;
+        }
+        B3_COUNT(4);
+        B3_ADD(5, n->longs);
+        if (!equal(host, n->code, n->longs)) {
+            B3_COUNT(7);
+            return false;
+        }
+        f = bits_ | ((1u << n->longs) - 1);
+        return true;
+    }
+    // The long words of the block up to number `reach` that were not in the cache have been fetched
+    YAC68K_ALWAYS_INLINE void commit(Core* c, const Block* n, uint64_t f, unsigned reach) {
+        uint32_t m = (uint32_t)f & ((2u << reach) - 1);
+        if ((f & FILL) && m) fill(c, n, m);
+    }
+    YAC68K_NOINLINE void fill(Core* c, const Block* n, uint32_t m) {
+        DirectCache<16, 4>& i = c->cache_.c030.inst;
+        const uint32_t base = n->key & ~3u, s = n->key & 1;
+        for (uint32_t k = 0; m; k++, m >>= 1)
+            if (m & 1) i.store(base + 4 * k, ((base + 4 * k) & ~0xffu) | s, n->val[k]);
+        gen_++;
+    }
+    static YAC68K_ALWAYS_INLINE unsigned longOf(const Block* n, unsigned word) { return (word + n->first) >> 1; }
+    static YAC68K_ALWAYS_INLINE uint16_t word(const Block* n, unsigned w) {
+        const unsigned i = w + n->first;
+        return (uint16_t)(i & 1 ? n->val[i >> 1] : n->val[i >> 1] >> 16);
+    }
+
+    // ------------------------------------------------ leaving
+
+    // The tail that the instruction before u has left, and what has been taken off the time for it
+    YAC68K_ALWAYS_INLINE unsigned carryAt(const Block* n, const Uop* u, unsigned& over) const {
+        const unsigned i = (unsigned)(u - n->u);
+        const unsigned folded = i ? n->u[i - 1].top : 0;
+        over = 0;
+        if (u == resumed_) {
+            const unsigned h = n->hd[i];
+            over = (h < late_ ? h : late_) - (h < folded ? h : folded);
+            return late_;
+        }
+        if (n->u[i - 1].nh == STATIC) return folded;
+        over = n->u[i - 1].nh < late_ ? n->u[i - 1].nh : late_;
+        const unsigned t = folded + late_;
+        return t < 255 ? t : 255;
+    }
+    // The state of the CPU before the instruction of u
+    static YAC68K_NOINLINE void put(B3_ARGS) {
+        (void)end;
+        const Block* const n = b->cur_;
+        const unsigned i = (unsigned)(u - n->u), a = n->at[i];
+        unsigned over;
+        c->t020_.carry = (uint8_t)b->carryAt(n, u, over);
+        c->cycles_ = cyc + (uint64_t)(int64_t)(int)over;
+        c->pc_ = (n->key & ~1u) + 2 * a;
+        c->ird_ = word(n, a);
+        c->irc_ = word(n, a + 1);
+        c->holdKey_ = ((c->pc_ + 2) & ~3u) | HOLD_VALID | (n->key & 1);
+        c->holdData_ = n->val[longOf(n, a + 1)];
+        b->commit(c, n, f, longOf(n, a + 1));
+    }
+    static YAC68K_NOINLINE void atEnd(B3_ARGS) {
+        B3_COUNT(2);
+        put(B3_PASS);
+    }
+    static void other(B3_ARGS) { // an instruction that is not done here
+        if (YAC68K_UNLIKELY(cyc >= end)) B3_TAIL atEnd(B3_PASS);
+        B3_TAIL step(B3_PASS);
+    }
+    static YAC68K_NOINLINE void stepCore(Core* c) { c->execOne(); }
+    // The instruction of u through execOne(), then on in the block if that is possible
+    static YAC68K_NOINLINE void step(B3_ARGS) {
+        put(B3_PASS);
+        B3_COUNT(1);
+        const Timing020& t = c->t020_;
+        const uint64_t valid = c->cache_.c030.inst.valid;
+        stepCore(c);
+        if (valid != c->cache_.c030.inst.valid || t.special || t.fetchLongs || t.op != word(b->cur_, b->cur_->at[u - b->cur_->u])) b->gen_++;
+        cyc = c->cycles_;
+        Block* const n = b->cur_;
+        const unsigned i = (unsigned)(u - n->u) + 1;
+        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at[i] || busy(c) || !b->same(c)) return;
+        if (!b->verify(c, n, f) || !b->piped(c, n, n->at[i])) return;
+        f &= ~(uint64_t)((2u << longOf(n, n->at[i] + 1u)) - 1);
+        b->start(c, n, i, cyc);
+        u = n->u + i;
+        B3_TAIL u->fn(B3_PASS);
+    }
+    // The pipeline holds what n has from its word a on
+    bool piped(const Core* c, const Block* n, unsigned a) const {
+        return c->ird_ == word(n, a) && c->irc_ == word(n, a + 1) &&
+               c->holdKey_ == (((c->pc_ + 2) & ~3u) | HOLD_VALID | (n->key & 1)) && c->holdData_ == n->val[longOf(n, a + 1)];
+    }
+    // The block begins, or goes on, at number i, after what the core did
+    YAC68K_ALWAYS_INLINE void start(Core* c, Block* n, unsigned i, uint64_t& cyc) {
+        c->noTrace_ = false;
+        cur_ = n;
+        resumed_ = n->u + i;
+        late_ = c->t020_.carry;
+        unsigned over;
+        carryAt(n, resumed_, over);
+        cyc -= (uint64_t)(int64_t)(int)over;
+    }
+
+    // ------------------------------------------------ from block to block
+
+    // Whether the two words at a are in a fast page that jumped() can read
+    YAC68K_ALWAYS_INLINE bool plain(uint32_t a) const {
+        if ((a >> 24) || (a & 1) || (a & 0xffff) == 0xfffe) return false;
+        const Page& p = rp_[a >> 16];
+        return p.host && !(p.kind & BURST);
+    }
+    // A jump to target, with the tail `top`; the time without the fetches is in cyc. The next Uop, or nullptr when the
+    // state is in the core
+    static YAC68K_ALWAYS_INLINE const Uop* go(Core* c, const Uop* u, uint64_t& cyc, uint64_t end, Blocks030* b, uint64_t& f,
+                                              uint32_t target, Block* n, unsigned top) {
+        const unsigned seq = (unsigned)(f >> u->sh) & 1; // before the jump
+        b->commit(c, b->cur_, f, u->over);
+        const unsigned w = (unsigned)(f >> 32) & 0xff;
+        if (YAC68K_UNLIKELY(n->key != (target | b->s_)) || !b->verify(c, n, f)) {
+            jumped(c, u, cyc, b, target, top, seq, w);
+            return nullptr;
+        }
+        B3_COUNT(13);
+        const unsigned m = (unsigned)f & n->entry, k = m - (m >> 1);
+        cyc += ((u->x * (k + seq)) >> u->dv) + seq * w + k * ((unsigned)(f >> 32) & 0xff);
+        b->cur_ = n;
+        b->resumed_ = n->u;
+        b->late_ = top;
+        const unsigned over = n->h0 < top ? n->h0 : top;
+        const bool left = cyc >= end;
+        cyc -= over;
+        if (YAC68K_UNLIKELY(left)) {
+            atEnd(c, n->u, cyc, end, b, f);
+            return nullptr;
+        }
+        return n->u;
+    }
+    // The same without a block at the target
+    static YAC68K_NOINLINE void jumped(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint32_t target, unsigned top,
+                                       unsigned seq, unsigned w) {
+        c->cycles_ = cyc + seq * w;
+        c->holdKey_ = 0;
+        c->pc_ = target;
+        c->beginTiming020();
+        c->t020_.op = 0;
+        c->ird_ = c->fetch020(target);
+        c->irc_ = c->fetch020(target + 2);
+        const unsigned k = c->t020_.fetchLongs;
+        if (k) b->gen_++;
+        c->t020_.counting = false;
+        c->cycles_ += (u->x * (k + seq)) >> u->dv;
+        c->t020_.carry = (uint8_t)top;
+        b->linkAt_ = const_cast<Uop*>(u);
+    }
+    // The end of a block that is no jump
+    static void fall(B3_ARGS) {
+        if (YAC68K_UNLIKELY(cyc >= end)) B3_TAIL atEnd(B3_PASS);
+        const Block* const o = b->cur_;
+        const unsigned a = o->at[u - o->u];
+        Block* const n = b->block(u->imm2);
+        if (YAC68K_LIKELY(n->key == (u->imm | b->s_))) {
+            unsigned over;
+            const unsigned top = b->carryAt(o, u, over); // (over: 0, as the head here is)
+            const unsigned k = longOf(o, a);
+            uint32_t d = o->val[k] ^ n->val[0];
+            if (n->first) d |= o->val[k + 1] ^ n->val[1];
+            if (d == 0) {
+                b->commit(c, o, f, longOf(o, a + 1));
+                if (b->verify(c, n, f)) {
+                    B3_COUNT(15);
+                    f &= ~(uint64_t)n->entry;
+                    b->cur_ = n;
+                    b->resumed_ = n->u;
+                    b->late_ = top;
+                    cyc -= n->h0 < top ? n->h0 : top;
+                    u = n->u;
+                    B3_TAIL u->fn(B3_PASS);
+                }
+                f = 0; // (the misses are in the cache already)
+            }
+        }
+        put(B3_PASS);
+        b->linkAt_ = const_cast<Uop*>(u);
+    }
+
+    // ------------------------------------------------ from the core
+
+    static uint32_t place(uint32_t key) { return ((key >> 1) ^ (key >> 13)) & (TABLE - 1); }
+    static YAC68K_NOINLINE bool enter(Core* c, Blocks030* b, uint64_t end) {
+        if (busy(c) || c->cycles_ < 256) return B3_COUNT(12), false;
+        if (!b->same(c)) b->newConfig(c);
+        const uint32_t key = c->pc_ | b->s_;
+        Block* n = b->block(b->table_[place(key)]);
+        uint64_t f = 0;
+        if (n == reinterpret_cast<Block*>(b) || n->key != key) {
+            uint8_t& seen = b->seen_[place(key)];
+            const uint8_t mark = (uint8_t)((key >> 13) * 7 ^ (key << 7) ^ 0x55) | 1;
+            if (seen != mark) return seen = mark, false;
+            n = b->build(c, key, 0);
+            if (!n || !b->verify(c, n, f)) return false;
+        } else if (!b->verify(c, n, f)) {
+            if (n->fails >= 250) return false;
+            n = b->build(c, key, n->fails + 1);
+            if (!n || !b->verify(c, n, f)) return false;
+        }
+        if (!b->piped(c, n, 0)) return b->linkAt_ = nullptr, false;
+        B3_COUNT(14);
+        if (b->linkAt_) {
+            const Uop* const l = b->linkAt_;
+            if (l->imm == c->pc_) b->linkAt_->imm2 = (uint32_t)(reinterpret_cast<char*>(n) - reinterpret_cast<char*>(b));
+            b->linkAt_ = nullptr;
+        }
+        f &= ~(uint64_t)n->entry;
+        uint64_t cyc = c->cycles_;
+        b->start(c, n, 0, cyc);
+        n->u->fn(c, n->u, cyc, end, b, f);
+        return true;
+    }
+    static Block* lookUp(Blocks030* b, uint32_t target) {
+        const uint32_t o = b->table_[place(target | b->s_)];
+        return o ? b->block(o) : &b->nowhere_;
+    }
+
+    // ------------------------------------------------ operands
+
+    template <int S> static YAC68K_ALWAYS_INLINE uint32_t get(const uint8_t* p) {
+        return S == 1 ? p[0] : S == 2 ? (uint32_t)(p[0] << 8 | p[1]) : long32(p);
+    }
+    template <int S> static YAC68K_ALWAYS_INLINE void set(uint8_t* p, uint32_t v) {
+        if (S == 4) p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
+        else if (S == 2) p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v;
+        else p[0] = (uint8_t)v;
+    }
+    template <int S> static YAC68K_ALWAYS_INLINE bool split(uint32_t a) { return S == 4 ? (a & 3) : S == 2 ? (a & 3) == 3 : false; }
+    // dcReadOne() (src/m68030_cache.inc) for an operand that needs one bus cycle at most, to a fast page. False: nothing
+    // is done
+    template <int S>
+    static YAC68K_ALWAYS_INLINE bool load(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint32_t prog, uint32_t& v, unsigned& w,
+                                          bool& hit) {
+        v = w = 0;
+        hit = false;
+        if (YAC68K_UNLIKELY(split<S>(a))) return false;
+        if (f & DATA) {
+            DirectCache<16, 4>& d = c->cache_.c030.data;
+            const unsigned s = (a >> 2) & 63;
+            const uint32_t tag = (a & ~0xffu) | (b->fc_ + prog);
+            if (d.tag[s >> 2] == tag && (d.valid >> s & 1)) {
+                hit = true;
+                w = 0;
+                v = d.data[s] >> (8 * (4 - (a & 3) - S));
+                if (S < 4) v &= (1u << (8 * (S & 3))) - 1;
+                return true;
+            }
+            if (YAC68K_UNLIKELY(a >> 24)) return false;
+            const Page& p = b->rp_[a >> 16];
+            if (YAC68K_UNLIKELY(!p.host || (p.kind & b->odd_))) return false;
+            const uint32_t l = long32(p.host + (a & 0xfffc));
+            d.store(a, tag, l);
+            w = p.w[2];
+            v = l >> (8 * (4 - (a & 3) - S));
+            if (S < 4) v &= (1u << (8 * (S & 3))) - 1;
+            return true;
+        }
+        if (YAC68K_UNLIKELY(a >> 24)) return false;
+        const Page& p = b->rp_[a >> 16];
+        if (YAC68K_UNLIKELY(!p.host)) return false;
+        w = p.w[S >> 1];
+        v = get<S>(p.host + (a & 0xffff));
+        return true;
+    }
+    // Where a write of S bytes at a goes, or nullptr: not here
+    template <int S> static YAC68K_ALWAYS_INLINE uint8_t* target(Blocks030* b, uint32_t a, unsigned& w) {
+        if (YAC68K_UNLIKELY(split<S>(a) || (a >> 24))) return nullptr;
+        const Page& p = b->wp_[a >> 16];
+        if (YAC68K_UNLIKELY(!p.host)) return nullptr;
+        w = p.w[S >> 1];
+        uint8_t* const q = p.host + (a & 0xffff);
+        if (YAC68K_UNLIKELY((uintptr_t)q - b->codeLo_ < b->codeLen_)) {
+            B3_COUNT(11);
+            return nullptr;
+        }
+        return q;
+    }
+    // dcWriteOne()
+    template <int S> static YAC68K_ALWAYS_INLINE void store(Core* c, Blocks030* b, uint64_t f, uint32_t a, uint8_t* q, uint32_t v) {
+        if (f & DATA) {
+            DirectCache<16, 4>& d = c->cache_.c030.data;
+            const unsigned s = (a >> 2) & 63;
+            const uint32_t tag = (a & ~0xffu) | b->fc_;
+            if (d.tag[s >> 2] == tag && (d.valid >> s & 1)) {
+                const unsigned shift = 8 * (4 - (a & 3) - S);
+                const uint32_t m = (S == 4 ? 0xffffffffu : (1u << (8 * (S & 3))) - 1) << shift;
+                d.data[s] = (d.data[s] & ~m) | (v << shift & m);
+            } else if ((b->cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) {
+                if (S == 4) d.store(a, tag, v);
+                else d.valid &= ~((uint64_t)1 << s);
+            }
+        }
+        set<S>(q, v);
+    }
+
+    enum Mode { REG, IMM, AI, PI, PD, DI, IX, ABS, PCX };
+    template <int S> static YAC68K_ALWAYS_INLINE uint32_t stepOf(unsigned r) { return S == 1 ? 1u + (r == 15) : (uint32_t)S; }
+    static YAC68K_ALWAYS_INLINE uint32_t index(Core* c, unsigned x) {
+        uint32_t v = R(c, x & 15);
+        if (!(x & 16)) v = sext16(v);
+        return v << (x >> 5 & 3);
+    }
+    // The address of a mode; (An)+ and -(An) change An
+    template <int S, int M> static YAC68K_ALWAYS_INLINE uint32_t address(Core* c, unsigned r, unsigned x, uint32_t imm) {
+        switch (M) {
+        case AI: return R(c, r);
+        case PI: {
+            uint32_t& an = R(c, r);
+            const uint32_t a = an;
+            an = a + stepOf<S>(r);
+            return a;
+        }
+        case PD: return R(c, r) -= stepOf<S>(r);
+        case DI: return R(c, r) + imm;
+        case IX: return R(c, r) + imm + index(c, x);
+        case PCX: return imm + index(c, x);
+        default: return imm;
+        }
+    }
+    template <int S, int M> static YAC68K_ALWAYS_INLINE void undo(Core* c, unsigned r) {
+        if (M == PI) R(c, r) -= stepOf<S>(r);
+        if (M == PD) R(c, r) += stepOf<S>(r);
+    }
+
+    // ------------------------------------------------ times
+
+    template <bool TWO> static YAC68K_ALWAYS_INLINE unsigned misses(const Uop* u, uint64_t f) {
+        const unsigned m = (unsigned)(f >> u->sh) & (TWO ? u->mask : 1u);
+        return TWO ? m - (m >> 1) : m;
+    }
+    // Without an operand read that counts (nothing to work out but the fetches)
+    template <bool TWO> static YAC68K_ALWAYS_INLINE unsigned time(const Uop* u, uint64_t f) {
+        const unsigned k = misses<TWO>(u, f), w = (unsigned)(f >> 32) & 0xff;
+        if (TWO) return u->clk + (k == 0 ? 0 : k == 1 ? u->x + w : u->hit + 2 * w);
+        return u->clk + k * (u->x + w);
+    }
+    // With an operand read with w wait states, or a hit
+    template <bool TWO> static YAC68K_ALWAYS_INLINE unsigned timeRead(const Uop* u, uint64_t f, unsigned w, bool hit) {
+        const unsigned k = misses<TWO>(u, f), fw = (unsigned)(f >> 32) & 0xff;
+        const unsigned t = u->tail + w;
+        const unsigned over = hit ? u->over : u->hop < t ? u->hop : t;
+        return (hit ? u->hit : u->clk + w) - over + (((u->x + over) * k) >> u->dv) + k * fw;
+    }
+
+    // ------------------------------------------------ the instructions
+
+    enum Op { ADD, SUB, CMP, AND, OR, EOR, MOVE, MOVEA, ADDA, SUBA, CMPA, TST, MULU, MULS, BTST, NEG, NOT, BCHG, BCLR, BSET, CMPI };
+    template <int S> static YAC68K_ALWAYS_INLINE void flagsOf(Core* c, uint32_t v) {
+        c->template setNZ<S>(v);
+        c->flagV_ = c->flagC_ = 0;
+    }
+    template <int OP, int S> static YAC68K_ALWAYS_INLINE void operate(Core* c, const Uop* u, uint32_t v) {
+        uint32_t& d = R(c, u->rd);
+        switch (OP) {
+        case ADD: c->template setD<S>(u->rd, c->template add<S>(v, d, 0, false)); break;
+        case SUB: c->template setD<S>(u->rd, c->template sub<S>(v, d, 0, false)); break;
+        case CMP: c->template cmp<S>(v, d); break;
+        case AND: c->template setD<S>(u->rd, c->template logic<S>(d & v)); break;
+        case OR: c->template setD<S>(u->rd, c->template logic<S>(d | v)); break;
+        case EOR: c->template setD<S>(u->rd, c->template logic<S>(d ^ v)); break;
+        case MOVE: flagsOf<S>(c, v); c->template setD<S>(u->rd, v); break;
+        case MOVEA: d = S == 2 ? sext16(v) : v; break;
+        case ADDA: d += S == 2 ? sext16(v) : v; break;
+        case SUBA: d -= S == 2 ? sext16(v) : v; break;
+        case CMPA: c->template cmp<4>(S == 2 ? sext16(v) : v, d); break;
+        case TST: flagsOf<S>(c, v); break;
+        case MULU: d = (d & 0xffff) * v; flagsOf<4>(c, d); break;
+        case MULS: d = (uint32_t)((int32_t)(int16_t)d * (int32_t)(int16_t)v); flagsOf<4>(c, d); break;
+        case CMPI: c->template cmp<S>(u->imm2, v); break;
+        case BTST: c->flagZ_ = !(v >> ((u->xd ? u->imm2 : d) & 7) & 1); break;
+        }
+    }
+    // <ea>,Rn: the source is a register, a constant or in memory
+    template <int OP, int S, int M> static void rd(B3_ARGS) {
+        B3_ENTER;
+        if (M == REG || M == IMM) {
+            const uint32_t v = M == REG ? R(c, u->rs) : u->imm;
+            operate<OP, S>(c, u, S == 1 ? v & 0xff : S == 2 ? v & 0xffff : v);
+            B3_NEXT((time<M == IMM && S == 4>(u, f)));
+        }
+        const uint32_t a = address<S, M>(c, u->rs, u->xs, u->imm);
+        uint32_t v;
+        unsigned w;
+        bool hit;
+        if (YAC68K_UNLIKELY(!load<S>(c, b, f, a, M == ABS || M == PCX ? u->m : 0u, v, w, hit))) {
+            undo<S, M>(c, u->rs);
+            B3_SLOW;
+        }
+        operate<OP, S>(c, u, v);
+        B3_NEXT((timeRead<M == ABS || OP == BTST || OP == CMPI>(u, f, w, hit)));
+    }
+    // MOVE to memory from a register or a constant, and CLR
+    template <int S, int V, int M> static void st(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t v = V == REG ? R(c, u->rs) : u->imm;
+        const uint32_t a = address<S, M>(c, u->rd, u->xd, u->imm2);
+        unsigned w;
+        uint8_t* const q = target<S>(b, a, w);
+        if (YAC68K_UNLIKELY(!q)) {
+            undo<S, M>(c, u->rd);
+            B3_SLOW;
+        }
+        flagsOf<S>(c, v);
+        store<S>(c, b, f, a, q, v);
+        B3_WROTE((time<V == IMM || M == ABS>(u, f)) + w, w);
+    }
+    template <int S, int M, int D> static void mm(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = address<S, M>(c, u->rs, u->xs, u->imm);
+        const uint32_t t = address<S, D>(c, u->rd, u->xd, u->imm2);
+        unsigned w, ww;
+        uint32_t v;
+        bool hit;
+        uint8_t* const q = target<S>(b, t, ww);
+        if (YAC68K_UNLIKELY(!q || !load<S>(c, b, f, a, M == ABS ? u->m : 0u, v, w, hit))) {
+            undo<S, D>(c, u->rd);
+            undo<S, M>(c, u->rs);
+            B3_SLOW;
+        }
+        flagsOf<S>(c, v);
+        store<S>(c, b, f, t, q, v);
+        B3_WROTE((timeRead<true>(u, f, w, hit)) + ww, ww);
+    }
+    // Read, change, write. xd: the operation, 0x80: with the constant imm2, else with register rd
+    template <int S, int M> static void rmw(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = address<S, M>(c, u->rs, u->xs, u->imm);
+        unsigned w, ww;
+        uint32_t v;
+        bool hit;
+        uint8_t* const q = target<S>(b, a, ww);
+        if (YAC68K_UNLIKELY(!q || !load<S>(c, b, f, a, 0, v, w, hit))) {
+            undo<S, M>(c, u->rs);
+            B3_SLOW;
+        }
+        const uint32_t s = u->xd & 0x80 ? u->imm2 : R(c, u->rd);
+        switch (u->xd & 0x7f) {
+        case ADD: v = c->template add<S>(s, v, 0, false); break;
+        case SUB: v = c->template sub<S>(s, v, 0, false); break;
+        case AND: v = c->template logic<S>(v & s); break;
+        case OR: v = c->template logic<S>(v | s); break;
+        case EOR: v = c->template logic<S>(v ^ s); break;
+        case NEG: v = c->template sub<S>(v, 0, 0, false); break;
+        case NOT: v = c->template logic<S>(~v); break;
+        default: {
+            const uint32_t bit = 1u << (s & 7);
+            c->flagZ_ = (v & bit) ? 0 : 1;
+            v = (u->xd & 0x7f) == BCHG ? v ^ bit : (u->xd & 0x7f) == BCLR ? v & ~bit : v | bit;
+        }
+        }
+        store<S>(c, b, f, a, q, v);
+        B3_WROTE((timeRead<true>(u, f, w, hit)) + ww, ww);
+    }
+    template <int M> static void lea(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = address<4, M>(c, u->rs, u->xs, u->imm);
+        R(c, u->rd) = a;
+        B3_NEXT((time<false>(u, f)));
+    }
+    template <int M> static void pea(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t v = address<4, M>(c, u->rs, u->xs, u->imm), a = c->a_[7] - 4;
+        unsigned w;
+        uint8_t* const q = target<4>(b, a, w);
+        if (YAC68K_UNLIKELY(!q)) B3_SLOW;
+        c->a_[7] = a;
+        store<4>(c, b, f, a, q, v);
+        B3_WROTE((time<true>(u, f)) + w, w);
+    }
+    template <int OP, int S> static void unary(B3_ARGS) { // NEG, NOT, CLR (MOVE), EXT (ADD), SWAP (SUB)
+        B3_ENTER;
+        const uint32_t v = R(c, u->rd);
+        switch (OP) {
+        case NEG: c->template setD<S>(u->rd, c->template sub<S>(v, 0, 0, false)); break;
+        case NOT: c->template setD<S>(u->rd, c->template logic<S>(~v)); break;
+        case ADD: {
+            const uint32_t r = S == 4 ? sext16(v) : sext8(v);
+            flagsOf<(S == 1 ? 4 : S)>(c, r);
+            c->template setD<(S == 1 ? 4 : S)>(u->rd, r);
+            break;
+        }
+        case SUB: R(c, u->rd) = v >> 16 | v << 16; flagsOf<4>(c, v >> 16 | v << 16); break;
+        }
+        B3_NEXT((time<false>(u, f)));
+    }
+    template <int OP> static void bit(B3_ARGS) { // on Dn
+        B3_ENTER;
+        const uint32_t k = 1u << ((u->xd ? u->imm : R(c, u->rs)) & 31);
+        uint32_t& d = R(c, u->rd);
+        c->flagZ_ = (d & k) ? 0 : 1;
+        if (OP == BCHG) d ^= k;
+        if (OP == BCLR) d &= ~k;
+        if (OP == BSET) d |= k;
+        B3_NEXT((time<false>(u, f)));
+    }
+    // By a constant (xd) or a register: at most the size of the operand, else another row (ROd: any)
+    template <int S, int TYPE, bool LEFT> static void shifts(B3_ARGS) {
+        B3_ENTER;
+        const unsigned size = 8 * S;
+        unsigned n = u->xd ? u->imm : R(c, u->rs) & 63;
+        if (YAC68K_UNLIKELY(n > size)) B3_SLOW;
+        const uint32_t v = R(c, u->rd) & Mask<S>::v;
+        uint32_t r = v, over = 0;
+        if (n == 0) {
+            c->flagC_ = 0;
+        } else {
+            uint32_t out;
+            if (TYPE == SH_RO) {
+                const unsigned k = n & (size - 1);
+                if (k) r = (LEFT ? v << k | v >> (size - k) : v >> k | v << (size - k)) & Mask<S>::v;
+                out = LEFT ? r & 1 : r >> (size - 1) & 1;
+            } else if (LEFT) {
+                out = v >> (size - n) & 1;
+                r = (uint32_t)((uint64_t)v << n) & Mask<S>::v;
+                if (TYPE == SH_AS) {
+                    if (n == size) {
+                        over = v != 0;
+                    } else {
+                        const uint32_t t = v >> (size - 1 - n), all = (2u << n) - 1;
+                        over = t != 0 && t != all;
+                    }
+                }
+            } else if (TYPE == SH_AS) {
+                const int32_t x = S == 4 ? (int32_t)v : S == 2 ? (int32_t)(int16_t)v : (int32_t)(int8_t)v;
+                out = (uint32_t)(x >> (n - 1)) & 1;
+                r = (uint32_t)(x >> (n > 31 ? 31 : n)) & Mask<S>::v;
+            } else {
+                out = v >> (n - 1) & 1;
+                r = (uint32_t)((uint64_t)v >> n);
+            }
+            c->flagC_ = out;
+            if (TYPE != SH_RO) c->flagX_ = out;
+        }
+        c->flagV_ = over;
+        c->template setNZ<S>(r);
+        c->template setD<S>(u->rd, r);
+        B3_NEXT((time<false>(u, f)));
+    }
+    static void nop(B3_ARGS) {
+        B3_ENTER;
+        B3_NEXT((time<false>(u, f)));
+    }
+    static void exg(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t v = R(c, u->rs);
+        R(c, u->rs) = R(c, u->rd);
+        R(c, u->rd) = v;
+        B3_NEXT((time<false>(u, f)));
+    }
+    static YAC68K_ALWAYS_INLINE bool same64K(uint32_t a, uint32_t bytes) { return (a >> 16) == ((a + bytes - 1) >> 16) && !(a >> 24); }
+    // MOVEM. imm2: the registers (bit 0: D0), rd: how many
+    template <int S, int M> static void movemLoad(B3_ARGS) {
+        B3_ENTER;
+        uint32_t a = M == PI ? R(c, u->rs) : address<S, M>(c, u->rs, u->xs, u->imm);
+        const unsigned n = u->rd;
+        const Page& p = b->rp_[(a >> 16) & 255];
+        if (YAC68K_UNLIKELY((a & (S - 1)) || !same64K(a, S * n) || !p.host || ((f & DATA) && (p.kind & b->odd_)))) B3_SLOW;
+        unsigned waits = 0, capped = 0;
+        for (uint32_t m = u->imm2, r = 0; m; m >>= 1, r++) {
+            if (!(m & 1)) continue;
+            uint32_t v = 0;
+            unsigned w = 0;
+            bool hit;
+            (void)load<S>(c, b, f, a, u->m, v, w, hit);
+            waits += w;
+            capped += w < 2 ? w : 2;
+            R(c, r) = S == 2 ? sext16(v) : v;
+            a += S;
+        }
+        if (M == PI) R(c, u->rs) = a;
+        B3_NEXT((time<true>(u, f)) + waits - capped);
+    }
+    template <int S, int M> static void movemStore(B3_ARGS) {
+        B3_ENTER;
+        const unsigned n = u->rd;
+        const uint32_t a = M == PD ? R(c, u->rs) - S * n : address<S, M>(c, u->rs, u->xs, u->imm);
+        const Page& p = b->wp_[(a >> 16) & 255];
+        if (YAC68K_UNLIKELY((a & (S - 1)) || !same64K(a, S * n) || !p.host)) B3_SLOW;
+        uint8_t* q = p.host + (a & 0xffff);
+        if (YAC68K_UNLIKELY((uintptr_t)q + S * n > b->codeLo_ && (uintptr_t)q < b->codeLo_ + b->codeLen_)) {
+            B3_COUNT(11);
+            B3_SLOW;
+        }
+        uint32_t t = a;
+        const uint32_t m0 = u->imm2;
+        if (M == PD && (m0 >> u->rs & 1)) R(c, u->rs) -= S; // as it is stored
+        if (M == PD && (f & DATA) && (b->cacr_ & CACR_WA)) { // in the order of the chip: it decides what stays in the cache
+            t = a + S * n;
+            q += S * n;
+            for (int r = 15; r >= 0; r--) {
+                if (!(m0 >> r & 1)) continue;
+                t -= S;
+                q -= S;
+                store<S>(c, b, f, t, q, R(c, (unsigned)r));
+            }
+        } else {
+            for (uint32_t m = m0, r = 0; m; m >>= 1, r++) {
+                if (!(m & 1)) continue;
+                store<S>(c, b, f, t, q, R(c, r));
+                t += S;
+                q += S;
+            }
+        }
+        if (M == PD) R(c, u->rs) = a;
+        const unsigned w = p.w[S >> 1];
+        unsigned top = w <= 2 ? (n - 1) * w : n * w + n * (w - 2);
+        if (top > 255) top = 255;
+        B3_WROTE((time<true>(u, f)) + n * w - (w < 2 ? w : 2), top);
+    }
+    static void link(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t v = R(c, u->rs), a = c->a_[7] - 4;
+        unsigned w;
+        uint8_t* const q = target<4>(b, a, w);
+        if (YAC68K_UNLIKELY(!q)) B3_SLOW;
+        store<4>(c, b, f, a, q, v);
+        c->a_[7] = a;
+        R(c, u->rs) = a;
+        c->a_[7] += u->imm;
+        B3_WROTE((time<false>(u, f)) + w, w);
+    }
+    static void unlk(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = R(c, u->rs);
+        uint32_t v;
+        unsigned w;
+        bool hit;
+        if (YAC68K_UNLIKELY(!load<4>(c, b, f, a, 0, v, w, hit))) B3_SLOW;
+        c->a_[7] = a + 4;
+        R(c, u->rs) = v;
+        B3_NEXT((time<false>(u, f)) + w);
+    }
+
+    template <int CC> static YAC68K_ALWAYS_INLINE bool holds(const Core* c) {
+        switch (CC) {
+        case 0: return true;
+        case 2: return !(c->flagC_ | c->flagZ_);
+        case 3: return (c->flagC_ | c->flagZ_) != 0;
+        case 4: return !c->flagC_;
+        case 5: return c->flagC_ != 0;
+        case 6: return !c->flagZ_;
+        case 7: return c->flagZ_ != 0;
+        case 8: return !c->flagV_;
+        case 9: return c->flagV_ != 0;
+        case 10: return !c->flagN_;
+        case 11: return c->flagN_ != 0;
+        case 12: return c->flagN_ == c->flagV_;
+        case 13: return c->flagN_ != c->flagV_;
+        case 14: return !(c->flagZ_ | (c->flagN_ ^ c->flagV_));
+        default: return (c->flagZ_ | (c->flagN_ ^ c->flagV_)) != 0;
+        }
+    }
+    // Taken: clk, x for 1 << dv fetches, top, over: the number of the last long word fetched before. Not: hit, tail; hop:
+    // how much smaller its head is (Bcc.B)
+    template <int CC> static void bcc(B3_ARGS) {
+        B3_ENTER;
+        if (holds<CC>(c)) {
+            cyc += u->clk;
+            const uint64_t g = f & ~((uint64_t)1 << u->sh); // it does not fetch the next word
+            f = g;
+            u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
+            if (YAC68K_UNLIKELY(!u)) return;
+            B3_TAIL u->fn(B3_PASS);
+        }
+        const unsigned k = (unsigned)(f >> u->sh) & 1;
+        if (u->hop && YAC68K_UNLIKELY(u == b->resumed_ || u->m)) cyc += b->lessHead(u);
+        B3_NEXT(u->hit + k * (u->tail + ((unsigned)(f >> 32) & 0xff)));
+    }
+    // The time was taken off for the head of the branch when it is taken; it is 2 clocks smaller when it is not
+    YAC68K_NOINLINE unsigned lessHead(const Uop* u) const {
+        unsigned over;
+        const unsigned carry = carryAt(cur_, u, over), i = (unsigned)(u - cur_->u), folded = i ? cur_->u[i - 1].top : 0;
+        const unsigned h = cur_->hd[i], l = h - u->hop;
+        // clk and hit have their own heads with `folded`; the difference between the two for the real one
+        return ((h < carry ? h : carry) - (h < folded ? h : folded)) - ((l < carry ? l : carry) - (l < folded ? l : folded));
+    }
+    template <bool ALWAYS> static void dbcc(B3_ARGS) {
+        B3_ENTER;
+        uint32_t& d = R(c, u->rs);
+        if (YAC68K_UNLIKELY(!(d & 0xffff) || (!ALWAYS && c->cond(u->rd)))) B3_SLOW;
+        d = (d & 0xffff0000u) | ((d - 1) & 0xffff);
+        cyc += u->clk;
+        u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
+        if (YAC68K_UNLIKELY(!u)) return;
+        B3_TAIL u->fn(B3_PASS);
+    }
+    // M: BSR and the constant addresses, AI, DI. imm: the address or displacement; xs: words of the instruction
+    template <int M, bool CALL> static void jump(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t t = address<4, M>(c, u->rs, 0, u->imm);
+        if (YAC68K_UNLIKELY(!b->plain(t))) B3_SLOW;
+        unsigned top = 0;
+        if (CALL) {
+            const uint32_t a = c->a_[7] - 4;
+            unsigned w;
+            uint8_t* const q = target<4>(b, a, w);
+            // (JSR reads its first long word there before the push)
+            if (YAC68K_UNLIKELY(!q || (uintptr_t)q - ((uintptr_t)b->rp_[t >> 16].host + (t & 0xfffc) - 3) < 7)) B3_SLOW;
+            const Block* const n = b->cur_;
+            c->a_[7] = a;
+            store<4>(c, b, f, a, q, (n->key & ~1u) + 2u * (n->at[u - n->u] + u->xs));
+            cyc += w;
+            top = w;
+        }
+        top += u->top;
+        cyc += u->clk;
+        u = go(c, u, cyc, end, b, f, t, M == ABS ? b->block(u->imm2) : lookUp(b, t), top);
+        if (YAC68K_UNLIKELY(!u)) return;
+        B3_TAIL u->fn(B3_PASS);
+    }
+    static void rts(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = c->a_[7];
+        uint32_t t;
+        unsigned w;
+        bool hit;
+        if (f & DATA) { // nothing may change before it is sure where it goes
+            if (YAC68K_UNLIKELY((a & 3) || (a >> 24))) B3_SLOW;
+            const DirectCache<16, 4>& d = c->cache_.c030.data;
+            const uint8_t* const h = b->rp_[a >> 16].host;
+            if (d.hit(a, (a & ~0xffu) | b->fc_)) t = d.data[d.slot(a)];
+            else if (h) t = long32(h + (a & 0xffff));
+            else B3_SLOW;
+            if (YAC68K_UNLIKELY(!b->plain(t))) B3_SLOW;
+        }
+        if (YAC68K_UNLIKELY(!load<4>(c, b, f, a, 0, t, w, hit) || !b->plain(t))) B3_SLOW;
+        c->a_[7] = a + 4;
+        cyc += u->clk + w;
+        u = go(c, u, cyc, end, b, f, t, lookUp(b, t), u->top);
+        if (YAC68K_UNLIKELY(!u)) return;
+        B3_TAIL u->fn(B3_PASS);
+    }
+
+    // ------------------------------------------------ making a block
+
+    struct Ea {
+        int mode = REG, words = 0;
+        uint8_t r = 0, x = 0, prog = 0;
+        uint32_t imm = 0;
+    };
+    struct Maker {
+        uint16_t w[2 * MAXL + 1];
+        unsigned words; // that there are
+        uint32_t pc;
+        bool have(unsigned i) const { return i < words; }
+        // The effective address in bits 5-0 of o, whose extension words begin at number i
+        bool ea(unsigned o, unsigned i, int size, Ea& e) const {
+            const unsigned mode = o >> 3 & 7, r = o & 7;
+            e = Ea();
+            e.r = (uint8_t)(r + (mode ? 8 : 0));
+            if (mode <= 1) return e.mode = REG, true;
+            if (mode <= 4) return e.mode = (int)mode - 2 + AI, true;
+            if (!have(i + 1)) return false;
+            e.words = 1;
+            const uint32_t x = w[i], at = pc + 2 * i;
+            if (mode == 5) return e.mode = DI, e.imm = sext16(x), true;
+            if (mode == 6 || r == 3) {
+                if (x & 0x100) return false;
+                e.mode = mode == 6 ? IX : PCX;
+                e.prog = mode != 6;
+                e.x = (uint8_t)(x >> 12 | (x & 0x800 ? 16 : 0) | (x >> 9 & 3) << 5);
+                e.imm = sext8(x) + (mode == 6 ? 0 : at);
+                return true;
+            }
+            e.mode = ABS;
+            if (r == 0) return e.imm = sext16(x), true;
+            if (r == 2) return e.imm = at + sext16(x), e.prog = 1, true;
+            if (r == 4) e.mode = IMM;
+            if (r == 4 && size < 4) return e.imm = size == 1 ? x & 0xff : x, true;
+            if (r > 4) return false;
+            e.words = 2;
+            e.imm = x << 16 | w[i + 1];
+            return true;
+        }
+    };
+    template <int OP, int S> static Fn rdMode(int m) {
+        switch (m) {
+        case REG: return &rd<OP, S, REG>;
+        case IMM: return &rd<OP, S, IMM>;
+        case AI: return &rd<OP, S, AI>;
+        case PI: return &rd<OP, S, PI>;
+        case PD: return &rd<OP, S, PD>;
+        case DI: return &rd<OP, S, DI>;
+        case IX: return &rd<OP, S, IX>;
+        case ABS: return &rd<OP, S, ABS>;
+        default: return &rd<OP, S, PCX>;
+        }
+    }
+    template <int OP> static Fn rdOf(int size, int m) {
+        return size == 1 ? rdMode<OP, 1>(m) : size == 2 ? rdMode<OP, 2>(m) : rdMode<OP, 4>(m);
+    }
+    template <int OP> static Fn rdAn(int size, int m) { return size == 2 ? rdMode<OP, 2>(m) : rdMode<OP, 4>(m); }
+    static Fn rdOp(int op, int size, int m) {
+        switch (op) {
+        case ADD: return rdOf<ADD>(size, m);
+        case SUB: return rdOf<SUB>(size, m);
+        case CMP: return rdOf<CMP>(size, m);
+        case AND: return rdOf<AND>(size, m);
+        case OR: return rdOf<OR>(size, m);
+        case EOR: return m == REG ? rdEor<REG>(size) : rdEor<IMM>(size);
+        case MOVE: return rdOf<MOVE>(size, m);
+        case CMPI: return rdOf<CMPI>(size, m);
+        default: return rdOf<TST>(size, m);
+        }
+    }
+    template <int M> static Fn rdEor(int size) { return size == 1 ? &rd<EOR, 1, M> : size == 2 ? &rd<EOR, 2, M> : &rd<EOR, 4, M>; }
+    template <int S, int V> static Fn stMode(int m) {
+        switch (m) {
+        case AI: return &st<S, V, AI>;
+        case PI: return &st<S, V, PI>;
+        case PD: return &st<S, V, PD>;
+        case DI: return &st<S, V, DI>;
+        case IX: return &st<S, V, IX>;
+        default: return &st<S, V, ABS>;
+        }
+    }
+    template <int V> static Fn stOf(int size, int m) {
+        return size == 1 ? stMode<1, V>(m) : size == 2 ? stMode<2, V>(m) : stMode<4, V>(m);
+    }
+    template <int S, int M> static Fn mmTo(int m) {
+        switch (m) {
+        case AI: return &mm<S, M, AI>;
+        case PI: return &mm<S, M, PI>;
+        case PD: return &mm<S, M, PD>;
+        case DI: return &mm<S, M, DI>;
+        case ABS: return &mm<S, M, ABS>;
+        default: return nullptr;
+        }
+    }
+    template <int S> static Fn mmFrom(int m, int to) {
+        switch (m) {
+        case AI: return mmTo<S, AI>(to);
+        case PI: return mmTo<S, PI>(to);
+        case DI: return mmTo<S, DI>(to);
+        case ABS: return mmTo<S, ABS>(to);
+        default: return nullptr;
+        }
+    }
+    static Fn mmOf(int size, int m, int to) { return size == 1 ? mmFrom<1>(m, to) : size == 2 ? mmFrom<2>(m, to) : mmFrom<4>(m, to); }
+    template <int S> static Fn rmwMode(int m) {
+        switch (m) {
+        case AI: return &rmw<S, AI>;
+        case PI: return &rmw<S, PI>;
+        case PD: return &rmw<S, PD>;
+        case DI: return &rmw<S, DI>;
+        case IX: return &rmw<S, IX>;
+        default: return &rmw<S, ABS>;
+        }
+    }
+    static Fn rmwOf(int size, int m) { return size == 1 ? rmwMode<1>(m) : size == 2 ? rmwMode<2>(m) : rmwMode<4>(m); }
+    template <int S> static Fn shiftOf(int type, bool left) {
+        switch (type * 2 + left) {
+        case SH_AS * 2: return &shifts<S, SH_AS, false>;
+        case SH_AS * 2 + 1: return &shifts<S, SH_AS, true>;
+        case SH_LS * 2: return &shifts<S, SH_LS, false>;
+        case SH_LS * 2 + 1: return &shifts<S, SH_LS, true>;
+        case SH_RO * 2: return &shifts<S, SH_RO, false>;
+        case SH_RO * 2 + 1: return &shifts<S, SH_RO, true>;
+        default: return nullptr;
+        }
+    }
+    static Fn bccOf(int cc) {
+        static const Fn t[16] = {nullptr, nullptr, &bcc<2>, &bcc<3>, &bcc<4>, &bcc<5>, &bcc<6>, &bcc<7>,
+                                 &bcc<8>, &bcc<9>, &bcc<10>, &bcc<11>, &bcc<12>, &bcc<13>, &bcc<14>, &bcc<15>};
+        return t[cc];
+    }
+    template <int S> static Fn movemOf(bool toReg, int m) {
+        if (toReg) return m == PI ? &movemLoad<S, PI> : m == AI ? &movemLoad<S, AI> : m == DI ? &movemLoad<S, DI> : m == ABS ? &movemLoad<S, ABS> : nullptr;
+        return m == PD ? &movemStore<S, PD> : m == AI ? &movemStore<S, AI> : m == DI ? &movemStore<S, DI> : m == ABS ? &movemStore<S, ABS> : nullptr;
+    }
+
+    // What an instruction does besides its rows
+    enum Kind { GENERIC, PLAIN, READS, BRANCH, JUMP };
+    struct Made {
+        Uop u;
+        Kind kind = GENERIC;
+        int words = 0;    // its length, 0: not known (a GENERIC one ends the block then)
+        bool writes = false;
+        int bits = -1;    // the registers of a MOVEM
+    };
+    static bool store(Made& d, const Ea& e, Fn fn) {
+        d.u.fn = fn;
+        d.kind = PLAIN;
+        d.writes = true;
+        d.u.rd = e.r, d.u.xd = e.x, d.u.imm2 = e.imm;
+        return true;
+    }
+    static void source(Made& d, const Ea& e, Fn fn) {
+        d.u.fn = fn;
+        d.kind = e.mode == REG || e.mode == IMM ? PLAIN : READS;
+        d.u.rs = e.r, d.u.xs = e.x, d.u.imm = e.imm, d.u.m = e.prog;
+    }
+    static void change(Made& d, const Ea& e, int size, int op, bool constant, unsigned r, uint32_t v) {
+        source(d, e, rmwOf(size, e.mode));
+        d.writes = true;
+        d.u.xd = (uint8_t)(op | (constant ? 0x80 : 0));
+        d.u.rd = (uint8_t)r;
+        d.u.imm2 = v;
+    }
+    // The instruction at word a. All that is not found here is GENERIC
+    static void decode(const Maker& k, unsigned a, Made& d) {
+        const unsigned op = k.w[a], r = op & 7, r9 = op >> 9 & 7, sz = op >> 6 & 3, mode = op >> 3 & 7;
+        const int size = 1 << sz;
+        Uop& u = d.u;
+        u = Uop();
+        Ea e, t;
+        d = Made();
+        if (handlers_[index_[op]] == &thunk<&Core::opIllegal>) return;
+        switch (op >> 12) {
+        case 0: {
+            const unsigned o = op >> 9 & 7;
+            if (op & 0x100 || o == 4) { // bits
+                if ((op & 0x138) == 0x108) return void(d.words = 2); // MOVEP
+                const int c = op & 0x100 ? 0 : 1;
+                static const int kOps[4] = {BTST, BCHG, BCLR, BSET};
+                if (!k.ea(op, a + 1 + (unsigned)c, 1, e) || e.mode == IMM) return;
+                d.words = 1 + c + e.words;
+                const uint32_t n = c ? k.w[a + 1] & 0xff : 0;
+                if (e.mode == REG) {
+                    static const Fn kFn[4] = {&bit<BTST>, &bit<BCHG>, &bit<BCLR>, &bit<BSET>};
+                    u.fn = kFn[sz], d.kind = PLAIN;
+                    u.rd = e.r, u.rs = (uint8_t)r9, u.xd = (uint8_t)c, u.imm = n;
+                } else if (sz == 0) {
+                    source(d, e, rdMode<BTST, 1>(e.mode));
+                    u.rd = (uint8_t)r9, u.xd = (uint8_t)c, u.imm2 = n;
+                } else {
+                    change(d, e, 1, kOps[sz], c != 0, r9, n);
+                }
+                return;
+            }
+            if (sz == 3 || o == 7 || ((op & 0x3f) == 0x3c)) return;
+            static const int kOps[8] = {OR, AND, SUB, ADD, 0, EOR, CMP, 0};
+            if (!k.ea(0x3c, a + 1, size, t) || !k.ea(op, a + 1 + (unsigned)t.words, size, e)) return;
+            d.words = 1 + t.words + e.words;
+            if (e.mode == REG) {
+                source(d, t, rdOp(kOps[o], size, IMM));
+                u.rd = e.r;
+            } else if (o == 6) {
+                source(d, e, rdOp(CMPI, size, e.mode));
+                u.imm2 = t.imm;
+            } else {
+                change(d, e, size, kOps[o], true, 0, t.imm);
+            }
+            return;
+        }
+        case 1:
+        case 2:
+        case 3: {
+            const int s = op >> 12 == 1 ? 1 : op >> 12 == 2 ? 4 : 2;
+            if (!k.ea(op, a + 1, s, e) || !k.ea(sz << 3 | (op >> 5 & 8) << 2 | r9, a + 1 + (unsigned)e.words, s, t)) return;
+            d.words = 1 + e.words + t.words;
+            if (t.mode == REG) {
+                source(d, e, t.r < 8 ? rdOp(MOVE, s, e.mode) : rdAn<MOVEA>(s, e.mode));
+                u.rd = t.r;
+            } else if (e.mode == REG || e.mode == IMM) {
+                store(d, t, e.mode == REG ? stOf<REG>(s, t.mode) : stOf<IMM>(s, t.mode));
+                u.rs = e.r, u.imm = e.imm;
+            } else if (Fn fn = mmOf(s, e.mode, t.mode)) {
+                source(d, e, fn);
+                d.writes = true;
+                u.rd = t.r, u.xd = t.x, u.imm2 = t.imm;
+            }
+            return;
+        }
+        case 4:
+            if (op == 0x4e71) return d.words = 1, d.kind = PLAIN, void(u.fn = &nop);
+            if (op == 0x4e75) return d.words = 1, d.kind = JUMP, void(u.fn = &rts);
+            if ((op & 0xfff8) == 0x4e50) {
+                if (!k.have(a + 1)) return;
+                return d.words = 2, d.kind = PLAIN, d.writes = true, u.fn = &link, u.rs = (uint8_t)(8 + r), void(u.imm = sext16(k.w[a + 1]));
+            }
+            if ((op & 0xfff8) == 0x4e58) return d.words = 1, d.kind = PLAIN, u.fn = &unlk, void(u.rs = (uint8_t)(8 + r));
+            if ((op & 0xfff8) == 0x4840) return d.words = 1, d.kind = PLAIN, u.fn = &unary<SUB, 4>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x4880) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 2>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x48c0) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 4>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfff8) == 0x49c0) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 1>, void(u.rd = (uint8_t)r);
+            if ((op & 0xf1c0) == 0x41c0) {
+                if (!k.ea(op, a + 1, 4, e)) return;
+                d.words = 1 + e.words;
+                source(d, e, e.mode == ABS ? &rd<MOVEA, 4, IMM> : e.mode == AI ? &lea<AI> : e.mode == DI ? &lea<DI> : e.mode == IX ? &lea<IX> : &lea<PCX>);
+                d.kind = PLAIN;
+                u.rd = (uint8_t)(8 + r9);
+                return;
+            }
+            if ((op & 0xffc0) == 0x4840) {
+                if (!k.ea(op, a + 1, 4, e)) return;
+                d.words = 1 + e.words;
+                source(d, e, e.mode == ABS ? &pea<ABS> : e.mode == AI ? &pea<AI> : e.mode == DI ? &pea<DI> : e.mode == IX ? &pea<IX> : &pea<PCX>);
+                d.kind = PLAIN;
+                d.writes = true;
+                return;
+            }
+            if ((op & 0xff80) == 0x4e80) {
+                if (!k.ea(op, a + 1, 4, e) || e.mode == IX || e.mode == PCX) return;
+                const bool call = !(op & 0x40);
+                d.words = 1 + e.words;
+                source(d, e, e.mode == ABS ? (call ? &jump<ABS, true> : &jump<ABS, false>)
+                             : e.mode == AI ? (call ? &jump<AI, true> : &jump<AI, false>)
+                                            : (call ? &jump<DI, true> : &jump<DI, false>));
+                d.kind = JUMP;
+                u.xs = (uint8_t)d.words;
+                return;
+            }
+            if ((op & 0xfb80) == 0x4880) { // MOVEM
+                const int s = op & 0x40 ? 4 : 2;
+                const bool load = (op & 0x400) != 0;
+                if (!k.have(a + 2) || !k.ea(op, a + 2, s, e)) return;
+                d.words = 2 + e.words;
+                uint32_t m = k.w[a + 1], q = 0;
+                if (mode == 4) {
+                    for (int i = 0; i < 16; i++) q |= (m >> i & 1) << (15 - i);
+                    m = q;
+                }
+                int n = 0;
+                for (int i = 0; i < 16; i++) n += m >> i & 1;
+                Fn const fn = s == 4 ? movemOf<4>(load, e.mode) : movemOf<2>(load, e.mode);
+                if (!n || !fn) return;
+                source(d, e, fn);
+                d.kind = PLAIN;
+                d.writes = !load;
+                d.bits = n;
+                u.rd = (uint8_t)n, u.imm2 = m;
+                return;
+            }
+            if ((op & 0xff00) == 0x4a00 && sz != 3) {
+                if (!k.ea(op, a + 1, size, e)) return;
+                d.words = 1 + e.words;
+                return source(d, e, rdOp(TST, size, e.mode));
+            }
+            if ((op & 0xf900) == 0x4000 && sz != 3) { // NEGX, CLR, NEG, NOT
+                if (!k.ea(op, a + 1, size, e)) return;
+                d.words = 1 + e.words;
+                if (r9 == 0) return;
+                if (r9 == 1 && e.mode == REG) {
+                    source(d, e, rdOp(MOVE, size, IMM));
+                    u.rd = (uint8_t)r, u.imm = 0;
+                } else if (r9 == 1) {
+                    store(d, e, stOf<IMM>(size, e.mode));
+                    u.imm = 0;
+                } else if (e.mode == REG) {
+                    d.kind = PLAIN, u.rd = (uint8_t)r;
+                    u.fn = r9 == 2 ? (size == 1 ? &unary<NEG, 1> : size == 2 ? &unary<NEG, 2> : &unary<NEG, 4>)
+                                   : (size == 1 ? &unary<NOT, 1> : size == 2 ? &unary<NOT, 2> : &unary<NOT, 4>);
+                } else {
+                    change(d, e, size, r9 == 2 ? NEG : NOT, true, 0, 0);
+                }
+                return;
+            }
+            if ((op & 0xf1c0) == 0x4180 || (op & 0xffc0) == 0x4800 || (op & 0xffc0) == 0x4ac0) // CHK, NBCD, TAS
+                if (k.ea(op, a + 1, 2, e)) d.words = 1 + e.words;
+            if ((op & 0xff80) == 0x4c00 && k.have(a + 2) && k.ea(op, a + 2, 4, e)) d.words = 2 + e.words; // MULx.L, DIVx.L
+            return;
+        case 5:
+            if (sz == 3 && mode == 1) {
+                if (!k.have(a + 1)) return;
+                d.words = 2;
+                const uint32_t to = k.pc + 2 * a + 2 + sext16(k.w[a + 1]);
+                const unsigned cc = op >> 8 & 15;
+                if (cc == 0 || !inPage(k.pc, to)) return;
+                d.kind = JUMP;
+                u.fn = cc == 1 ? &dbcc<true> : &dbcc<false>;
+                u.rs = (uint8_t)r, u.rd = (uint8_t)cc, u.imm = to;
+                return;
+            }
+            if (sz == 3) {
+                if (mode == 7 && r >= 2) return; // TRAPcc
+                if (k.ea(op, a + 1, 1, e)) d.words = 1 + e.words; // Scc
+                return;
+            }
+            if (!k.ea(op, a + 1, size, e)) return;
+            d.words = 1 + e.words;
+            t.mode = IMM, t.imm = r9 ? r9 : 8;
+            if (e.mode == REG && e.r >= 8) {
+                source(d, t, op & 0x100 ? &rd<SUBA, 4, IMM> : &rd<ADDA, 4, IMM>);
+                u.rd = e.r;
+            } else if (e.mode == REG) {
+                source(d, t, rdOp(op & 0x100 ? SUB : ADD, size, IMM));
+                u.rd = e.r;
+            } else {
+                change(d, e, size, op & 0x100 ? SUB : ADD, true, 0, t.imm);
+            }
+            return;
+        case 6: {
+            const unsigned cc = op >> 8 & 15, b8 = op & 0xff;
+            if (b8 == 0xff || !k.have(a + 1)) return;
+            d.words = b8 ? 1 : 2;
+            const uint32_t to = k.pc + 2 * a + 2 + (b8 ? sext8(b8) : sext16(k.w[a + 1]));
+            u.imm = to;
+            if (cc <= 1) {
+                d.kind = JUMP;
+                u.fn = cc ? &jump<ABS, true> : &jump<ABS, false>;
+                u.xs = (uint8_t)d.words;
+            } else if (inPage(k.pc, to)) {
+                d.kind = BRANCH;
+                u.fn = bccOf((int)cc);
+            }
+            return;
+        }
+        case 7:
+            d.words = 1, d.kind = PLAIN, u.fn = &rd<MOVE, 4, IMM>;
+            u.rd = (uint8_t)r9, u.imm = sext8(op);
+            return;
+        case 8:
+        case 9:
+        case 11:
+        case 12:
+        case 13: {
+            const unsigned line = op >> 12, om = op >> 6 & 7;
+            if (om == 3 || om == 7) {
+                const int s = line == 8 || line == 12 || om == 3 ? 2 : 4;
+                if (!k.ea(op, a + 1, s, e)) return;
+                d.words = 1 + e.words;
+                if (line == 8) return; // DIVx.W
+                if (line == 12) source(d, e, om == 3 ? rdMode<MULU, 2>(e.mode) : rdMode<MULS, 2>(e.mode));
+                else source(d, e, line == 9 ? rdAn<SUBA>(s, e.mode) : line == 11 ? rdAn<CMPA>(s, e.mode) : rdAn<ADDA>(s, e.mode));
+                u.rd = (uint8_t)(line == 12 ? r9 : 8 + r9);
+                return;
+            }
+            const int o = line == 8 ? OR : line == 9 ? SUB : line == 12 ? AND : line == 13 ? ADD : om >= 4 ? EOR : CMP;
+            if (om >= 4 && mode <= 1 && !(line == 11 && mode == 0)) {
+                d.words = 1; // (PACK, UNPK: 2)
+                if (line == 8 && om > 4) d.words = 2;
+                if (line == 12 && om > 4) { // EXG
+                    d.kind = PLAIN, u.fn = &exg;
+                    u.rs = (uint8_t)(r9 + (om == 5 && mode == 1 ? 8 : 0)), u.rd = (uint8_t)(r + (mode == 1 ? 8 : 0));
+                }
+                return;
+            }
+            if (!k.ea(op, a + 1, size, e)) return;
+            d.words = 1 + e.words;
+            if (om < 4) {
+                source(d, e, rdOp(o, size, e.mode));
+                u.rd = (uint8_t)r9;
+            } else if (e.mode == REG) { // EOR Dn,Dn
+                source(d, e, rdOp(EOR, size, REG));
+                u.rs = (uint8_t)r9, u.rd = (uint8_t)r;
+            } else {
+                change(d, e, size, o, false, r9, 0);
+            }
+            return;
+        }
+        case 14: {
+            if ((op & 0xf8c0) == 0xe8c0) return; // bit fields
+            if (sz == 3) {
+                if (k.ea(op, a + 1, 2, e)) d.words = 1 + e.words;
+                return;
+            }
+            d.words = 1;
+            const int type = (int)(op >> 3 & 3);
+            Fn const fn = size == 1 ? shiftOf<1>(type, (op & 0x100) != 0) : size == 2 ? shiftOf<2>(type, (op & 0x100) != 0) : shiftOf<4>(type, (op & 0x100) != 0);
+            if (!fn) return;
+            d.kind = PLAIN, u.fn = fn, u.rd = (uint8_t)r, u.rs = (uint8_t)r9;
+            if (!(op & 0x20)) u.xd = 1, u.imm = r9 ? r9 : 8;
+            return;
+        }
+        }
+    }
+    static bool inPage(uint32_t pc, uint32_t to) { return !((pc ^ to) >> 16) && !(to & 1) && (to & 0xffff) != 0xfffe; }
+
+    // The times of d, an instruction at word a of n, whose rows are p, after a tail of `carry`. False: not here
+    static bool times(const Block* n, unsigned a, Made& d, const Parts030& p, uint64_t notTaken, unsigned carry, uint8_t& head) {
+        Uop& u = d.u;
+        const uint64_t ea = p.ea, op = p.op;
+        const int hop = head30(op), hea = head30(ea) + (opHead30(ea) ? hop : 0), h = ea ? hea : hop;
+        const int fetches = pre30(ea) + pre30(op), extra = ncc30(ea) + ncc30(op) - cc30(ea) - cc30(op);
+        const int sum = cc30(ea) + cc30(op), tea = tail30(ea);
+        // The words that it fetches
+        const bool dbcc = (word(n, a) & 0xf0f8) == 0x50c8;
+        const int from = (int)a + 2, count = d.kind != JUMP ? d.words : dbcc || isBra(n, a) ? 0 : d.words - 1;
+        unsigned mask = 0, first = 31;
+        for (int i = from; i < from + count; i++) {
+            if ((i + n->first) & 1) continue;
+            const unsigned l = longOf(n, (unsigned)i);
+            if (first == 31) first = l;
+            mask |= 1u << (l - first);
+        }
+        const int over = ea ? (hop < tea ? hop : tea) : 0;
+        if (mask > 3 || (d.kind == PLAIN ? fetches < 1 : fetches != 1 && fetches != 2 && fetches != 4)) return false;
+        if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;
+        u.sh = (uint8_t)first, u.mask = (uint8_t)mask;
+        u.dv = fetches == 1 ? 0 : fetches == 2 ? 1 : 2;
+        head = (uint8_t)h;
+        const int base = sum - (h < (int)carry ? h : (int)carry);
+        u.top = d.bits >= 0 ? 0 : (uint8_t)tail30(op);
+        u.nh = STATIC;
+        const int reads = d.kind == READS || u.fn == &rts || u.fn == &unlk ? 1 : d.bits >= 0 && !d.writes ? d.bits : 0;
+        const int writes = d.writes || (d.kind == JUMP && writes30(op)) ? (d.bits >= 0 ? d.bits : 1) : 0;
+        if (reads > reads30(ea) + reads30(op) || writes > writes30(ea) + writes30(op) || (d.writes && !writes30(op))) return false;
+        if (d.kind == READS) {
+            if (!(p.how & H30_FETCH) || reads30(ea) != 1) return false;
+            const int less = tea == 1 ? 1 : tea > 1 ? tea - 1 : 0, t = tea > 1 ? 1 : 0;
+            u.clk = (uint8_t)base;
+            u.x = (uint8_t)extra;
+            u.hop = (uint8_t)hop;
+            u.tail = (uint8_t)tea;
+            u.hit = (uint8_t)(base - less);
+            u.over = (uint8_t)(hop < t ? hop : t);
+            return base - less - u.over >= 0;
+        }
+        u.clk = (uint8_t)(base - over);
+        if (d.kind == PLAIN) {
+            u.x = (uint8_t)((extra + over) / fetches);
+            u.hit = (uint8_t)(2 * (extra + over) / fetches);
+            return true;
+        }
+        u.x = (uint8_t)(extra + over);
+        u.over = (uint8_t)longOf(n, a + (d.kind == JUMP && count ? (unsigned)d.words : 1u));
+        if (d.kind == BRANCH) {
+            const int l = head30(notTaken);
+            u.hop = (uint8_t)(h - l);
+            u.hit = (uint8_t)(cc30(notTaken) - (l < (int)carry ? l : (int)carry));
+            u.tail = (uint8_t)(ncc30(notTaken) - cc30(notTaken));
+            if (pre30(notTaken) != 1 || tail30(notTaken) || u.top || l > h) return false;
+        }
+        return true;
+    }
+    static bool isBra(const Block* n, unsigned a) { return word(n, a) >> 12 == 6; }
+
+    Block* build(Core* c, uint32_t key, unsigned fails) {
+        const uint32_t pc = key & ~1u;
+        if (codeKey_ != (pc >> 16) + 1 + ((uint32_t)s_ << 16) && !newPage(c, pc)) return nullptr;
+        if (free_ + sizeof(Block) + MAXI * sizeof(Uop) > top_) drop();
+        Block* const n = reinterpret_cast<Block*>(free_);
+        n->key = key;
+        n->gen = 0;
+        n->fails = (uint8_t)fails;
+        n->first = (uint8_t)(pc >> 1 & 1);
+        n->entry = n->first ? 3 : 1;
+        // The words as the pipeline would get them now
+        const uint8_t* const host = c->codeHost_ + (pc & 0xfffc);
+        const DirectCache<16, 4>& i = c->cache_.c030.inst;
+        unsigned longs = (0x10000 - (pc & 0xfffc)) / 4;
+        if (longs > MAXL) longs = MAXL;
+        Maker k;
+        k.pc = pc;
+        for (unsigned l = 0; l < longs; l++) {
+            const uint32_t a = (pc & ~3u) + 4 * l;
+            const uint32_t v = icache_ && i.hit(a, (a & ~0xffu) | s_) ? i.data[i.slot(a)] : long32(host + 4 * l);
+            n->val[l] = v;
+            set<4>(reinterpret_cast<uint8_t*>(&n->code[l]), v);
+        }
+        k.words = 2 * longs - n->first;
+        for (unsigned w = 0; w < k.words; w++) k.w[w] = word(n, w);
+        k.w[k.words] = 0;
+        unsigned a = 0, count = 0, carry = 0, last = 1;
+        bool ended = false;
+        Timing020& t = c->t020_;
+        while (count < MAXI && a + 1 < k.words) {
+            Made d;
+            decode(k, a, d);
+            if (d.words && a + (unsigned)d.words + 1 >= k.words) {
+                if (d.kind != JUMP || a + (unsigned)d.words >= k.words) break;
+            }
+            const uint16_t op = k.w[a];
+            uint8_t head = 0;
+            if (d.kind != GENERIC) {
+                Parts030 p;
+                uint64_t notTaken = 0;
+                t.ixKind[0] = t.ixKind[1] = K30_IX;
+                t.var = 0;
+                if (d.bits >= 0) t.n = (uint16_t)d.bits;
+                if (d.kind == BRANCH) {
+                    p.op = instr030[R30_BCC_TAKEN];
+                    notTaken = instr030[op & 0xff ? R30_BCC_B_NOT_TAKEN : R30_BCC_W_NOT_TAKEN];
+                } else if ((op & 0xf0f8) == 0x50c8) {
+                    p.op = instr030[R30_DBCC_CC_FALSE_COUNT_NOT_EXPIRED];
+                } else {
+                    p = c->rowTime030(op);
+                }
+                if (!p.op || !times(n, a, d, p, notTaken, carry, head)) d.kind = GENERIC;
+            }
+            if (d.kind == GENERIC) {
+                Uop g = Uop();
+                g.fn = &other;
+                g.nh = STATIC;
+                d.u = g;
+                head = 0;
+            }
+            Uop& u = n->u[count];
+            u = d.u;
+            n->at[count] = (uint8_t)a;
+            n->hd[count] = head;
+            if (d.kind == JUMP || d.kind == BRANCH) u.imm2 = nowhere();
+            if (count && n->u[count - 1].nh != STATIC) {
+                n->u[count - 1].nh = (uint8_t)(head > n->u[count - 1].top ? head - n->u[count - 1].top : 0);
+                if (d.kind == BRANCH) u.m = 1;
+            }
+            if (d.writes && d.kind != GENERIC && d.kind != JUMP) u.nh = 0;
+            carry = u.top;
+            last = a + 1;
+            count++;
+            if (d.kind == JUMP) {
+                last = a + (unsigned)d.words;
+                ended = true;
+                break;
+            }
+            if (!d.words) {
+                ended = true;
+                break;
+            }
+            a += (unsigned)d.words;
+        }
+        if (!count) return nullptr;
+        n->n = (uint8_t)(count - 1);
+        if (!ended) {
+            Uop& u = n->u[count];
+            u = Uop();
+            u.fn = &fall;
+            u.imm = pc + 2 * a;
+            u.imm2 = nowhere();
+            u.nh = STATIC;
+            if (n->u[count - 1].nh != STATIC) n->u[count - 1].nh = 0;
+            n->at[count] = (uint8_t)a;
+            n->hd[count] = 0;
+            n->n = (uint8_t)count;
+            last = a + 1;
+        }
+        n->h0 = n->hd[0];
+        n->longs = (uint8_t)(longOf(n, last) + 1);
+        table_[place(key)] = (uint32_t)(reinterpret_cast<char*>(n) - reinterpret_cast<char*>(this));
+        free_ += (sizeof(Block) + n->n * sizeof(Uop) + 7) & ~(size_t)7;
+        B3_COUNT(8);
+        return n;
     }
 };
 
-template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) {
-    typedef Blocks030 B;
-    if (MODEL != 3) return;
-    if (!blocks_) {
-        static_assert(sizeof(B) + 64 <= Cpu::MIN_BLOCK_MEMORY, "");
-        blocks_ = reinterpret_cast<void*>(((uintptr_t)blockMemory_ + 63) & ~(uintptr_t)63);
-        for (uint32_t i = 0; i < B::SIZE; i++) B::make(this, static_cast<B*>(blocks_)->u[i], 0);
-    }
-    B* const b = static_cast<B*>(blocks_);
-    do {
-        while (cycles_ < end) {
-            if (attention_ || tflag_ || t0flag_) {
-                if (!execOne()) break;
-                continue;
+template <int MODEL, bool HAS> struct RunBlocks030 {
+    static void run(Core<MODEL>*, uint64_t) {}
+};
+template <int MODEL> struct RunBlocks030<MODEL, true> {
+    static void run(Core<MODEL>* c, uint64_t end) {
+        typedef typename Core<MODEL>::Blocks030 B;
+        if (!c->blocks_) B::make(c);
+        B* const b = static_cast<B*>(c->blocks_);
+        b->linkAt_ = nullptr;
+        b->gen_++; // the program may have changed the instruction cache
+        do {
+            while (c->cycles_ < end) {
+                if (B::enter(c, b, end)) continue;
+                const uint64_t valid = c->cache_.c030.inst.valid;
+                const bool on = c->execOne();
+                if (c->t020_.special || c->t020_.fetchLongs || valid != c->cache_.c030.inst.valid || c->attention_) b->gen_++;
+                if (!on) break;
             }
-            typename B::Uop& u = b->u[(pc_ >> 1) & (B::SIZE - 1)];
-            const uint16_t op = ird_;
-            if (u.op != op) B::make(this, u, op);
-            curOp_ = op;
-            beginInstr020(op);
-            noTrace_ = false;
-            faultPcSet_ = false;
-            beginTiming020();
-            t020_.op = op;
-            u.fn(this, op);
-            if (t020_.special || u.kind) endInstr020();
-            else if (!u.ea && !t020_.data && !t020_.hits030) chargeAlone030(u.row);
-            else charge030(0, u.ea, u.row, u.how);
-            endStep020();
-        }
-    } while (runsOn((int64_t)(end - cycles_)));
-}
+        } while (c->runsOn((int64_t)(end - c->cycles_)));
+    }
+};
+template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) { RunBlocks030<MODEL, MODEL == 3>::run(this, end); }
+
+#undef B3_ARGS
+#undef B3_PASS
+#undef B3_TAIL
+#undef B3_ENTER
+#undef B3_SLOW
+#undef B3_NEXT
+#undef B3_WROTE
+#undef B3_COUNT
+#undef B3_ADD
 
 } // namespace detail
 } // namespace m68k
