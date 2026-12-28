@@ -67,14 +67,14 @@ struct Machine : public m68k::Bus {
     void store(uint32_t a, int size, uint32_t v) {
         for (int i = size - 1; i >= 0; i--, v >>= 8) ram[(a + (uint32_t)i) % RAM] = (uint8_t)v;
     }
-    // split: 1: reads come from the memory of the next page, 2: writes go to it
+    // split: 1: reads come from the memory of the other page of the pair (page ^ 1), 2: writes go to it
     void map(uint32_t page, bool read, bool write, uint32_t split = 0) {
         uint8_t* const at = ram + ((page << 16) % RAM);
-        uint8_t* const next = ram + (((page ^ 1) << 16) % RAM);
-        const uint8_t* const p = split == 1 ? next : at;
+        uint8_t* const other = ram + (((page ^ 1) << 16) % RAM);
+        const uint8_t* const p = split == 1 ? other : at;
         if (split) {
             for (int s = 0; s < 2; s++)
-                cpu->setFastPage(s != 0, (int)page, read ? p : nullptr, write ? split == 2 ? next : at : nullptr);
+                cpu->setFastPage(s != 0, (int)page, read ? p : nullptr, write ? split == 2 ? other : at : nullptr);
             return;
         }
         cpu->setFastPage(false, (int)page, read ? p : nullptr, write ? at : nullptr);
