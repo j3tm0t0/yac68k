@@ -1605,13 +1605,53 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         // clk and hit have their own heads with `folded`; the difference between the two for the real one
         return ((h < carry ? h : carry) - (h < folded ? h : folded)) - ((l < carry ? l : carry) - (l < folded ? l : folded));
     }
-    template <bool ALWAYS, bool LOCAL> static void dbcc(B3_ARGS) {
-        B3_ENTER;
-        uint32_t& d = R(c, u->rs);
-        if (YAC68K_UNLIKELY(!(d & 0xffff) || (!ALWAYS && c->cond(u->rd)))) {
+    // DBcc that does not branch: the condition is true, or the count is at its end. Then it reads the long word of the
+    // target too, in place of the one that the pipeline holds
+    template <bool LOCAL> static YAC68K_NOINLINE void dbccEnd(B3_ARGS) {
+        const Block* const n = b->cur_;
+        const unsigned i = (unsigned)(u - n->uops()), l1 = longOf(n, n->at(i) + 1u), l3 = longOf(n, n->at(i) + 3u);
+        const bool yes = c->cond(u->rd);
+        const uint32_t t = LOCAL ? (n->key & ~1u) + 2u * n->at(u->imm2) : u->imm, at = (n->key & ~15u) + 4 * l1;
+        const uint64_t w = (f >> 32) & 0xff;
+        if (YAC68K_UNLIKELY(b->icache_ ? !(f & FILL) : false)) {
             B3_WHY(W3_COUNT);
             B3_SLOW;
         }
+        unsigned k;
+        const uint32_t next = ((2u << l3) - 1) & ~((2u << l1) - 1); // the long words of the next two words, but that one
+        if (yes) {
+            k = ((uint32_t)f & next) != 0;
+            const uint64_t e = instr030[R30_DBCC_CC_TRUE];
+            B3_NEXT(u->clk + k * (ncc30(e) - cc30(e) + w));
+        }
+        if (b->icache_) {
+            const DirectCache<16, 4>& ic = c->cache_.c030.inst;
+            b->commit(c, n, f, l1);
+            f &= ~(uint64_t)((2u << l1) - 1);
+            if (YAC68K_UNLIKELY(!ic.hit(t & ~3u, (t & ~0xffu) | (n->key & 1)))) {
+                B3_WHY(W3_COUNT);
+                B3_SLOW;
+            }
+            k = ((uint32_t)f & next) != 0;
+        } else {
+            if (YAC68K_UNLIKELY(((t ^ at) & ~3u) == 0)) {
+                B3_WHY(W3_COUNT);
+                B3_SLOW;
+            }
+            k = 2 + (longOf(n, n->at(i) + 2u) == l1); // the target; the long word at l1 again if it has the next word; the next
+        }
+        uint32_t& d = R(c, u->rs);
+        d |= 0xffff;
+        const uint64_t e = instr030[R30_DBCC_CC_FALSE_COUNT_EXPIRED], o = instr030[R30_DBCC_CC_FALSE_COUNT_NOT_EXPIRED];
+        unsigned over; // its head is longer
+        const int carry = (int)b->carryAt(n, u, over), h = head30(e), l = head30(o);
+        cyc -= (uint64_t)(int64_t)((h < carry ? h : carry) - (l < carry ? l : carry));
+        B3_NEXT(u->clk + cc30(e) - cc30(o) + (ncc30(e) - cc30(e)) * k / pre30(e) + k * w);
+    }
+    template <bool ALWAYS, bool LOCAL> static void dbcc(B3_ARGS) {
+        B3_ENTER;
+        uint32_t& d = R(c, u->rs);
+        if (YAC68K_UNLIKELY(!(d & 0xffff) || (!ALWAYS && c->cond(u->rd)))) B3_TAIL dbccEnd<LOCAL>(B3_PASS);
         d = (d & 0xffff0000u) | ((d - 1) & 0xffff);
         if (LOCAL) B3_LOCAL;
         cyc += u->clk;
