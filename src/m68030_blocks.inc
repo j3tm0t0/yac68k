@@ -34,6 +34,16 @@
 #ifndef B3_TAIL
 #define B3_TAIL return
 #endif
+#if !defined(B3_ALWAYS_TAIL) && defined(_MSC_VER) && !defined(__clang__)
+extern "C" void* _AddressOfReturnAddress(void); // (as in intrin.h)
+#pragma intrinsic(_AddressOfReturnAddress)
+#endif
+// Without optimization the functions have large frames: deep() is asked after every instruction
+#if (defined(__GNUC__) && !defined(__OPTIMIZE__)) || defined(_DEBUG)
+#define B3_LARGE_FRAMES true
+#else
+#define B3_LARGE_FRAMES false
+#endif
 #define B3_ARGS Core *c, const Uop *u, uint64_t cyc, uint64_t end, Blocks030 *b, uint64_t f
 #define B3_PASS c, u, cyc, end, b, f
 #define B3_ENTER                                                                                                       \
@@ -46,6 +56,7 @@
     do {                                                                                                               \
         cyc += (uint64_t)(time);                                                                                       \
         u++;                                                                                                           \
+        if (B3_LARGE_FRAMES && deep(b)) B3_TAIL atEnd(B3_PASS);                                                        \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
 // The end of an instruction whose tail grows by w, the wait states of its last write
@@ -55,7 +66,7 @@
         b->late_ = (uint32_t)(w);                                                                                      \
         const unsigned over = u->nh < (unsigned)(w) ? u->nh : (unsigned)(w);                                           \
         u++;                                                                                                           \
-        if (YAC68K_UNLIKELY(cyc >= end)) {                                                                             \
+        if (YAC68K_UNLIKELY(cyc >= end) || (B3_LARGE_FRAMES && deep(b))) {                                             \
             cyc -= over;                                                                                               \
             B3_TAIL atEnd(B3_PASS);                                                                                    \
         }                                                                                                              \
@@ -91,14 +102,30 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     enum : uint8_t { STATIC = 0xff };
     static_assert(sizeof(void*) > 8 || sizeof(Uop) <= 32, "small Uops");
     enum { MAXI = 16, MAXL = 12, TABLE = 4096, SEEN = 16384 };
-    // The most clocks from an entry on until run() is seen again
+    // Without B3_ALWAYS_TAIL the calls may stay on the stack. deep(): there are STACK bytes of them, so the block has to be
+    // left; run() goes on with it at once. Asked wherever the way through the blocks can come by again, and after what
+    // takes much stack. From one time to the next it is at most the instructions of one block
 #ifdef B3_ALWAYS_TAIL
-    static constexpr uint64_t LONGEST = ~(uint64_t)0;
-    // Most likely it does; if not, there is stack enough. (Not with GCC's address sanitizer: its frames are large)
-#elif defined(__OPTIMIZE__) && UINTPTR_MAX > 0xffffffff && !defined(__SANITIZE_ADDRESS__)
-    static constexpr uint64_t LONGEST = 8192;
+    static YAC68K_ALWAYS_INLINE void bottom(Blocks030*) {}
+    static YAC68K_ALWAYS_INLINE bool deep(const Blocks030*) { return false; }
 #else
-    static constexpr uint64_t LONGEST = 1024;
+    static constexpr uintptr_t STACK = UINTPTR_MAX > 0xffffffff ? 48 * 1024 : 4 * 1024;
+    static YAC68K_ALWAYS_INLINE uintptr_t
+    frame() { // (not the address of a variable: a sanitizer can have it elsewhere)
+#if defined(__GNUC__) || defined(__clang__)
+        return (uintptr_t)__builtin_frame_address(0);
+#elif defined(_MSC_VER)
+        return (uintptr_t)_AddressOfReturnAddress();
+#else
+        volatile char here;
+        return (uintptr_t)&here;
+#endif
+    }
+    static YAC68K_ALWAYS_INLINE void bottom(Blocks030* b) {
+        const uintptr_t at = frame();
+        b->low_ = at > STACK ? at - STACK : 0;
+    }
+    static YAC68K_ALWAYS_INLINE bool deep(const Blocks030* b) { return YAC68K_UNLIKELY(frame() < b->low_); }
 #endif
     // Its long words as numbers follow it, from the start of its first line of 16 bytes on and to the end of its last one,
     // then the Uops, then two bytes for each: its first word, its head
@@ -156,6 +183,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     uint32_t cacr_;
     uint8_t s_, disabled_;
     Uop* linkAt_;
+    uintptr_t low_; // deep()
     char *arena_, *free_, *top_;
     Block nowhere_;
     // The least time between two times that the memory is given up, by its size. To make a block takes the host as long as
@@ -217,6 +245,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     uint32_t nowhere() { return (uint32_t)(reinterpret_cast<char*>(&nowhere_) - reinterpret_cast<char*>(this)); }
     static YAC68K_ALWAYS_INLINE uint32_t& R(Core* c, unsigned i) { // d_ and a_ follow each other in *c
+        static_assert(offsetof(CpuCore, a_) == offsetof(CpuCore, d_) + 8 * 4, "a_ has to follow d_");
         char* const p = reinterpret_cast<char*>(c);
         return *reinterpret_cast<uint32_t*>(p + (reinterpret_cast<char*>(c->d_) - p) + 4 * (size_t)i);
     }
@@ -535,6 +564,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         f &= ~(uint64_t)done; // (what it has fetched is in the cache)
         b->start(c, n, i, cyc);
         u = n->uops() + i;
+        if (deep(b)) B3_TAIL atEnd(B3_PASS);
         B3_TAIL u->fn(B3_PASS);
     }
     // After something that may have written to memory: whether the long words of the block are still those there, as far as
@@ -651,7 +681,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
         cyc = timeOf(c, u, f, g.x);
         u++;
-        if (YAC68K_UNLIKELY(cyc >= end || c->attention_)) B3_TAIL atEnd(B3_PASS);
+        if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
         B3_TAIL u->fn(B3_PASS);
     }
     // st()
@@ -677,7 +707,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                               (t.writes030 > 1 ? 2 * ((unsigned)t.writes030 - 1) : 0);
         cyc = c->cycles_ - (uint64_t)(int64_t)(int)x.over;
         c->t020_.counting = false;
-        if (YAC68K_UNLIKELY(c->attention_)) end = 0;
+        if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
         B3_WROTE(time, w);
     }
 
@@ -726,7 +756,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->resumed_ = n->uops();
         b->late_ = top;
         const unsigned over = n->h0 < top ? n->h0 : top;
-        const bool left = cyc >= end;
+        const bool left = cyc >= end || deep(b);
         cyc -= over;
         if (YAC68K_UNLIKELY(left)) {
             atEnd(c, n->uops(), cyc, end, b, f);
@@ -777,6 +807,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                     b->late_ = top;
                     cyc -= n->h0 < top ? n->h0 : top;
                     u = n->uops();
+                    if (deep(b)) B3_TAIL atEnd(B3_PASS);
                     B3_TAIL u->fn(B3_PASS);
                 }
                 f = 0; // (the misses are in the cache already)
@@ -1181,7 +1212,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const unsigned w = c->t020_.writeWait030,
                        more = c->t020_.writes030 > 1 ? 2 * ((unsigned)c->t020_.writes030 - 1) : 0;
         cyc = timeOf(c, u, f, x);
-        if (YAC68K_UNLIKELY(c->attention_)) end = 0;
+        if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
         B3_WROTE(more, w);
     }
     template <int S, int M, int D> static void mm(B3_ARGS) {
@@ -1582,7 +1613,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     do {                                                                                                               \
         const int over = (int8_t)u->xs;                                                                                \
         u = b->local(c, u, cyc, f);                                                                                    \
-        const bool left = cyc >= end;                                                                                  \
+        const bool left = cyc >= end || deep(b);                                                                       \
         cyc -= (uint64_t)(int64_t)over;                                                                                \
         if (YAC68K_UNLIKELY(left)) B3_TAIL atEnd(B3_PASS);                                                             \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
@@ -1811,9 +1842,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint8_t* const q = p.host ? p.host + (a & 0xffff) : nullptr;
         if (YAC68K_UNLIKELY((a & 1) || !same64K(a, 8) || !q || (v & 3) || (v >> 24) || !r.host ||
                             ((f & DATA) && (r.kind & b->odd_)) ||
-                            (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 ||
+                            // The frame goes over the vector: in memory, or in the data cache (the page can have other
+                            // memory for reads than for writes)
+                            (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 || a - v + 7 < 11 ||
                             ((uintptr_t)q + 8 > b->codeLo_ && (uintptr_t)q < b->codeLo_ + b->codeLen_))) {
             B3_LEARN(a, WRITE);
+            B3_LEARN(v, READ);
             B3_SLOW;
         }
         const uint32_t t = long32(r.host + (v & 0xffff));
@@ -2569,11 +2603,12 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         B* const b = static_cast<B*>(c->blocks_);
         if (!b->made) B::make(b);
         b->linkAt_ = nullptr;
+        B::bottom(b);
         if (c->cycles_ != b->leftAt_) b->newGen(); // step() may have changed the instruction cache
         b->leftAt_ = ~(uint64_t)0;                 // (a callback can leave with longjmp())
         do {
             while (c->cycles_ < end) {
-                if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
+                if (B::enter(c, b, end)) continue;
                 bool on;
                 if (b->away_) { // no blocks for code there, or with this state: likely also not for the next instructions
                     int n = 64;
@@ -2601,6 +2636,7 @@ template <int MODEL> void Core<MODEL>::runBlocks030(uint64_t end) { RunBlocks030
 #undef B3_PASS
 #undef B3_TAIL
 #undef B3_ALWAYS_TAIL
+#undef B3_LARGE_FRAMES
 #undef B3_LEARN
 #undef B3_ENTER
 #undef B3_SLOW

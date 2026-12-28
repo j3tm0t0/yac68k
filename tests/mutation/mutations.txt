@@ -10194,8 +10194,8 @@
 @ m68030/blocks_test
 
 [68030 blocks: an interrupt that a read brings waits for the end of the run]
-- if (YAC68K_UNLIKELY(cyc >= end || c->attention_)) B3_TAIL atEnd(B3_PASS);
-+ if (YAC68K_UNLIKELY(cyc >= end)) B3_TAIL atEnd(B3_PASS);
+- if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
++ if (YAC68K_UNLIKELY(cyc >= end) || deep(b)) B3_TAIL atEnd(B3_PASS);
 @ m68030/blocks_test
 
 [68030 blocks: a write into the block's own words is not noticed]
@@ -10253,6 +10253,16 @@
 
 [68030 blocks: TRAP reads its vector before a frame that goes over it]
 - (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 ||
++
+@ m68030/blocks_test
+
+[68030 blocks: TRAP takes the vector from the data cache before a frame that goes over it there]
+- a - v + 7 < 11 ||
++
+@ m68030/blocks_test
+
+[68030 blocks: after DBcc has read a long word into the place of others, the block goes on without a look]
+- if (!b->verify(c, n, f)) return;
 +
 @ m68030/blocks_test
 

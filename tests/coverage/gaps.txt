@@ -63,17 +63,8 @@ all src/m68030_blocks.inc never-false@078 1 YAC68K_ALWAYS_INLINE bool clean(cons
 all src/m68030_blocks.inc never-false@031 1 (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
 all src/m68030_blocks.inc never-false@051 1 (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
 
-# Blocks030: a block is compared again right after it was made, or after DBcc has read another long word into its place in
-# the instruction cache. In the first case the words are those that build() has just read; for the second no program of the
-# tests has code at the two addresses that share a place, with the DBcc that ends as the last turn of the block.
-all src/m68030_blocks.inc line 1 return; // DBcc at its end, for example, reads another word: that may have taken a place here
-all src/m68030_blocks.inc never-true@017 1 if (!b->verify(c, n, f))
+# Blocks030::enter(): a block is compared right after it was made, with the words that build() has just read.
 all src/m68030_blocks.inc never-true@023 1,2 if (!n || !b->verify(c, n, f)) return false;
-
-# Blocks030::fall(): the long word that the end of a block and the start of the next share is not the same in both. The
-# first is still valid here, and the second was made from the same memory or cache or was compared with it: it takes a
-# change between the two that no program of the tests has. The core then goes on from the state before the instruction.
-all src/m68030_blocks.inc never-false@017 1 if (d == 0) {
 
 # Blocks030::holds(): BRA has its own function, bra(), and DBT and TRAPT are not in a block.
 all src/m68030_blocks.inc line 1 case 0: return true;
@@ -116,9 +107,18 @@ all src/m68030_blocks.inc never-true@021 1 if (!p.op || !times(n, a, d, p, notTa
 # Blocks030::build(): no instruction with `writes` is a JUMP (JSR, BSR and TRAP leave it clear).
 all src/m68030_blocks.inc never-false@050 1 if (d.writes && d.kind != GENERIC && d.kind != JUMP) u.nh = 0;
 
-# LONGEST, the most clocks between two returns to run(), has no bound with clang::musttail. The other compilers of the CI
-# have the bound, but the coverage is measured with Clang.
-all src/m68030_blocks.inc never-true@036 1 if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
+# Blocks030::deep(): with clang::musttail the calls do not stay on the stack, and it is always false. The other compilers of
+# the CI and the bare metal test need it, but the coverage is measured with Clang.
+all src/m68030_blocks.inc never-true@032 1 if (B3_LARGE_FRAMES && deep(b)) B3_TAIL atEnd(B3_PASS);                                                        \
+all src/m68030_blocks.inc never-false@032 1 if (B3_LARGE_FRAMES && deep(b)) B3_TAIL atEnd(B3_PASS);                                                        \
+all src/m68030_blocks.inc never-true@064 1 if (YAC68K_UNLIKELY(cyc >= end) || (B3_LARGE_FRAMES && deep(b))) {                                             \
+all src/m68030_blocks.inc never-false@064 1 if (YAC68K_UNLIKELY(cyc >= end) || (B3_LARGE_FRAMES && deep(b))) {                                             \
+all src/m68030_blocks.inc never-true@013 1 if (deep(b)) B3_TAIL atEnd(B3_PASS);
+all src/m68030_blocks.inc never-true@061 1 if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
+all src/m68030_blocks.inc never-true@047 1,2 if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+all src/m68030_blocks.inc never-true@041 1 const bool left = cyc >= end || deep(b);
+all src/m68030_blocks.inc never-true@025 2 if (deep(b)) B3_TAIL atEnd(B3_PASS);
+all src/m68030_blocks.inc never-true@041 1 const bool left = cyc >= end || deep(b);                                                                       \
 
 # Cpu::setBlockMemory(): the offsets in the memory have 32 bits, so of 2 GB and more only the first 2 GB are used. No test
 # has that much.

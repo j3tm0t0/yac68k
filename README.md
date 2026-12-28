@@ -1145,10 +1145,10 @@ the Bus see is the same with it and without it, to the clock, and so is the save
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and
-  64-bit ARM, and `run()` takes about 1 KB. Other compilers may not, so `run()` returns from the blocks after a number of clocks,
-  which bounds the stack. Measured in a long `run()`, and to be kept free on the stack of a thread: up to 92 KB in optimized
-  64-bit builds (GCC `-O2`: 61 KB), 50 KB in unoptimized ones, 9 KB on an ARM Cortex-M3 (GCC and Clang, `-O2`), and 19 KB
-  with GCC's address sanitizer.
+  64-bit ARM, and `run()` takes about 1 KB more in optimized builds. Other compilers may not, so the blocks look at the
+  stack and return when they have used much of it. `run()` takes at most about 64 KB more than without the memory in 64-bit
+  builds and 8 KB more in 32-bit ones, also without optimization, whatever the program does and however long it runs. Keep
+  that free on the stack of a thread.
 - Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
   it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 

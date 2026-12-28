@@ -50,7 +50,7 @@ struct Machine : public m68k::Bus {
     uint32_t eventEvery = 0;       // each so many calls the Bus does something else too
     uint32_t calls = 0, eventCount = 0;
     bool floating = false;
-    uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a write
+    uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a read or write
 
     void mix(uint64_t v) {
         hash = (hash ^ v) * 0x9fb21c651e98df25ull;
@@ -67,10 +67,18 @@ struct Machine : public m68k::Bus {
     void store(uint32_t a, int size, uint32_t v) {
         for (int i = size - 1; i >= 0; i--, v >>= 8) ram[(a + (uint32_t)i) % RAM] = (uint8_t)v;
     }
-    void map(uint32_t page, bool read, bool write) {
-        uint8_t* const p = ram + ((page << 16) % RAM);
-        cpu->setFastPage(false, (int)page, read ? p : nullptr, write ? p : nullptr);
-        need("setFastPage32()", cpu->setFastPage32(true, page, read ? p : nullptr, write ? p : nullptr));
+    // split: 1: reads come from the memory of the next page, 2: writes go to it
+    void map(uint32_t page, bool read, bool write, uint32_t split = 0) {
+        uint8_t* const at = ram + ((page << 16) % RAM);
+        uint8_t* const next = ram + (((page ^ 1) << 16) % RAM);
+        const uint8_t* const p = split == 1 ? next : at;
+        if (split) {
+            for (int s = 0; s < 2; s++)
+                cpu->setFastPage(s != 0, (int)page, read ? p : nullptr, write ? split == 2 ? next : at : nullptr);
+            return;
+        }
+        cpu->setFastPage(false, (int)page, read ? p : nullptr, write ? at : nullptr);
+        need("setFastPage32()", cpu->setFastPage32(true, page, read ? p : nullptr, write ? at : nullptr));
     }
     // What a callback may do (README, "Callbacks")
     void event() {
@@ -112,19 +120,24 @@ struct Machine : public m68k::Bus {
             note(a, 0, size, fc);
             cpu->busError(a, false, fc);
         }
+        look();
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | ram[(a + (uint32_t)i) % RAM];
         note(a, v, size, fc);
         event();
         return v;
     }
-    void put(uint32_t a, int size, uint32_t v, int fc) {
+    void look() {                           // how deep the stack is
 #if defined(__GNUC__) || defined(__clang__) // (the address sanitizer can have the variables elsewhere)
         const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
 #else
-        const uintptr_t here = (uintptr_t)&v;
+        int local = 0;
+        const uintptr_t here = (uintptr_t)&local;
 #endif
         if (here < deepest) deepest = here;
+    }
+    void put(uint32_t a, int size, uint32_t v, int fc) {
+        look();
         note(a, v, 8 + size, fc);
         if ((a & 0xfff00) == badPage) cpu->busError(a, true, fc);
         store(a, size, v);
@@ -518,6 +531,7 @@ void change(Machine& m, Random& r, Program& p, const Case& c, uint32_t round) {
         g.d[0] = r.next() & 0x3f1f; // for MOVEC D0,CACR
         g.usp = USP + (r.next() & 2);
         g.ssp = r.below(4) ? SSP + (r.next() & 2) : 0x8000 + (r.next() & 0x3fff);
+        if (r.oneIn(12)) g.ssp = 0x80 + 2 * r.below(40); // a frame goes over the vectors of TRAP
         g.pc = entryOf(p, r, c.wild);
         g.sr = (uint16_t)(r.below(4) ? 0x2000 : r.below(2) ? 0 : r.next() & 0xa71f);
         const bool same = r.below(4) != 0; // else the first two words are others than those in memory
@@ -543,6 +557,39 @@ void change(Machine& m, Random& r, Program& p, const Case& c, uint32_t round) {
     if (r.oneIn(16))
         for (uint32_t i = r.below(20); i; i--) cpu.step();
 }
+// Between two runs: calls of the interface in short order
+void between(Machine& m, Random& r, uint32_t round) {
+    m68k::Cpu& cpu = *m.cpu;
+    for (uint32_t i = 1 + r.below(3); i; i--) {
+        switch (r.below(9)) {
+        case 0:
+            for (uint32_t n = 1 + r.below(4); n; n--) m.mix((uint64_t)cpu.step());
+            break;
+        case 1: { // the clock as before
+            const uint64_t now = cpu.cycles();
+            m.mix((uint64_t)cpu.step());
+            cpu.setCycles(now);
+            break;
+        }
+        case 2: cpu.setCycles(cpu.cycles() + r.below(80) - 40); break;
+        case 3: cpu.addCycles(r.below(50)); break;
+        case 4: { // a page with other memory for reads than for writes, or as before
+            const uint32_t page = r.below(2) ? r.below(4) : cpu.pc() >> 16 & 15;
+            m.map(page, r.below(8) != 0, r.below(8) != 0, r.below(3));
+            break;
+        }
+        case 5: // the program outside changes the code
+        case 6: m.store((cpu.pc() & ~1u) + 2 * r.below(24) - 6, 2, r.below(2) ? 0x4e71 : 0x5280 | r.below(8)); break;
+        case 7: {
+            static m68k::CpuState s;
+            cpu.saveState(s);
+            need("loadState()", cpu.loadState(s));
+            break;
+        }
+        default: cpu.setIPL(round & 1 ? (int)r.below(8) : 0);
+        }
+    }
+}
 void compare(const Case& c, size_t size, size_t offset) {
     std::unique_ptr<Program> program[2];
     Random r[2] = {Random(c.seed), Random(c.seed)};
@@ -561,6 +608,8 @@ void compare(const Case& c, size_t size, size_t offset) {
             (void)r[1].below(most);
             const uint32_t lost = r[0].oneIn(4) ? r[0].below(64) : 64;
             if (r[1].oneIn(4)) (void)r[1].below(64);
+            for (int i = 0; i < 2; i++)
+                if (r[i].oneIn(10)) between(machines[i], r[i], round);
             for (int i = 0; i < 2; i++) {
                 if (lost < 64) machines[i].loseLong(lost);
                 machines[i].mix((uint64_t)machines[i].cpu->run(n));
@@ -605,31 +654,60 @@ void plainMap(Machine& m) {
 }
 // The functions of the blocks call each other. Where the compiler makes no jumps of that, the stack may only grow to a
 // limit, however long run() is
+// The stack that a long run() takes (README, "Speed of the 68030"), in loops of many kinds: in blocks, through the core,
+// through the Bus
 void longRun() {
-    Machine& m = machines[0];
-    m.fresh(memory, sizeof memory);
-    plainMap(m);
-    Words c = {m, CODE};
-    c.w(0x323c).w(0x3fff);                     // move.w #$3fff,d1
-    c.w(0x5280).w(0xd480).w(0x51c9).w(0xfffa); // addq.l #1,d0; add.l d0,d2; dbf d1,*-4
-    c.w(0x23c0).w(5).w(0);                     // move.l d0,$50000: calls the Bus
-    c.w(0x60ee);
-    enter(m, CODE);
-    m.deepest = ~(uintptr_t)0;
+    static const uint16_t kKinds[][2] = {
+        {0x5280, 0xd480}, // addq.l #1,d0; add.l d0,d2
+        {0xd541, 0xd541}, // addx.w d1,d2: through the core
+        {0x2210, 0x2401}, // move.l (a0),d1: from the Bus; move.l d1,d2
+        {0x2080, 0x2401}, // move.l d0,(a0): to the Bus; move.l d1,d2
+        {0x2290, 0x4a81}, // move.l (a0),(a1): from the Bus; tst.l d1
+        {0x2091, 0x5291}, // move.l (a1),(a0): to the Bus; addq.l #1,(a1)
+        {0x4a50, 0x50c1}, // tst.w (a0): from the Bus; st d1
+        {0x4ed3, 0x4e71}, // jmp (a3): the next instruction
+        {0x2612, 0x2682}, // move.l (a2),d3; move.l d2,(a3): at 4n + 2, two cycles each
+    };
+    // What the test's own functions take is in it too
+    const uint64_t limit = (sizeof(void*) > 4 ? 64 : 8) * 1024 + 2048;
+    for (uint32_t n = 0; n < 3 * sizeof kKinds / sizeof *kKinds; n++) {
+        const uint32_t kind = n / 3, length = n % 3 == 0 ? 3 : n % 3 == 1 ? 14 : 40;
+        Machine& m = machines[0];
+        m.fresh(memory, sizeof memory);
+        plainMap(m);
+        Words c = {m, CODE};
+        c.w(0x323c).w(0x3fff); // move.w #$3fff,d1
+        const uint32_t top = c.p;
+        for (uint32_t i = 0; i < length; i++) {
+            if (kind == 7) c.w(0x47fa).w(4).w(0x4ed3); // lea *+6,a3; jmp (a3)
+            else
+                c.w(kKinds[kind][i & 1]);
+        }
+        c.w(0x51cf).w((top - c.p) & 0xffff);            // dbf d7
+        c.w(0x23c0).w(5).w(0);                          // move.l d0,$50000: calls the Bus
+        c.w(0x7e7f).w(0x6000).w((CODE - c.p) & 0xffff); // moveq #127,d7; bra
+        enter(m, CODE);
+        m68k::Registers g;
+        m.cpu->getRegisters(g);
+        g.a[0] = 0x50000;
+        g.a[1] = DATA;
+        g.a[2] = DATA + 0x102;
+        g.a[3] = DATA + 0x202;
+        m.cpu->setRegisters(g);
+        m.deepest = ~(uintptr_t)0;
 #if defined(__GNUC__) || defined(__clang__)
-    const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+        const uintptr_t here = (uintptr_t)__builtin_frame_address(0);
 #else
-    int local = 0;
-    const uintptr_t here = (uintptr_t)&local;
+        int local = 0;
+        const uintptr_t here = (uintptr_t)&local;
 #endif
-    (void)m.cpu->run(20000000);
-    const uintptr_t used = here - m.deepest;
-    need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
-    if (used > 1 << 20) {
-        printf("a long run() takes %llu bytes of stack\n", (unsigned long long)used);
-        failures++;
+        (void)m.cpu->run(n ? 300000 : 20000000);
+        const uint64_t used = here - m.deepest;
+        need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
+        if (used > limit || getenv("VERBOSE"))
+            printf("a long run() takes %llu bytes of stack (loop %u)\n", (unsigned long long)used, n);
+        if (used > limit) failures++;
     }
-    if (getenv("VERBOSE")) printf("a long run() takes %llu bytes of stack\n", (unsigned long long)used);
 }
 // A long word of the instruction cache is lost at each point of a loop with DBcc: the pipeline can still hold it
 void lostLongs() {
@@ -877,9 +955,145 @@ void jumps() {
         return;
     }
 }
-// TRAP to a handler in a page that nothing else reads
+void clearInstructionCache(Machine& m) {
+    m68k::ControlRegisters k;
+    m.cpu->getControlRegisters(k);
+    m68k::ControlRegisters cleared = k;
+    cleared.cacr |= 0x0008;
+    need("setControlRegisters()", m.cpu->setControlRegisters(cleared));
+    need("setControlRegisters()", m.cpu->setControlRegisters(k));
+}
+// The same where the page has other memory for reads than for writes, with the data cache on: the vector in the cache is the
+// frame's long word then, the one in memory is not. Also RTS, RTE, UNLK and MOVEM from what was just written
+void splitMemory() {
+    for (uint32_t n = 0; n < 4 * 2 * 24; n++) {
+        const uint32_t cacr = n & 1 ? 0x0101 : n & 2 ? 0x2100 : 0x0100;
+        twoMachines(cacr);
+        for (Machine& m : machines) {
+            m.map(0, true, true, 1 + (n >> 2 & 1)); // page 0: reads from or writes to page 1
+            const uint32_t to = CODE + 0x60;
+            for (uint32_t at = 0; at < 0x20000; at += 0x10000) {
+                Words v = {m, at + 0x40}, c = {m, at + CODE}, t = {m, at + to};
+                for (int i = 0; i < 48; i++) v.w(0).w(to);
+                c.w(0x2e4d).w(0x2038).w(0x80).w(0x4e40);      // movea.l a5,sp; move.l $80.w,d0: into the cache; trap #0
+                c.w(0x487a).w(4).w(0x4e75).w(0x5284);         // pea *+4; rts: to the addq.l, or to what is read there
+                c.w(0x48e7).w(0x7000).w(0x4cdf).w(0x0060);    // movem.l d1-d3,-(sp); movem.l (sp)+,d5-d6
+                c.w(0x4e56).w(0xfffc).w(0x4e5e);              // link a6,#-4; unlk a6
+                c.w(0x2f41).w(4).w(0x5285).w(0x4ef8).w(CODE); // move.l d1,4(sp); addq.l #1,d5; jmp
+                t.w(0x5283).w(0x2417).w(0x4ef8).w(CODE + 8);  // addq.l #1,d3; move.l (sp),d2; jmp behind the trap
+            }
+            for (uint32_t i = 0; i < 12; i++) { // the blocks are made with the stack elsewhere
+                m68k::ControlRegisters k;
+                m.cpu->getControlRegisters(k);
+                k.cacr = cacr | 0x0800; // the data cache is cleared
+                need("setControlRegisters()", m.cpu->setControlRegisters(k));
+                enter(m, CODE);
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.a[5] = i < 6 ? 0x6000 : 0x78 + 2 * (n >> 3);
+                m.cpu->setRegisters(g);
+                for (int k2 = 0; k2 < 4; k2++) m.mix((uint64_t)m.cpu->run(25 + 40 * k2)), m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a page with other memory for reads than for writes: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// Trace with T0: each jump of a loop takes the exception
+void traceT0() {
+    twoMachines(0);
+    for (Machine& m : machines) {
+        Words v = {m, 0x24}, c = {m, CODE}, t = {m, CODE + 0x40};
+        v.w(0).w(CODE + 0x40);
+        c.w(0x5281).w(0x5282).w(0x60fa); // addq.l #1,d1; addq.l #1,d2; bra
+        t.w(0x5283).w(0x4e73);           // addq.l #1,d3; rte
+        for (int i = 0; i < 8; i++) {
+            enter(m, CODE);
+            m.mix((uint64_t)m.cpu->run(500)); // the blocks are made without it
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.sr |= 0x4000;
+            m.cpu->setRegisters(g);
+            for (int k = 0; k < 8; k++) m.mix((uint64_t)m.cpu->run(20 + 9 * k)), m.seen();
+        }
+    }
+    if (machines[0].hash == machines[1].hash) return;
+    printf("trace with T0: differs\n");
+    failures++;
+}
+// Between two runs one word of a loop changes, near where one block goes on in the next, or (n & 2) behind a DBcc. That
+// one reads a long word into the place of the next ones in the instruction cache when its count ends: before, the condition
+// is true, and with the cache on the old word is still in use
+void changedWords() {
+    for (uint32_t n = 0; n < 2 * 2 * 32; n++) {
+        const bool dbeq = (n & 2) != 0;
+        const uint32_t changed = 2 * (n >> 2) + (dbeq ? 8 : 0), away = 0x100 + (changed & ~15u) + (n & 12);
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            for (int i = 0; i < 30; i++) {
+                Words c = {m, CODE};
+                if (dbeq) c.w(0x7000).w(0x4a86).w(0x57c8).w(away - 6);   // moveq #0,d0; tst.l d6; dbeq d0
+                for (uint32_t k = 0; k < 36; k++) c.w(0x5281 + (k & 3)); // addq.l #1,d1 to d4
+                c.w(0x4ef8).w(CODE);
+                enter(m, CODE);
+                m.mix((uint64_t)m.cpu->run(900 + 3 * i));
+                m.store(CODE + changed, 2, 0x5285);
+                if (dbeq) {
+                    enter(m, CODE);
+                    m68k::Registers g;
+                    m.cpu->getRegisters(g);
+                    g.d[6] = 1;
+                    m.cpu->setRegisters(g);
+                }
+                for (int k = 0; k < 4; k++) m.mix((uint64_t)m.cpu->run(60 + 11 * k)), m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a word that changes between two runs: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// A block goes on in the next one, and they share a long word. The first pass behind the first block, not in blocks yet,
+// writes its last instruction and jumps back: the next block is made with the new word, and is noted as the one behind the
+// first. Then the word is as before: the first block is right again, the next one is not
+void sharedWord() {
+    for (uint32_t n = 0; n < 2 * 2 * 24; n++) {
+        const uint32_t start = CODE + (n & 2), next = start + 2 * (4 + (n >> 2));
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words jump = {m, CODE - 8}, c = {m, start};
+            jump.w(0x4ef8).w(start); // jmp
+            m.cpu->setCycles(1000);
+            while (c.p < next) c.w(0x5281); // addq.l #1,d1
+            c.w(0x3080).w(0x5282);          // move.w d0,(a0); addq.l #1,d2
+            c.w(0x4ef8).w(next);            // jmp
+            for (int i = 0; i < 6; i++) {
+                for (int k = 0; k < 2; k++) { // the first time only the first instructions
+                    clearInstructionCache(m);
+                    enter(m, CODE - 8);
+                    m68k::Registers g;
+                    m.cpu->getRegisters(g);
+                    g.d[0] = 0x5283;
+                    g.a[0] = next - 2;
+                    m.cpu->setRegisters(g);
+                    m.mix((uint64_t)m.cpu->run(k ? 400 + 7 * i : 20));
+                    m.seen();
+                    m.store(next - 2, 2, 0x5281);
+                }
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a long word that two blocks share: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// TRAP to a handler in a page that nothing else reads, from supervisor and user mode
 void trapFar() {
-    for (uint32_t n = 0; n < 8; n++) {
+    for (uint32_t n = 0; n < 16; n++) {
         twoMachines(n & 1 ? 0x0101 : 0);
         for (Machine& m : machines) {
             const uint32_t to = 0x70000 + (n & 6);
@@ -888,6 +1102,12 @@ void trapFar() {
             c.w(0x5281).w(0x4e40).w(0x60fa); // addq.l #1,d1; trap #0; bra
             t.w(0x5282).w(0x4e73);           // addq.l #1,d2; rte
             enter(m, CODE);
+            if (n & 8) {
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.sr = 0;
+                m.cpu->setRegisters(g);
+            }
             for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(50 + 7 * i)), m.seen();
         }
         if (machines[0].hash == machines[1].hash) continue;
@@ -1071,8 +1291,8 @@ int main(int argc, char** argv) {
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
     if (argc <= 1)
         interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), everyOpcode(), badWordBehind(),
-            badEntry(), jumps(), trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(),
-            pushIntoTarget();
+            badEntry(), jumps(), splitMemory(), traceT0(), changedWords(), sharedWord(), trapFar(), movemOverItself(),
+            fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

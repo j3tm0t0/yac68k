@@ -1337,8 +1337,8 @@ public:
     // address. The memory is this CPU's until this is called again, with nullptr to go on without. In any build and on
     // any model, but only the two use it (the 68060 has its own: M68060Unit::setBlockMemory()); it stays set across
     // setModel(), loadState() and reset(). Not from a Bus callback. False if size is too small: then it has none.
-    // run() needs more stack with it: about 1 KB with Clang on x86-64 and 64-bit ARM, else up to 92 KB in optimized
-    // 64-bit builds, 50 KB in unoptimized ones, 9 KB on a 32-bit ARM (measured)
+    // run() can take more stack with it, at most about 64 KB in 64-bit builds and 8 KB in 32-bit ones; about 1 KB in
+    // optimized builds with Clang on x86-64 and 64-bit ARM
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
     bool setBlockMemory(void* memory, size_t size) { return core()->setBlockMemory(memory, size, MIN_BLOCK_MEMORY); }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
