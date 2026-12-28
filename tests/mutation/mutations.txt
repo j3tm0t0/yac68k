@@ -10300,8 +10300,8 @@
 @ m68030/blocks_test
 
 [68030 blocks: an odd word is one call of the Bus]
-- if (YAC68K_UNLIKELY((a >> 24) || (a & (S - 1)))) return false;
-+ if (a >> 24) return false;
+- if (S == 4 || YAC68K_UNLIKELY((a >> 24) || (a & (S - 1)))) return false;
++ if (S == 4 || (a >> 24)) return false;
 @ m68030/blocks_test
 
 [68030 blocks: a word on an 8-bit port is one call of the Bus]
@@ -10401,4 +10401,18 @@
 - if (c->opWrite_) c->istate_ += Core::IS_CYCLE;
 - else
 - c->noteRead020(v);
+@ m68030/blocks_test
+
+[68030 blocks: run() takes a bus error for that of a direct call that a callback has left with longjmp()]
+- if (MODEL == 3 && blocks_) blocks_->fault = nullptr;
+- if (start >
++ if (start >
+@ m68030/blocks_test
+
+[68030 blocks: step() takes a bus error for that of a direct call that a callback has left with longjmp()]
+- if (MODEL == 3 && c->blocks_) c->blocks_->fault = nullptr;
+@ m68030/blocks_test
+
+[68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
+- if (blocks_) blocks_->fault = nullptr;
 @ m68030/blocks_test

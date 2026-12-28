@@ -7,6 +7,7 @@
 // fast pages and of pages that call the Bus, with random bus classes and values of CACR. The Bus calls all that it may.
 //
 // Arguments: the number of random programs, the first one, and the most clocks of a run() (1: one instruction each)
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,6 +58,7 @@ struct Machine : public m68k::Bus {
     uint32_t badPage = 0xffffffff; // accesses to these 256 bytes end with a bus error
     uint32_t eventEvery = 0;       // each so many calls the Bus does something else too
     uint32_t calls = 0, eventCount = 0;
+    jmp_buf out;
     uint32_t once = 0, onceAt = 0; // what the next call does (operands())
     bool floating = false;
     uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a read or write
@@ -95,6 +97,7 @@ struct Machine : public m68k::Bus {
         once = 0;
         if (now == 2) map(9, false, false);
         if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
+        if (now == 6) longjmp(out, 1);
         if (now == 4) cpu->addCycles(9), cpu->endRun();
         if (now == 5) map(0, false, false), badPage = CODE & ~0xffu; // a bus error in the next prefetch
         if (!eventEvery || ++calls % eventEvery) return;
@@ -1062,11 +1065,11 @@ void operands() {
         0x1099, 0x10d9, 0x3091, 0x10a1, 0x30e1, 0x2099, 0x1290, 0x12d0, 0x32d8, 0x12a0, 0x32e0, 0x22d8, // and (a1)
         0x1098, 0x10d8 // from (a0) to it
     };
-    static const uint16_t kMore[][3] = {// MOVE and BTST from the device, MOVE to it, from memory too
-                                        {0x2028, 8, 0},      {0x3028, 2, 0},      {0x0810, 3, 0},
-                                        {0x1030, 0x1804, 0}, {0x1039, 5, 0x100},  {0x3039, 5, 0x102},
-                                        {0x1140, 4, 0},      {0x13c0, 5, 0x100},  {0x10b9, 0, 0x2014},
-                                        {0x10f8, 0x2014, 0}, {0x30b1, 0x5804, 0}, {0x30e9, 4, 0}};
+    static const uint16_t kMore[][3] = {
+        // MOVE and BTST from the device, MOVE to it, from memory too
+        {0x2028, 8, 0},      {0x3028, 2, 0}, {0x0810, 3, 0},      {0x1030, 0x1804, 0}, {0x1039, 5, 0x100},
+        {0x3039, 5, 0x102},  {0x1140, 4, 0}, {0x13c0, 5, 0x100},  {0x10b9, 0, 0x2014}, {0x10f8, 0x2014, 0},
+        {0x30b1, 0x5804, 0}, {0x30e9, 4, 0}, {0x103b, 0x8800, 0}, {0x303b, 0x8800, 0}};
     static const uint32_t kCaches[] = {0, 1, 0x100, 0x101, 0x2101, 0x300};
     const uint32_t ones = sizeof kOne / sizeof *kOne, kinds = ones + sizeof kMore / sizeof *kMore;
     for (uint32_t n = 0; n < kinds * 8 * 6; n++) {
@@ -1090,7 +1093,8 @@ void operands() {
             k.portWidth = port % 4 == 0 ? 16 : port % 4 == 1 ? 8 : 32;
             k.cacheInhibit = port % 4 == 3 ? 1 : 2;
             k.termination = port % 4 == 2 ? 1 : 0;
-            for (int i = 0; i < 6; i++) (&k.waits.read8)[i] = (uint8_t)(i + 1);
+            k.waits.read8 = 1, k.waits.read16 = 2, k.waits.read32 = 3;
+            k.waits.write8 = 4, k.waits.write16 = 5, k.waits.write32 = 6;
             need("setBusClass()", m.cpu->setBusClass(3, k));
             need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
             enter(m, CODE);
@@ -1105,6 +1109,49 @@ void operands() {
         }
         if (machines[0].hash == machines[1].hash) continue;
         printf("operand of %04x, port %u, caches %u: differs\n", (unsigned)code[0], port, cache);
+        failures++;
+        return;
+    }
+}
+// The callback of such an operand leaves run() with longjmp(). A bus error of the next step(), reset() or run() is that
+// of its own access then
+void leaveCall() {
+    static const uint16_t kCode[] = {0x1018, 0x3100, 0x10d9, 0x12d8}; // reads, writes, both
+    for (uint32_t n = 0; n < 4 * 3; n++) {
+        twoMachines(0);
+        for (Machine& m : machines) {
+            Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
+            v.w(0).w(0x3000);
+            h.w(0x5287).w(0x60fc); // addq.l #1,d7; bra
+            c.w(0x41f9).w(5).w(0x120).w(0x43f8).w(0x2010).w(0x5280).w(kCode[n % 4]).w(0x5281);
+            c.w(0x1410).w(
+                0x60ec); // (a0)+, -(a0) or (a1) and (a0) with a word of kCode; move.b (a0),d2; bra to the start
+            need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+            m68k::BusClass k;
+            k.portWidth = 16;
+            need("setBusClass()", m.cpu->setBusClass(3, k));
+            need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
+            enter(m, CODE);
+            (void)m.cpu->run(2000);
+            m.once = 6;
+            if (setjmp(m.out) == 0) (void)m.cpu->run(2000);
+            need("the callback has left run()", m.once == 0);
+            if (n / 4 == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            m.mix(g.pc), m.mix(g.a[0]), m.mix(g.a[1]), m.mix(g.sr), m.mix(m.cpu->cycles());
+            if (n / 4 == 2) {
+                m.badPage = 0;
+                m.map(0, false, false);
+                m.cpu->reset();
+            }
+            m.badPage = 0x50100;
+            for (int i = 0; i < 9; i++) m.mix(n / 4 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
+            m.seen();
+        }
+        if (machines[0].hash == machines[1].hash && !memcmp(machines[0].ram, machines[1].ram, RAM))
+            continue; // the frame
+        printf("a callback that leaves run(): differs (case %u)\n", n);
         failures++;
         return;
     }
@@ -1418,7 +1465,8 @@ int main(int argc, char** argv) {
     if (argc <= 1)
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
-            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands();
+            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
+            leaveCall();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

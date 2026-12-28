@@ -203,9 +203,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint32_t *an, by; // the address register that has changed (or nullptr), and by how much
         uint32_t read;    // the operand read before a write
         uint8_t size, w;  // the wait states
-        bool write, both; // both: it follows a read, with these wait states, or a hit in the data cache
-        uint8_t w0;
-        bool hit;
+        bool write, both; // both: it follows a read, with
+        uint8_t w0, hit;  // these wait states, or a hit in the data cache (1)
     } call_;
     uint32_t value_, a_, to2_; // for them too: the value to write, the address, mmBus(): that of the write
     const Uop* rest_;          // the one in cur_ before which the last run() ended, or nullptr
@@ -756,7 +755,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     static YAC68K_NOINLINE void restOf(CpuCore* core) {
         Core* const c = static_cast<Core*>(core);
         Blocks030* const b = static_cast<Blocks030*>(c->blocks_);
-        const Call k = b->call_;
+        const Call& k = b->call_; // (by and read, w0, hit only if an and both say so)
         b->fault = nullptr;
         const uint64_t now = c->cycles_;
         const uint16_t curOp = c->curOp_;
@@ -2868,7 +2867,6 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
     static void run(Core<MODEL>* c, uint64_t end) {
         typedef typename Core<MODEL>::Blocks030 B;
         B* const b = static_cast<B*>(c->blocks_);
-        b->fault = nullptr;
         if (!b->made) B::make(b);
         b->linkAt_ = nullptr;
         B::bottom(b);
