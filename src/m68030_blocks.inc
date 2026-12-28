@@ -1362,6 +1362,21 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         B3_ENTER;
         B3_NEXT((time<false>(u, f)));
     }
+    static uint32_t& control(Core* c, uint32_t code) { return code == 0x800 ? c->inactiveSp_ : code == 0x801 ? c->vbr_ : c->caar_; }
+    static void fromControl(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t code = u->imm;
+        R(c, u->rs) = code >= 0x800 ? control(c, code) : code == 2 ? c->cacr_ : code ? c->dfc_ : c->sfc_;
+        B3_NEXT((time<false>(u, f)));
+    }
+    static void toControl(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t code = u->imm, v = R(c, u->rs);
+        if (code >= 0x800) control(c, code) = v;
+        else if (code) c->dfc_ = v & 7;
+        else c->sfc_ = v & 7;
+        B3_NEXT((time<false>(u, f)));
+    }
     static void exg(B3_ARGS) {
         B3_ENTER;
         const uint32_t v = R(c, u->rs);
@@ -1767,6 +1782,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         uint16_t w[2 * MAXL + 1];
         unsigned words; // that there are
         uint32_t pc;
+        bool super;
         mutable bool full;
         bool have(unsigned i) const { return i < words; }
         // The effective address in bits 5-0 of o, whose extension words begin at number i
@@ -1903,6 +1919,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         int words = 0;    // its length, 0: not known (a GENERIC one ends the block then)
         bool writes = false;
         int bits = -1;    // the registers of a MOVEM
+        uint8_t var = 0;  // (Timing020)
     };
     static bool store(Made& d, const Ea& e, Fn fn) {
         d.u.fn = fn;
@@ -2002,6 +2019,18 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             if ((op & 0xfff8) == 0x4880) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 2>, void(u.rd = (uint8_t)r);
             if ((op & 0xfff8) == 0x48c0) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 4>, void(u.rd = (uint8_t)r);
             if ((op & 0xfff8) == 0x49c0) return d.words = 1, d.kind = PLAIN, u.fn = &unary<ADD, 1>, void(u.rd = (uint8_t)r);
+            if ((op & 0xfffe) == 0x4e7a) { // MOVEC, in supervisor mode; not to CACR, MSP, ISP
+                if (!k.have(a + 1)) return;
+                const unsigned x = k.w[a + 1], code = x & 0xfff;
+                d.words = 2;
+                if (!k.super || !(code <= 2 || (code >= 0x800 && code <= 0x802)) || (op == 0x4e7b && code == 2)) return;
+                d.kind = PLAIN;
+                d.var = code <= 2;
+                u.fn = op & 1 ? &toControl : &fromControl;
+                u.rs = (uint8_t)(x >> 12);
+                u.imm = code;
+                return;
+            }
             if ((op & 0xf1c0) == 0x41c0) {
                 if (!k.ea(op, a + 1, 4, e)) return;
                 d.words = 1 + e.words;
@@ -2080,7 +2109,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
                 if (k.ea(op, a + 1, 2, e)) d.words = 1 + e.words;
             if ((op & 0xf9c0) == 0x40c0 && k.ea(op, a + 1, 2, e)) d.words = 1 + e.words; // MOVE from and to SR, CCR
             if ((op & 0xfff0) == 0x4e60) d.words = 1;                                     // MOVE USP
-            if ((op & 0xfffe) == 0x4e7a) d.words = 2;                                     // MOVEC
             if ((op & 0xff80) == 0x4c00 && k.have(a + 2) && k.ea(op, a + 2, 4, e)) d.words = 2 + e.words; // MULx.L, DIVx.L
             return;
         case 5:
@@ -2289,6 +2317,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         for (unsigned l = 0; l < 16; l++) code[l] = 0;
         Maker k;
         k.pc = pc;
+        k.super = key & 1;
         for (unsigned l = n->lead(); l < longs; l++) {
             const uint32_t a = (pc & ~15u) + 4 * l;
             const uint32_t v = icache_ && i.hit(a, (a & ~0xffu) | s_) ? i.data[i.slot(a)] : long32(host + 4 * l);
@@ -2317,7 +2346,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
                 Parts030 p;
                 uint64_t notTaken = 0;
                 t.ixKind[0] = t.ixKind[1] = K30_IX;
-                t.var = 0;
+                t.var = d.var;
                 if (d.bits >= 0) t.n = (uint16_t)d.bits;
                 if (d.kind == BRANCH) {
                     p.op = instr030[R30_BCC_TAKEN];
