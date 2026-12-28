@@ -1147,8 +1147,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and
   64-bit ARM, and `run()` takes about 1 KB. Other compilers may not, so `run()` returns from the blocks after a number of clocks,
   which bounds the stack. Measured in a long `run()`, and to be kept free on the stack of a thread: up to 92 KB in optimized
-  64-bit builds (GCC `-O2`: 61 KB), 50 KB in unoptimized ones, 9 KB on an ARM Cortex-M3 (GCC and Clang, `-O2`). Address
-  sanitizers need more, up to 1 MB.
+  64-bit builds (GCC `-O2`: 61 KB), 50 KB in unoptimized ones, 9 KB on an ARM Cortex-M3 (GCC and Clang, `-O2`), and 19 KB
+  with GCC's address sanitizer.
 - Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
   it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 
