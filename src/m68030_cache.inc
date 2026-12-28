@@ -64,15 +64,10 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     int waits = 0;
     unsigned cache = 0;
     if (!((tt0_ | tt1_) & TT_E)) {
-        if (const uint8_t* const p = hostCycle(addr & busMask(), 4, fc, false, waits, cache)) {
+        if (hostCycle(addr & busMask(), 4, fc, false, waits, cache)) {
             const bool fill = !(cacr_ & 2) && (cache & 3) != 2;
-            if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) { // no burst: the same as below
-                t020_.fetching = true; // (as in busFetch020())
-                fetchLa_ = addr;
-                busCycle030(waits, false);
-                t020_.fetching = false;
-                t020_.fetchLongs++;
-                const uint32_t v = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+            if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) { // no burst: as below, without a bus error
+                const uint32_t v = busFetch020(addr, fc);
                 if (fill) c.store(addr, tag, v);
                 return v;
             }
