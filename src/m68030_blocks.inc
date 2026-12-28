@@ -2286,12 +2286,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         for (unsigned w = 0; w < k.words; w++) k.w[w] = word(n, w);
         k.w[k.words] = 0;
         unsigned a = 0, count = 0, carry = 0, last = 1;
+        // Where another block begins: this one ends there, so that the same instructions are not in many. But a loop around
+        // that place stays in one block: it would go through two at each turn
+        unsigned cut = 0;
         bool ended = false;
         Timing020& t = c->t020_;
         while (count < MAXI && a + 1 < k.words) {
-            if (count) { // where another block begins
-                if (lookUp(this, pc + 2 * a)->key == key + 2 * a) break;
-            }
+            if (count && !cut && lookUp(this, pc + 2 * a)->key == key + 2 * a) cut = count, at[cut] = (uint8_t)a;
             Made d;
             k.full = false;
             decode(k, a, d);
@@ -2322,8 +2323,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 Uop g = Uop();
                 g.fn = &other;
                 g.nh = STATIC;
-#ifdef YAC68K_COUNTS030
-#endif
                 d.u = g;
                 head = 0;
             }
@@ -2340,6 +2339,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             carry = u.top;
             last = a + 1;
             count++;
+            if (cut && d.kind >= BRANCH && d.kind != JUMP && u.imm >= pc && u.imm < pc + 2 * at[cut]) cut = 0;
             if (d.kind == JUMP) {
                 last = a + (unsigned)d.words;
                 ended = true;
@@ -2352,6 +2352,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             a += (unsigned)d.words;
         }
         if (!count) return nullptr;
+        if (cut) count = cut, a = at[cut], ended = false;
         n->n = (uint8_t)(count - 1);
         if (!ended) {
             Uop& u = us[count];

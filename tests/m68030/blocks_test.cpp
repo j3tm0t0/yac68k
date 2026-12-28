@@ -14,11 +14,9 @@
 
 #include <memory>
 #include <new>
-#ifdef XX
-#include <vector>
-#endif
 
 #include "yac68k/m68k.h"
+#include "yac68k/mc68881.h"
 
 namespace {
 
@@ -45,27 +43,14 @@ void need(const char* what, bool ok) {
 struct Machine : public m68k::Bus {
     uint8_t ram[RAM];
     std::unique_ptr<m68k::Cpu> cpu;
+    std::unique_ptr<m68k::Mc68881> fpu;
     alignas(16) unsigned char extension[m68k::Cpu::extensionSize(2)];
     uint64_t hash = 0;
-#ifdef XX
-    struct L { char t[400]; };
-    std::vector<L> log;
-    void put_(const char* k, uint64_t a, uint64_t b) {
-        m68k::Registers r;
-        cpu->getRegisters(r);
-        L l;
-        int n = snprintf(l.t, 400, "%s %llx %llx cy %llu pc %x sr %x", k, (unsigned long long)a, (unsigned long long)b, (unsigned long long)cpu->cycles(), r.pc, r.sr);
-        for (int i = 0; i < 8; i++) n += snprintf(l.t + n, 400 - n, " %x", r.d[i]);
-        for (int i = 0; i < 7; i++) n += snprintf(l.t + n, 400 - n, " %x", r.a[i]);
-        n += snprintf(l.t + n, 400 - n, " %x %x | %x %x", r.usp, r.ssp, r.prefetch[0], r.prefetch[1]);
-        if (k[0] == 'r') { static m68k::CpuState s; cpu->saveState(s); snprintf(l.t + n, 400 - n, " curOp %x faultPc %x", s.curOp, s.faultPc); }
-        log.push_back(l);
-    }
-#endif
     uint32_t badPage = 0xffffffff; // accesses to these 256 bytes end with a bus error
     uint32_t eventEvery = 0;       // each so many calls the Bus does something else too
     uint32_t calls = 0, eventCount = 0;
-    bool lost = false; // a callback left run() with longjmp()
+    bool floating = false;
+    uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a write
 
     void mix(uint64_t v) {
         hash = (hash ^ v) * 0x9fb21c651e98df25ull;
@@ -84,7 +69,8 @@ struct Machine : public m68k::Bus {
     }
     void map(uint32_t page, bool read, bool write) {
         uint8_t* const p = ram + ((page << 16) % RAM);
-        for (int s = 0; s < 2; s++) (void)cpu->setFastPage(s != 0, (int)page, read ? p : nullptr, write ? p : nullptr);
+        cpu->setFastPage(false, (int)page, read ? p : nullptr, write ? p : nullptr);
+        need("setFastPage32()", cpu->setFastPage32(true, page, read ? p : nullptr, write ? p : nullptr));
     }
     // What a callback may do (README, "Callbacks")
     void event() {
@@ -107,9 +93,6 @@ struct Machine : public m68k::Bus {
         }
     }
     void note(uint32_t a, uint32_t v, int kind, int fc) {
-#ifdef XX
-        put_("bus", (uint64_t)a << 32 | v, kind << 4 | fc);
-#endif
         mix((uint64_t)a << 32 | v);
         mix(cpu->cycles() << 8 ^ (uint64_t)(kind << 4 | fc));
         mix(cpu->pc());
@@ -129,6 +112,8 @@ struct Machine : public m68k::Bus {
         return v;
     }
     void put(uint32_t a, int size, uint32_t v, int fc) {
+        const uintptr_t here = (uintptr_t)&v;
+        if (here < deepest) deepest = here;
         note(a, v, 8 + size, fc);
         if ((a & 0xfff00) == badPage) cpu->busError(a, true, fc);
         store(a, size, v);
@@ -140,6 +125,8 @@ struct Machine : public m68k::Bus {
     void write8(uint32_t a, uint8_t v, int fc) override { put(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { put(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { put(a, 4, v, fc); }
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu->cpuSpaceRead(a, size, v); }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu->cpuSpaceWrite(a, size, v); }
     int portWidth(uint32_t a, int) override { return (a >> 16 & 3) == 1 ? 16 : (a >> 16 & 3) == 2 ? 8 : 32; }
     bool cacheInhibit(uint32_t a, int) override { return (a >> 17 & 1) != 0; }
     int interruptAck(int) override {
@@ -149,23 +136,40 @@ struct Machine : public m68k::Bus {
 
     void fresh(void* memory, size_t size) {
         cpu.reset(new m68k::Cpu(this));
+        fpu.reset(new m68k::Mc68881(m68k::FpuModel::MC68882));
         hash = 0;
         calls = eventCount = eventEvery = 0;
         badPage = 0xffffffff;
         need("setModel()", cpu->setModel(m68k::Model::M68030));
         need("setBlockMemory()", cpu->setBlockMemory(memory, size));
     }
-    // Everything that can be seen between two calls of run()
+    // Everything that can be seen between two calls of run(). (The structs are cleared for their padding)
     void seen() {
         static m68k::CpuState s;
         static m68k::Cache030State k;
+        static m68k::MmuState u;
+        static m68k::Mc68881State f;
         memset(static_cast<void*>(&s), 0, sizeof s);
         memset(static_cast<void*>(&k), 0, sizeof k);
+        memset(static_cast<void*>(&u), 0, sizeof u);
         cpu->saveState(s);
         need("saveCache030State()", cpu->saveCache030State(k));
-        if (getenv("LOOSE")) s.curOp = 0, s.faultPc = 0; // XX
+        need("saveMmuState()", cpu->saveMmuState(u));
         mixAll(&s, sizeof s);
         mixAll(&k, sizeof k);
+        mixAll(&u, sizeof u);
+        if (!floating) return; // no program with FP instructions
+        memset(static_cast<void*>(&f), 0, sizeof f);
+        fpu->saveState(f);
+        mixAll(&f, sizeof f);
+    }
+    // A long word of the instruction cache is lost. The program cannot do that: the pipeline can hold one then that is not
+    // in the cache
+    void loseLong(uint32_t n) {
+        static m68k::Cache030State k;
+        need("saveCache030State()", cpu->saveCache030State(k));
+        k.inst.valid &= ~((uint64_t)1 << (n & 63));
+        need("loadCache030State()", cpu->loadCache030State(k));
     }
 };
 
@@ -204,7 +208,7 @@ struct Program {
     void instruction() {
         static const uint32_t kMove[3] = {0x1000, 0x3000, 0x2000};
         const uint32_t d = dn(), e = dn(), z = r.below(3), size = z << 6, quick = r.next() & 0xf00, move = kMove[z];
-        switch (r.below(50)) {
+        switch (r.below(51)) {
         case 0: w(0x7000 | d << 9 | (r.next() & 255)); break;                            // MOVEQ
         case 1: w(0x5000 | quick | size | e); break;                                     // ADDQ, SUBQ
         case 2: w(0x5048 | quick | an()); break;
@@ -261,6 +265,11 @@ struct Program {
         case 46: system(d); break;
         case 47: ea(0x4000 | r.below(4) << 9 | size, true); break;                       // NEGX, CLR, NEG, NOT
         case 48: ea(0x0100 | d << 9 | r.below(4) << 6, true); break;                     // bits in memory
+        case 49:
+            if (!m.floating) w(0x5282);
+            else if (r.below(2)) w(0xf200 | e), w(0x4000 | d << 7 | (r.below(2) ? 0x22 : 0)); // FMOVE.L, FADD.L Dn,FPm
+            else w(0xf200), w(d << 10 | e << 7 | (r.below(2) ? 0x23 : 0x22));                 // FMUL, FADD
+            break;
         default:
             if (r.oneIn(6)) w(r.next()); // anything
             else w(0x4680 | e);          // NOT.L
@@ -392,6 +401,7 @@ struct Case {
 uint32_t entryOf(const Program& p, Random& r, bool wild) { return wild ? CODE + (r.next() & 0xeffe) : p.entry[r.below(p.entries)]; }
 
 void setUp(Machine& m, Random& r, Program& p, const Case& c) {
+    m.floating = r.oneIn(3);
     if (c.wild) wildProgram(m, r);
     else p.make();
     m.badPage = r.below(2) ? 0xffffffff : c.wild ? 0x40000 + (r.below(0x400) << 8) : 0x30000 + (r.below(0x100) << 8);
@@ -416,6 +426,13 @@ void change(Machine& m, Random& r, Program& p, const Case& c, uint32_t round) {
     if (round % 8 == 0) {
         m68k::MmuRegisters k;
         cpu.getMmuRegisters(k);
+        if (r.oneIn(6)) { // paged translation: each logical address is the physical one
+            for (uint32_t i = 0; i < 256; i++) m.store(0xff000 + 4 * i, 4, i << 24 | 1);
+            k.crp = (uint64_t)0x7fff0002 << 32 | 0xff000;
+            k.tc = 0x80f08900;
+        } else {
+            k.tc = 0;
+        }
         k.tt0 = r.below(4) ? 0 : (r.next() & 0x3f) << 24 | 0x00ff8707 | (r.next() & 0x700);
         need("setMmuRegisters()", cpu.setMmuRegisters(k));
     }
@@ -472,30 +489,14 @@ void compare(const Case& c, size_t size, size_t offset) {
         for (int k = 0; k < 30; k++) {
             const int64_t n = 1 + r[0].below(most);
             (void)r[1].below(most);
+            const uint32_t lost = r[0].oneIn(4) ? r[0].below(64) : 64;
+            if (r[1].oneIn(4)) (void)r[1].below(64);
             for (int i = 0; i < 2; i++) {
+                if (lost < 64) machines[i].loseLong(lost);
                 machines[i].mix((uint64_t)machines[i].cpu->run(n));
                 machines[i].seen();
             }
-#ifdef XX
-            for (int i = 0; i < 2; i++) machines[i].put_("run", n, machines[i].hash);
-#endif
-#ifdef XX
-            if (machines[0].hash == machines[1].hash) for (int i = 0; i < 2; i++) machines[i].log.clear();
-#endif
             if (machines[0].hash == machines[1].hash) continue;
-#ifdef XX
-            for (size_t i = 0; i < machines[0].log.size() && i < machines[1].log.size(); i++)
-                if (strcmp(machines[0].log[i].t, machines[1].log[i].t)) {
-                    for (size_t j = i < 6 ? 0 : i - 6; j < i; j++) printf("   %s\n", machines[0].log[j].t);
-                    for (size_t j = i; j < i + 2; j++) for (int q = 0; q < 2; q++) if (j < machines[q].log.size()) printf(q ? "-- %s\n" : "bl %s\n", machines[q].log[j].t);
-                    printf("code");
-                    uint32_t pc = machines[1].cpu->pc();
-                    for (uint32_t a = pc - 32; a != pc + 16; a += 2) printf(a == pc ? " [%02x%02x]" : " %02x%02x", machines[1].ram[a % RAM], machines[1].ram[(a + 1) % RAM]);
-                    printf("\n");
-                    break;
-                }
-            for (int i = 0; i < 2; i++) machines[i].log.clear();
-#endif
             if (++failures <= 20)
                 printf("%s program %llu, most %u, round %u, run %d: differs with the memory\n", c.wild ? "wild" : "random",
                        (unsigned long long)c.seed, c.most, round, k);
@@ -511,12 +512,108 @@ void randomProgram(uint64_t seed, uint32_t most) {
     compare(c, kSizes[seed % 3], seed % 61);
 }
 
+// ---------------------------------------------------------------- special cases
+
+struct Words { // written one after the other
+    Machine& m;
+    uint32_t p;
+    Words& w(uint32_t v) { return m.store(p, 2, v), p += 2, *this; }
+};
+void enter(Machine& m, uint32_t pc) {
+    m68k::Registers g;
+    memset(&g, 0, sizeof g);
+    g.pc = pc;
+    g.sr = 0x2700;
+    g.ssp = SSP;
+    g.usp = USP;
+    for (uint32_t i = 0; i < 2; i++) g.prefetch[i] = (uint16_t)(m.ram[pc + 2 * i] << 8 | m.ram[pc + 2 * i + 1]);
+    m.cpu->setRegisters(g);
+}
+void plainMap(Machine& m) {
+    memset(m.ram, 0, sizeof m.ram);
+    for (uint32_t i = 0; i < 16; i++) m.map(i, i != 5, i != 5);
+}
+// The functions of the blocks call each other. Where the compiler makes no jumps of that, the stack may only grow to a
+// limit, however long run() is
+void longRun() {
+    Machine& m = machines[0];
+    m.fresh(memory, sizeof memory);
+    plainMap(m);
+    Words c = {m, CODE};
+    c.w(0x323c).w(0x3fff);                       // move.w #$3fff,d1
+    c.w(0x5280).w(0xd480).w(0x51c9).w(0xfffa);   // addq.l #1,d0; add.l d0,d2; dbf d1,*-4
+    c.w(0x23c0).w(5).w(0);                       // move.l d0,$50000: calls the Bus
+    c.w(0x60ee);
+    enter(m, CODE);
+    m.deepest = ~(uintptr_t)0;
+    int here = 0;
+    (void)m.cpu->run(20000000);
+    const uintptr_t used = (uintptr_t)&here - m.deepest;
+    need("a write to the Bus in a long run", m.deepest != ~(uintptr_t)0);
+    if (used > 1 << 20) {
+        printf("a long run() takes %llu bytes of stack\n", (unsigned long long)used);
+        failures++;
+    }
+    if (getenv("VERBOSE")) printf("a long run() takes %llu bytes of stack\n", (unsigned long long)used);
+}
+// A long word of the instruction cache is lost at each point of a loop with DBcc: the pipeline can still hold it
+void lostLongs() {
+    for (int i = 0; i < 2; i++) {
+        machines[i].fresh(i ? nullptr : memory, i ? 0 : sizeof memory);
+        plainMap(machines[i]);
+    }
+    uint32_t n = 0;
+    for (uint32_t place = 0; place < 8; place++) {
+        for (uint32_t cc = 0; cc < 2; cc++) {
+            for (uint32_t steps = 0; steps < 14; steps++) {
+                for (uint32_t lost = 0; lost < 8; lost++, n++) {
+                    for (Machine& m : machines) {
+                        const uint32_t at = CODE + 2 * place;
+                        Words c = {m, at};
+                        c.w(0x7002);                                    // moveq #2,d0
+                        c.w(0x5281).w(cc ? 0x57c8 : 0x51c8).w(0xfffc);  // addq.l #1,d1; dbeq or dbf d0,*-2
+                        c.w(0x5282).w(0x7600).w(0x60f0);                // addq.l #1,d2; moveq #0,d3; bra to the start
+                        m68k::ControlRegisters k;
+                        m.cpu->getControlRegisters(k);
+                        k.cacr = 1;
+                        need("setControlRegisters()", m.cpu->setControlRegisters(k));
+                        enter(m, at);
+                        (void)m.cpu->run(300);
+                        for (uint32_t i = 0; i < steps; i++) (void)m.cpu->run(1);
+                        m.loseLong((at >> 2) + lost);
+                        for (int i = 0; i < 12; i++) m.mix((uint64_t)m.cpu->run(1 + (n + (uint32_t)i) % 23)), m.seen();
+                    }
+                    if (machines[0].hash == machines[1].hash) continue;
+                    printf("lost long word: differs (place %u, condition %u, after %u, long word %u)\n", place, cc, steps, lost);
+                    failures++;
+                    return;
+                }
+            }
+        }
+    }
+}
+void interface() {
+    Machine& m = machines[0];
+    m.fresh(nullptr, 0);
+    const size_t least = m68k::Cpu::MIN_BLOCK_MEMORY;
+    need("setBlockMemory() with too little", !m.cpu->setBlockMemory(memory, least - 1));
+    need("setBlockMemory() with the least", m.cpu->setBlockMemory(memory + 1, least));
+    need("setBlockMemory() with nothing", m.cpu->setBlockMemory(nullptr, 0));
+    // Set on another model, and kept through setModel()
+    m.cpu.reset(new m68k::Cpu(&m));
+    need("setBlockMemory() on a 68000", m.cpu->setBlockMemory(memory, sizeof memory));
+    memset(memory + 4096, 0x5a, 4096);
+    (void)m.cpu->run(100);
+    need("a 68000 leaves the memory alone", memory[4096] == 0x5a && memory[8191] == 0x5a);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const uint64_t count = argc > 1 ? strtoull(argv[1], nullptr, 10) : 300;
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
+    if (argc <= 1) interface(), longRun(), lostLongs();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else printf("the 68030 with memory for decoded instructions: PASS\n");
