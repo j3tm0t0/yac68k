@@ -19,8 +19,8 @@ this library again.
   `run()` keeps decoded instructions and goes through them, with the caches on or off. The bus cycles, the clocks and the
   saved states are the same with it and without it. The mixed loop of the benchmark in fast pages takes a fifth of the host
   instructions with the caches off, and a quarter with them on. With the memory `run()` can take more stack: about 64 KB in
-  64-bit builds (about 1 KB with Clang on x86-64 and ARM64) and 8 KB in 32-bit ones. Without the call nothing changes but
-  the size: `libyac68k.a` with all models is 0.6 MB larger on macOS arm64, and a program too, by 0.4 MB, if its linker does
+  64-bit builds (about 1 KB in optimized builds with Clang on x86-64 and ARM64) and 8 KB in 32-bit ones. Without the call
+  nothing changes but the size: `libyac68k.a` with all models is 0.6 MB larger on macOS arm64, and a program too, by 0.4 MB, if its linker does
   not remove unused sections ([README](README.md#speed-of-the-68030), #335).
 - 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
   shorter way if its bus class is a 32-bit port or has no port width. Data cache hits and the fills of both caches of the
