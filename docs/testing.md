@@ -245,14 +245,14 @@ cd build && ctest
 - `m68030_cmp2_test` (with `YAC68K_WITH_68030`): N, Z, V and C after CMP2 against 6336 results of a real MC68030
   (`tests/m68030/cmp2_measured.h`), and CHK2 with the same flags, also in the SR that its exception stacks. The
   68020 and the 68040 leave N and V
-- `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on three machines: with fast pages,
-  through the Bus, and a reference through the Bus that no short way serves (the port widths come from `portWidth()`, and
-  TT1 is enabled). After each short `run()` the same registers and clocks, without fast pages also the same Bus calls at the
-  same clocks, then the same saved state and caches, at the end the same memory. At least three of the eight classes are
-  16-bit ports, one for each value of `cacheInhibit`. On the 68030 (with and without translation), 68EC030, 68020 and
-  68EC020. Also single long words in a page with a 16-bit port: one whose translation ends between its two words, and
-  ones where the callback of the first word sets a fast page, adds clocks or reads the registers; and writes that TT0
-  translates with CI, which leave the data cache alone
+- `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on three machines: with fast
+  pages, through the Bus, and a reference through the Bus that no short way serves (the port widths come from
+  `portWidth()`, and TT1 is enabled). After each short `run()` the same registers and clocks, without fast pages also
+  the same reads and writes of the Bus at the same clocks, then the same saved state and caches, at the end the same
+  memory. At least three of the eight classes are 16-bit ports, one for each value of `cacheInhibit`. On the 68030
+  (with and without translation), 68EC030, 68020 and 68EC020. Also single long words in a page with a 16-bit port: one
+  whose translation ends between its two words, and ones where the callback of the first word sets a fast page, adds
+  clocks or reads the registers; and writes that TT0 translates with CI, which leave the data cache alone
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU

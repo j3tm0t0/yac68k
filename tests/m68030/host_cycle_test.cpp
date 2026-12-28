@@ -202,6 +202,7 @@ bool same(Machine& a, Machine& b) {
     a.cpu.getRegisters(x);
     b.cpu.getRegisters(y);
     if (memcmp(x.d, y.d, sizeof x.d) != 0 || memcmp(x.a, y.a, sizeof x.a) != 0) return false;
+    if (x.prefetch[0] != y.prefetch[0] || x.prefetch[1] != y.prefetch[1]) return false;
     return x.usp == y.usp && x.ssp == y.ssp && x.pc == y.pc && x.sr == y.sr;
 }
 
@@ -393,6 +394,7 @@ int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dat
         uint32_t addr;
         int size;
         bool write;
+        int fc;
         uint64_t cycles;
     };
     class Listed : public Machine {
@@ -400,16 +402,32 @@ int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dat
         Call list[8];
         int n = 0;
         Listed(const Setup& setup) : Machine(setup, true) {}
+        uint8_t read8(uint32_t addr, int fc) override {
+            add(addr, 1, false, fc);
+            return Machine::read8(addr, fc);
+        }
         uint16_t read16(uint32_t addr, int fc) override {
-            add(addr, 2, false);
+            add(addr, 2, false, fc);
             return Machine::read16(addr, fc);
         }
+        uint32_t read32(uint32_t addr, int fc) override {
+            add(addr, 4, false, fc);
+            return Machine::read32(addr, fc);
+        }
+        void write8(uint32_t addr, uint8_t v, int fc) override {
+            add(addr, 1, true, fc);
+            Machine::write8(addr, v, fc);
+        }
         void write16(uint32_t addr, uint16_t v, int fc) override {
-            add(addr, 2, true);
+            add(addr, 2, true, fc);
             Machine::write16(addr, v, fc);
         }
-        void add(uint32_t addr, int size, bool w) {
-            if (n < 8) list[n] = Call{addr, size, w, cpu.cycles()};
+        void write32(uint32_t addr, uint32_t v, int fc) override {
+            add(addr, 4, true, fc);
+            Machine::write32(addr, v, fc);
+        }
+        void add(uint32_t addr, int size, bool w, int fc) {
+            if (n < 8) list[n] = Call{addr, size, w, fc, cpu.cycles()};
             n++;
         }
     };
@@ -431,13 +449,16 @@ int betweenWords(m68k::Model model, bool write, Machine::Action action, bool dat
     m->cpu.step();
     m->cpu.getRegisters(r);
     const bool toFast = action == Machine::FAST_PAGE;
-    ok = ok && m->n == (toFast ? 1 : 2) && m->list[0].addr == at && m->list[0].write == write;
+    ok = ok && m->n == (toFast ? 1 : 2);
+    for (int i = 0; ok && i < m->n; i++) {
+        const Call& call = m->list[i];
+        ok = call.addr == at + 2 * (uint32_t)i && call.size == 2 && call.write == write && call.fc == 5;
+    }
     // One word cycle between the two calls: 3 clocks on the 68020, 2 and 1 for an asynchronous cycle on the 68030; inside
     // an instruction cycles() has only the wait states and that 1 at once
     const uint64_t cycle = (write ? 9u : 5u) + (model == m68k::Model::M68030 ? 1u : 0u);
     if (!toFast)
-        ok = ok && m->list[1].addr == at + 2 && m->list[1].write == write &&
-             m->list[1].cycles - m->list[0].cycles == cycle + (action == Machine::ADD_CYCLES ? 1000 : 0);
+        ok = ok && m->list[1].cycles - m->list[0].cycles == cycle + (action == Machine::ADD_CYCLES ? 1000 : 0);
     if (action == Machine::REGISTERS) ok = ok && m->seen.a[0] == at;
     if (write) {
         static const uint8_t kAll[] = {0xa0, 0xa1, 0xa2, 0xa3}, kFirst[] = {0xa0, 0xa1, 0x12, 0x13},
