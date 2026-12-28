@@ -682,7 +682,7 @@ void longRun() {
     static const uint16_t kShort[][4] = {
         {0x5381, 0x66fc, 0x4e71, 0x4e71}, // subq.l #1,d1; bne.b
         {0x51c9, 0xfffe, 0x4e71, 0x4e71}, // dbf d1 to itself
-        {0x5381, 0x6002, 0x4e71, 0x66f8}, // subq.l #1,d1; bra.b to the bne.b behind the nop
+        {0x5381, 0x6702, 0x60fa, 0x4e71}, // subq.l #1,d1; beq.b behind the bra.b; bra.b back to the subq.l
     };
     const uint32_t kinds = 3 * sizeof kKinds / sizeof *kKinds;
     for (uint32_t n = 0; n < kinds + sizeof kShort / sizeof *kShort; n++) {
@@ -1026,8 +1026,9 @@ void firstTrap() {
             t.w(0x4e73);                  // rte
             c.w(0x7201 + (n >> 2) % 127); // moveq #n,d1
             for (uint32_t i = 0; i < (n & 3); i++) c.w(0x4e71);
-            c.w(0x5381).w(0x66fc); // subq.l #1,d1; bne
-            c.w(0x4e40).w(0x60fe); // trap #0; bra *
+            c.w(0x5381).w(0x66fc);  // subq.l #1,d1; bne
+            c.w(0x4e40).w(0x60fe);  // trap #0; bra *
+            m.cpu->setCycles(1000); // (no blocks in the first 256)
             enter(m, CODE);
             m.deepest = ~(uintptr_t)0;
             const uintptr_t here = stackHere();

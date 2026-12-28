@@ -290,6 +290,7 @@ bool checkBlocks030() {
             cpu.setFastPage(false, 0, board.ram, board.ram);
             for (int k = 0; k < 3; k++) cpu.setFastPage(true, k, board.ram, board.ram); // the same memory in each
             cpu.reset();
+            if (n > 1) cpu.setCycles(1000); // (no blocks in the first 256)
             stack[i] = runDeep(cpu, n > 1 ? 1500 : 1000000);
         }
         m68k::Registers a, b;
