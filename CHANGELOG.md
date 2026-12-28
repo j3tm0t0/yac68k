@@ -41,6 +41,8 @@ the changes listed under "Unreleased".
 - MC68881 and MC68882, FMOVECR as measured on a real MC68882: 10^64 and larger constants in single precision, and 10^512 and
   larger in double precision, keep their exponent with the mantissa rounded, and set INEX2 but not OVFL. In extended
   precision, log10(2) and e rounded to nearest are one unit in the last place lower, and log10(e) is exact, without INEX2 (#330).
+- MC68881 and MC68882: FATANH of 1 gives plus infinity and FATANH of -1 minus infinity, as measured on a real MC68882; before,
+  the signs were the opposite, as in the manuals. DZ is set as before (#342).
 
 ## 1.3.0 (2026-12-28)
 
