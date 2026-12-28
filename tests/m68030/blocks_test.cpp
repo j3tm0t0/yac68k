@@ -762,15 +762,190 @@ void oddPc() {
         return;
     }
 }
+// Each instruction word in a loop, with two sets of extension words, and at the end of a page of 64 KB
+void everyOpcode() {
+    static const uint16_t extensions[2][3] = {{0x0010, 0x2004, 0x0002}, {0x1a08, 0x0000, 0x2010}};
+    twoMachines(0);
+    bool running = false;
+    for (uint32_t n = 0; n < 5 * 0x10000; n++) {
+        const uint32_t set = n >> 16;
+        for (Machine& m : machines) {
+            if (!running) {
+                Words v = {m, 0};
+                for (uint32_t i = 0; i < 256; i++) v.w(0).w(CODE); // all vectors
+            }
+            // Not at one place: a block is not made there again and again
+            const uint32_t at = set < 2 ? 0x60000 + n % 0x4000 * 32 : ((6 + n % 9) << 16) + 0xfffe - 2 * (set - 2);
+            Words h = {m, CODE}, c = {m, at};
+            h.w(0x5287).w(0x4ef9).w(at >> 16).w((at + 8) & 0xffff); // addq.l #1,d7; jmp behind the instruction
+            const uint16_t* const e = extensions[set & 1];
+            c.w(n & 0xffff).w(e[0]).w(e[1]).w(e[2]).w(0x5281).w(0x5282).w(0x5283).w(0x4ef9).w(at >> 16).w(at & 0xffff);
+            m68k::ControlRegisters k;
+            m.cpu->getControlRegisters(k);
+            k.cacr = (n & 1 ? 0x0809 : 0) | (n & 2 ? 0x0900 : 0); // with the caches cleared
+            k.vbr = 0;
+            need("setControlRegisters()", m.cpu->setControlRegisters(k));
+            m68k::Registers g;
+            memset(&g, 0, sizeof g);
+            for (uint32_t i = 0; i < 8; i++) g.d[i] = 0x01020304 * i + (set < 2 ? 0 : 32);
+            for (uint32_t i = 0; i < 7; i++) g.a[i] = DATA + 0x100 * i + 2 * set;
+            g.pc = at;
+            g.sr = 0x2700;
+            g.ssp = SSP;
+            g.usp = USP;
+            for (uint32_t i = 0; i < 2; i++) g.prefetch[i] = (uint16_t)(m.ram[at + 2 * i] << 8 | m.ram[at + 2 * i + 1]);
+            m.cpu->setRegisters(g);
+            m.mix((uint64_t)m.cpu->run(120));
+            m.mix((uint64_t)m.cpu->run(1));
+            m.note(n, 0, 0, 0);
+        }
+        running = true;
+        if (machines[0].hash != machines[1].hash) {
+            printf("instruction word %04x: differs (set %u)\n", n & 0xffff, set);
+            failures++;
+            return;
+        }
+        if (machines[0].cpu->stopped() || machines[0].cpu->halted() || (n & 0x7ff) == 0x7ff) {
+            need("the memory after each instruction word", !memcmp(machines[0].ram, machines[1].ram, RAM));
+            twoMachines(0);
+            running = false;
+        }
+    }
+}
+// The word behind a branch is in a page that gives a bus error: it is only marked, and the loop goes on
+void badWordBehind() {
+    const uint32_t end = 0x80000;
+    for (uint32_t n = 0; n < 16; n++) {
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            m.map(end >> 16, false, false);
+            m.badPage = end;
+            const uint32_t from = end - 10 - 2 * (n >> 1);
+            Words c = {m, from};
+            while (c.p < end - 2) c.w(0x5280 | (c.p >> 1 & 3)); // addq.l #1,d0 to d3
+            c.w(0x6000 | ((from - end) & 0xff));                // bra
+            enter(m, from);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(1 + 3 * i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a bus error of the word behind a branch: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// PLOAD with TC.E clear leaves an entry with the B bit in the ATC, which takes the place of a cache hit
+void badEntry() {
+    twoMachines(0x0101);
+    for (Machine& m : machines) {
+        m68k::MmuRegisters k;
+        m.cpu->getMmuRegisters(k);
+        for (uint32_t i = 0; i < 256; i++) m.store(0xff000 + 4 * i, 4, 0); // no page is valid
+        k.crp = (uint64_t)0x7fff0002 << 32 | 0xff000;
+        k.tc = 0x00f08900;
+        need("setMmuRegisters()", m.cpu->setMmuRegisters(k));
+        Words c = {m, CODE};
+        c.w(0x41f9).w(DATA >> 16).w(DATA & 0xffff).w(0x7e3f); // lea DATA,a0; moveq #63,d7
+        c.w(0x2010).w(0x5281).w(0x51cf).w(0xfffa);            // move.l (a0),d0; addq.l #1,d1; dbf d7
+        c.w(0xf010).w(0x2215).w(0x60f0);                      // ploadr #5,(a0); bra to the moveq
+        enter(m, CODE);
+        for (uint32_t i = 0; i < 200; i++) m.mix((uint64_t)m.cpu->run(1 + 3 * i)), m.seen();
+    }
+    if (machines[0].hash == machines[1].hash) return;
+    printf("an ATC entry with the B bit: differs\n");
+    failures++;
+}
+// JSR and JMP (d16,An), in loops
+void jumps() {
+    twoMachines(0);
+    for (uint32_t n = 0; n < 16; n++) {
+        for (Machine& m : machines) {
+            m68k::ControlRegisters k;
+            m.cpu->getControlRegisters(k);
+            k.cacr = n & 1;
+            need("setControlRegisters()", m.cpu->setControlRegisters(k));
+            const uint32_t to = CODE + 0x40 + (n & 14);
+            Words c = {m, CODE}, t = {m, to};
+            c.w(0x41f8).w((to - 8) & 0xffff).w(0x43f8).w((CODE + 4) & 0xffff); // lea to-8,a0; lea *,a1
+            c.w(0x4ea8).w(8).w(0x5281).w(0x4ee9).w(0xfffc);                    // jsr 8(a0); addq.l #1,d1; jmp -4(a1)
+            t.w(0x5282).w(0x4e75);                                             // addq.l #1,d2; rts
+            enter(m, CODE);
+            for (uint32_t i = 0; i < 40; i++) m.mix((uint64_t)m.cpu->run(1 + 3 * i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("JSR and JMP (d16,An): differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// MOVEM writes over the instructions behind it, and between two calls of run() the PC goes to another place or S changes
+void movemOverItself() {
+    static const uint16_t kMovem[][2] = {{0x48d0, 0x00ff}, {0x4890, 0x00ff}, {0x48e0, 0xff00}, {0x48a0, 0xff00}};
+    for (uint32_t n = 0; n < 4 * 2 * 40; n++) { // .L and .W, to (a0) and -(a0)
+        twoMachines(n >> 2 & 1);
+        for (Machine& m : machines) {
+            for (int turn = 0; turn < 12; turn++) {
+                Words c = {m, CODE};
+                for (int i = 0; i < 4; i++) c.w(0x5282); // addq.l #1,d2
+                c.w(kMovem[n & 3][0]).w(kMovem[n & 3][1]);
+                for (int i = 0; i < 20; i++) c.w(0x5282);
+                c.w(0x4ef8).w(CODE & 0xffff);
+                m68k::Registers g;
+                memset(&g, 0, sizeof g);
+                for (int i = 0; i < 8; i++) g.d[i] = 0x52805281u + 0x00020002u * (unsigned)i;
+                g.d[1] = 0x52835284;
+                g.a[0] =
+                    turn < 6 ? DATA + 0x100 : CODE + 2 * (n >> 3); // first a block is made, then it is written over
+                g.pc = CODE;
+                g.sr = turn == 5 ? 0 : 0x2700;
+                g.ssp = SSP;
+                g.usp = USP;
+                for (uint32_t i = 0; i < 2; i++)
+                    g.prefetch[i] = (uint16_t)(m.ram[CODE + 2 * i] << 8 | m.ram[CODE + 2 * i + 1]);
+                m.cpu->setRegisters(g);
+                m.mix((uint64_t)m.cpu->run(4 + turn));
+                m.cpu->getRegisters(g);
+                if (turn == 4) g.sr ^= 0x2000, m.cpu->setRegisters(g);
+                m.mix((uint64_t)m.cpu->run(100));
+                m.seen();
+            }
+            m.mixAll(m.ram + CODE, 0x200);
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("MOVEM writes over instructions: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// The least memory and much code: all of it is given up from time to time. Also code to the ends of the pages
+void fullMemory() {
+    const uint32_t first = 0x60000, last = 0xf0000;
+    for (int i = 0; i < 2; i++) {
+        machines[i].fresh(i ? nullptr : memory, i ? 0 : (size_t)m68k::Cpu::MIN_BLOCK_MEMORY);
+        plainMap(machines[i]);
+    }
+    for (Machine& m : machines) {
+        Words c = {m, first};
+        for (uint32_t i = 0; c.p < last; i++) {
+            c.w(0x5280 | (i & 7));                             // addq.l #1,d0 to d7
+            if (i % 12 == 11) c.w(0x4a80).w(0x6702).w(0x4e71); // tst.l d0; beq behind the nop; nop
+        }
+        c.w(0x4ef9).w(first >> 16).w(first & 0xffff);
+        enter(m, first);
+        for (int i = 0; i < 200; i++) m.mix((uint64_t)m.cpu->run(100000)), m.note(0, 0, 0, 0);
+    }
+    if (machines[0].hash == machines[1].hash) return;
+    printf("more code than the memory has room for: differs\n");
+    failures++;
+}
 // DBcc to a place near it, with the count run out: the long words that it fetches can be the same
 void shortLoops() {
     for (uint32_t n = 0; n < 2 * 2 * 4 * 24; n++) {
         const uint32_t at = CODE + 0x20 + 2 * (n & 1);
         twoMachines(n >> 1 & 1);
         for (Machine& m : machines) {
-            // (page 0 with n / 4 % 4 wait states)
+            static const uint8_t kWaits[] = {0, 1, 3, 252}; // of page 0 (no blocks with so many)
             m68k::BusClass k;
-            k.waits.read32 = (uint8_t)(n >> 2 & 3);
+            k.waits.read32 = kWaits[n >> 2 & 3];
             need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
             need("setBusClass()", m.cpu->setBusClass(1, k));
             need("setPageClass()", m.cpu->setPageClass(0, 1, 1));
@@ -876,8 +1051,8 @@ int main(int argc, char** argv) {
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
     if (argc <= 1)
-        interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), shortLoops(), trapOverVector(),
-            pushIntoTarget();
+        interface(), longRun(), lostLongs(), steps(), stepsAndClock(), oddPc(), everyOpcode(), badWordBehind(),
+            badEntry(), jumps(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

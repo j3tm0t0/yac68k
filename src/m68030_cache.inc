@@ -194,18 +194,17 @@ uint32_t Core<MODEL>::dcReadOne(uint32_t addr, int fc) {
     return dcRead(addr, S, fc, FAST);
 }
 
-// The misses that dcReadOne() leaves, of an operand inside one long word. In a fast page, with an extension block and
-// nothing that translates, two of them are frequent: the operand's bus cycles without a fill (CIIN), and the two cycles of
-// a fill from a 16-bit port. The rest, and all that goes through the Bus, is for dcRead()
+// The misses that dcReadOne() leaves, of an operand inside one long word. With an extension block and nothing that
+// translates, two of them are frequent: the operand's bus cycles without a fill (CIIN), and the two cycles of a fill from a
+// 16-bit port in a fast page. The rest is for dcRead()
 template <int MODEL> template <int S> uint32_t Core<MODEL>::dcReadPort(uint32_t addr, int fc) {
     if (extMem_ && !(cacr_ & CACR_FD) && !((tt0_ | tt1_) & TT_E) && !(tc_ & TC_E)) {
         const uint32_t la = addr & busMask();
         CycleClass c;
         const uint8_t* p = cyclePage(la & ~3u, fc, false, c);
-        if (!p) return dcRead(addr, S, fc, true);
-        xlatCi_ = false;
+        xlatCi_ = false; // (dcRead() clears it too)
         if (c.inhibit == 2) return readLoop<S, true, true>(la, fc, 0);
-        if (twoWords(p, c, 0)) {
+        if (p && twoWords(c, 0)) {
             chargeCycle(c, 2, false);
             chargeCycle(c, 2, false);
             p += la & 0xfffc;
@@ -377,12 +376,11 @@ void Core<MODEL>::dcWriteOne(uint32_t addr, uint32_t v, int fc) {
     for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
 }
 
-// The other ports: in a fast page with an extension block and without translation tables writeLoop() has the class of the
-// page anyway, so nothing else looks for it. What goes through the Bus is for dcWrite()
+// The other ports and the Bus: in a page of the first 16 MB, with an extension block and without translation tables,
+// writeLoop() has the class of the page anyway, so nothing else looks for it
 template <int MODEL> template <int S> void Core<MODEL>::dcWritePort(uint32_t addr, uint32_t v, int fc) {
     const uint32_t la = addr & busMask(), page = la >> 16;
-    if (!extMem_ || (tc_ & TC_E) || page >= (uint32_t)FAST_PAGES || !fastWrite_[(fc >> 2) & 1][page])
-        return dcWrite(addr, S, v, fc, true);
+    if (!extMem_ || (tc_ & TC_E) || page >= (uint32_t)FAST_PAGES) return dcWrite(addr, S, v, fc, true);
     dcWriteEntry<S>(la, v, fc);
     writeLoop<S, true, true>(la, v, fc, 0);
 }
