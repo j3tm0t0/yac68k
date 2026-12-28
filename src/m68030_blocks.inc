@@ -1771,6 +1771,86 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         B3_TAIL u->fn(B3_PASS);
     }
 
+    // A long word at an even address that load() or loadTwo() would get, whose page is fast; and that load
+    static uint32_t peek(const Core* c, const Blocks030* b, uint64_t f, uint32_t a, const uint8_t* h) {
+        if (a & 3) return peekTwo(c, b, f, a, h);
+        const DirectCache<16, 4>& d = c->cache_.c030.data;
+        return (f & DATA) && d.hit(a, (a & ~0xffu) | b->fc_) ? d.data[d.slot(a)] : long32(h + (a & 0xffff));
+    }
+    static unsigned loadWaits(Core* c, Blocks030* b, uint64_t f, uint32_t a) {
+        if (a & 3) {
+            Two t;
+            (void)loadTwo(c, b, f, a, 0, t);
+            return t.w + t.w2;
+        }
+        uint32_t v;
+        unsigned w;
+        bool hit;
+        (void)load<4>(c, b, f, a, 0, v, w, hit);
+        return w;
+    }
+    // RTE from a frame of four words, and TRAP, both from supervisor mode to supervisor mode
+    static void rte(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = c->a_[7];
+        const Page& p = b->rp_[(a >> 16) & 255];
+        if (YAC68K_UNLIKELY((a & 1) || !same64K(a, 8) || !p.host || ((f & DATA) && (p.kind & b->odd_)))) {
+            B3_WHYA(4, 8, a, false);
+            B3_SLOW;
+        }
+        const uint32_t hi = peek(c, b, f, a, p.host), lo = peek(c, b, f, a + 4, p.host), t = hi << 16 | lo >> 16;
+        if (YAC68K_UNLIKELY((lo & 0xf000) || (hi >> 28) != (c->mflag_ ? 3u : 2u) || !b->plain(t))) {
+            B3_WHY(W3_TARGET);
+            B3_SLOW;
+        }
+        cyc += u->clk + loadWaits(c, b, f, a);
+        cyc += loadWaits(c, b, f, a + 4);
+        c->a_[7] = a + 8;
+        c->imask_ = (int)(hi >> 24 & 7);
+        c->updateAttention();
+        c->setCCR((uint8_t)(hi >> 16));
+        u = go(c, u, cyc, c->attention_ ? 0 : end, b, f, t, lookUp(b, t), u->top);
+        if (YAC68K_UNLIKELY(!u)) return;
+        B3_TAIL u->fn(B3_PASS);
+    }
+    static void trap(B3_ARGS) {
+        B3_ENTER;
+        const uint32_t a = c->a_[7] - 8, v = c->vbr_ + u->imm;
+        const Page &p = b->wp_[(a >> 16) & 255], &r = b->rp_[(v >> 16) & 255];
+        uint8_t* const q = p.host + (a & 0xffff);
+        if (YAC68K_UNLIKELY((a & 1) || !same64K(a, 8) || !p.host || (v & 3) || (v >> 24) || !r.host ||
+                            ((f & DATA) && (r.kind & b->odd_)) || a - v + 7 < 11 ||
+                            ((uintptr_t)q + 8 > b->codeLo_ && (uintptr_t)q < b->codeLo_ + b->codeLen_))) {
+            B3_WHYA(4, 8, a, true);
+            B3_SLOW;
+        }
+        const uint32_t t = long32(r.host + (v & 0xffff));
+        if (YAC68K_UNLIKELY(peek(c, b, f, v, r.host) != t || !b->plain(t))) { // (the frame may take its place in the cache)
+            B3_WHY(W3_TARGET);
+            B3_SLOW;
+        }
+        const Block* const n = b->cur_;
+        const uint32_t pc = (n->key & ~1u) + 2u * n->at((unsigned)(u - n->uops())) + 2;
+        const uint32_t hi = (uint32_t)c->getSR() << 16 | pc >> 16, lo = pc << 16 | u->imm;
+        unsigned w;
+        if (a & 3) {
+            storeTwo(c, b, f, a, q, hi);
+            storeTwo(c, b, f, a + 4, q + 4, lo);
+            w = p.w[1];
+            cyc += 4 * w;
+        } else {
+            store<4>(c, b, f, a, q, hi);
+            store<4>(c, b, f, a + 4, q + 4, lo);
+            w = p.w[2];
+            cyc += 2 * w;
+        }
+        c->a_[7] = a;
+        cyc += u->clk + loadWaits(c, b, f, v);
+        u = go(c, u, cyc, end, b, f, t, lookUp(b, t), u->top + w);
+        if (YAC68K_UNLIKELY(!u)) return;
+        B3_TAIL u->fn(B3_PASS);
+    }
+
     // ------------------------------------------------ making a block
 
     struct Ea {
@@ -2010,6 +2090,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         case 4:
             if (op == 0x4e71) return d.words = 1, d.kind = PLAIN, void(u.fn = &nop);
             if (op == 0x4e75) return d.words = 1, d.kind = JUMP, void(u.fn = &rts);
+            if (op == 0x4e73 && k.super) return d.words = 1, d.kind = JUMP, void(u.fn = &rte);
+            if ((op & 0xfff0) == 0x4e40 && k.super) return d.words = 1, d.kind = JUMP, u.fn = &trap, void(u.imm = 4 * (32 + (op & 15)));
             if ((op & 0xfff8) == 0x4e50) {
                 if (!k.have(a + 1)) return;
                 return d.words = 2, d.kind = PLAIN, d.writes = true, u.fn = &link, u.rs = (uint8_t)(8 + r), void(u.imm = sext16(k.w[a + 1]));
@@ -2347,6 +2429,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
                 uint64_t notTaken = 0;
                 t.ixKind[0] = t.ixKind[1] = K30_IX;
                 t.var = d.var;
+                t.n = 0;
                 if (d.bits >= 0) t.n = (uint16_t)d.bits;
                 if (d.kind == BRANCH) {
                     p.op = instr030[R30_BCC_TAKEN];
