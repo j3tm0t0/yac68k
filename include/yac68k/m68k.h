@@ -1122,6 +1122,10 @@ public:
         if (blocks_) blocks_->cacheChanged = true;
     }
     BlockHead* blocks_ = nullptr;
+    // A callback has left the last run() with longjmp(): the state is made as read() and write() leave it then
+    void endCall() {
+        if (blocks_ && blocks_->fault) blocks_->fault(this);
+    }
     bool setBlockMemory(void* memory, size_t size, size_t least);
     static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two

@@ -772,7 +772,7 @@ template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int f
     if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
     // (a table search and the end of a data cache fill share the jmp_buf)
     if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
-    if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
+    if (MODEL == 3) endCall();
     group0(2, addr, write, fc);
 }
 
@@ -999,8 +999,7 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) aborted();
-    // A callback has left the last run() with longjmp(): the state is made as read() and write() leave it then
-    if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
+    if (MODEL == 3) endCall();
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
     // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared. (The rare case
     // first: after the setjmp the coverage counts the first branch once more for each return through it, and derives

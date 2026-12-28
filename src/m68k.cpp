@@ -275,7 +275,10 @@ static bool objectsSet(const detail::CpuCore* c, Model model) {
 
 bool Cpu::setModel(Model model) {
     if (!modelAvailable(model) || !objectsSet(core(), model)) return false;
-    if (model != core()->model_) switchTo(storage_, model);
+    if (model != core()->model_) {
+        core()->endCall();
+        switchTo(storage_, model);
+    }
     return true;
 }
 
@@ -489,7 +492,7 @@ template <int MODEL> int stepCore(Core<MODEL>* c) {
         c->aborted();
         return (int)(c->cycles_ - start);
     }
-    if (MODEL == 3 && c->blocks_ && c->blocks_->fault) c->blocks_->fault(c); // (as in Core::run())
+    if (MODEL == 3) c->endCall();
     c->execOne();
     return (int)(c->cycles_ - start);
 }

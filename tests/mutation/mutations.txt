@@ -10277,7 +10277,7 @@
 @ m68030/blocks_test
 
 [68030 blocks: a bus error in a direct call finds the state of the instruction before]
-- if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
+- if (MODEL == 3) endCall();
 - group0(2, addr, write, fc);
 + group0(2, addr, write, fc);
 @ m68030/blocks_test
@@ -10406,13 +10406,17 @@
 @ m68030/blocks_test
 
 [68030 blocks: run() takes a bus error for that of a direct call that a callback has left with longjmp()]
-- if (MODEL == 3 && blocks_ && blocks_->fault) blocks_->fault(this);
+- if (MODEL == 3) endCall();
 - if (start >
 + if (start >
 @ m68030/blocks_test
 
 [68030 blocks: step() takes a bus error for that of a direct call that a callback has left with longjmp()]
-- if (MODEL == 3 && c->blocks_ && c->blocks_->fault) c->blocks_->fault(c);
+- if (MODEL == 3) c->endCall();
+@ m68030/blocks_test
+
+[68030 blocks: a change of model leaves a direct call pending that a callback has left with longjmp()]
+- core()->endCall();
 @ m68030/blocks_test
 
 [68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
