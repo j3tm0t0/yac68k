@@ -340,7 +340,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
     const uint8_t* codeHost_;
     uint32_t miss_; // the long words of cur_ that are not in the cache, when it was looked at last
     uint8_t odd_;
-    uint8_t mode_; // of the operand for rdBus(), stBus()
+    uint8_t mode_, to_; // of the operand for rdBus(), stBus(); mmBus()
     uint32_t cacheSerial_, value_;
 #ifdef YAC68K_COUNTS030
     uint8_t why_ = 0;
@@ -1216,6 +1216,22 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
         storeTwo(c, b, f, a, q, b->value_);
         B3_WROTE((time<true>(u, f)) + 2 * w + 2, w);
     }
+    // mm() to (An) and (An)+
+    template <int S> static YAC68K_NOINLINE void mmBus(B3_ARGS) {
+        B3_COUNT(10);
+        B3_KIND(b->why_ + W3_REASONS, word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))));
+        const Access x = open(c, u, cyc, b, f, 0);
+        b->indexed(c);
+        const uint32_t v = c->template read<S>(addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm), b->mode_ >= ABS && u->m);
+        flagsOf<S>(c, v);
+        c->template write<S>(R(c, u->rd), v);
+        if (b->to_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
+        if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, b, 0);
+        const unsigned w = c->t020_.writeWait030, more = c->t020_.writes030 > 1 ? 2 * ((unsigned)c->t020_.writes030 - 1) : 0;
+        cyc = timeOf(c, u, f, x);
+        if (YAC68K_UNLIKELY(c->attention_)) end = 0;
+        B3_WROTE(more, w);
+    }
     template <int S, int M, int D> static void mm(B3_ARGS) {
         B3_ENTER;
         const uint32_t a = address<S, M>(c, u->rs, u->xs, u->imm);
@@ -1229,6 +1245,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 {
             else B3_WHYA(S, S, t, true);
             undo<S, D>(c, u->rd);
             undo<S, M>(c, u->rs);
+            if (D == AI || D == PI) {
+                b->mode_ = (uint8_t)M;
+                b->to_ = (uint8_t)D;
+                B3_TAIL mmBus<S>(B3_PASS);
+            }
             B3_SLOW;
         }
         flagsOf<S>(c, v);
