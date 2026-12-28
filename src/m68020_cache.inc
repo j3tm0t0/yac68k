@@ -37,24 +37,6 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::hold020(uint32_t addr, uin
 // host registers that only they need
 template <int MODEL> uint16_t Core<MODEL>::fetchMiss020(uint32_t addr, uint32_t key) {
     if (fetchHook_) return fetchHooked020(addr, key);
-    if (MODEL == 3 && blockMemory_ && !atcBad_) { // (src/m68030_blocks.inc)
-        const uint32_t page = (addr >> 16) + 1 + ((uint32_t)sflag_ << 16);
-        if (codeKey_ != page) learnCode030(addr);
-        if (codeKey_ == page) {
-            DirectCache<16, 4>& c = cache_.c030.inst;
-            const bool on = (cacr_ & 1) && !cacheDisabled_;
-            const uint32_t tag = (addr & ~0xffu) | (uint32_t)sflag_;
-            if (on && c.hit(addr, tag)) return hold020(addr, key, c.data[c.slot(addr)]);
-            const uint8_t* const p = codeHost_ + (addr & 0xfffc);
-            const uint32_t v = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
-            cycles_ += codeWaits_ + (t020_.counting ? 0u : 2u);
-            if (t020_.counting) t020_.fetchCycles++;
-            t020_.fetchLongs++;
-            fetchLa_ = addr & ~3u;
-            if (on && codeFill_ && !(cacr_ & 2)) c.store(addr, tag, v), xlatCi_ = false;
-            return hold020(addr, key, v);
-        }
-    }
     if ((cacr_ & 1) && !cacheDisabled_) {
         const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fcProg() >> 2);
         if (MODEL == 3) {
