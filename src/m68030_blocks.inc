@@ -162,16 +162,19 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     enum { CLOCKS_A_BYTE = 16 };
     uint64_t emptyAt_; // the clock at the last time
     bool full_;        // no blocks are made
-    bool away_; // the last look found that there can be no block for this page, or with this state of the CPU
+    bool away_;        // the last look found that there can be no block for this page, or with this state of the CPU
     uint32_t table_[TABLE];
     uint8_t seen_[SEEN];
     Page pages_[2][3][FAST_PAGES]; // S; read, write, instruction fetch
 
     static void make(Blocks030* b) {
-        static_assert(2 * 64 + sizeof(Blocks030) + 64 * 1024 <= Cpu::MIN_BLOCK_MEMORY, "MIN_BLOCK_MEMORY has to be enough");
+        static_assert(2 * 64 + sizeof(Blocks030) + 64 * 1024 <= Cpu::MIN_BLOCK_MEMORY,
+                      "MIN_BLOCK_MEMORY has to be enough");
         b->arena_ = reinterpret_cast<char*>(((uintptr_t)(b + 1) + 63) & ~(uintptr_t)63);
         b->top_ = reinterpret_cast<char*>(b) + b->size;
-        b->gen_ = 1;
+        b->gen_ = ~0u - 1000; // (so that each program comes to the end of the numbers: newGen())
+        b->cacr_ = 0;
+        b->disabled_ = 0;
         b->cacheSerial_ = b->cacheSerial;
         b->leftAt_ = 0;
         b->emptyAt_ = 0;
@@ -200,12 +203,22 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         for (int i = 0; i < TABLE; i++) table_[i] = nowhere();
         for (int i = 0; i < SEEN; i++) seen_[i] = 0;
     }
+    // The instruction cache may have changed. The numbers begin again after 32 bits: no block may keep one from before
+    YAC68K_ALWAYS_INLINE void newGen() {
+        if (YAC68K_UNLIKELY(!++gen_)) firstGen();
+    }
+    YAC68K_NOINLINE void firstGen() {
+        gen_ = 1;
+        for (int i = 0; i < TABLE; i++)
+            for (Block* n = block(table_[i]); n->next; n = block(n->next)) n->gen = 0;
+    }
     YAC68K_ALWAYS_INLINE Block* block(uint32_t offset) {
         return reinterpret_cast<Block*>(reinterpret_cast<char*>(this) + offset);
     }
     uint32_t nowhere() { return (uint32_t)(reinterpret_cast<char*>(&nowhere_) - reinterpret_cast<char*>(this)); }
-    static YAC68K_ALWAYS_INLINE uint32_t& R(Core* c, unsigned i) { // d_ and a_ follow each other
-        return *reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(c->d_) + 4 * (size_t)i);
+    static YAC68K_ALWAYS_INLINE uint32_t& R(Core* c, unsigned i) { // d_ and a_ follow each other in *c
+        char* const p = reinterpret_cast<char*>(c);
+        return *reinterpret_cast<uint32_t*>(p + (reinterpret_cast<char*>(c->d_) - p) + 4 * (size_t)i);
     }
 
     // ------------------------------------------------ the state of the CPU and of the memory map
@@ -230,7 +243,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         odd_ = cacr_ & CACR_FD ? 7 : cacr_ & CACR_DBE ? NO_FILL | BURST : NO_FILL;
         codeKey_ = 0;
         bits_ = 0;
-        gen_++;
+        newGen();
         return true;
     }
     YAC68K_ALWAYS_INLINE bool same(const Core* c) const {
@@ -393,7 +406,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             valid = (valid & ~(lose << (4 * line))) | (uint64_t)w << (4 * line);
         }
         i.valid = valid;
-        gen_++;
+        newGen();
     }
     static YAC68K_ALWAYS_INLINE unsigned longOf(const Block* n, unsigned word) { return (word + n->first) >> 1; }
     static YAC68K_ALWAYS_INLINE uint16_t word(const Block* n, unsigned w) {
@@ -501,9 +514,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()) + 1;
         const unsigned longs = c->t020_.fetchLongs;
-        if (longs) b->gen_++;
+        if (longs) b->newGen();
         if (c->t020_.special) {
-            b->gen_++;
+            b->newGen();
             return;
         }
         cyc = c->cycles_;
@@ -580,7 +593,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (!late) c->prefetch();
         c->endInstr020();
         lastOf(c, b->cur_, u, false);
-        b->gen_++;
+        b->newGen();
     }
     template <int S> static uint32_t addressOf(Core* c, unsigned mode, unsigned r, unsigned x, uint32_t imm) {
         switch (mode) {
@@ -723,7 +736,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         c->ird_ = c->fetch020(target);
         c->irc_ = c->fetch020(target + 2);
         const unsigned k = c->t020_.fetchLongs;
-        if (k) b->gen_++;
+        if (k) b->newGen();
         c->t020_.counting = false;
         c->cycles_ += (u->x * (k + seq)) >> u->dv;
         c->t020_.carry = (uint8_t)top;
@@ -2400,7 +2413,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     Block* build(Core* c, uint32_t key, unsigned fails) {
         const uint32_t pc = key & ~1u;
         if (codeKey_ != (pc >> 16) + 1 + ((uint32_t)s_ << 16) && !newPage(c, pc)) return nullptr;
-        if (free_ + sizeof(Block) + 4 * 16 + 8 + (MAXI + 1) * (sizeof(Uop) + 2) > top_ && !room(c)) return nullptr;
+        if ((size_t)(top_ - free_) < sizeof(Block) + 4 * 16 + 8 + (MAXI + 1) * (sizeof(Uop) + 2) && !room(c))
+            return nullptr;
         Block* const n = reinterpret_cast<Block*>(free_);
         uint32_t* const code = reinterpret_cast<uint32_t*>(n + 1);
         Uop us[MAXI + 1];
@@ -2536,7 +2550,7 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
     static bool one(Core<MODEL>* c, typename Core<MODEL>::Blocks030* b) {
         const uint64_t valid = c->cache_.c030.inst.valid;
         const bool on = c->execOne();
-        if (c->t020_.special || c->t020_.fetchLongs || valid != c->cache_.c030.inst.valid || c->attention_) b->gen_++;
+        if (c->t020_.special || c->t020_.fetchLongs || valid != c->cache_.c030.inst.valid || c->attention_) b->newGen();
         return on;
     }
     static void run(Core<MODEL>* c, uint64_t end) {
@@ -2544,8 +2558,8 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         B* const b = static_cast<B*>(c->blocks_);
         if (!b->made) B::make(b);
         b->linkAt_ = nullptr;
-        if (c->cycles_ != b->leftAt_) b->gen_++; // step() may have changed the instruction cache
-        b->leftAt_ = ~(uint64_t)0;               // (a callback can leave with longjmp())
+        if (c->cycles_ != b->leftAt_) b->newGen(); // step() may have changed the instruction cache
+        b->leftAt_ = ~(uint64_t)0;                 // (a callback can leave with longjmp())
         do {
             while (c->cycles_ < end) {
                 if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
@@ -2555,7 +2569,7 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
                     do on = c->execOne();
                     while (on && --n && c->cycles_ < end);
                     b->away_ = false;
-                    b->gen_++;
+                    b->newGen();
                     if (!on) break;
                     continue;
                 }

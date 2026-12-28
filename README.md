@@ -1145,7 +1145,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
-  does so with `-O2` and `-O3`. Elsewhere the results are the same, but it needs up to 100 KB more stack.
+  does so with `-O2` and `-O3`. Elsewhere the results are the same, but it is
+  slower and needs more stack: about 100 KB, 200 KB with sanitizers.
 - It adds about 430 KB of code on a small ARM. A program that does not call `setBlockMemory()` is linked without it if the
   linker removes unused sections ([Memory](docs/platforms.md#memory)).
 

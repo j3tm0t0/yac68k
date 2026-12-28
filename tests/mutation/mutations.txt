@@ -10085,3 +10085,8 @@
 - if (YAC68K_UNLIKELY(!q || (uintptr_t)q - ((uintptr_t)b->rp_[t >> 16].host + (t & 0xfffc) - 3) < 7)) {
 + if (YAC68K_UNLIKELY(!q)) {
 @ m68030/blocks_test
+
+[68030 blocks: the number of a state of the instruction cache can be 0, that of a new block]
+- if (YAC68K_UNLIKELY(!++gen_)) firstGen();
++ ++gen_;
+@ m68030/blocks_test

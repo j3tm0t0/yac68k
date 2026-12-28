@@ -102,6 +102,7 @@ struct Machine : public m68k::Bus {
         mixAll(r.a, sizeof r.a);
         mix((uint64_t)r.usp << 32 | r.ssp);
         mix((uint64_t)r.pc << 32 | r.sr);
+        mix((uint32_t)r.prefetch[0] << 16 | r.prefetch[1]);
     }
     uint32_t get(uint32_t a, int size, int fc) {
         if ((a & 0xfff00) == badPage) cpu->busError(a, false, fc);
@@ -141,6 +142,7 @@ struct Machine : public m68k::Bus {
         calls = eventCount = eventEvery = 0;
         badPage = 0xffffffff;
         need("setModel()", cpu->setModel(m68k::Model::M68030));
+        if (memory) memset(memory, 0xa5, size < 300000 ? size : 300000); // it need not be cleared
         need("setBlockMemory()", cpu->setBlockMemory(memory, size));
     }
     // Everything that can be seen between two calls of run(). (The structs are cleared for their padding)
@@ -644,7 +646,7 @@ void steps() {
         for (Machine& m : machines) {
             Words start = {m, CODE + 64}, loop = {m, CODE}, other = {m, CODE + 256};
             start.w(0x41f8).w((CODE + 256) & 0xffff).w(0x43f8).w(CODE & 0xffff).w(0x4ed1); // lea other,a0; loop,a1; jmp
-            loop.w(0x5281).w(0x51c8).w(0xfffc).w(0x4ed0);                                  // addq.l #1,d1; dbf; jmp (a0)
+            loop.w(0x5281).w(0x51c8).w(0xfffc).w(0x4ed0);  // addq.l #1,d1; dbf; jmp (a0)
             other.w(0x700c).w(0x5282).w(0x5283).w(0x4ed1); // moveq #12,d0; addq.l #1,d2; addq.l #1,d3; jmp (a1)
             enter(m, CODE + 64);
             for (uint32_t i = 0; i < 60; i++) {
@@ -698,6 +700,26 @@ void interface() {
     memset(memory + 4096, 0x5a, 4096);
     (void)m.cpu->run(100);
     need("a 68000 leaves the memory alone", memory[4096] == 0x5a && memory[8191] == 0x5a);
+    // The 68030 uses it then, through setModel() there and back, and it stays inside
+    static unsigned char small[m68k::Cpu::MIN_BLOCK_MEMORY + 2];
+    small[0] = small[sizeof small - 1] = 0x5a;
+    need("setBlockMemory() on a 68000", m.cpu->setBlockMemory(small + 1, sizeof small - 2));
+    plainMap(m);
+    Words c = {m, CODE};
+    c.w(0x5280).w(0x5281).w(0x60fa); // addq.l #1,d0; addq.l #1,d1; bra *-4
+    for (int i = 0; i < 2; i++) {
+        need("setModel() to the 68030", m.cpu->setModel(m68k::Model::M68030));
+        enter(m, CODE);
+        (void)m.cpu->run(10000);
+        m68k::Registers g;
+        m.cpu->getRegisters(g);
+        need("a loop with the least memory", g.d[0] > 500 && g.d[0] - g.d[1] <= 1);
+        size_t used = 0;
+        for (size_t k = 1; k <= 4096; k++) used += small[k] != 0;
+        need("the 68030 uses the memory", used > 0);
+        need("nothing beside the memory", small[0] == 0x5a && small[sizeof small - 1] == 0x5a);
+        need("setModel() to the 68000", m.cpu->setModel(m68k::Model::M68000));
+    }
 }
 
 } // namespace
