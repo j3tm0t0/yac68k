@@ -253,8 +253,11 @@ void testOpcodeMap() {
                         Registers a, b;
                         cpu20.getRegisters(a);
                         cpu30.getRegisters(b);
+                        // CMP2: N and V are the 68030's own (cmp2_test)
+                        const bool cmp2 = (op & 0xf9c0) == 0x00c0 && op < 0x0600;
                         bool same = memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
-                                    a.usp == b.usp && a.ssp == b.ssp && a.sr == b.sr && a.pc == b.pc &&
+                                    a.usp == b.usp && a.ssp == b.ssp && ((a.sr ^ b.sr) & (cmp2 ? ~0xa : ~0)) == 0 &&
+                                    a.pc == b.pc &&
                                     cpu20.halted() == cpu30.halted() && cpu20.stopped() == cpu30.stopped() &&
                                     mem20.count == mem30.count;
                         for (int i = 0; same && i < mem20.count && i < 256; i++) same = mem20.log[i] == mem30.log[i];
