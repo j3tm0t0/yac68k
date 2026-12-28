@@ -94,7 +94,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // The most clocks from an entry on until run() is seen again
 #ifdef B3_ALWAYS_TAIL
     static constexpr uint64_t LONGEST = ~(uint64_t)0;
-#elif defined(__OPTIMIZE__) // most likely it does
+#elif defined(__OPTIMIZE__) && UINTPTR_MAX > 0xffffffff // most likely it does; if not, there is stack enough
     static constexpr uint64_t LONGEST = 8192;
 #else
     static constexpr uint64_t LONGEST = 1024;
@@ -872,10 +872,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(!p.host)) return nullptr;
         w = p.w[S >> 1];
         uint8_t* const q = p.host + (a & 0xffff);
-        if (YAC68K_UNLIKELY((uintptr_t)q - b->codeLo_ < b->codeLen_)) {
-            return nullptr;
-        }
-        return q;
+        return YAC68K_UNLIKELY((uintptr_t)q - b->codeLo_ < b->codeLen_) ? nullptr : q;
     }
     // dcWriteOne()
     template <int S>

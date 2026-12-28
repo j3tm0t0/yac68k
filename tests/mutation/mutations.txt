@@ -10024,8 +10024,8 @@
 @ m68030/blocks_test
 
 [68030 blocks: a callback that changes a fast page is not noticed]
-- return ((changes | (cacheSerial_ ^ cacheSerial)
-+ return ((0 | (cacheSerial_ ^ cacheSerial)
+- return (changes | (cacheSerial_ ^ cacheSerial)
++ return ((cacheSerial_ ^ cacheSerial)
 @ m68030/blocks_test
 
 [68030 blocks: one changed page is not forgotten]
@@ -10049,8 +10049,7 @@
 @ m68030/blocks_test
 
 [68030 blocks: a write into the block's own words is not noticed]
-- if (YAC68K_UNLIKELY((uintptr_t)q - b->codeLo_ < b->codeLen_)) return nullptr;
-- return q;
+- return YAC68K_UNLIKELY((uintptr_t)q - b->codeLo_ < b->codeLen_) ? nullptr : q;
 + return q;
 @ m68030/blocks_test
 

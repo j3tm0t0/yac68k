@@ -621,6 +621,64 @@ void lostLongs() {
         }
     }
 }
+void twoMachines(uint32_t cacr) {
+    for (int i = 0; i < 2; i++) {
+        machines[i].fresh(i ? nullptr : memory, i ? 0 : sizeof memory);
+        plainMap(machines[i]);
+        m68k::ControlRegisters k;
+        machines[i].cpu->getControlRegisters(k);
+        k.cacr = cacr;
+        need("setControlRegisters()", machines[i].cpu->setControlRegisters(k));
+    }
+}
+// step() between two calls of run() brings other code into the lines of a loop, and goes back to the loop
+void steps() {
+    for (uint32_t count = 0; count < 40; count++) {
+        twoMachines(1);
+        for (Machine& m : machines) {
+            Words start = {m, CODE + 64}, loop = {m, CODE}, other = {m, CODE + 256};
+            start.w(0x41f8).w((CODE + 256) & 0xffff).w(0x43f8).w(CODE & 0xffff).w(0x4ed1); // lea other,a0; loop,a1; jmp
+            loop.w(0x5281).w(0x51c8).w(0xfffc).w(0x4ed0);                                  // addq.l #1,d1; dbf; jmp (a0)
+            other.w(0x700c).w(0x5282).w(0x5283).w(0x4ed1); // moveq #12,d0; addq.l #1,d2; addq.l #1,d3; jmp (a1)
+            enter(m, CODE + 64);
+            for (uint32_t i = 0; i < 60; i++) {
+                // At last a run that begins and ends in the loop when it is in the cache
+                for (uint32_t k = 0; k < 2 + i % 4; k++) m.mix((uint64_t)m.cpu->run(1 + i % 13));
+                for (uint32_t k = 0; k < count; k++) m.mix((uint64_t)m.cpu->step());
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("step() between two calls of run(): differs (%u steps)\n", count);
+        failures++;
+        return;
+    }
+}
+// JSR and BSR push the return address into the first words of the subroutine
+void pushIntoTarget() {
+    const uint32_t to = CODE + 0x40;
+    for (uint32_t n = 0; n < 2 * 2 * 16; n++) {
+        const bool bsr = (n & 1) != 0;
+        twoMachines(n >> 1 & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t a = to; a < to + 12; a += 4) c.w(0x21fc).w(0x5281).w(0x5282).w(a & 0xffff); // move.l #..,a.w
+            c.w(0x4ff8).w((to + 2 * (n >> 2) - 8) & 0xffff);                                          // lea ..,sp
+            if (bsr) c.w(0x6100), c.w((to - c.p) & 0xffff);
+            else
+                c.w(0x4eb8).w(to & 0xffff);
+            Words t = {m, to};
+            for (int i = 0; i < 8; i++) t.w(0x5283);
+            t.w(0x4ef8).w(CODE & 0xffff);
+            enter(m, CODE);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(50 + 7 * i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a push into the words of the subroutine: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 void interface() {
     Machine& m = machines[0];
     m.fresh(nullptr, 0);
@@ -642,7 +700,7 @@ int main(int argc, char** argv) {
     const uint64_t count = argc > 1 ? strtoull(argv[1], nullptr, 10) : 300;
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
-    if (argc <= 1) interface(), longRun(), lostLongs();
+    if (argc <= 1) interface(), longRun(), lostLongs(), steps(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
