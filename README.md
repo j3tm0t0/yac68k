@@ -1149,7 +1149,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   stack and return when they have used much of it. `run()` takes at most about 64 KB more than without the memory in 64-bit
   builds and 8 KB more in 32-bit ones, also without optimization, whatever the program does and however long it runs. Keep
   that free on the stack of a thread. (A compiler option that makes every frame larger, a stack alignment of many bytes for
-  example, adds to it.)
+  example, adds to it. The limit is for hosts whose stack grows to lower addresses, as on all but a few old ones such as
+  PA-RISC.)
 - Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
   it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 

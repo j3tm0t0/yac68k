@@ -104,7 +104,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     enum { MAXI = 16, MAXL = 12, TABLE = 4096, SEEN = 16384 };
     // Without B3_ALWAYS_TAIL the calls may stay on the stack. deep(): there are STACK bytes of them, so the block has to be
     // left; run() goes on with it at once. Asked wherever the way through the blocks can come by again, and after what
-    // takes much stack. From one time to the next it is at most the instructions of one block
+    // takes much stack. From one time to the next it is at most the instructions of one block.
+    // The stack has to grow to lower addresses
 #ifdef B3_ALWAYS_TAIL
     static YAC68K_ALWAYS_INLINE void bottom(Blocks030*) {}
     static YAC68K_ALWAYS_INLINE bool deep(const Blocks030*) { return false; }
