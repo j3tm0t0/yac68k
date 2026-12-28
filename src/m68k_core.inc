@@ -1006,7 +1006,7 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
         runElapsed(start, n);
     else
         (MODEL == 6 && unit060_->blockMemory_) ? runBlocks(start + n)
-        : (MODEL == 3 && blocks_)              ? runBlocks030(start + n)
+        : (MODEL == 3 && blocks_)              ? blocks_->run(this, start + n)
                                                : runUntil(start + n);
     running_ = false;
     if (endRequest_) { // the only input of attention_ that changes here

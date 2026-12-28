@@ -11,6 +11,7 @@
 // operating systems set it
 // The pages of the 68040 and 68060 are write-through, as all of the memory is without translation, so that c and cm do
 // the same work.
+// The 68030 and 68060 have 2 MB for decoded instructions, unless NO_BLOCKS is in the environment.
 // All models run the same program. For the 68030, 68040 and 68060 the first form also prints instructions/s, as the
 // cycles per instruction differ with the caches and between versions. The bus error measurement is for the
 // 68000 and 68010, and for the 68020 and 68030 without cache and translation.
@@ -197,7 +198,10 @@ bool selectModel(m68k::Cpu& cpu, m68k::Model model) {
     static m68k::M68060Unit unit060;
     static m68k::M68060Fpu fpu060;
     static char blockMemory[2 << 20];
-    if (!getenv("NO_BLOCKS")) unit060.setBlockMemory(blockMemory, sizeof blockMemory);
+    if (!getenv("NO_BLOCKS")) {
+        unit060.setBlockMemory(blockMemory, sizeof blockMemory);
+        cpu.setBlockMemory(model == m68k::Model::M68030 ? blockMemory : nullptr, sizeof blockMemory);
+    }
     if (model == m68k::Model::M68040) (void)cpu.set68040(&unit, &fpu);
     if (model == m68k::Model::M68060) (void)cpu.set68060(&unit060, &fpu060);
     if (!cpu.setModel(model)) {

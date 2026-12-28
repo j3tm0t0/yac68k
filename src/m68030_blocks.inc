@@ -162,11 +162,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     enum { CLOCKS_A_BYTE = 16 };
     uint64_t emptyAt_; // the clock at the last time
     bool full_;        // no blocks are made
+    bool away_; // the last look found that there can be no block for this page, or with this state of the CPU
     uint32_t table_[TABLE];
     uint8_t seen_[SEEN];
     Page pages_[2][3][FAST_PAGES]; // S; read, write, instruction fetch
 
     static void make(Blocks030* b) {
+        static_assert(2 * 64 + sizeof(Blocks030) + 64 * 1024 <= Cpu::MIN_BLOCK_MEMORY, "MIN_BLOCK_MEMORY has to be enough");
         b->arena_ = reinterpret_cast<char*>(((uintptr_t)(b + 1) + 63) & ~(uintptr_t)63);
         b->top_ = reinterpret_cast<char*>(b) + b->size;
         b->gen_ = 1;
@@ -174,6 +176,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->leftAt_ = 0;
         b->emptyAt_ = 0;
         b->full_ = false;
+        b->away_ = false;
         b->s_ = 2;
         b->nowhere_ = Block();
         b->nowhere_.key = ~0u;
@@ -262,10 +265,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return p.host != nullptr;
     }
     YAC68K_NOINLINE bool newPage(Core* c, uint32_t pc) {
+        away_ = true;
         if (pc >> 24) return false;
         (void)learn(c, pc, FETCH);
         const Page& p = pages_[s_][FETCH][pc >> 16];
         if (!p.host || (p.kind & BURST)) return false; // a burst: the general way
+        away_ = false;
         codeKey_ = (pc >> 16) + 1 + ((uint32_t)s_ << 16);
         codeHost_ = p.host;
         bits_ = (uint64_t)p.w[2] << 32 | (c->dataCacheOn() ? (uint64_t)DATA : 0) |
@@ -785,7 +790,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return true;
     }
     static YAC68K_NOINLINE bool enter(Core* c, Blocks030* b, uint64_t end) {
-        if (busy(c) || c->cycles_ < 256) return false;
+        if (busy(c) || c->cycles_ < 256) {
+            b->away_ = c->tflag_ || (c->tc_ & TC_E) || ((c->tt0_ | c->tt1_) & TT_E);
+            return false;
+        }
         if (!b->same(c)) b->newConfig(c);
         if (b->rest_ && b->goesOn(c, end)) return true;
         const uint32_t key = c->pc_ | b->s_;
@@ -2542,6 +2550,15 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
             while (c->cycles_ < end) {
                 if (B::enter(c, b, end - c->cycles_ > B::LONGEST ? c->cycles_ + B::LONGEST : end)) continue;
                 bool on;
+                if (b->away_) { // no blocks for code there, or with this state: likely also not for the next instructions
+                    int n = 64;
+                    do on = c->execOne();
+                    while (on && --n && c->cycles_ < end);
+                    b->away_ = false;
+                    b->gen_++;
+                    if (!on) break;
+                    continue;
+                }
                 uint32_t pc;
                 do { // no block here. If none is made now, look again after a jump: most blocks begin at the target of one
                     pc = c->pc_;

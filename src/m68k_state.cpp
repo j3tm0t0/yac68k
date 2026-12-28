@@ -1,5 +1,4 @@
 // yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
-#include <new>
 
 #include "yac68k/m68k.h"
 
@@ -1206,7 +1205,11 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     if (!memory) return true;
     if (size < least) return false;
     const uintptr_t at = (uintptr_t)memory, start = (at + 63) & ~(uintptr_t)63;
-    blocks_ = new (reinterpret_cast<void*>(start)) BlockHead;
+    // (an array of unsigned char has an object of a type that is trivial to make where it is first written: P0593)
+    blocks_ = reinterpret_cast<BlockHead*>(start);
+#ifdef YAC68K_WITH_68030
+    blocks_->run = &goBlocks030;
+#endif
     blocks_->size = size - (size_t)(start - at);
     blocks_->cacheSerial = 1;
     blocks_->made = false;
@@ -1254,6 +1257,7 @@ constexpr uint32_t Mmu060State::VERSION;
 constexpr uint32_t Cache040State::VERSION;
 constexpr uint32_t Cache060State::VERSION;
 constexpr int Cpu::FAST_PAGES;
+constexpr size_t Cpu::MIN_BLOCK_MEMORY;
 constexpr uint8_t BusClass::SAME_WAITS;
 constexpr size_t M68060Unit::MIN_BLOCK_MEMORY;
 #endif

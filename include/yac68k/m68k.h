@@ -1097,6 +1097,9 @@ public:
     // 68030: the memory of Cpu::setBlockMemory(), nullptr without. This is at its start; the rest is in
     // src/m68030_blocks.inc
     struct BlockHead {
+        // run() to the clock end: called only through this, so that a program without setBlockMemory() can be linked
+        // without the code (--gc-sections)
+        void (*run)(CpuCore* c, uint64_t end);
         size_t size;
         uint32_t cacheSerial; // changes when entries of the instruction cache are cleared or set, other than by a fetch
         bool made;
@@ -1112,6 +1115,7 @@ public:
     }
     BlockHead* blocks_ = nullptr;
     bool setBlockMemory(void* memory, size_t size, size_t least);
+    static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
@@ -1324,10 +1328,11 @@ public:
     // and changes nothing, while the model is one of the three.
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) { return core()->set68060(unit, fpu); }
     // Memory for decoded instructions, which make the 68030 and 68EC030 several times as fast (README, "Speed of the
-    // 68030"); what they do is the same with it, to the clock. size: at least MIN_BLOCK_MEMORY bytes, better 1 Mbyte; any
+    // 68030"); what they do is the same with it, to the clock. size: at least MIN_BLOCK_MEMORY bytes, better 1 Mbyte
+    // for a small program and 4 Mbytes for a large one (7 to 15 times the size of the code that runs often); any
     // address. The memory is this CPU's until this is called again, with nullptr to go on without. In any build and on
     // any model, but only the two use it (the 68060 has its own: M68060Unit::setBlockMemory()); it stays set across
-    // setModel(). Not from a Bus callback. False if size is too small: then it has none
+    // setModel(), loadState() and reset(). Not from a Bus callback. False if size is too small: then it has none
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
     bool setBlockMemory(void* memory, size_t size) { return core()->setBlockMemory(memory, size, MIN_BLOCK_MEMORY); }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part

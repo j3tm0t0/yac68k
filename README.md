@@ -1137,7 +1137,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   with 300 KB of code. When the memory is full, all of it is given up and the program is decoded again, but not so often that it is
   slower than without: until then the blocks that are there are used, and the rest runs as without the memory.
 - It is for programs in [fast pages](#fast-pages) with a 32-bit port and no burst, below 16 MB. Code elsewhere, code while E of TC or of a
-  transparent translation register is set, and code with a trace bit set runs as without the memory. So does `step()`.
+  transparent translation register is set, and code with a trace bit set runs as without the memory (2 to 3% slower).
+  `step()` does not use it.
 - Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
   TST, CMPI and BTST also do with operands that call the Bus, only not as fast. The rarer ones (the FPU, bit
   fields, multiplication and division of long words, memory indirect modes) are executed one at a time, as without the memory.
@@ -1145,6 +1146,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   often; `setFastPage()` for a few pages costs little.
 - The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
   does so with `-O2` and `-O3`. Elsewhere the results are the same, but it needs up to 100 KB more stack.
+- It adds about 430 KB of code on a small ARM. A program that does not call `setBlockMemory()` is linked without it if the
+  linker removes unused sections ([Memory](docs/platforms.md#memory)).
 
 #### Choices of the 68030
 

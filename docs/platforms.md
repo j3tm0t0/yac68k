@@ -61,9 +61,9 @@ it takes RAM (`.bss`): a 16-bit index per opcode (128 KB) into an array of the d
 allocated). The tables of the 68020 and later models also keep the timing of each entry (10 bytes: 5 KB; the 68060's
 2 bytes: 1 KB). The 68060 has a second table, of what each opcode says about the time and the registers of its
 instruction: another 16-bit index per opcode (128 KB) into 4,352 records of 16 bytes (68 KB), and 12.5 KB used only while
-it is built. The memory for decoded instructions of the 68060 (`M68060Unit::setBlockMemory()`, 256 KB or more) is the
-program's; without it the 68060 works as before, more slowly
-([README](../README.md#speed-of-the-68060)).
+it is built. The memory for decoded instructions of the 68030 (`Cpu::setBlockMemory()`) and of the 68060
+(`M68060Unit::setBlockMemory()`), 256 KB or more, is the program's; without it they work the same, more slowly
+(README, [68030](../README.md#speed-of-the-68030) and [68060](../README.md#speed-of-the-68060)).
 `Cpu::setModel()` and a `loadState()` that changes the model copy the CPU's state on the stack (about 4 KB with 32-bit
 pointers, mostly the fast page tables).
 
@@ -226,7 +226,9 @@ million instructions of the mixed loop, rounded here to two decimals. The other 
 | 68020 | 5.85 | 282 | 241 | 323 |
 | 68020c | 4.71 | 214 | 204 | 286 |
 | 68030 | 5.71 | 323 | 283 | 365 |
-| 68030c | 4.07 | 296 | 289 | 371 |
+| 68030, with block memory | 5.71 | 332 | 53 | 365 |
+| 68030c | 4.07 | 292 | 255 | 337 |
+| 68030c, with block memory | 4.07 | 302 | 60 | 337 |
 | 68030m | 5.71 | 443 | 322 | 404 |
 | 68040 | 2.86 | 350 | 273 | 369 |
 | 68040c | 1.86 | 363 | 358 | 453 |
@@ -249,16 +251,20 @@ the macOS Release builds above (1 KB = 1,000 bytes).
 
 | | 1.1.0 | now |
 | --- | ---: | ---: |
-| `sizeof(Cpu)`, 64-bit host | 9,656 | 10,672 |
-| `sizeof(Cpu)`, 32-bit host | 5,240 | 6,160 |
+| `sizeof(Cpu)`, 64-bit host | 9,656 | 10,680 |
+| `sizeof(Cpu)`, 32-bit host | 5,240 | 6,168 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 64-bit host | - | 12,776 / 344 |
 | `sizeof(M68040Unit)` / `sizeof(M68040Fpu)`, 32-bit host | - | 12,248 / 336 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 64-bit host | - | 24,136 / 192 |
 | `sizeof(M68060Unit)` / `sizeof(M68060Fpu)`, 32-bit host | - | 23,592 / 184 |
 | `libyac68k.a`, 68000 only | 331 KB | 351 KB |
 | `libyac68k.a`, 68000 only with the 68060 | - | 2,277 KB |
-| `libyac68k.a`, every model | 1,122 KB | 4,249 KB |
+| `libyac68k.a`, every model | 1,122 KB | 4,836 KB |
 | `libyac68k.a`, every model but the 68060 | - | 2,323 KB |
+
+The blocks of the 68030 add about 430 KB of code for ARM Cortex-M3 to a build with that model, and 164 bytes to one
+without it. The linker leaves them out of a program that does not call `Cpu::setBlockMemory()` if unused sections are
+removed (`-ffunction-sections` with `--gc-sections`, or `-dead_strip` on macOS).
 
 The blocks of the 68060 make the library 1.5 MB larger since 1.2.1, also in a program that gives no memory for them.
 
