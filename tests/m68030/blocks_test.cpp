@@ -108,7 +108,10 @@ struct Machine : public m68k::Bus {
         mix((uint32_t)r.prefetch[0] << 16 | r.prefetch[1]);
     }
     uint32_t get(uint32_t a, int size, int fc) {
-        if ((a & 0xfff00) == badPage) cpu->busError(a, false, fc);
+        if ((a & 0xfff00) == badPage) {
+            note(a, 0, size, fc);
+            cpu->busError(a, false, fc);
+        }
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | ram[(a + (uint32_t)i) % RAM];
         note(a, v, size, fc);
@@ -129,11 +132,25 @@ struct Machine : public m68k::Bus {
     void write8(uint32_t a, uint8_t v, int fc) override { put(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { put(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { put(a, 4, v, fc); }
-    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu->cpuSpaceRead(a, size, v); }
-    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu->cpuSpaceWrite(a, size, v); }
-    int portWidth(uint32_t a, int) override { return (a >> 16 & 3) == 1 ? 16 : (a >> 16 & 3) == 2 ? 8 : 32; }
-    bool cacheInhibit(uint32_t a, int) override { return (a >> 17 & 1) != 0; }
-    int interruptAck(int) override {
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
+        const bool ok = fpu->cpuSpaceRead(a, size, v);
+        note(a, v, size, 7);
+        return ok;
+    }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
+        note(a, v, 8 + size, 7);
+        return fpu->cpuSpaceWrite(a, size, v);
+    }
+    int portWidth(uint32_t a, int fc) override {
+        note(a, 0, 5, fc);
+        return (a >> 16 & 3) == 1 ? 16 : (a >> 16 & 3) == 2 ? 8 : 32;
+    }
+    bool cacheInhibit(uint32_t a, int fc) override {
+        note(a, 0, 6, fc);
+        return (a >> 17 & 1) != 0;
+    }
+    int interruptAck(int level) override {
+        note((uint32_t)level, 0, 7, 7);
         cpu->setIPL(0);
         return -1;
     }
@@ -666,6 +683,38 @@ void steps() {
     }
 }
 // JSR and BSR push the return address into the first words of the subroutine
+// The same, and setCycles() or loadState() set the clock back to that of the last run(): it does not tell of step() then
+void stepsAndClock() {
+    for (uint32_t n = 0; n < 2 * 16; n++) {
+        twoMachines(1);
+        for (Machine& m : machines) {
+            Words loop = {m, CODE}, other = {m, CODE + 256};
+            loop.w(0x5280).w(0x5281).w(0x5282).w(0x60f8); // addq.l #1,d0; addq.l #1,d1; addq.l #1,d2; bra to the start
+            other.w(0x4e71).w(0x4ef8).w(CODE & 0xffff);   // nop; jmp loop
+            enter(m, CODE);
+            (void)m.cpu->run(10000 + (n >> 1));
+            const uint64_t clock = m.cpu->cycles();
+            enter(m, CODE + 256);
+            (void)m.cpu->step();
+            (void)m.cpu->step(); // the long word of the third instruction is not in the cache now
+            m.store(CODE + 4, 2, 0x5283);
+            if (n & 1) {
+                static m68k::CpuState s;
+                m.cpu->saveState(s);
+                s.cycles = clock;
+                need("loadState()", m.cpu->loadState(s));
+            } else {
+                m.cpu->setCycles(clock);
+            }
+            (void)m.cpu->run(100);
+            m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("step() and the clock set back: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // DBcc to a place near it, with the count run out: the long words that it fetches can be the same
 void shortLoops() {
     for (uint32_t n = 0; n < 2 * 2 * 4 * 24; n++) {
@@ -779,7 +828,8 @@ int main(int argc, char** argv) {
     const uint64_t count = argc > 1 ? strtoull(argv[1], nullptr, 10) : 300;
     const uint64_t first = argc > 2 ? strtoull(argv[2], nullptr, 10) : 0;
     const uint32_t most = argc > 3 ? (uint32_t)strtoul(argv[3], nullptr, 10) : 0;
-    if (argc <= 1) interface(), longRun(), lostLongs(), steps(), shortLoops(), trapOverVector(), pushIntoTarget();
+    if (argc <= 1)
+        interface(), longRun(), lostLongs(), steps(), stepsAndClock(), shortLoops(), trapOverVector(), pushIntoTarget();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

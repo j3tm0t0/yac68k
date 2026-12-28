@@ -10105,3 +10105,8 @@
 - (uintptr_t)q - (uintptr_t)(r.host + (v & 0xffff)) + 7 < 11 ||
 +
 @ m68030/blocks_test
+
+[68030 blocks: step() is not noticed when the clock is set back after it]
+- core()->clockSet();
++
+@ m68030/blocks_test

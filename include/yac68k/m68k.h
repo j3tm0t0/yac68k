@@ -1113,6 +1113,10 @@ public:
         if (page < 0 || blocks_->changes >= BlockHead::MOST) blocks_->changes = BlockHead::ALL;
         else blocks_->changed[blocks_->changes++] = (uint16_t)page;
     }
+    // The blocks see by the clock that step() was called since the last run(): not if it is set back
+    void clockSet() {
+        if (blocks_) blocks_->cacheChanged = true;
+    }
     BlockHead* blocks_ = nullptr;
     bool setBlockMemory(void* memory, size_t size, size_t least);
     static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()
@@ -1386,6 +1390,7 @@ public:
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
         if (core()->is060(core()->model_)) core()->moveTiming060(c - core()->cycles_);
         core()->cycles_ = c;
+        core()->clockSet();
     }
     bool halted() const { return core()->halted_; }
     bool stopped() const { return core()->stopped_; }

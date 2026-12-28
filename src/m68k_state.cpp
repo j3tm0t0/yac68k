@@ -480,6 +480,7 @@ void CpuCore::assignState(const CpuState& s) {
     tflag_ = s.tflag;
     imask_ = s.imask;
     cycles_ = s.cycles;
+    clockSet();
     ipl_ = s.ipl;
     lastIpl_ = s.lastIpl;
     nmiPending_ = s.nmiPending;
