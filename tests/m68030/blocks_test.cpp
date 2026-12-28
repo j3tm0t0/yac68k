@@ -678,7 +678,14 @@ void longRun() {
         {0x4ed3, 0x4e71}, // jmp (a3): the next instruction
         {0x2612, 0x2682}, // move.l (a2),d3; move.l d2,(a3): at 4n + 2, two cycles each
     };
-    for (uint32_t n = 0; n < 3 * sizeof kKinds / sizeof *kKinds; n++) {
+    // Loops inside one block, through near() and bra() only
+    static const uint16_t kShort[][4] = {
+        {0x5381, 0x66fc, 0x4e71, 0x4e71}, // subq.l #1,d1; bne.b
+        {0x51c9, 0xfffe, 0x4e71, 0x4e71}, // dbf d1 to itself
+        {0x5381, 0x6002, 0x4e71, 0x66f8}, // subq.l #1,d1; bra.b to the bne.b behind the nop
+    };
+    const uint32_t kinds = 3 * sizeof kKinds / sizeof *kKinds;
+    for (uint32_t n = 0; n < kinds + sizeof kShort / sizeof *kShort; n++) {
         const uint32_t kind = n / 3, length = n % 3 == 0 ? 3 : n % 3 == 1 ? 14 : 40;
         Machine& m = machines[0];
         m.fresh(memory, sizeof memory);
@@ -686,7 +693,9 @@ void longRun() {
         Words c = {m, CODE};
         c.w(0x323c).w(0x3fff); // move.w #$3fff,d1
         const uint32_t top = c.p;
-        for (uint32_t i = 0; i < length; i++) {
+        if (n >= kinds) c.w(0x323c).w(0x0fff); // move.w #$fff,d1
+        for (uint32_t i = 0; n >= kinds && i < 4; i++) c.w(kShort[n - kinds][i]);
+        for (uint32_t i = 0; n < kinds && i < length; i++) {
             if (kind == 7) c.w(0x47fa).w(4).w(0x4ed3); // lea *+6,a3; jmp (a3)
             else
                 c.w(kKinds[kind][i & 1]);
