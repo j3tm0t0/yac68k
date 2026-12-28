@@ -978,7 +978,7 @@ void splitMemory() {
                 Words v = {m, at + 0x40}, c = {m, at + CODE}, t = {m, at + to};
                 for (int i = 0; i < 48; i++) v.w(0).w(to);
                 c.w(0x2e4d).w(0x2038).w(0x80).w(0x4e40);      // movea.l a5,sp; move.l $80.w,d0: into the cache; trap #0
-                c.w(0x487a).w(4).w(0x4e75).w(0x5284);         // pea *+4; rts: to the addq.l, or to what is read there
+                c.w(0x487a).w(4).w(0x4e75).w(0x5284);         // pea *+6; rts: to the addq.l, or to what is read there
                 c.w(0x48e7).w(0x7000).w(0x4cdf).w(0x0060);    // movem.l d1-d3,-(sp); movem.l (sp)+,d5-d6
                 c.w(0x4e56).w(0xfffc).w(0x4e5e);              // link a6,#-4; unlk a6
                 c.w(0x2f41).w(4).w(0x5285).w(0x4ef8).w(CODE); // move.l d1,4(sp); addq.l #1,d5; jmp
