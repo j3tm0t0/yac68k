@@ -9718,6 +9718,26 @@
 + updateTranslate060();
 @ m68060/branch_cache_test
 
+[FMOVECR: the ROM has all of log10(2) and e]
+- const bool below = offset == 0x0b || offset == 0x0c;
++ const bool below = false;
+@ fpu_arith_test
+
+[FMOVECR: log10(e) in the ROM is inexact]
+- below ? 1 : offset == 0x0e ? 0 : k.low
++ below ? 1 : k.low
+@ fpu_arith_test
+
+[FMOVECR: no INEX2 for bits beyond extended precision]
+- if (m.lo || mant != m.hi) c.exc |= kInex2;
++ if (mant != m.hi) c.exc |= kInex2;
+@ fpu_arith_test
+
+[FMOVECR: no INEX2 for bits beyond the precision]
+- if (m.lo || mant != m.hi) c.exc |= kInex2;
++ if (m.lo) c.exc |= kInex2;
+@ fpu_arith_test
+
 [68030 speed: a misaligned read in a fast page is one bus cycle]
 - if (FAST && MODEL < 4 && one && extMem_) {
 + if (FAST && MODEL < 4 && extMem_) {
@@ -9821,3 +9841,8 @@
 - if (!(fill && (cacr_ & CACR_IBE) && cache >> 2 == 2)) {
 + {
 @ m68030/host_cycle_test
+
+[68030 speed: the short data cache read ignores an ATC entry with B]
+- <= 4) && !busLocked_ && !atcBad_) {
++ <= 4) && !busLocked_) {
+@ m68030/dcache_test

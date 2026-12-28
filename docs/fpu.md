@@ -473,7 +473,9 @@ FADD (51 clocks in UM Table 8-2).
 ## Where the manuals contradict each other or say nothing
 
 These choices hold until results from real hardware show otherwise. Each has its own test, in `testChoices()` in
-`tests/fpu_arith_test.cpp`, in `tests/fpu_test.cpp`, or, for the peripheral, in `tests/mc68881_test.cpp`.
+`tests/fpu_arith_test.cpp`, in `tests/fpu_test.cpp`, or, for the peripheral, in `tests/mc68881_test.cpp`. The constants
+of FMOVECR and their exceptions are no choices any more: they were measured on an MC68882, and `testMeasuredConstants()`
+in `tests/fpu_arith_test.cpp` has the 50 results that do not follow from the manuals.
 
 | Subject | The manuals | Chosen |
 | --- | --- | --- |
@@ -497,9 +499,9 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Results of FSGLMUL and FSGLDIV below the normalized numbers | UM 4-15: extended precision mantissa; UM 6-11: rounded to the selected precision | rounded as extended precision |
 | Largest number after an overflow of FSGLMUL or FSGLDIV | "largest magnitude number", with an extended precision exponent (UM 6-9) | that of extended precision, with a mantissa of 64 ones |
 | Equation of the condition UGE | UM 4-10 and PRM Table 3-23 print "NAN or Z or N", which is ULE; the equation of NLT has "not N" | NAN or Z or not N |
-| Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | the exact constant, rounded once with the selected mode and precision; INEX2 if that is inexact, also in extended precision |
-| OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | set |
-| Undefined offsets of FMOVECR | reserved, "may be different on various mask sets" (UM 4-71); PRM 5-84: 0.0 in the software for the MC68040 | 0.0 |
+| Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | as measured on an MC68882: the exact constant, rounded once with the selected mode and precision, INEX2 if that is inexact, also in extended precision; but $0B (log10(2)) and $0C (e) are rounded down to nearest in extended precision, and $0E (log10(e)) is exact there |
+| OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | cleared; the mantissa is rounded to the precision, the exponent stays (measured on an MC68882) |
+| Undefined offsets of FMOVECR | reserved, "may be different on various mask sets" (UM 4-71); PRM 5-84: 0.0 in the software for the MC68040 | 0.0 (the measured MC68882 gives other values) |
 | k-factor up to 0 that asks for more than 17 digits | not stated | 17 digits, OPERR not set |
 | k-factor up to 0, and the number is smaller than the last digit asked for | not stated | rounded there as well, to 0 or 1 unit |
 | k-factor above 17 for zero, infinity or a NAN | "set if the k-factor > +17" (UM 4-65), no exception named | OPERR set |
@@ -575,7 +577,8 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 | Command words, responses, dialogs, frames, exceptions, condition codes | tables written from the manuals |
 | Execution times | the tables of UM section 8 and the example of Table 8-5 |
 | The common operations, operand types and exceptions together with a 68020 or 68030 | Motorola's `ftest` for the MC68060, with a list of the results that differ |
-| The choices in the table above | nothing but the manuals: tests only keep them as they are |
+| FMOVECR with the offsets that the manual defines | results of a real MC68882, in every rounding mode and precision |
+| The other choices in the table above | nothing but the manuals: tests only keep them as they are |
 
-No real MC68881 or MC68882 was used. All lines and branches of the FPU are covered by the unit tests, and every
+Nothing but FMOVECR was compared with a real MC68881 or MC68882. All lines and branches of the FPU are covered by the unit tests, and every
 operation is executed with every format and every register as its source.

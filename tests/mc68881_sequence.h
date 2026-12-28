@@ -132,7 +132,7 @@ private:
 };
 
 const uint32_t kSteps = 5000;
-const uint64_t kChecksum = 0xe6bdb95c970ae20bULL, kChecksum82 = 0xddc58ccd5fc24333ULL;
+const uint64_t kChecksum = 0x28b808f88bc242d9ULL, kChecksum82 = 0xf79dcfeddec44488ULL;
 
 inline uint64_t checksum(uint32_t steps, m68k::FpuModel model) {
     m68k::Mc68881 device(model);

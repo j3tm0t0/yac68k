@@ -242,6 +242,9 @@ cd build && ctest
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
   with and without FD, flush and load the ATC, use more pages than it holds, switch the caches, reset, and change the
   fast pages, bus classes and extension block, also in a Bus callback. A quarter of them also runs without fast pages
+- `m68030_host_cycle_test` (with `YAC68K_WITH_68030`): random programs with bus classes on two machines, with fast pages
+  and through the Bus: after each short `run()` the same registers and clocks, then the same caches, at the end the same
+  memory. On the 68030 (with and without translation), 68EC030, 68020 and 68EC020
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
@@ -426,7 +429,8 @@ cd build && ctest
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
   them, multiples of pi/4, 1 for the logarithms, the ends of the range, denormalized numbers. Every result must be equal
-  to MPFR's. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
+  to MPFR's; for the constants of FMOVECR that are not the rounded exact number on a real MC68882 (`$0B`, `$0C` and
+  `$0E` in extended precision), to MPFR's rounded as the chip has them. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
   [fpu.md](fpu.md#transcendental-functions)), that operand is recorded as a known case with its reason; the comparison
   is not loosened. There is none so far. The forms of the MC68040 that round to single or double precision
   whatever FPCR says are compared too. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.

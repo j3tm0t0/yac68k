@@ -10,8 +10,15 @@ the changes listed under "Unreleased".
 ## Unreleased
 
 - 68020 and 68030 with an extension block (`Cpu::setExtension()`): a bus cycle in a fast page of the first 16 MB takes a
-  shorter way if its bus class is a 32-bit port or has no port width, and with the 68030's caches on so do their hits and
-  fills. The bus cycles and the clocks are the same. On a Cortex-A76 three programs on the 68030 run 8 to 33% faster (#328).
+  shorter way if its bus class is a 32-bit port or has no port width. Data cache hits and the fills of both caches of the
+  68030 take one too, also without the block. While TC.E is set only data cache hits do. The bus cycles and the clocks
+  are the same. On a Cortex-A76 three programs on the 68030 run 8 to 33% faster (#328).
+
+### Emulated behaviour
+
+- MC68881 and MC68882, FMOVECR as measured on a real MC68882: 10^64 and larger constants in single precision, and 10^512 and
+  larger in double precision, keep their exponent with the mantissa rounded, and set INEX2 but not OVFL. In extended
+  precision, log10(2) and e rounded to nearest are one unit in the last place lower, and log10(e) is exact, without INEX2 (#330).
 
 ## 1.3.0 (2026-12-28)
 
