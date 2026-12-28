@@ -10039,7 +10039,7 @@
 @ m68030/blocks_test
 
 [68030 blocks: what step() has fetched since the last run() is not noticed]
-- if (c->cycles_ != b->leftAt_) b->gen_++;
+- if (c->cycles_ != b->leftAt_) b->newGen();
 +
 @ m68030/blocks_test
 
