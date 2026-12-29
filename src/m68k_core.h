@@ -341,6 +341,7 @@ public:
     void busCycle030(int waits, bool write);
     void noteRead030(int waits);
     void hitRead030();
+    void twoHits030(uint8_t hits);
     void walkTime030(int what);
     void walkAbort030();
     void begin030();

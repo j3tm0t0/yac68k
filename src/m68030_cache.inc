@@ -141,6 +141,7 @@ bool Core<MODEL>::burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc,
 
 // An operand of size bytes (1 to 4) at addr: one access per long word that it touches
 template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int fc, bool fast) {
+    const uint8_t hits = t020_.hits030;
     uint32_t v = 0, held = 0;
     bool kept = false;    // a burst cycle that CIIN kept out of the cache read the rest: no other cycle (UM30 6-19)
     bool noCbreq = false; // CIIN on the first part ended the burst request: the rest is read without CBREQ (6-19)
@@ -160,6 +161,7 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
         addr += (uint32_t)n;
         size -= n;
     }
+    twoHits030(hits);
     return v;
 }
 

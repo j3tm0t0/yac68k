@@ -30,6 +30,12 @@ the changes listed under "Unreleased".
   ARM Cortex-M3, if its linker removes unused sections ([Memory](docs/platforms.md#memory), #340).
 - 68060 with that memory: with GCC 14.2 and `-fsanitize=undefined` it no longer crashes (a fault of the compiler, #349).
 
+### Emulated behaviour
+
+- 68030: an operand on two long words that are both in the data cache takes 1 clock more, for the second look-up, as measured on
+  a real MC68030 with MOVE.L (d16,An),Dn. The manual gives no time for it. The same clock for most other reads is an
+  inference; RTE, vectors and bit fields in 5 bytes take none ([README](README.md#the-68030-beside-a-real-one), #353).
+
 ## 1.4.0 (2026-12-29)
 
 The 68030 gets faster, most of all with memory that the program gives it, and some
