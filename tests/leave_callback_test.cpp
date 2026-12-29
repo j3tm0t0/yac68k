@@ -720,6 +720,77 @@ void repeated(Model model) {
     rig->second(c);
 }
 
+// Goes on at SAFE, with other words there; each call is one step()
+bool goOn(Rig& rig, const std::vector<uint16_t>& code) {
+    rig.words(SAFE, code);
+    (void)rig.cpu.cacheSnoopWrite(0, 0xffffffff);
+    m68k::Registers r;
+    rig.cpu.getRegisters(r);
+    r.pc = SAFE;
+    r.sr = 0x2000;
+    r.ssp = SSP;
+    r.a[0] = r.a[1] = DATA;
+    r.prefetch[0] = code[0];
+    r.prefetch[1] = code[1];
+    rig.cpu.setRegisters(r);
+    return !rig.cpu.halted();
+}
+
+// A table search of the 68040 or 68060 that was left: bus cycles after it are not timed as those of a search
+void searchLeft(Model model) {
+    const Program move = {"the clocks after a table search", M46, TABLES_ON, {0x2010, 0x2280}};
+    uint64_t usualClocks = 0;
+    for (unsigned at = 0; at < 40; at++) { // 0: nothing leaves
+        const Case c = {model, &move, STEP, OPERAND, false, at};
+        std::unique_ptr<Rig> rig(new Rig);
+        if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+        rig->mem.leaveAt = at;
+        rig->mem.counting = true;
+        (void)rig->leaves(c);
+        rig->mem.counting = false;
+        bool ready = true;
+#ifdef YAC68K_WITH_68040
+        if (group(model) == 4) ready = rig->cpu.setMmu040Registers(m68k::Mmu040Registers());
+#endif
+#ifdef YAC68K_WITH_68060
+        if (group(model) == 6) ready = rig->cpu.setMmu060Registers(m68k::Mmu060Registers());
+#endif
+        if (!ready || !goOn(*rig, {0x4e71, 0x4e71, 0x4e71, 0x2010, 0x2280, 0x2010, 0x2280, 0x4e71, 0x4e71, 0x4e71}))
+            return failure(c, "it cannot go on");
+        for (int i = 0; i < 2; i++) (void)rig->cpu.step();
+        const uint64_t before = rig->cpu.cycles();
+        for (int i = 0; i < 6; i++) (void)rig->cpu.step();
+        const uint64_t clocks = rig->cpu.cycles() - before;
+        if (!at) usualClocks = clocks;
+        if (clocks != usualClocks) failure(c, "other clocks", (unsigned long)clocks);
+        runs++;
+    }
+}
+
+// LOCK of the 68060 with L and LE in the BUSCR: the next write ends it, whatever was left in it
+void lockLeft(Model model) {
+    // MOVEC D5,BUSCR; MOVE.L D0,(A0); MOVE.L D0,1(A1); BFINS D0,2(A0){7:32}
+    const Program lock = {"L and LE", M6, 0, {0x4e7b, 0x5008, 0x2080, 0x2340, 0x0001, 0xefe8, 0x01c0, 0x0002}};
+    for (unsigned at = 1; at < 40; at++) {
+        const Case c = {model, &lock, STEP, OPERAND_WRITE, false, at};
+        std::unique_ptr<Rig> rig(new Rig);
+        if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+        m68k::Registers r;
+        rig->cpu.getRegisters(r);
+        r.d[5] = 0xa0000000;
+        rig->cpu.setRegisters(r);
+        rig->mem.leaveAt = at;
+        rig->mem.counting = true;
+        (void)rig->leaves(c);
+        rig->mem.counting = false;
+        if (!goOn(*rig, {0x2280, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71})) return failure(c, "it cannot go on");
+        (void)rig->cpu.step();
+        if (rig->mem.locked) failure(c, "the bus is still locked");
+        if (rig->mem.twice) failure(c, "busLock() with the state that it has");
+        runs++;
+    }
+}
+
 // What runs without arguments. step() with everything that comes after; the other ways with what they do differently
 bool usual(Model model, int way, int after, bool throws) {
     const bool first = model == Model::M68000 || model == Model::M68010 || model == Model::M68020 ||
@@ -742,6 +813,8 @@ int main(int argc, char** argv) {
         if (!m68k::Cpu::modelAvailable(model) || !arg(1, modelName(model))) continue;
         const int g = group(model);
         if (g >= 1 && g <= 3 && argc == 1) repeated(model);
+        if (g >= 4 && argc == 1 && paged(model)) searchLeft(model);
+        if (g == 6 && argc == 1) lockLeft(model);
         for (const Program& p : programs()) {
             if (!(p.models & (g == 6 ? M6 : 1u << g)) || !arg(2, p.name)) continue;
             if ((p.flags & TABLES_ON) && !paged(model)) continue;

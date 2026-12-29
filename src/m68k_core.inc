@@ -788,6 +788,7 @@ template <int MODEL> void Core<MODEL>::leftUnit() {
         opLock_ = 0xffff;
     }
     if (HAS_COP) copTraceTake_ = false;
+    if (MODEL == 6) lockHeld060_ = false; // (a lock of BUSCR goes on, as between any two instructions)
     if (MODEL >= 4 && writeFaults_) {
         writeFaults_ = 0;
         updateSlow040();

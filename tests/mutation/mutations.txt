@@ -10545,7 +10545,7 @@
 [Leaving a callback: the next bus error goes back to a table search]
 - inWalk_ = inSnoop_ = false;
 + inSnoop_ = false;
-= equivalent: a search has the bus lock from its first access on, so leftUnit() calls endBusLock(), which clears inWalk_ too
+@ leave_callback_test
 
 [Leaving a callback: the next bus error goes back to a cache fill]
 - if (MODEL == 3) inFill_ = false;
@@ -10597,6 +10597,12 @@
 - updateSlow040();
 - }
 
+@ leave_callback_test
+
+[Leaving a callback: 68060: LE does not end the lock of BUSCR]
+- if (MODEL == 6) lockHeld060_ = false;
+- if (MODEL >= 4 && writeFaults_) {
++ if (MODEL >= 4 && writeFaults_) {
 @ leave_callback_test
 
 [Leaving a callback: the bus stays locked]

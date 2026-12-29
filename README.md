@@ -2344,7 +2344,7 @@ A Bus callback can also leave the call that it is in (`step()`, `run()`, `reset(
   others are not, and the same is true of exception processing. What the emulated program does after that is not defined.
 - The host is safe. You can call `step()`, `run()` or `reset()` again. Each begins with no access, exception processing or
   table search in progress, so a bus error or an interrupt in it is handled as usual, and it calls `busLock(false)` first
-  if the bus was still locked.
+  if the bus was still locked. Only a lock that the program holds with BUSCR (68060) goes on, except in `reset()`.
 - To go on from a defined state, call `reset()`, or load one that was saved before the call that was left: `loadState()`,
   with the functions for the caches, the MMU and the FPU if the model has them. `setRegisters()` sets the registers only.
 - `endRun()` between leaving `run()` and the next `run()` is not ignored: `step()` then returns 0 without executing
