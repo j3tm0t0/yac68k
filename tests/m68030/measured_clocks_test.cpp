@@ -33,11 +33,16 @@ public:
     uint64_t end = 0;  // the clock at the write to END
     int program = 0;   // reads of the code
     int dataReads = 0; // the others
+    uint32_t fail = 0; // a bus error at the next read of this address
 
     Computer() : cpu(this), fpu(m68k::FpuModel::MC68882) {}
 
     uint32_t read(uint32_t a, int size) {
         (a >= CODE && a < DATA ? program : dataReads)++;
+        if (fail && a == fail) {
+            fail = 0;
+            cpu.busError(a, false, 5);
+        }
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | ram[(a + (uint32_t)i) % sizeof ram];
         return v;
@@ -240,6 +245,49 @@ int64_t exceptionClocks(Computer& c, uint32_t vbr, bool interrupt) {
     return clocks;
 }
 
+// The clocks of the RTE that ends MOVEM.L (A0),D1-D4 (or FMOVEM.X (A0),FP0-FP1) after a bus error at its first read,
+// whose handler has read all of the operand into the data cache
+int64_t rerunClocks(Computer& c, bool fpu, uint32_t offset) {
+    const uint32_t HANDLER = 0x2000;
+    memset(ram, 0, sizeof ram);
+    const uint16_t code[] = {(uint16_t)(fpu ? 0xf210 : 0x4cd0), (uint16_t)(fpu ? 0xd0c0 : 0x001e), 0x4e71, 0x4e71};
+    const uint16_t handler[] = {0x4cd1, 0x3cff, RTE, 0x4e71}; // MOVEM.L (A1),D0-D7/A2-A5
+    for (uint32_t i = 0; i < 4; i++) {
+        ram[CODE + 2 * i] = (uint8_t)(code[i] >> 8);
+        ram[CODE + 2 * i + 1] = (uint8_t)code[i];
+        ram[HANDLER + 2 * i] = (uint8_t)(handler[i] >> 8);
+        ram[HANDLER + 2 * i + 1] = (uint8_t)handler[i];
+    }
+    ram[2 * 4 + 2] = HANDLER >> 8;
+    bool ok = c.cpu.setModel(m68k::Model::M68030);
+    for (int page = 0; page < 2; page++) c.cpu.setFastPage(true, page, nullptr, nullptr);
+    m68k::ControlRegisters control;
+    c.cpu.getControlRegisters(control);
+    control.vbr = 0;
+    control.cacr = 0x2101 | 0x0808;
+    ok = c.cpu.setControlRegisters(control) && ok;
+    m68k::Registers r = m68k::Registers();
+    r.ssp = STACK;
+    r.sr = 0x2000;
+    r.pc = CODE;
+    r.a[0] = DATA + offset;
+    r.a[1] = DATA;
+    r.prefetch[0] = code[0];
+    r.prefetch[1] = code[1];
+    c.cpu.setRegisters(r);
+    c.fail = DATA;
+    for (int i = 0; i < 8 && c.cpu.pc() != HANDLER; i++) c.cpu.step(); // with the bus error
+    ok = ok && !c.fail && c.cpu.pc() == HANDLER;
+    c.cpu.step();
+    const int reads = c.dataReads;
+    const int64_t clocks = c.cpu.step(); // RTE
+    if (!ok || c.dataReads != reads || c.cpu.pc() != CODE + 4) {
+        printf("  the bus error of %s did not run (offset %u)\n", fpu ? "FMOVEM" : "MOVEM", (unsigned)offset);
+        failures++;
+    }
+    return clocks;
+}
+
 } // namespace
 
 int main() {
@@ -304,6 +352,16 @@ int main() {
             failures++;
             printf("  %s, the vector on two long words: got %d, want %d\n", interrupt ? "interrupt" : "TRAP #0", (int)two,
                    (int)one);
+        }
+    }
+    // An instruction that RTE runs again after a bus error takes the clock, for each of its registers or long words
+    for (int fpu = 0; fpu < 2; fpu++) {
+        static Computer c;
+        const int64_t one = rerunClocks(c, fpu != 0, 0), two = rerunClocks(c, fpu != 0, 2);
+        runs++;
+        if (two != one + (fpu ? 6 : 4)) {
+            failures++;
+            printf("  RTE runs %s again: aligned %d, misaligned %d\n", fpu ? "FMOVEM" : "MOVEM", (int)one, (int)two);
         }
     }
     // The FPU, with 1.5 in all registers, from register to register (assumed). manual: the total of UM81 Table 8-3, which

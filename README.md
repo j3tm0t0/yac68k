@@ -1065,7 +1065,7 @@ instruction (or the processing of an interrupt or a trace) when it ends, by the 
 5. 2 clocks for each data bus cycle beyond the rows' reads and writes: a misaligned operand, a narrow port, the rest
    of a long word that the data cache fills. If both parts of a misaligned operand hit, 1 clock for the second look-up (not
    in the manual, see [below](#the-68030-beside-a-real-one)). It is added at once, outside the cache case time, the head
-   and the tail, so it never overlaps: a choice, as the measured loop cannot tell.
+   and the tail, so it never overlaps with the instructions beside it: a choice, as the measured loop cannot tell.
 6. An instruction takes 0 clocks or more; `cycles()` never goes back.
 
 The bus: an asynchronous cycle (a bus class with `termination` 0, the default, DSACKx) takes at least 3 clocks (UM30
@@ -1149,12 +1149,14 @@ one line or in two. Only MOVE.L (d16,An),Dn was measured. The rest is an inferen
 - Operands of the FPU take it for each of their long words: FMOVE.S 1 clock, FMOVE.D 2, FMOVE.X 3, FMOVEM 3 for each FP
   register and 1 for each control register. Where the CPU then waits for the FPU, the clock is part of that wait and does
   not show: one FMOVE.L (A0),FP1 after the other, or FMOVE.W or FADD.D, take the same time from any address.
-- RTE, and the vector of an exception or interrupt, take none. Their rows count the reads of the whole frame and the vector,
-  and yac68k reads a frame in other parts than the chip.
+- RTE, and the vector of an exception or interrupt, take none. Their rows count the reads of the whole frame and
+  the vector, and yac68k reads a frame in other parts than the chip. (An instruction that RTE runs again after a bus
+  error takes it.)
 - A bit field in 5 bytes takes none. It has rows of its own, with both reads.
 - If one of the two misses, its bus cycle counts as before, and nothing for the look-up. With bus cycles of 2 clocks, a
-  read whose first part hits and whose second misses is then one clock faster (4) than one that hits twice (5). From 3
-  clocks on it is not. Only a measurement can settle this.
+  MOVE.L (An),Dn whose first part hits and whose second misses is then one clock faster (4) than one that hits twice (5).
+  From 3 clocks on it is not, but MOVEM can be, as its row has up to 2 wait states of each register's cycle. Only a
+  measurement can settle this.
 
 Where they differ, the core stays as it is:
 

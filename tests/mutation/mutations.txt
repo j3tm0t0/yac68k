@@ -10540,6 +10540,20 @@
 + t.exc < 0
 @ m68030/measured_clocks_test
 
+[68030: an instruction that RTE runs again takes no clock for a second look-up]
+- t020_.op = op; // (twoHits030())
+- handlers_[index_[op]](this, op);
+- traced = (startSr & 0xc000) && !noTrace_ && traced020();
++ handlers_[index_[op]](this, op);
++ traced = (startSr & 0xc000) && !noTrace_ && traced020();
+@ m68030/measured_clocks_test
+
+[68030: a coprocessor instruction that RTE goes on with takes no clock for a second look-up]
+- t020_.op = copOp_;
+- traced = copContinue();
++ traced = copContinue();
+@ m68030/measured_clocks_test
+
 [68030: the vector of a trap takes the clock of a misaligned operand]
 - t.exc < 0 && t.row < 0) cycles_ += 1;
 + t.row < 0) cycles_ += 1;

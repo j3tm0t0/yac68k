@@ -1054,11 +1054,13 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     bool traced;
     if (kind == 7) {
         saveRteTiming020(rerunDepth_ - 1);
+        t020_.op = copOp_;
         traced = copContinue();
         copHandlerDid_ = copResend_ = false;
     } else {
         beginInstr020(op);
         saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
+        t020_.op = op; // (twoHits030())
         handlers_[index_[op]](this, op);
         traced = (startSr & 0xc000) && !noTrace_ && traced020(); // traced as it was at its start
     }
