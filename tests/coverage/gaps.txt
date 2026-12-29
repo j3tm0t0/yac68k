@@ -90,7 +90,7 @@ all src/m68030_blocks.inc never-true@031 1 if (b8 == 0xff || !k.have(a + 1)) ret
 # Blocks030::times(): whether the rows of the timing tables have a form that a block can use. All rows of the instructions
 # that decode() finds do; with another table the instruction would go through the core. `return false` is the line of the
 # condition with reads30() and writes30().
-all src/m68030_blocks.inc line 3 return false;
+all src/m68030_blocks.inc line 4 return false;
 all src/m68030_blocks.inc never-false@090 1 if (mask > 3 || (d.kind == PLAIN ? fetches < 1 : fetches != 1 && fetches != 2 && fetches != 4)) return false;
 all src/m68030_blocks.inc never-true@013 1 if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;
 all src/m68030_blocks.inc never-true@026 1 if (extra < 0 || h > 100 || sum - h - (d.kind == READS ? hop : over) < 0 || sum + extra > 200) return false;

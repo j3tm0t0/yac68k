@@ -875,7 +875,8 @@ void everyOpcode() {
     twoMachines(0);
     bool running = false;
     for (uint32_t n = 0; n < 5 * 0x10000; n++) {
-        const uint32_t set = n >> 16;
+        // Mixed: behind many words for the core, one after the other, run() goes on without blocks
+        const uint32_t set = n >> 16, word = n * 0x9e35 & 0xffff;
         for (Machine& m : machines) {
             if (!running) {
                 Words v = {m, 0};
@@ -886,7 +887,7 @@ void everyOpcode() {
             Words h = {m, CODE}, c = {m, at};
             h.w(0x5287).w(0x4ef9).w((at + 8) >> 16).w((at + 8) & 0xffff); // addq.l #1,d7; jmp behind the instruction
             const uint16_t* const e = extensions[set & 1];
-            c.w(n & 0xffff).w(e[0]).w(e[1]).w(e[2]).w(0x5281).w(0x5282).w(0x5283).w(0x4ef9).w(at >> 16).w(at & 0xffff);
+            c.w(word).w(e[0]).w(e[1]).w(e[2]).w(0x5281).w(0x5282).w(0x5283).w(0x4ef9).w(at >> 16).w(at & 0xffff);
             m68k::ControlRegisters k;
             m.cpu->getControlRegisters(k);
             k.cacr = (n & 1 ? 0x0809 : 0) | (n & 2 ? 0x0900 : 0); // with the caches cleared
@@ -908,7 +909,7 @@ void everyOpcode() {
         }
         running = true;
         if (machines[0].hash != machines[1].hash) {
-            printf("instruction word %04x: differs (set %u)\n", n & 0xffff, set);
+            printf("instruction word %04x: differs (set %u)\n", word, set);
             failures++;
             return;
         }
@@ -1381,6 +1382,24 @@ void sharedWord() {
         return;
     }
 }
+// MOVEC to and from each control register that the blocks do themselves
+void controlRegisters() {
+    twoMachines(0);
+    for (Machine& m : machines) {
+        static const uint16_t kCodes[] = {0x000, 0x001, 0x800, 0x801, 0x802};
+        Words c = {m, CODE};
+        for (uint32_t i = 0; i < 5; i++) {
+            c.w(0x5a80).w(0x4e7b).w(kCodes[i]);                           // addq.l #5,d0; movec d0,the register
+            c.w(0x4e7a).w((i + 1) << 12 | kCodes[i]).w(0xdc80 | (i + 1)); // movec the register,d1 to d5; add.l it,d6
+        }
+        c.w(0x4e7a).w(0x7002).w(0x4ef8).w(CODE); // movec cacr,d7; jmp
+        enter(m, CODE);
+        for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(3 + 11 * i)), m.seen();
+    }
+    if (machines[0].hash == machines[1].hash) return;
+    printf("MOVEC: differs\n");
+    failures++;
+}
 // Rows of instructions that go through the core: after some of them it goes on alone for a while. Meanwhile it takes lines
 // of the instruction cache from a routine whose block was right before, or writes into that routine
 void coreAlone() {
@@ -1623,7 +1642,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall(), coreAlone();
+            leaveCall(), coreAlone(), controlRegisters();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
