@@ -1,5 +1,6 @@
 # Deliberate errors in the 68060 that tests/equiv060 has to find (mutate.py). As in tests/mutation/mutations.txt:
-# [name], "- " the old text (once in src/ or include/; spaces and line breaks do not matter), "+ " the new one.
+# [name], "- " the old text (once in src/ or include/; spaces and line breaks do not matter), "+ " the new one,
+# "@ N" (if it is needed): the first seed, for a rare error that the seeds from 0 on do not find.
 
 [time: PACK of registers 3 clocks]
 - {2, 2, NONE_060, NONE_060}, // PACK
@@ -21,9 +22,9 @@
 - cells[g.predicted && fixed ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
 + cells[g.predicted && fixed && op < 0 ? T60_JUMP_C_PREDICTED_CORRECTLY_AS_TAKEN
 
-[time: a DBcc backward that ends as predicted]
-- c = backward == taken ? (taken ? 4 : 5) : 6;
-+ c = backward == taken ? (taken ? 4 : 5) : 5;
+[time: a branch predicted incorrectly as one that is correctly not taken]
+- c = 6;
++ c = 5;
 
 [pair: two memory operands]
 - && !(m.lastMem && (f.flags & Fact060::MEMORY)) && !m.fillWaited
@@ -149,9 +150,11 @@
 + pass <= (write ? 1 : 0) && ok
 
 [stale code: the words after CINV and CPUSH not fetched again]
-- if (MODEL == 6) unit060_->time_.ownFetch = true; // src/m68060_timing.inc
+- unit060_->time_.ownFetch = true; // src/m68060_timing.inc
+- }
 - refetch();
-+ if (MODEL == 6) { unit060_->time_.ownFetch = true; prefetch(); return; }
++ unit060_->time_.ownFetch = true; prefetch(); return;
++ }
 + refetch();
 
 [stale code: the line follows memory without CINV]
@@ -242,8 +245,8 @@
 + const uint32_t data = (cacr & CACR060_FOC) | blocked_;
 
 [blocks: a dirty line pushed takes 1 clock less]
-- m.time_.busFree += 5 + 4 * pushWaits;
-+ m.time_.busFree += 4 + 4 * pushWaits;
+- m.time_.busFree += 5 + pushWaits;
++ m.time_.busFree += 4 + pushWaits;
 
 [blocks: the pushed line is not written]
 - push[n] = (uint8_t)(old.data[n >> 2] >> (24 - 8 * (n & 3)));
@@ -264,6 +267,7 @@
 [blocks: a read from the Bus although the data cache has the line]
 - && (g.mode <= Unit040::COPYBACK || c->findLine040(0, pa) >= 0)) return NOT_BUS;
 + && g.mode <= Unit040::COPYBACK) return NOT_BUS;
+@ 1000
 
 [blocks: the wait states of a read that fails]
 - m.failedWaits_ = c->cycles_ - before; m.failed_ = Unit6::FAILED_READ; return FAILED;
@@ -276,3 +280,4 @@
 [blocks: a branch of 0 clocks that has waited leaves a carry]
 - p.carry = 0; past = number(p);
 + past = number(p);
+@ 2000

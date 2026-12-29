@@ -1149,9 +1149,11 @@ one line or in two. Only MOVE.L (d16,An),Dn was measured. The rest is an inferen
 - Operands of the FPU take it for each of their long words: FMOVE.S 1 clock, FMOVE.D 2, FMOVE.X 3, FMOVEM 3 for each FP
   register and 1 for each control register. Where the CPU then waits for the FPU, the clock is part of that wait and does
   not show: one FMOVE.L (A0),FP1 after the other, or FMOVE.W or FADD.D, take the same time from any address.
-- RTE, and the vector of an exception or interrupt, take none. Their rows count the reads of the whole frame and
-  the vector, and yac68k reads a frame in other parts than the chip. (An instruction that RTE runs again after a bus
-  error takes it.)
+  With enough integer instructions after each of them it shows.
+- RTE takes none. Its row counts the reads of the whole frame, and yac68k reads a frame in other parts than the chip. (An
+  instruction that RTE runs again after a bus error takes it.)
+- The vector of an exception or interrupt on two long words (VBR not a multiple of 4) takes none. The rows count one
+  read for it, as for any operand, and say nothing of a second look-up: a choice.
 - A bit field in 5 bytes takes none. It has rows of its own, with both reads.
 - If one of the two misses, its bus cycle counts as before, and nothing for the look-up. With bus cycles of 2 clocks, a
   MOVE.L (An),Dn whose first part hits and whose second misses is then one clock faster (4) than one that hits twice (5).
@@ -2425,7 +2427,7 @@ A Bus callback can also leave the call that it is in (`step()`, `run()`, `reset(
 - To go on from a defined state, call `reset()`, or load one that was saved before the call that was left: `loadState()`,
   with the functions for the caches, the MMU and the FPU if the model has them. `setRegisters()` sets the registers only.
 - `endRun()` between leaving `run()` and the next `run()` is not ignored: `step()` then executes nothing until
-  that `run()`.
+  that `run()`, one with `cycles` > 0. `reset()` ends that state too.
 
 A C++ exception does the same if it can pass the functions of the library. The library is built without exceptions, so
 that depends on the compiler: it works where there are unwind tables for such code too, by default on Windows (64 bits) and

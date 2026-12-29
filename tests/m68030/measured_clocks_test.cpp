@@ -82,7 +82,7 @@ private:
 
 struct Sequence {
     const char* name;
-    uint16_t words[6];
+    uint16_t words[10];
     int count;           // words
     double measured;     // 0: not measured
     int core;            // with bus cycles of 2 or 3 clocks
@@ -368,6 +368,41 @@ int main() {
         if (two != one + (fpu ? 6 : 4)) {
             failures++;
             printf("  RTE runs %s again: aligned %d, misaligned %d\n", fpu ? "FMOVEM" : "MOVEM", (int)one, (int)two);
+        }
+    }
+    // Operands of the FPU. In a run of the same instruction the CPU waits for the FPU, and the clock is in that wait;
+    // with integer instructions after each it shows
+    struct FromMemory {
+        const char* name;
+        uint16_t command;
+        int more[4]; // with MULU.L, from an address + 1, 2, 3 and 14
+    };
+    static const FromMemory fromMemory[] = {
+        {"FMOVE.L (A0),FP1", 0x4080, {1, 1, 1, 1}},
+        {"FMOVE.W (A0),FP1", 0x5080, {0, 0, 1, 0}},
+        {"FADD.D (A0),FP1", 0x54a2, {2, 2, 2, 2}},
+    };
+    static const uint32_t offsets[] = {1, 2, 3, 14};
+    for (const FromMemory& f : fromMemory) {
+        for (int way = STEP; way <= WITH_BLOCKS; way++) {
+            for (int mulu = 0; mulu < 2; mulu++) {
+                const auto clocks = [&](uint32_t offset) {
+                    static Computer c;
+                    Sequence s(f.name, {0xf210, f.command}, 0, 0, 0, offset);
+                    for (int i = 0; i < 4 * mulu; i++) s.words[s.count++] = 0x4c01, s.words[s.count++] = 0x2002;
+                    const uint64_t few = clocksOf(c, s, {0, 0}, (Way)way, 3);
+                    return (int64_t)(clocksOf(c, s, {0, 0}, (Way)way, 3 + PASSES) - few);
+                };
+                const int64_t aligned = clocks(0);
+                for (int i = 0; i < 4; i++) {
+                    const int64_t got = clocks(offsets[i]) - aligned, want = mulu * f.more[i] * COPIES * PASSES;
+                    runs++;
+                    if (got == want) continue;
+                    failures++;
+                    printf("  %s%s, address + %d, way %d: %d clocks more, want %d\n", f.name, mulu ? ", MULU.L" : "",
+                           (int)offsets[i], way, (int)got, (int)want);
+                }
+            }
         }
     }
     // The FPU, with 1.5 in all registers, from register to register (assumed). manual: the total of UM81 Table 8-3, which

@@ -1258,7 +1258,7 @@ public:
     // the next run() continues from there. Also works when busError() follows in the same callback. Outside run()
     // (in step(), reset() or between calls) it does nothing. Not for use from another thread. run() must return
     // normally: if a callback leaves it with longjmp or a C++ exception, the CPU still counts as inside run(), and an
-    // endRun() before the next run() makes step() execute nothing until then.
+    // endRun() after that makes step() execute nothing. The next run() with cycles > 0, or reset(), ends both.
     void endRun() {
         detail::CpuCore* c = core();
         if (c->running_) c->endRequest_ = c->attention_ = true;

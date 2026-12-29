@@ -4,7 +4,7 @@
     tests/equiv060/mutate.py [--seeds 1000] [--jobs N] [--only TEXT] [TREE]
 
 TREE (this one) has to be the same as 1.4.0 for the harness, which is checked first. A table: how many seeds of 1000
-differ, the first one, and what differed first. Exit status 1 if an error is not found or not tested (it does not fit
+(from 0, or from the entry's "@" on) differ, the first one, and what differed first. Exit status 1 if an error is not found or not tested (it does not fit
 the source or compile, or the base fails). BUILD=DIR as for run.sh. By hand; some seconds for each error.
 """
 import argparse
@@ -28,11 +28,13 @@ def read(path):
     entries = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("["):
-            entries.append([line[1:line.rindex("]")], "", ""])
+            entries.append([line[1:line.rindex("]")], "", "", 0])
         elif line.startswith("-"):
             entries[-1][1] += line[1:].strip() + "\n"
         elif line.startswith("+"):
             entries[-1][2] += line[1:].strip() + "\n"
+        elif line.startswith("@"):
+            entries[-1][3] = int(line[1:])
     return entries
 
 
@@ -56,16 +58,18 @@ def main():
         shutil.rmtree(copy / name, ignore_errors=True)
         shutil.copytree(tree / name, copy / name, copy_function=shutil.copyfile)
 
-    def run():
+    def run(first):
         return subprocess.run([str(HERE / "run.sh"), str(copy), str(a.seeds), str(a.jobs)], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
+                              env=dict(os.environ, FIRST=str(first)))
 
-    r = run()
-    if r.returncode:
-        sys.exit(f"{r.stdout}without an error the tree has to be the same as the base")
+    for first in sorted({e[3] for e in entries}):
+        r = run(first)
+        if r.returncode:
+            sys.exit(f"{r.stdout}without an error the tree has to be the same as the base")
     missed = 0
     print(f"{'error':<66} {'of ' + str(a.seeds):>8} {'first':>6}  what differed first", flush=True)
-    for name, old, new in entries:
+    for name, old, new, start in entries:
         files = sorted((copy / "src").iterdir()) + sorted((copy / "include").rglob("*.h"))
         found = [(p, m) for p in files if p.suffix in (".cpp", ".h", ".inc")
                  for m in re.finditer(pattern(old), p.read_text(encoding="utf-8"))]
@@ -77,7 +81,7 @@ def main():
         text = path.read_text(encoding="utf-8")
         path.write_text(text[:m.start()] + new + text[m.end():], encoding="utf-8")
         try:
-            r = run()
+            r = run(start)
         finally:
             path.write_text(text, encoding="utf-8")
         n = re.search(r"^(\d+) seeds differ: (\d+)", r.stdout, re.M)

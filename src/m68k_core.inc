@@ -803,6 +803,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
+    running_ = endRequest_ = false; // of a run() that a callback has left
     failedFetch_ = 0;
     failedFetchAtc_ = false;
     if (MODEL >= 1) endContinuation();
@@ -825,7 +826,10 @@ template <int MODEL> void Core<MODEL>::reset() {
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
     if (MODEL == 4) reset040(); // src/m68040_core.inc
-    if (MODEL == 6) reset060(); // src/m68060_core.inc
+    if (MODEL == 6) {
+        updateAttention(); // a busLock(false) in reset060() can leave
+        reset060();        // src/m68060_core.inc
+    }
     if (MODEL == 3) {
         // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
         // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
