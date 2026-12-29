@@ -736,6 +736,36 @@ bool goOn(Rig& rig, const std::vector<uint16_t>& code) {
     return !rig.cpu.halted();
 }
 
+// loadState() after a traced exception of a coprocessor that was left: no trace comes with a bus error of a fetch
+void traceLeft(Model model) {
+    const Program move = {"loadState() after an exception and trace", M23, COP_POST | TRACE, {0xf210, 0x4400}};
+    const Program nops = {"NOP", M23, 0, {0x4e71, 0x4e71, 0x4e71}};
+    std::unique_ptr<Rig> plain(new Rig);
+    const Case p = {model, &nops, STEP, FETCH, false, 0};
+    if (!plain->start(p, nullptr)) return failure(p, "the program cannot start");
+    for (unsigned at = 1; at < 120; at++) {
+        const Case c = {model, &move, STEP, FETCH, false, at};
+        std::unique_ptr<Rig> rig(new Rig);
+        if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+        rig->mem.leaveAt = at;
+        rig->mem.counting = true;
+        (void)rig->leaves(c);
+        rig->mem.counting = false;
+        rig->words(CODE, {0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71});
+        rig->mem.put(8, 4, SAFE);
+        rig->mem.after = FETCH;
+        if (!rig->cpu.loadState(plain->state)) return failure(c, "loadState() refused");
+        for (int i = 0; i < 20 && rig->cpu.pc() != SAFE; i++) (void)rig->cpu.step();
+        m68k::Registers r;
+        rig->cpu.getRegisters(r);
+        if (r.pc != SAFE) failure(c, "no bus error", r.pc);
+        else if (SSP - r.ssp > (rig->mem.get(r.ssp + 6, 2) >> 12 == 0xa ? 0x20u : 0x5cu)) {
+            failure(c, "two exceptions", SSP - r.ssp);
+        }
+        runs++;
+    }
+}
+
 // A table search of the 68040 or 68060 that was left: bus cycles after it are not timed as those of a search
 void searchLeft(Model model) {
     const Program move = {"the clocks after a table search", M46, TABLES_ON, {0x2010, 0x2280}};
@@ -767,28 +797,44 @@ void searchLeft(Model model) {
     }
 }
 
-// LOCK of the 68060 with L and LE in the BUSCR: the next write ends it, whatever was left in it
-void lockLeft(Model model) {
-    // MOVEC D5,BUSCR; MOVE.L D0,(A0); MOVE.L D0,1(A1); BFINS D0,2(A0){7:32}
-    const Program lock = {"L and LE", M6, 0, {0x4e7b, 0x5008, 0x2080, 0x2340, 0x0001, 0xefe8, 0x01c0, 0x0002}};
-    for (unsigned at = 1; at < 40; at++) {
+// LOCK of the 68060. With LE in the BUSCR the next write ends it, whatever was left in it. Without, it stays until L is
+// cleared, and TAS changes nothing; after L is cleared, TAS has its own lock
+void lockLeft(Model model, bool le) {
+#ifdef YAC68K_WITH_68060
+    // MOVEC D5,BUSCR; MOVE.L D0,(A0); MOVE.L D0,1(A1); BFINS D0,2(A0){7:32}; TAS (A0); MOVEC D6,BUSCR; TAS (A0)
+    const Program lock = {le ? "L and LE" : "L", M6, 0, {0x4e7b, 0x5008, 0x2080, 0x2340, 0x0001, 0xefe8, 0x01c0,
+                                                         0x0002, 0x4ad0, 0x4e7b, 0x6008, 0x4ad0}};
+    for (unsigned at = 1; at < 80; at++) {
         const Case c = {model, &lock, STEP, OPERAND_WRITE, false, at};
         std::unique_ptr<Rig> rig(new Rig);
         if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
         m68k::Registers r;
         rig->cpu.getRegisters(r);
-        r.d[5] = 0xa0000000;
+        r.d[5] = le ? 0xa0000000 : 0x80000000;
+        r.d[6] = 0;
         rig->cpu.setRegisters(r);
-        rig->mem.leaveAt = at;
-        rig->mem.counting = true;
+        Mem& mem = rig->mem;
+        mem.leaveAt = at;
+        mem.counting = true;
         (void)rig->leaves(c);
-        rig->mem.counting = false;
-        if (!goOn(*rig, {0x2280, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71})) return failure(c, "it cannot go on");
+        mem.counting = false;
+        const bool was = mem.locked;
+        m68k::Control060Registers control;
+        rig->cpu.getControl060Registers(control);
+        const bool holds = control.buscr >> 31;
+        // NOP; TAS (A0); MOVE.L D1,(A1)
+        if (!goOn(*rig, {0x4e71, 0x4ad0, 0x2280, 0x4e71, 0x4e71, 0x4e71})) return failure(c, "it cannot go on");
         (void)rig->cpu.step();
-        if (rig->mem.locked) failure(c, "the bus is still locked");
-        if (rig->mem.twice) failure(c, "busLock() with the state that it has");
+        if (holds && !le && mem.locked != was) failure(c, "the lock of BUSCR has changed");
+        if (!holds && mem.locked) failure(c, "the bus is still locked after NOP");
+        for (int i = 0; i < 2; i++) (void)rig->cpu.step();
+        if (mem.locked != (holds && !le)) failure(c, "the lock after TAS and MOVE");
+        if (mem.twice) failure(c, "busLock() with the state that it has");
         runs++;
     }
+#else
+    (void)model, (void)le;
+#endif
 }
 
 // What runs without arguments. step() with everything that comes after; the other ways with what they do differently
@@ -813,8 +859,9 @@ int main(int argc, char** argv) {
         if (!m68k::Cpu::modelAvailable(model) || !arg(1, modelName(model))) continue;
         const int g = group(model);
         if (g >= 1 && g <= 3 && argc == 1) repeated(model);
+        if ((g == 2 || g == 3) && argc == 1) traceLeft(model);
         if (g >= 4 && argc == 1 && paged(model)) searchLeft(model);
-        if (g == 6 && argc == 1) lockLeft(model);
+        if (g == 6 && argc == 1) lockLeft(model, true), lockLeft(model, false);
         for (const Program& p : programs()) {
             if (!(p.models & (g == 6 ? M6 : 1u << g)) || !arg(2, p.name)) continue;
             if ((p.flags & TABLES_ON) && !paged(model)) continue;

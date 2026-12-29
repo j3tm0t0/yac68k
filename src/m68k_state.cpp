@@ -984,9 +984,9 @@ void CpuCore::setLock060(uint8_t state) {
     M68060Unit& u = *unit060_;
     const bool before = u.lock_ == LOCK_ON, after = state == LOCK_ON;
     u.lock_ = state;
-    if (before != after && !busLocked_) bus_->busLock(after);
     lock060_ = state == LOCK_ARMED || state == LOCK_ON;
     updateSlow040();
+    if (before != after && !busLocked_) bus_->busLock(after); // (last: the callback can leave step() for good)
 }
 
 // A write of BUSCR (MOVEC, setControl060Registers()). L = 1 arms LOCK for the next operand access unless it is

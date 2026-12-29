@@ -793,6 +793,7 @@ template <int MODEL> void Core<MODEL>::leftUnit() {
         writeFaults_ = 0;
         updateSlow040();
     }
+    if (MODEL == 6 && unit060_->lock_ == LOCK_ON) busLocked_ = false; // TAS and CAS inside a lock of BUSCR
     if (busLocked_ | walkLocked_) endBusLock(); // (last: it calls the Bus)
 }
 
