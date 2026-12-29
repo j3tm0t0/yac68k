@@ -1264,6 +1264,18 @@ constexpr uint8_t BusClass::SAME_WAITS;
 constexpr size_t M68060Unit::MIN_BLOCK_MEMORY;
 #endif
 
+bool M68060Unit::setBlockMemory(void* memory, size_t size) {
+    const bool enough = memory && size >= MIN_BLOCK_MEMORY;
+    blocks_ = enough ? memory : nullptr;
+    blockSize_ = enough ? size : 0;
+    near_ = nullptr;
+    goBlocks_ = nullptr;
+#ifdef YAC68K_WITH_68060
+    if (enough) goBlocks_ = &detail::CpuCore::goBlocks060;
+#endif
+    return enough || !memory;
+}
+
 void detail::CpuCore::clearTiming060() {
 #ifdef YAC68K_WITH_68060
     if (!unit060_) return;

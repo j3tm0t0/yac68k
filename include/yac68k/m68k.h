@@ -1120,6 +1120,7 @@ public:
     BlockHead* blocks_ = nullptr;
     bool setBlockMemory(void* memory, size_t size, size_t least);
     static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()
+    static void goBlocks060(CpuCore* c, uint64_t end); // Core<6>::runBlocks(): M68060Unit::goBlocks_
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out

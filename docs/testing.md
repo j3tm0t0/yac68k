@@ -661,6 +661,9 @@ pages, a CPU that halts. It also looks at the stack that a long `run()` needs, i
 test (`tests/baremetal`) sees all of it. The programs of `equiv060` have the memory too, in three of four seeds, and there it is
 compared with 1.2.1, which has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
 
+`make -C tests/baremetal check-without-blocks MODELS=-DYAC68K_WITH_68060` (or `_68030`) links a small program with and
+without the call of `setBlockMemory()`, with `--gc-sections`, and fails if the one without has code of the blocks.
+
 `m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 1200 of the programs and compares one hash of everything with that of
 1.3.0, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
 there, after `run.sh` has shown that only what was meant is different.

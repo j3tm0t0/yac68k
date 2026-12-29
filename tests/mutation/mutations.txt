@@ -10275,3 +10275,8 @@
 - if (busy(c) || (c->pc_ & 1) || c->cycles_ < 256) {
 + if (busy(c) || c->cycles_ < 256) {
 @ m68030/blocks_test
+
+[68060 blocks: memory that is taken back is still used]
+- goBlocks_ = nullptr;
++
+@ m68060/blocks_test

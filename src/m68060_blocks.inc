@@ -3688,10 +3688,11 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     static void start(Core* c, uint64_t end) {
         Unit6& m = *c->unit060_;
-        if (!m.blocks_) {
-            Blocks* const b = make(m.blockMemory_, m.blockSize_);
+        if (m.blockSize_) {
+            Blocks* const b = make(m.blocks_, m.blockSize_);
             b->branches_ = m.branches_;
             m.blocks_ = b;
+            m.blockSize_ = 0;
             m.near_ = b->near_;
         }
         run(c, end, static_cast<Blocks*>(m.blocks_));
