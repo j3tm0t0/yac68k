@@ -230,6 +230,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     uint64_t emptyAt_; // the clock at the last time
     bool full_;        // no blocks are made
     bool away_;        // the last look found that there can be no block for this page, or with this state of the CPU
+    uint32_t loss_;    // coreHeavy()
+    uint32_t stay_;    // the next number for alone_
+    uint32_t alone_;   // so many instructions are for the core before the next look for a block
+    uint32_t coreAt_;  // the clock after the last instruction that the core did
     uint32_t table_[TABLE];
     uint8_t seen_[SEEN];
     Page pages_[2][3][FAST_PAGES]; // S; read, write, instruction fetch
@@ -246,6 +250,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->emptyAt_ = 0;
         b->full_ = false;
         b->away_ = false;
+        b->loss_ = 0;
+        b->stay_ = STAY;
+        b->alone_ = 0;
+        b->coreAt_ = 0;
         b->s_ = 2;
         b->nowhere_ = Block();
         b->nowhere_.key = ~0u;
@@ -590,10 +598,34 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         c->blocks_->slow = nullptr;
         c->execOne();
     }
+    // To leave a block for one instruction of the core, and to come back, takes the host longer than the core does without
+    // blocks: about as much as two or three instructions in the block save. loss_ is the sum of both. At LOSS the core
+    // goes on alone, for about as many instructions as have led to that, then for twice as many each time that nothing has
+    // changed: a program that does something else after them has lost no more than it had before. true: it does, after u
+    enum { LOSS = 48, STAY = 16, MOST = 512 };
+    YAC68K_ALWAYS_INLINE bool coreHeavy(const Uop* u, uint64_t cyc) {
+        // The instructions since the last one of the core. After a jump there are more, about as many as the time allows
+        const int32_t t =
+            (int32_t)((uint32_t)cyc - coreAt_); // (start() has taken off what overlaps: it can be below 0)
+        const uint32_t won = 2 * ((uint32_t)(u - resumed_) + (t < 0 ? 0 : (uint32_t)t >> 3)), lost = loss_ + 3;
+        if (lost <= won) {
+            loss_ = 0;
+            stay_ = STAY;
+            return false;
+        }
+        loss_ = lost - won;
+        if (loss_ < LOSS) return false;
+        loss_ = LOSS - 3;
+        alone_ = stay_;
+        if (stay_ < MOST) stay_ *= 2;
+        return true;
+    }
     // The instruction of u through execOne(), then on in the block if that is possible
     static YAC68K_NOINLINE void step(B3_ARGS) {
+        const bool leave = b->coreHeavy(u, cyc);
         put(B3_PASS);
         stepCore(c);
+        b->coreAt_ = (uint32_t)c->cycles_;
         Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()) + 1;
         const unsigned longs = c->t020_.fetchLongs;
@@ -603,10 +635,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             return;
         }
         cyc = c->cycles_;
-        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at(i) || busy(c) || !b->same(c) ||
-            !b->piped(c, n, n->at(i)))
-            return;
-        const unsigned reach = longOf(n, n->at(i) + 1u);
+        if (leave || cyc >= end || i > n->n) return;
+        const unsigned a = n->at(i);
+        if (c->pc_ != (n->key & ~1u) + 2 * a || busy(c) || !b->same(c) || !b->piped(c, n, a)) return;
+        const unsigned reach = longOf(n, a + 1);
         const uint32_t done = (2u << reach) - 1;
         if (b->icache_ && longs &&
             longs != (unsigned)popcount16((uint16_t)(f & done & ~((2u << longOf(n, n->at(i - 1) + 1u)) - 1)))) {
@@ -2922,13 +2954,16 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         b->leftAt_ = ~(uint64_t)0;                 // (a callback can leave with longjmp())
         do {
             while (c->cycles_ < end) {
-                if (B::enter(c, b, end)) continue;
+                if (!b->alone_ && B::enter(c, b, end)) continue;
                 b->slow = nullptr;
                 bool on;
-                if (b->away_) { // no blocks for code there, or with this state: likely also not for the next instructions
-                    int n = 64;
+                // No blocks for code there, or with this state: likely also not for the next instructions. Or coreHeavy()
+                if (b->alone_ || b->away_) {
+                    uint32_t n = b->alone_ ? b->alone_ : 64;
                     do on = c->execOne();
                     while (on && --n && c->cycles_ < end);
+                    if (b->alone_) b->alone_ = n;
+                    b->coreAt_ = (uint32_t)c->cycles_;
                     b->away_ = false;
                     b->newGen();
                     if (!on) break;

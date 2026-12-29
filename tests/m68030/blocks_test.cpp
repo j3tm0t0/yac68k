@@ -1381,6 +1381,46 @@ void sharedWord() {
         return;
     }
 }
+// Rows of instructions that go through the core: after some of them it goes on alone for a while. Meanwhile it takes lines
+// of the instruction cache from a routine whose block was right before, or writes into that routine
+void coreAlone() {
+    for (uint32_t n = 0; n < 4 * 3 * 2 * 16; n++) {
+        static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
+        const uint32_t what = (n >> 2) % 3, place = n / 24;
+        const uint32_t row = 24 + 6 * place,
+                       routine = CODE + 0x800 + (row & ~3u); // in the lines of the middle of the row
+        const bool writes = (n / 12) % 2 != 0;
+        twoMachines(kOn[n & 3]);
+        for (Machine& m : machines) {
+            Words c = {m, CODE}, r = {m, routine};
+            for (uint32_t i = 0; i < row; i++) {
+                if (writes && i == row / 2) c.w(0xb950); // eor.w d4,(a0)
+                if (what == 0) c.w(0xd541);              // addx.w d1,d2
+                else if (what == 1)
+                    c.w(0xd78a); // addx.l -(a2),-(a3)
+                else
+                    c.w(i % 6 ? 0xd592 : 0x5285); // add.l d2,(a2), and here and there addq.l #1,d5
+            }
+            c.w(0x4e90).w(0x4e90);                        // jsr (a0), twice: then it is all in the cache
+            c.w(0x45f9).w(5).w(0x8000).w(0x4ef8).w(CODE); // lea $58000,a2; jmp
+            for (uint32_t i = 0; i < 1 + place % 4; i++) r.w(0x5280 | (i & 1)); // addq.l #1,d0 or d1
+            r.w(0x4e75);
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.d[4] = 6; // d0 and d6
+            g.a[0] = routine;
+            g.a[2] = 0x58000;
+            g.a[3] = DATA + 0x8000;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(i % 3 ? 90 * i : 3 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("the core goes on alone: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // TRAP to a handler in a page that nothing else reads, from supervisor and user mode
 void trapFar() {
     for (uint32_t n = 0; n < 16; n++) {
@@ -1583,7 +1623,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall();
+            leaveCall(), coreAlone();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

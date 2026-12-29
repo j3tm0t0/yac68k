@@ -10713,3 +10713,9 @@
 - if (MODEL == 6) lockHeld060_ = false;
 + if (MODEL == 6) lockHeld060_ = false;
 @ leave_callback_test
+
+[68030 blocks: the core has gone on alone, and what is in the instruction cache is taken to be as before]
+- b->away_ = false;
+- b->newGen();
++ b->away_ = false;
+@ m68030/blocks_test
