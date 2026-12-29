@@ -993,13 +993,13 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 }
 
 template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
+    if (MODEL == 3) endCall();
     if (cycles <= 0) return 0;
     const uint64_t start = cycles_;
     const uint64_t n = (uint64_t)cycles;
     running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) aborted();
-    if (MODEL == 3) endCall();
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
     // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared. (The rare case
     // first: after the setjmp the coverage counts the first branch once more for each return through it, and derives

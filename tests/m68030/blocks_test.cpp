@@ -1105,6 +1105,7 @@ void operands() {
                 m.once = i % 6 == 0 ? i / 12 : 0;
                 m.mix((uint64_t)m.cpu->run(1 + (n + i * 7) % 90));
                 m.seen();
+                m.mixAll(m.ram + 0x2000, 64);
             }
         }
         if (machines[0].hash == machines[1].hash) continue;

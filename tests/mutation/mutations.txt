@@ -10407,8 +10407,8 @@
 
 [68030 blocks: run() takes a bus error for that of a direct call that a callback has left with longjmp()]
 - if (MODEL == 3) endCall();
-- if (start >
-+ if (start >
+- if (cycles <= 0) return 0;
++ if (cycles <= 0) return 0;
 @ m68030/blocks_test
 
 [68030 blocks: step() takes a bus error for that of a direct call that a callback has left with longjmp()]
@@ -10421,6 +10421,12 @@
 
 [68030 blocks: used while an operand is not done that a callback has left with longjmp()]
 - c->opActive_ ||
+@ m68030/blocks_test
+
+[68030 blocks: MOVE from a direct page to a fast one does not write]
+- if (clean) store<S>(c, b, f, b->to2_, q, got);
+- else
++ if (!clean)
 @ m68030/blocks_test
 
 [68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
