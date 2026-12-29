@@ -1053,7 +1053,10 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const uint16_t op = ird_;
     bool traced;
     if (kind == 7) {
+        // RTE's time passes before the dialog goes on, whose clocks are a unit of their own (src/m68020_cop.inc)
         saveRteTiming020(rerunDepth_ - 1);
+        endRteUnit020();
+        beginTiming020();
         t020_.op = copOp_;
         traced = copContinue();
         copHandlerDid_ = copResend_ = false;

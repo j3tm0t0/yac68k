@@ -15,7 +15,7 @@
 
 namespace {
 
-const uint32_t CODE = 0x1000, HANDLER = 0x2080, DATA = 0x7000, STACK = 0x9000, SIZE = 0x10000;
+const uint32_t CODE = 0x1000, HANDLER = 0x2080, DATA = 0x7000, STACK = 0x9000, MARK = 0x7ff0, SIZE = 0x10000;
 const uint16_t NOP = 0x4e71;
 int failures = 0, runs = 0;
 
@@ -31,7 +31,10 @@ public:
     uint64_t begin = 0;
     std::vector<int> seen; // the clocks at the accesses to the coprocessor
     int fetches = 0;       // of code
-    uint32_t fail = 0;     // a bus error at the next access to this register of the coprocessor
+    int fail = -1;         // the access that has a bus error, counted from 0
+    bool failed = false;
+    uint64_t marked = 0;   // the clock at the last write to MARK
+    bool repeat = false;   // the answers again and again
 
     Computer() : cpu(this) { memset(ram, 0, sizeof ram); }
     uint8_t read8(uint32_t a, int) override { return ram[a % SIZE]; }
@@ -40,7 +43,10 @@ public:
         if (a >= CODE && a < DATA) fetches++;
         return (uint32_t)read16(a, fc) << 16 | read16(a + 2, fc);
     }
-    void write8(uint32_t a, uint8_t v, int) override { ram[a % SIZE] = v; }
+    void write8(uint32_t a, uint8_t v, int) override {
+        if (a == MARK) marked = cpu.cycles();
+        ram[a % SIZE] = v;
+    }
     void write16(uint32_t a, uint16_t v, int) override { put(a, v); }
     void put(uint32_t a, uint32_t v) {
         ram[a % SIZE] = (uint8_t)(v >> 8);
@@ -48,15 +54,15 @@ public:
     }
     bool access(uint32_t a) {
         seen.push_back((int)(cpu.cycles() - begin));
-        if (fail && (a & 0x1f) == fail) {
-            fail = 0;
-            return false;
-        }
-        return true;
+        (void)a;
+        if ((int)seen.size() - 1 != fail || failed) return true;
+        failed = true;
+        return false;
     }
     bool cpuSpaceRead(uint32_t a, int, uint32_t& v) override {
         if (!access(a)) return false;
         const uint32_t cir = a & 0x1f;
+        if (repeat && at == script.size()) at = 0;
         v = cir == 0x14 ? select : cir <= 6 ? (at < script.size() ? script[at++] : 0x0802u) : 0;
         return true;
     }
@@ -117,7 +123,7 @@ const std::vector<Case>& cases() {
         {"8 bytes, immediate", {0xf23c, 0, 0, 1, 0, 1}, {0x9608, DONE}, START + 22 + END, {}, -1},
         {"12 bytes, immediate", {0xf23c, 0, 0, 1, 0, 1, 0, 1}, {0x960c, DONE}, START + 26 + END, {}, -1},
         // To the CPU: Table 8-21, as for one control register
-        {"long word to Dn", {0xf200, 0}, {0xb104, DONE}, START + 17 + END, {0, 8, 20, 25}, 3},
+        {"long word to Dn", {0xf200, 0}, {0xb104, DONE}, START + 17 + END, {0, 8, 17, 25}, 3},
         {"long word to (A0)", {0xf210, 0}, {0xb204, DONE}, START + 19 + 2 + END, {0, 8, 21, 29}, 3},
         {"8 bytes to (A0)", {0xf210, 0}, {0xb208, DONE}, START + 25 + 2 + END, {}, 3},
         {"12 bytes to (A0)", {0xf210, 0}, {0xb20c, DONE}, START + 31 + 2 + END, {}, 3},
@@ -177,8 +183,8 @@ void fail(const Case& c, m68k::Model model, const char* what, int got, int want)
         printf("  %s, %s: %s: got %d, want %d\n", model == m68k::Model::M68020 ? "68020" : "68030", c.name, what, got, want);
 }
 
-// Runs the instruction; returns its clocks. cached: the second time, with the code in the cache
-int clocksOf(Computer& m, const Case& c, m68k::Model model, Way way, bool cached) {
+// The computer before the instruction, with the caches on: it at CODE + 4, NOPs around it and at HANDLER
+bool setUp(Computer& m, const Case& c, m68k::Model model, Way way) {
     memset(m.ram, 0, sizeof m.ram);
     for (uint32_t a = CODE; a < HANDLER + 0x40; a += 2) m.put(a, NOP);
     for (uint32_t v = 0; v < 64; v++) m.put(4 * v + 2, HANDLER);
@@ -190,26 +196,45 @@ int clocksOf(Computer& m, const Case& c, m68k::Model model, Way way, bool cached
     m68k::ControlRegisters control;
     m.cpu.getControlRegisters(control);
     control.vbr = 0;
-    control.cacr = cached ? 9 : 8;
-    ok = m.cpu.setControlRegisters(control) && ok;
+    control.cacr = 9;
+    return m.cpu.setControlRegisters(control) && ok;
+}
+
+// The registers, and the answers from the first one
+void start(Computer& m, const Case& c, uint32_t d7 = 0) {
+    m68k::Registers r = m68k::Registers();
+    r.d[1] = 5;
+    r.d[7] = d7;
+    r.a[0] = c.code[0] == 0xf320 ? DATA + 0x40 : DATA;
+    if ((c.code[0] & 0x38) == 0x20 && c.code[0] != 0xf320) r.a[0] += 0x80;
+    r.a[1] = DATA + 0x100;
+    r.ssp = STACK;
+    r.sr = 0x2700;
+    r.pc = CODE + 4;
+    r.prefetch[0] = (uint16_t)m.read16(CODE + 4, 6);
+    r.prefetch[1] = (uint16_t)m.read16(CODE + 6, 6);
+    m.cpu.setRegisters(r);
+    m.script = c.script;
+    m.at = 0;
+    m.select = c.select;
+    m.seen.clear();
+    m.failed = false;
+    m.fetches = 0;
+    m.begin = m.cpu.cycles();
+}
+
+// Runs the instruction; returns its clocks. cached: the second time, with the code in the cache
+int clocksOf(Computer& m, const Case& c, m68k::Model model, Way way, bool cached) {
+    bool ok = setUp(m, c, model, way);
+    if (!cached) {
+        m68k::ControlRegisters control;
+        m.cpu.getControlRegisters(control);
+        control.cacr = 8;
+        ok = m.cpu.setControlRegisters(control) && ok;
+    }
     int clocks = 0;
     for (int pass = 0; pass < 1 + cached; pass++) {
-        m68k::Registers r = m68k::Registers();
-        r.d[1] = 5;
-        r.a[0] = c.code[0] == 0xf320 ? DATA + 0x40 : DATA;
-        if ((c.code[0] & 0x38) == 0x20 && c.code[0] != 0xf320) r.a[0] += 0x80;
-        r.ssp = STACK;
-        r.sr = 0x2700;
-        r.pc = CODE + 4;
-        r.prefetch[0] = c.code[0];
-        r.prefetch[1] = c.code.size() > 1 ? c.code[1] : NOP;
-        m.cpu.setRegisters(r);
-        m.script = c.script;
-        m.at = 0;
-        m.select = c.select;
-        m.seen.clear();
-        m.fetches = 0;
-        m.begin = m.cpu.cycles();
+        start(m, c);
         if (way == STEP) m.cpu.step();
         else m.cpu.run(1);
         clocks = (int)(m.cpu.cycles() - m.begin);
@@ -242,12 +267,83 @@ void check(const Case& c, m68k::Model model) {
     }
 }
 
+// Each access to the coprocessor after the first one has a bus error, and the handler is an RTE, which goes on in the
+// dialog. What that takes more is the same at each of them, so nothing before or after the fault counts twice: the access
+// that failed (3) and the rows Bus Cycle Fault (Long) and RTE (Long Fault): 79 and 92 on the 68020 (UM20 8-40), 62 and 76
+// on the 68030 (UM30 11-51), and there 46 for the wait states of the frame. After RTE an instruction of two words may
+// have to fetch the next long word again: its share at the end (cases()), on the 68030 with its wait state
+void checkFaults(const Case& c, m68k::Model model) {
+    static Computer m;
+    const int rows = model == m68k::Model::M68020 ? 3 + 79 + 92 : 3 + 62 + 76 + 46;
+    for (int way = STEP; way <= (model == m68k::Model::M68030 ? WITH_BLOCKS : RUN); way++) {
+        if (!setUp(m, c, model, (Way)way)) fail(c, model, "the setup", 0, 1);
+        m.put(HANDLER, 0x4e73);
+        int accesses = 2;
+        for (int k = 0; k < accesses; k++) { // 0: without a fault
+            m.fail = k ? k : -1;
+            int clocks = 0;
+            for (int pass = 0; pass < 2; pass++) {
+                start(m, c);
+                for (int i = 0; i < (k ? 2 : 1); i++) way == STEP ? m.cpu.step() : m.cpu.run(1);
+                clocks = (int)(m.cpu.cycles() - m.begin);
+            }
+            m68k::Registers r;
+            m.cpu.getRegisters(r);
+            if (r.pc != CODE + 4 + 2 * c.code.size()) fail(c, model, "the PC after a fault", (int)r.pc, k);
+            if (!k) accesses = (int)m.seen.size();
+            else if ((int)m.seen.size() != accesses + 1) fail(c, model, "accesses with a fault", (int)m.seen.size(), accesses + 1);
+            const bool scc = (c.code[0] & 0x01c0) == 0x40 && c.code[0] < 0xf278; // no clock for it in Table 8-20
+            const int share = m.fetches ? !scc + (model == m68k::Model::M68030) : 0;
+            const int want = c.clocks + (k ? rows + share : 0);
+            if (clocks != want || m.fetches > 1) fail(c, model, "clocks with a fault", clocks, want);
+            runs++;
+        }
+        m.fail = -1;
+    }
+}
+
+// The instruction 8 times in a loop that stays in the cache: the clocks of 10 rounds, with DBRA (6)
+void checkLoop(const Case& c, m68k::Model model) {
+    static Computer m;
+    const int size = 2 * (int)c.code.size(), copies = 8;
+    for (int way = STEP; way <= (model == m68k::Model::M68030 ? WITH_BLOCKS : RUN); way++) {
+        if (!setUp(m, c, model, (Way)way)) fail(c, model, "the setup", 0, 1);
+        for (int i = 0; i < copies; i++)
+            for (size_t j = 0; j < c.code.size(); j++) m.put((uint32_t)(CODE + 4 + i * size + 2 * (int)j), c.code[j]);
+        const uint32_t end = (uint32_t)(CODE + 4 + copies * size);
+        m.put(end, 0x51cf); // DBRA D7,start
+        m.put(end + 2, (uint16_t)(-copies * size - 2));
+        m.put(end + 4, 0x11c0); // MOVE.B D0,(MARK).W
+        m.put(end + 6, MARK);
+        m.put(end + 8, 0x60fe); // BRA to itself
+        m.repeat = true;
+        int clocks[2] = {0, 0};
+        for (int k = -1; k < 2; k++) { // the first run brings the code into the cache
+            start(m, c, 50 + 10 * (uint32_t)(k > 0));
+            m.marked = 0;
+            while (!m.marked) way == STEP ? m.cpu.step() : m.cpu.run(20000);
+            if (k >= 0) clocks[k] = (int)(m.marked - m.begin);
+        }
+        m.repeat = false;
+        const int got = clocks[1] - clocks[0], want = 10 * (copies * c.clocks + 6);
+        if (got != want) fail(c, model, "ten rounds of a loop", got, want);
+        runs++;
+    }
+}
+
 } // namespace
 
 int main() {
     for (m68k::Model model : {m68k::Model::M68020, m68k::Model::M68030}) {
         if (!m68k::Cpu::modelAvailable(model)) continue;
-        for (const Case& c : cases()) check(c, model);
+        for (const Case& c : cases()) {
+            check(c, model);
+            if (c.more < 0 || c.clocks == START + 1 || !strcmp(c.name, "FSAVE, come again") ||
+                !strcmp(c.name, "FRESTORE, not ready"))
+                continue; // it branches, traps or waits, or only the first instruction is in the cache
+            checkFaults(c, model);
+            if ((c.code[0] & 0x38) != 0x18 && (c.code[0] & 0x38) != 0x20) checkLoop(c, model); // (A0 would move)
+        }
         // At an odd word they are fetched at the end: 1 clock (Figure 8-4, Table 8-10). The cycle of the 68030 is one of
         // 2 clocks with a wait state, which counts beside it. With a NOP before, whose fetch brought the word for the start
         static Computer m;
@@ -255,6 +351,11 @@ int main() {
         clocksOf(m, odd, model, STEP, false);
         const int got = m.cpu.step(), want = odd.clocks + (model == m68k::Model::M68030 ? 2 : 1);
         if (got != want) fail(odd, model, "clocks without the cache", got, want);
+        // After a write (MOVE.L D0,(A1)): nothing of the start overlaps with it. Its end fetches code, as above
+        const Case after("cpGEN after a write", {0x2280, 0xf200, 0}, {DONE}, START + END, {}, 0);
+        clocksOf(m, after, model, STEP, true);
+        const int next = m.cpu.step();
+        if (next != want) fail(after, model, "clocks", next, want);
         runs++;
     }
     printf("%s: m68020 coprocessor_clocks_test (%d runs, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);

@@ -830,18 +830,16 @@ template <int MODEL> YAC68K_NOINLINE typename Core<MODEL>::Parts030 Core<MODEL>:
 // (their wait states have passed). src/m68020_cop.inc has the rules. Nothing of the unit overlaps with the next one
 template <int MODEL> void Core<MODEL>::copPass(int clocks) {
     Timing020& t = t020_;
-    const int cycles = t.data - copData_ + t.fetchCycles - copFetches_;
+    const int cycles = t.data + t.fetchCycles;
     cycles_ += (uint64_t)(clocks + (MODEL == 3 ? 2 : 3) * cycles);
-    t.data = copData_;
-    t.fetchLongs = copLongs_;
-    t.fetchCycles = copFetches_;
+    t.data = t.fetchLongs = t.fetchCycles = 0;
     t.carryNext = 0;
 }
 
 // After an exception of a coprocessor instruction: the time of a row with `cycles` bus cycles and `internal` clocks
 // beside them. More cycles than the row's count too
 template <int MODEL> void Core<MODEL>::copRow(int internal, int cycles) {
-    const int less = cycles - (t020_.data - copData_);
+    const int less = cycles - t020_.data;
     copPass(internal + (less > 0 ? (MODEL == 3 ? 2 : 3) * less : 0));
 }
 
@@ -849,7 +847,7 @@ template <int MODEL> void Core<MODEL>::copRow(int internal, int cycles) {
 // share of the worst case's `more` clocks, which are for `prefetches` of them, as in the rows of the 68020
 template <int MODEL> void Core<MODEL>::copEnd(int clocks, int more, int prefetches) {
     Timing020& t = t020_;
-    const int longs = t.fetchLongs - copLongs_;
+    const int longs = t.fetchLongs;
     t.fetchCycles = (uint16_t)(t.fetchCycles - longs); // (the further cycles of a narrow port count as any)
     copPass(clocks + more * longs / prefetches);
 }

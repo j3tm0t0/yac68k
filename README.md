@@ -434,12 +434,15 @@ What of this is not in the manual:
 - An operand to the CPU takes the time of one to three control registers, as Table 8-21 gives it (an inference; the rows for
   operands of data count one bus cycle more).
 - FMOVEM from memory: Table 8-21 has 23 clocks for a register, both rows of Table 8-6 31. yac68k takes 31 (a choice).
-- UM81 8-6 adds two clocks to an instruction with an MC68882. The CPU does not know which coprocessor it has: not done.
+- Table 8-6 (control registers and FMOVEM) adds two clocks if the coprocessor is an MC68882. The CPU does not know which
+  one it has: not done (a choice). The tables of the other instructions say nothing like that.
 - Primitives that only other coprocessors use take their accesses, and 2 clocks before the next read of the response
   register, as after an operand (an inference).
-- RTE of a frame $9: UM81 8-40 has the next read of the response register in its row. Here that read takes its own time, in
+- RTE of a frame $9: Table 8-24 has the next read of the response register in its row. Here that read takes its own time, in
   the next `step()`, and the row 5 clocks less.
-- A bus error in the dialog adds its row to the clocks that have passed.
+- A bus error in the dialog adds its row to the clocks that have passed, and the RTE that goes on in the dialog its own
+  before the next access: the access that failed counts, nothing else twice.
+- Nothing of a coprocessor instruction overlaps with its neighbours, also not with a write before it (a choice).
 
 #### Details of the 68020
 
@@ -675,8 +678,7 @@ What of this is not in the manual:
     address registers. The operand register ($10) gets long words, then one call of 1 or 2 bytes for the rest; 3
     bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
     `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
-    is a bus cycle; UM section 8 has no rows for these instructions, so one takes 3 clocks for each of its bus cycles
-    ([Time](#time-of-the-68020)).
+    is a bus cycle, whose clocks pass as in [Time of a coprocessor instruction](#time-of-a-coprocessor-instruction).
   - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
     (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
     $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
@@ -758,8 +760,8 @@ struct Board : m68k::Bus {
 - Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it. A board that is wired in
   another way can call `fpu.reset()` from `resetDevices()`.
 - The state of the FPU is not in `CpuState`: save it with `Mc68881::saveState()` beside that of the `Cpu`.
-- An instruction takes only the clocks of its bus cycles, unless you call `fpu.setTiming(true)` and pass the time that
-  goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
+- An instruction takes only the [clocks of the CPU's part](#time-of-a-coprocessor-instruction), as if the FPU were ready at
+  once, unless you call `fpu.setTiming(true)` and pass the time that goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
 
 [examples/m68020_fpu.cpp](examples/m68020_fpu.cpp) is a complete program, with the execution times and without an FPU.
 
@@ -812,6 +814,7 @@ The sections above give the details.
 | Coprocessor | cpRESTORE moves the frame of the format word from memory | UM Figure 7-18, step M6 (7-24) |
 | Time | The cache case, a share of (worst - cache) per long word of code, 3 clocks per extra bus cycle, an overlap of 1 clock plus the waits after a write | UM 8-1, 8-9: no exact times; the examples of UM 8-4 to 8-11 |
 | Time | The rows for cases without one: see [Time](#time-of-the-68020) | UM section 8 |
+| Time | Coprocessor instructions: FMOVEM from memory 31 clocks for a register, an operand to the CPU as control registers, no 2 clocks more for an MC68882, RTE of $9 without the read of the response ([list](#time-of-a-coprocessor-instruction)) | UM81 Tables 8-6, 8-21, 8-24 |
 
 ### MC68030
 
@@ -1155,7 +1158,7 @@ values):
   gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when
   E = 0, "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - A coprocessor instruction takes the times of the 68020's ([Time of a coprocessor
-  instruction](#time-of-a-coprocessor-instruction)), and nothing of it overlaps with its neighbours.
+  instruction](#time-of-a-coprocessor-instruction)).
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: RTE that takes the format error.
 - Exception processing that ends in a double fault takes 2 clocks for each of its bus cycles, the last one included,
   and their wait states; at least 1 clock.

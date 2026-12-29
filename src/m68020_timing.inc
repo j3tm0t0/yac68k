@@ -661,7 +661,7 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, 0, 0, 0, 0};
             if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);
-            // (the read of the response CIR that follows is in this row: UM81 8-40. It has its own time here)
+            // (the read of the response CIR that follows is in this row: UM81 Table 8-24. It has its own time here)
             if (t.var == 9 && t.exc < 0) s.t -= T020(5, 5, 5, 0, 0, 0);
             row = rows[t.var];
             break;

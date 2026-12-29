@@ -303,7 +303,6 @@ template <int MODEL> void Core<MODEL>::copBegin(uint16_t op) {
     copIrc_ = irc_;
     copPc_ = pc_;
     copEa_ = 0;
-    copData_ = copLongs_ = copFetches_ = 0;
     copInternal_ = (uint16_t)((tflag_ ? COP_T1 : 0) | (t0flag_ ? COP_T0 : 0));
 }
 
@@ -546,9 +545,6 @@ template <int MODEL> int Core<MODEL>::copStepLimit(int phase, uint16_t op, uint1
 // the step that failed. True if the instruction is traced now, as in copResume(): RTE takes the trace
 template <int MODEL> bool Core<MODEL>::copContinue() {
     copDialog_ = true;
-    copData_ = t020_.data; // RTE's, which its row has
-    copLongs_ = t020_.fetchLongs;
-    copFetches_ = t020_.fetchCycles;
     curOp_ = copOp_;
     instrPc_ = frameInstr_ = copPc_;
     instrOp_ = copOp_;
@@ -592,7 +588,6 @@ template <int MODEL> void Core<MODEL>::copResume() {
     beginSnap020(); // the state now, for a bus fault (src/m68020_fault.inc)
     setInInstr(IS_INSTR);
     copDialog_ = true;
-    copData_ = copLongs_ = copFetches_ = 0;
     curOp_ = copOp_;
     instrPc_ = frameInstr_ = copPc_;
     const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
@@ -738,11 +733,11 @@ template <int MODEL> bool Core<MODEL>::copEaTransfer(uint16_t w) {
         if (copStep()) {
             const uint32_t mask = len == 4 ? 0xffffffff : len == 2 ? 0xffff : 0xff;
             uint32_t& r = mode == 0 ? d_[reg] : a_[reg];
-            if (toMem) copPass(3); // (17 clocks, UM81 Table 8-21)
             if (!toMem) {
                 copWrite(0x10, len, r & mask);
             } else {
                 const uint32_t v = copRead(0x10, len);
+                copPass(3); // (17 clocks, UM81 Table 8-21; after the read, where a fault does not count it twice)
                 if (mode == 1)
                     r = len == 1 ? sext8(v) : len == 2 ? sext16(v) : v;
                 else
