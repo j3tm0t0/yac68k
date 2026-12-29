@@ -27,7 +27,8 @@
 //      the wait states of its operand read (rules 1a, 1c), the operation's by those of its last write (3a, 3b).
 //      MOVEM: the formulas of 11-39.
 //   4. A data cycle beyond the reads and writes of the rows (a misaligned operand, a narrow port, the rest of a long
-//      word that the data cache fills) adds 2 clocks; a data cache hit makes no cycle.
+//      word that the data cache fills) adds 2 clocks; a data cache hit makes no cycle. If both parts of a misaligned
+//      operand hit, the second look-up takes 1 clock, at once: not in the manual (measured, README; twoHits030()).
 //   5. A unit takes 0 clocks or more.
 // The bus. An asynchronous cycle (BusClass::termination 0, DSACKx) takes 3 clocks at least (UM30 7-28): 1 wait state
 // for the rules above. A synchronous one (1 or 2) takes the 2 clocks of the tables; each further cycle of a burst 1
@@ -231,6 +232,16 @@ template <int MODEL> void Core<MODEL>::hitRead030() {
     if (i < 8) t.hitBits030 = (uint8_t)(t.hitBits030 | 1u << i);
     t.hits030++;
     noteRead030(0);
+}
+
+// After an operand on two long words; hits: hits030 before it. The clock of the second look-up if both have hit (rule
+// 4). None in RTE and exception processing: RTE reads its frame by long words here, which are not the operands of the
+// chip, and their rows have the reads of the frame and the vector
+template <int MODEL> void Core<MODEL>::twoHits030(uint8_t hits) {
+    const Timing020& t = t020_;
+    if ((uint8_t)(t.hits030 - hits) != 2 || t.op == 0x4e73 || t.exc >= 0 || t.row >= 0) return;
+    if (copDialog_ && copExc_) return; // copTake(): t.exc has only its vector 11
+    cycles_ += 1;
 }
 
 // The table search (searchTables(), src/m68030_mmu.inc): its start, and each descriptor read or written. bus: the

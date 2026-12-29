@@ -10498,6 +10498,67 @@
 + if (blocks_) blocks_->slow = nullptr;
 @ m68030/blocks_test
 
+[68030: a misaligned operand in the data cache takes no clock for the second look-up]
+- twoHits030(hits);
+@ m68030/measured_clocks_test
+
+[68030: a misaligned operand takes that clock also if one of its two long words misses]
+- (uint8_t)(t.hits030 - hits) != 2
++ (uint8_t)(t.hits030 - hits) < 1
+@ m68030/blocks_test
+
+[68030: the frame of RTE takes the clock of a misaligned operand]
+- t.op == 0x4e73 || t.exc >= 0
++ t.exc >= 0
+@ m68030/measured_clocks_test
+
+[68030: an instruction that RTE runs again takes no clock for a second look-up]
+- t020_.op = op; // (twoHits030())
+- handlers_[index_[op]](this, op);
+- traced = (startSr & 0xc000) && !noTrace_ && traced020();
++ handlers_[index_[op]](this, op);
++ traced = (startSr & 0xc000) && !noTrace_ && traced020();
+@ m68030/measured_clocks_test
+
+[68030: a coprocessor instruction that RTE goes on with takes no clock for a second look-up]
+- t020_.op = copOp_;
+- traced = copContinue();
++ traced = copContinue();
+@ m68030/measured_clocks_test
+
+[68030: the vector of a trap takes the clock of a misaligned operand]
+- t.exc >= 0 || t.row >= 0) return;
+- if (copDialog_ && copExc_) return;
++ t.row >= 0) return;
++ if (copDialog_ && copExc_) return;
+@ m68030/measured_clocks_test
+
+[68030: the vector of an interrupt takes the clock of a misaligned operand]
+- t.exc >= 0 || t.row >= 0) return;
+- if (copDialog_ && copExc_) return;
++ t.exc >= 0) return;
++ if (copDialog_ && copExc_) return;
+@ m68030/measured_clocks_test
+
+[68030: the vector of a coprocessor's exception takes the clock of a misaligned operand]
+- if (copDialog_ && copExc_) return; // copTake(): t.exc has only its vector 11
+@ m68030/measured_clocks_test
+
+[68030 blocks: a misaligned operand in the data cache takes no clock for the second look-up]
+- t.more = t.w2 + (t.bus == 1 ? 0 : t.bus ? 2 : 1);
++ t.more = t.w2 + (t.bus == 1 ? 0 : t.bus ? 2 : 0);
+@ m68030/measured_clocks_test
+
+[68030 blocks: MOVEM.L from a misaligned address in the data cache takes no clock for the second look-ups]
+- + !t.bus; bus += t.bus;
++ ; bus += t.bus;
+@ m68030/measured_clocks_test
+
+[68030 blocks: RTE with a misaligned stack in the data cache takes a clock for each second look-up]
+- return t.w + t.w2;
++ return t.w + t.w2 + !t.bus;
+@ m68030/measured_clocks_test
+
 [Leaving a callback: the next bus error halts the CPU]
 - inGroup0_ = inIack_ = false;
 - if (MODEL >= 2) inWalk_

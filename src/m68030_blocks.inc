@@ -1236,7 +1236,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             t.w = h1 ? 0 : p.w[2];
             t.w2 = h2 ? 0 : p.w[2];
             t.bus = 2u - h1 - h2;
-            t.more = t.w2 + (t.bus == 2 ? 2 : 0);
+            t.more = t.w2 + (t.bus == 1 ? 0 : t.bus ? 2 : 1); // (two hits: dcRead())
             t.hit = h1;
             return true;
         }
@@ -1717,7 +1717,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if (!(m & 1)) continue;
             Two t;
             (void)loadTwo(c, b, f, a, u->m, t);
-            time += t.w - (t.w < 2 ? t.w : 2) + t.w2 - (t.w2 < 2 ? t.w2 : 2);
+            time += t.w - (t.w < 2 ? t.w : 2) + t.w2 - (t.w2 < 2 ? t.w2 : 2) + !t.bus;
             bus += t.bus;
             R(c, r) = t.v;
             a += 4;
@@ -2117,7 +2117,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (a & 3) {
             Two t;
             (void)loadTwo(c, b, f, a, 0, t);
-            return t.w + t.w2;
+            return t.w + t.w2; // (RTE: no clock for a second look-up, as in twoHits030(). A vector is aligned)
         }
         uint32_t v;
         unsigned w;
