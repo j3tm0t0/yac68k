@@ -10429,6 +10429,23 @@
 + if (!clean)
 @ m68030/blocks_test
 
+[68030 blocks: the words of a direct call that a callback has left go into the instruction cache once more]
+- & ~(uint64_t)FILL
++
+@ m68030/blocks_test
+
+[68030 blocks: f keeps the bits of the long words that a read has fetched]
+- f &= ~(uint64_t)done(b, u, 0);
+- u++;
++ u++;
+= equivalent: only slower: no later instruction looks at these bits, and the words would go into the cache once more
+
+[68030 blocks: f keeps the bits of the long words that a write through the core has fetched]
+- f &= ~(uint64_t)x.done;
+- c->t020_.counting = false;
++ c->t020_.counting = false;
+= equivalent: only slower: no later instruction looks at these bits, and the words would go into the cache once more
+
 [68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
 - if (blocks_) blocks_->fault = nullptr;
 @ m68030/blocks_test

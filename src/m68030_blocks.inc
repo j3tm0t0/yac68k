@@ -633,7 +633,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         int32_t over;      // (put())
         uint32_t k;        // the long words that the instruction fetches from the Bus
         uint16_t k0, late; // those before the operand; 1: a write after the last prefetch
-        uint32_t done;     // the bits of the long words up to the last one that it has fetched
+        // The bits of the long words up to the last one that it has fetched. They are cleared in f only for speed: nothing
+        // reads them again, but the next commit() would fill the cache once more
+        uint32_t done;
     };
     Access access_; // of fetchOperand()
     static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t f, bool write) {

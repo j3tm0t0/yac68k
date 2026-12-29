@@ -1118,8 +1118,9 @@ void operands() {
 // of its own access then
 void leaveCall() {
     static const uint16_t kCode[] = {0x1018, 0x3100, 0x10d9, 0x12d8, 0x4210}; // reads, writes, both
-    for (uint32_t n = 0; n < 5 * 30; n++) {
-        twoMachines(0);
+    for (uint32_t n = 0; n < 5 * 31; n++) {
+        const bool clear = n / 5 == 30; // the instruction cache, before the call and after it
+        twoMachines(clear);
         for (Machine& m : machines) {
             Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
             v.w(0).w(0x3000);
@@ -1133,9 +1134,12 @@ void leaveCall() {
             need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
             enter(m, CODE);
             (void)m.cpu->run(2000);
+            if (clear) clearInstructionCache(m);
             m.once = 6;
             if (setjmp(m.out) == 0) (void)m.cpu->run(2000);
             need("the callback has left run()", m.once == 0);
+            m.seen();
+            if (clear) clearInstructionCache(m);
             if (n / 5 == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
             m68k::Registers g;
             m.cpu->getRegisters(g);
@@ -1145,7 +1149,8 @@ void leaveCall() {
                 for (int i = 0; i < 3; i++) m.mix((uint64_t)m.cpu->step());
                 need("setModel()", m.cpu->setModel(m68k::Model::M68030));
             }
-            for (uint32_t i = 6; i <= n / 5; i++) m.mix((uint64_t)m.cpu->run(1)); // more and more is done after it
+            for (uint32_t i = 6; i <= n / 5 && !clear; i++)
+                m.mix((uint64_t)m.cpu->run(1)); // more and more is done after it
             if (n / 5 == 2) {
                 m.badPage = 0;
                 m.map(0, false, false);
