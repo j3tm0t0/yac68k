@@ -1855,8 +1855,9 @@ clears L. The locked operands go past the data cache and the store buffer. Choic
   also of the same model, keeps BUSCR (it is not part of `CpuState`) but negates LOCK with `busLock(false)` if it is
   asserted: with L set, the next operand access asserts it again; a lock that the write with LE has ended stays ended.
   Load `Mmu060State` after it to have the saved state of LOCK again.
-- `reset()`, `loadState()` and a change of model also end, with one `busLock(false)`, a lock that a Bus callback left
-  behind when it left `step()` with `longjmp` inside TAS, CAS, CAS2 or a table search (on every model).
+- `reset()`, `loadState()`, a change of model and the next `step()` or `run()` also end, with one `busLock(false)`, a lock
+  that a Bus callback left behind when it left `step()` or `run()` for good inside TAS, CAS, CAS2 or a table search (on
+  every model that has them, [Leaving a callback](#leaving-a-callback)).
 - The reads of RTE's frame are operands: as the first access after L is set, they are locked. A table search whose
   update of U comes before the first locked access locks the bus for that update on its own.
 - LK in the FSLW: for an access error while L is set (UM60 8-22), also after the write with LE, and also for a push and
@@ -2392,6 +2393,28 @@ middle of an operand, a line fill or a burst would take one part of it from the 
 translate or end its cycles in two ways. Do not snoop a line in a `read32()` or `write32()` of its own line fill or
 push: it is in no cache then, so the function does nothing for it, and the rest of the push writes old data over that of
 the device.
+
+### Leaving a callback
+
+A Bus callback can also leave the call that it is in (`step()`, `run()`, `reset()` or a snoop function) for good, with a
+`longjmp` of your own to a place outside of it, for example to stop a machine. Then:
+
+- The instruction ends where it was. Nothing is undone: some of its registers, flags, bus accesses and clocks are done and
+  others are not, and the same is true of exception processing. What the emulated program does after that is not defined.
+- The host is safe. You can call `step()`, `run()` or `reset()` again. Each begins with no access, exception processing or
+  table search in progress, so a bus error or an interrupt in it is handled as usual, and it calls `busLock(false)` first
+  if the bus was still locked. Only a lock that the program holds with BUSCR (68060) goes on, except in `reset()`.
+- To go on from a defined state, call `reset()`, or load one that was saved before the call that was left: `loadState()`,
+  with the functions for the caches, the MMU and the FPU if the model has them. `setRegisters()` sets the registers only.
+- `endRun()` between leaving `run()` and the next `run()` is not ignored: `step()` then executes nothing until
+  that `run()`.
+
+A C++ exception does the same if it can pass the functions of the library. The library is built without exceptions, so
+that depends on the compiler: it works where there are unwind tables for such code too, by default on Windows (64 bits) and
+on Linux on x86-64 and AArch64. Elsewhere, on macOS for example, `std::terminate()` ends the program, unless you build the
+library with `-funwind-tables`. Without a hosted C++ library use `longjmp`.
+
+A `longjmp` that skips a non-trivial destructor is undefined behaviour in C++, as [above](#bus-errors).
 
 ### Registers and STOP
 

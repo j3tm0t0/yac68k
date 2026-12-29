@@ -769,7 +769,7 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
+    if (MODEL >= 4 && inSnoop_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
     // (a table search and the end of a data cache fill share the jmp_buf)
     if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     if (MODEL == 3) endCall();
@@ -778,16 +778,33 @@ template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int f
 
 // ---------------------------------------------------------------- execution
 
+// enter() after a callback has left an instruction or exception processing of the 68020 and later: what is set only
+// inside one. The rest stays as it was then, such as failed fetches (pfMark_) or a coprocessor instruction that waits
+template <int MODEL> void Core<MODEL>::leftUnit() {
+    t020_.counting = false;
+    if (FAULT020) {
+        clearRerun();
+        opActive_ = mmuDone_ = false;
+        opLock_ = 0xffff;
+    }
+    if (HAS_COP) copTraceTake_ = false;
+    if (MODEL == 6) lockHeld060_ = false; // (a lock of BUSCR goes on, as between any two instructions)
+    if (MODEL >= 4 && writeFaults_) {
+        writeFaults_ = 0;
+        updateSlow040();
+    }
+    if (MODEL == 6 && unit060_->lock_ == LOCK_ON) busLocked_ = false; // TAS and CAS inside a lock of BUSCR
+    if (busLocked_ | walkLocked_) endBusLock(); // (last: it calls the Bus)
+}
+
 template <int MODEL> void Core<MODEL>::reset() {
-    endBusLock(); // of a callback that has left step() inside TAS, CAS or a table search (src/m68k_state.cpp)
+    enter();
+    if (MODEL >= 2) leftUnit(); // also of a CPU that has halted, whose unit has ended. LOCK of BUSCR: reset060()
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
-    writeFaults_ = 0; // these two: of an instruction that a C++ exception out of a Bus callback has ended
-    inIack_ = false;
-    inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
     if (MODEL >= 2) {
         clearFaults020();
@@ -860,6 +877,7 @@ template <int MODEL> void Core<MODEL>::attentionMismatch() {
 // this round was used otherwise (an interrupt), ATTEND_IDLE after 4 clocks of a halted or stopped CPU, ATTEND_END_RUN
 // to end run() (endRun()).
 template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
+    if (MODEL == 0) enter(); // (step() does not)
     if (endRequest_) return ATTEND_END_RUN;
     if (halted_) {
         cycles_ += 4;
@@ -960,6 +978,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) beginInstr020(op);
     noTrace_ = false;
     faultPcSet_ = false;
+    if (MODEL == 0) inGroup0_ = inIack_ = false; // as in enter(): one store with the two before
     if (MODEL == 1) setInInstr(IS_INSTR);
     if (MODEL >= 2) {
         beginTiming020();
@@ -993,11 +1012,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 }
 
 template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
-    if (MODEL == 3) endCall();
     if (cycles <= 0) return 0;
     const uint64_t start = cycles_;
     const uint64_t n = (uint64_t)cycles;
     running_ = true; // endRun() works from here on
+    enter();         // (it can call the Bus)
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) aborted();
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,

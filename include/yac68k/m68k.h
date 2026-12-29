@@ -72,6 +72,9 @@ enum : int {
 // - busError() leaves the Bus function with longjmp. Do not call it while holding locks or local variables
 //   with destructors
 // - Do not call step() / run() / reset() from a Bus callback while the CPU is running
+// - A callback can leave step() / run() / reset() / cacheSnoopRead() / cacheSnoopWrite() for good with a longjmp of your
+//   own. The instruction is then done in part, but step(), run() and reset() can be called again. A C++ exception needs
+//   unwind tables in the library (README, "Leaving a callback")
 // Every virtual function of Bus is defined here in the header. Keep it so: one defined in the library would be the key
 // function of Bus, and the compiler would emit the vtable and type info of Bus only in the library, which is built
 // without RTTI; a program built with RTTI would then fail to link (tests/consumer/rtti_bus.cpp checks this).
@@ -561,13 +564,18 @@ public:
                copState_ || failedFetch_ || interruptHeld_;
     }
     void updateAttention() { attention_ = computeAttention(); }
-    bool inGroup0_ = false;
     bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
-    // 68060: L in the BUSCR is set and LOCK waits for an operand or is asserted; operands go the slow way
-    bool lock060_ = false;
-    bool lockHeld060_ = false; // the first part of a bit field in 5 bytes: LE ends the lock only after the last one
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
+    // inSnoop_ to inIack_, and inFill_ below, are set only inside a call. The next one clears them, as a Bus callback may
+    // have left the last one for good (Core::enter(); README, "Leaving a callback"): beside each other, for one store.
+    // inGroup0_ to noTrace_ are one too, that of the 68000 for each instruction
+    bool inSnoop_ = false; // 68040, 68060: a snoop function writes a line; a bus error goes to Unit040::snoopAbort_
+    bool inWalk_ = false;  // in a table search; on the 68030 Cpu::busError() then ends it (src/m68030_mmu.inc)
+    bool inGroup0_ = false; // in the exception processing of a bus or address error, or in reset(): another one halts
+    // In an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT. 68040: also in a write or an
+    // instruction fetch whose bus error does not end the instruction (src/m68040_fault.inc)
+    bool inIack_ = false;
     // Reset per instruction: faultPcSet_, noTrace_, flow_ and copDialog_, together for one store. flow_: 68020, the
     // instruction changed the flow of control (jump()). copDialog_: 68020, in the dialog of a coprocessor instruction
     // now (a bus fault there: src/m68020_fault.inc)
@@ -577,9 +585,10 @@ public:
         faultPcSet_ = true;
     }
     bool faultNotInstr_ = false;
-    // In an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT. 68040: also in a write or an
-    // instruction fetch whose bus error does not end the instruction (src/m68040_fault.inc)
-    bool inIack_ = false;
+    bool inFill_ = false; // 68030: in the bus cycles that only complete a cache entry: Cpu::busError() ends them
+    // 68060: L in the BUSCR is set and LOCK waits for an operand or is asserted; operands go the slow way
+    bool lock060_ = false;
+    bool lockHeld060_ = false; // the first part of a bit field in 5 bytes: LE ends the lock only after the last one
     jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
@@ -630,7 +639,6 @@ public:
     bool pipeFault_ = false, fetchHook_ = false;
     // and other bytes that they test
     bool cacheDisabled_ = false; // the CDIS input
-    bool inWalk_ = false; // in a table search; on the 68030 Cpu::busError() then ends it (src/m68030_mmu.inc)
     uint32_t opAddr_ = 0, opPart_ = 0, opValue_ = 0;
     uint32_t fetchLa_ = 0;
     uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
@@ -680,7 +688,7 @@ public:
             istate_ |= ISTATE_SYS;
         }
     }
-    uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
+    bool rteUnitDone_ = false; // the step's unit, the outermost RTE's, has ended (endRteUnit020())
     // 68020: RTE of $B's whole timing record but its counts (src/m68020_timing.inc), kept while it runs the
     // instruction again: that instruction's handler (MOVES, MOVEM, BKPT, an exception) sets its own. One for each
     // depth of RTE in RTE (rerunDepth_ < 8); the outermost is the step's unit
@@ -690,11 +698,13 @@ public:
         uint8_t var = 0;
         bool bkpt = false, special = false;
     } rteCase_[8];
-    bool rteUnitDone_ = false; // the step's unit, the outermost RTE's, has ended (endRteUnit020())
+    // rerunDepth_ to movemResume_ beside each other: one store clears them (clearRerun())
+    uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones (beside replayLeft_: replaying())
-    uint8_t replayPos_ = 0, replayN_ = 0;
+    bool movemResume_ = false; // MOVEM to registers goes on after those it has loaded
+    uint8_t replayN_ = 0;
     static constexpr int REPLAY_LOG = 64; // words: FRAME8_LOG for the 68010, up to 32 long words for the 68020
     uint16_t replayLog_[REPLAY_LOG] = {};
     // 68010 loop mode (CpuState::loopActive and the others)
@@ -706,7 +716,7 @@ public:
     uint32_t faultAddr_ = 0;
     uint16_t faultValue_ = 0;
     // MOVEM to registers keeps the registers it has loaded and the frame its progress, not their data
-    bool movemResume_ = false;
+    uint8_t replayPos_ = 0;
     uint8_t movemDone_ = 0, movemSkip_ = 0;
     bool movemA7_ = false; // MOVEM to registers has loaded A7
     uint8_t movemFirst_ = 0, movemReg_ = 0; // reads of the transfers before the current one: not in the frame's log
@@ -882,7 +892,7 @@ public:
         pfLow_ = 0;
         opLock_ = 0xffff;
         rerunDepth_ = 0;
-        copDialog_ = false;
+        copDialog_ = copTraceTake_ = false;
         if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr; // (loadState() can change the model)
     }
     // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
@@ -996,7 +1006,6 @@ public:
     uint8_t atcNext_ = 0;
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
     bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
-    bool inFill_ = false;     // in the bus cycles that only complete a cache entry: Cpu::busError() ends them
     uint32_t atcBad_ = 0;     // bit n: entry n was loaded with B (it may be invalid since)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
@@ -1248,8 +1257,8 @@ public:
     // following trace exception included). run() then returns the cycles used so far, which may be fewer than asked;
     // the next run() continues from there. Also works when busError() follows in the same callback. Outside run()
     // (in step(), reset() or between calls) it does nothing. Not for use from another thread. run() must return
-    // normally: if a callback leaves it with a C++ exception, the CPU still counts as inside run(), and an endRun()
-    // before the next run() makes step() return 0 without executing anything until then.
+    // normally: if a callback leaves it with longjmp or a C++ exception, the CPU still counts as inside run(), and an
+    // endRun() before the next run() makes step() execute nothing until then.
     void endRun() {
         detail::CpuCore* c = core();
         if (c->running_) c->endRequest_ = c->attention_ = true;
