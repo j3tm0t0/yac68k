@@ -178,7 +178,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint8_t kind = 0;  // NO_FILL: not cachable, BURST: termination 2. 0: nobody has asked yet (learn())
     };
     // DIRECT: no fast page, but its class has a port width. A byte or aligned word that the port takes in one cycle is
-    // one call of the Bus then, with the wait states w (MORE: more than one cycle)
+    // one call of the Bus then, with the wait states w (MORE: not that way, more than one cycle or very many wait states)
     enum : uint8_t { NO_FILL = 1, BURST = 2, KNOWN = 4, DIRECT = 8 };
     enum : uint8_t { MORE = 255 };
     enum { READ, WRITE, FETCH };
