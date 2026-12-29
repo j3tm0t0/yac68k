@@ -4,7 +4,7 @@
 #   first.sh PROGRAM_A PROGRAM_B SEED [OPTIONS]
 #
 # Exit status 0: shown; 1: there is none; 2: a program failed, or the difference cannot be shown.
-set -u
+set -u -o pipefail
 limit=${LIMIT:-600}
 case $limit in
 *[!0-9]* | 0* | ????????*) echo "LIMIT has to be a number of seconds, less than 10000000"; exit 2 ;;
@@ -23,7 +23,9 @@ case $? in
 1) ;;
 *) echo "seed $seed: cmp failed"; exit 2 ;;
 esac
-slice=$(diff "$tmp/a" "$tmp/b" | sed -n 's/^[<>] [0-9]* \([0-9]*\) [0-9a-f]*$/\1/p' | sort -n | head -1)
+diff "$tmp/a" "$tmp/b" > "$tmp/diff"
+[ $? = 1 ] || { echo "diff failed"; exit 2; }
+slice=$(sed -n 's/^[<>] [0-9]* \([0-9]*\) [0-9a-f]*$/\1/p' "$tmp/diff" | sort -n | sed -n 1p) || exit 2
 [ -n "$slice" ] || { echo "seed $seed: the outputs differ, but not in the hash of a slice"; exit 2; }
 # All states are compared after every 8th slice and the memory after every 16th, but shown after each one: so the slices
 # before too
@@ -34,9 +36,9 @@ line=$(cmp "$tmp/a" "$tmp/b" 2> /dev/null | sed 's/.*line //')
 [ -n "$line" ] || { echo "seed $seed, slice $slice: the hash differs, but the traces are the same, or one ends early"; exit 2; }
 echo "seed $seed, $(head -n "$line" "$tmp/a" | grep '^slice' | tail -1), line $line of equiv060 -t $from $slice $seed"
 echo "before it, in both:"
-head -n $(( line - 1 )) "$tmp/a" | grep -v '^    ' | tail -12
+head -n $(( line - 1 )) "$tmp/a" | { grep -v '^    ' || [ $? = 1 ]; } | tail -12 || exit 2
 echo "< the base, > the tree under test:"
 diff "$tmp/a" "$tmp/b" > "$tmp/diff"
 [ $? = 1 ] || { echo "diff failed"; exit 2; }
-head -12 "$tmp/diff"
+head -12 "$tmp/diff" || exit 2
 exit $(( failed ? 2 : 0 ))

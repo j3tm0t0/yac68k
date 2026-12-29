@@ -363,7 +363,11 @@ struct TestBus : m68k::Bus {
         mix(cpu->cycles());
         mix((uint32_t)fc);
         observed(); // without translate(), which calls this
-        if (tracing) printf("  peek32 %08x %x fc%d @%llu\n", a, v, fc, (unsigned long long)cpu->cycles());
+        if (tracing) {
+            printf("  peek32 %08x %x fc%d @%llu", a, v, fc, (unsigned long long)cpu->cycles());
+            if (withPc) printf(" pc %08x", cpu->pc());
+            printf("\n");
+        }
         return true;
     }
 };
@@ -972,6 +976,10 @@ int main(int argc, char** argv) {
         all ^= all >> 32;
     }
     if (counting) printStats();
+    if (fflush(stdout) || ferror(stdout)) {
+        fprintf(stderr, "equiv060: the output cannot be written\n");
+        return 2;
+    }
     if (expected) {
         char text[17];
         snprintf(text, sizeof text, "%016llx", (unsigned long long)all);
