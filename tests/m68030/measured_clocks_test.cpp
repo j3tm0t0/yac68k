@@ -1,6 +1,6 @@
-// The clocks of short sequences in the core beside those that were measured on a real MC68030 (25 MHz, with an MC68882,
-// both caches on with write allocation, no burst, no translation) and those of the manuals: the MC68030 User's Manual
-// (UM30), section 11, and Table 8-3 of the MC68881/MC68882 User's Manual (UM81) for the FPU. README, "The 68030 beside a
+// The clocks of short sequences in the core beside those that were measured on an X68030 (a real MC68030 of 25 MHz,
+// with an MC68882, both caches on with write allocation, no burst, no translation) and those of the manuals: the MC68030
+// User's Manual (UM30), section 11, and Table 8-3 of the MC68881/MC68882 User's Manual (UM81) for the FPU. README, "The 68030 beside a
 // real one", has the same table and says what the differences are.
 //
 // The wait states of the computer and the operands of the sequences are not known, and not always the exact form. So the
@@ -79,7 +79,7 @@ struct Sequence {
     const char* name;
     uint16_t words[6];
     int count;           // words
-    double measured;
+    double measured;     // 0: not measured
     int core;            // with bus cycles of 2 or 3 clocks
     int manual;          // 0: the manual has no time for it
     uint32_t offset = 0; // of A0 from DATA
@@ -205,12 +205,15 @@ int main() {
         // The rows are maxima (11-41), and the core takes them
         {"MULU.W D1,D2", {0xc4c1}, 26, 28, 28},
         {"MULU.L D1,D2", {0x4c01, 0x2002}, 44, 46, 2 + 44},
-        // A misaligned operand in the data cache: two entries (6-6), no bus cycle, no time in the manual
-        {"MOVE.L (A0),D1, address + 1, a hit", {0x2210}, 6, 4, 0, 1},
-        {"MOVE.L (A0),D1, address + 2, a hit", {0x2210}, 6, 4, 0, 2},
-        {"MOVE.L (A0),D1, address + 3, a hit", {0x2210}, 6, 4, 0, 3},
-        {"MOVE.L (A0),D1, two lines, a hit", {0x2210}, 6, 4, 0, 14},
+        // A misaligned operand in the data cache: two entries (6-6), no bus cycle, no time in the manual. The core is
+        // one clock too fast (#353), in one line and over the end of one
         {"MOVE.L (2,A0),D1, a hit", {0x2228, 2}, 6, 5, 0},
+        {"MOVE.L (14,A0),D1, two lines, a hit", {0x2228, 14}, 6, 5, 0},
+        // (An) was not measured with such an address
+        {"MOVE.L (A0),D1, address + 1, a hit", {0x2210}, 0, 4, 0, 1},
+        {"MOVE.L (A0),D1, address + 2, a hit", {0x2210}, 0, 4, 0, 2},
+        {"MOVE.L (A0),D1, address + 3, a hit", {0x2210}, 0, 4, 0, 3},
+        {"MOVE.L (A0),D1, two lines, a hit", {0x2210}, 0, 4, 0, 14},
         // The write of BSR is a bus cycle: its wait states count, but the head of RTS overlaps one of them. RTS reads
         // from the data cache, which the rules of 11-16 leave out
         {"BSR.B, RTS, BRA.B", {0x6102, 0x6002, 0x4e75}, 20.1, 21, 6 + 9 + 6, 0, 1},

@@ -292,8 +292,8 @@ cd build && ctest
   instruction leaves; the table searches of its section 11.7, also with early termination and indirect descriptors; the
   worked examples; operands that are not aligned, narrow ports and bursts; and the tail in the saved state
 - `m68030_measured_clocks_test` (with `YAC68K_WITH_68030`): short sequences in a loop, all in the caches, beside the clocks
-  measured on a real MC68030 with an MC68882. Where the core, the manual and the measurement agree, all three have to be the
-  same. FCMP, FADD, FSUB and FMUL have to be as the manual says, and the rest as the
+  measured on an X68030, a real MC68030 with an MC68882. Where the core, the manual and the measurement agree, all three
+  have to be the same. FCMP, FADD, FSUB and FMUL have to be as the manual says, and the rest as the
   [README](../README.md#the-68030-beside-a-real-one) says that the core is. By `step()` and `run()`, through the Bus, in
   fast pages and with `setBlockMemory()`; the sequences without the FPU with bus cycles of 2, 3, 4, 5 and 12 clocks
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same

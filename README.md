@@ -1118,9 +1118,10 @@ values):
 
 #### The 68030 beside a real one
 
-Some sequences were measured on a real MC68030 of 25 MHz with an MC68882: both caches on with write allocation, no burst,
-no translation. The wait states of that computer are not known, nor the operands, nor how exactly some of the sequences
-were written. It is one computer. The core gives, with the sequence many times in a loop that is in the instruction cache:
+Some sequences were measured on an X68030, a computer with an MC68030 of 25 MHz and an MC68882: both caches on with write
+allocation, no burst, no translation. The wait states of that computer are not known, nor the operands, nor how exactly
+some of the sequences were written. It is one computer. The core gives, with the sequence many times in a loop that is in
+the instruction cache:
 
 | Clocks of | Measured | Core | UM30 section 11 |
 | --- | --- | --- | --- |
@@ -1131,17 +1132,17 @@ were written. It is one computer. The core gives, with the sequence many times i
 | MOVE.L (d16,An),Dn, a hit | 5 | 5 | 5 |
 | MULU.W Dn,Dn | 26 | 28 | 28 at most |
 | MULU.L Dn,Dn | 44 | 46 | 46 at most |
-| MOVE.L from a misaligned address, a hit | 6 | 4 with (An), 5 with (d16,An) | not given |
+| MOVE.L (d16,An),Dn from a misaligned address, a hit | 6 | 5 | not given |
 | BSR, RTS and BRA together | 20.1 | 21, and what a bus cycle has beyond 3 clocks | 21 without wait states |
 
 That a taken Bcc agrees rests on an assumption: that it skips the ADDA.L, which the measurement does not say. BRA has no
 row in section 11; its 6 is that of a taken Bcc (11-48). Where they differ, the core stays as it is:
 
 - MULU: the manual gives the longest time, which depends on the data (11-41), but not how. yac68k always takes the longest.
-- A misaligned operand: the tables are for aligned ones (11-24). The data cache is asked for one of the two long words
-  after the other (6-6), which seems to take time, but yac68k adds none if both hit. How much it is cannot be said from this
-  one value: 1 clock with (d16,An), 2 with (An), and the mode is not known. Nor is it known for words, for other
-  instructions, or how it overlaps the next instruction.
+- A misaligned operand: the core is one clock too fast (#353). The tables are for aligned ones (11-24). The data cache is
+  asked for one of the two long words after the other (6-6), and the second time takes a clock, whether both are in one
+  line or in two. yac68k adds none if both hit. Only MOVE.L (d16,An),Dn was measured, not (An), words, or other
+  instructions.
 - BSR writes to the memory, so the sum depends on its wait states. But 20.1 is less than the core gives with any. The
   manual leaves out what RTS gains when it reads from the data cache (11-17: "ignored for computational purposes"), which
   may be the reason.
