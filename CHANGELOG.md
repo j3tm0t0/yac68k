@@ -18,14 +18,15 @@ have a limit for the stack that they take, and a linker can leave them out of a 
 a real chip. The members of `Cpu` have other places, and `sizeof(Cpu)` can be a little smaller: compile a program that uses
 this library again.
 
-- 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has
-  a port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache
-  on only with `cacheInhibit` 2; not with about 250 wait states or more). The calls, their order and the clocks at each
-  call are the same. On a Cortex-A76 a loop that polls bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc
-  loop in fast pages runs 26% faster in long runs with the caches off and 31% with both on: branches inside a block no
-  longer use more and more of the stack. The call that takes the memory back or replaces it, also with `nullptr`, now
-  reads and writes the old memory: free that after the call, not before. The code is 18 KB larger on an ARM Cortex-M3
-  (GCC, `-O2`) (#345).
+- 68030 with `Cpu::setBlockMemory()`: in `run()`, the instructions that blocks execute with operands on the Bus
+  ([README](README.md#speed-of-the-68030)) do less work before each call for bytes and aligned words in a page that is not
+  fast, below 16 MB, whose bus class has a port width that takes them in one bus cycle (reads with the data cache on only
+  with `cacheInhibit` 2; not with about 250 wait states or more). The calls, their order and the clocks at each call are
+  the same. On a Cortex-A76 a loop that polls bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc loop in
+  fast pages runs 26% faster in long runs with the caches off and 31% with both on: branches inside a block no longer use
+  more and more of the stack. The call that takes the memory back or replaces it, also with `nullptr`, now reads and
+  writes the old memory: free that after the call, not before. The code is 18 KB larger on an ARM Cortex-M3 (GCC, `-O2`)
+  (#345).
 - Fixed: when a Bus callback had left `step()`, `run()`, `reset()` or a snoop function for good (`longjmp()` or a C++
   exception of the program), a later bus error could crash the host program, halt the CPU, or be taken for another access,
   and on the 68060 later accesses could go to wrong addresses. The next `step()`, `run()` or `reset()` now begins with
