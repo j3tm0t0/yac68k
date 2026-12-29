@@ -166,13 +166,13 @@ uint64_t clocksOf(Computer& c, const Sequence& s, const Memory& m, Way way, int 
     return c.end - begin;
 }
 
-// `overlap`: the DBRA of the loop runs while the FPU is busy, else it takes 6 clocks (UM30 11-48)
-void check(const Sequence& s, const Memory& m, Way way, bool overlap) {
+// `loop`: the clocks that the DBRA of the loop adds: 6 (UM30 11-48), less what it runs while the FPU is busy
+void check(const Sequence& s, const Memory& m, Way way, int loop) {
     static Computer c;
     const uint64_t few = clocksOf(c, s, m, way, 3);
     const int program = c.program, reads = c.dataReads;
     const uint64_t many = clocksOf(c, s, m, way, 3 + PASSES);
-    const long got = (long)(many - few) - (overlap ? 0 : 6 * PASSES);
+    const long got = (long)(many - few) - loop * PASSES;
     const long want = (long)(s.core + s.writes * (m.clocks() > 3 ? m.clocks() - 3 : 0)) * COPIES * PASSES;
     runs++;
     if (got != want) {
@@ -180,7 +180,7 @@ void check(const Sequence& s, const Memory& m, Way way, bool overlap) {
         printf("  %s, cycles of %d clocks, way %d: got %.3f, want %.3f\n", s.name, m.clocks(), way,
                (double)got / (COPIES * PASSES), (double)want / (COPIES * PASSES));
     }
-    if (program != c.program || reads != c.dataReads) { // all is in the caches
+    if (program != c.program || reads != c.dataReads) { // all is in the caches. Reads of fast pages do not count
         failures++;
         printf("  %s: %d and %d reads of the Bus in the loop\n", s.name, c.program - program, c.dataReads - reads);
     }
@@ -224,8 +224,8 @@ int main() {
     }
     for (int way = STEP; way <= WITH_BLOCKS; way++) {
         for (const Memory& m : memories) {
-            for (const Sequence& s : same) check(s, m, (Way)way, false);
-            for (const Sequence& s : others) check(s, m, (Way)way, false);
+            for (const Sequence& s : same) check(s, m, (Way)way, 6);
+            for (const Sequence& s : others) check(s, m, (Way)way, 6);
         }
     }
     // The FPU, with 1.5 in all registers, from register to register (assumed). manual: the total of UM81 Table 8-3 less
@@ -240,8 +240,12 @@ int main() {
             failures++;
             printf("  %s: not as the manual\n", s.name);
         }
-        for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, memories[1], (Way)way, true);
+        for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, memories[1], (Way)way, 0);
     }
+    // Limited by the CPU's part of the dialog, which has no row in the manual (README): 2 clocks for each bus cycle.
+    // UM81: 21, less what overlaps. The FPU hides 4 of the 6 clocks of the DBRA
+    const Sequence move = {"FMOVE.X FP0,FP1", {0xf200, 0x0080}, 18, 10, 0};
+    for (int way = STEP; way <= WITH_BLOCKS; way++) check(move, memories[1], (Way)way, 2);
     printf("%s: m68030 measured_clocks_test (%d runs, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);
     return failures ? 1 : 0;
 }

@@ -1155,11 +1155,12 @@ the form that was measured is not known):
 | FMUL | 61 | 59 | 76 - 17 |
 | FDIV | 91 | 91 | 108 - 17 |
 | FSQRT | 93 | 93 | 110 - 17 |
-| FMOVE.X | 18 | about 10 | 21, less what overlaps |
+| FMOVE.X | 18 | 10 | 21, less what overlaps |
 
 The 17 clocks are the head, in which the instruction overlaps the one before. The clock of the FPU and the length of the
-bus cycles to it are not known, so the 2 clocks between some of these say nothing sure. FMOVE is too short in the core: it
-is mostly the CPU's part of the dialog, for which UM30 has no row, and yac68k takes 2 clocks for each of its bus cycles.
+bus cycles to it are not known, so the 2 clocks between some of these say nothing sure. FMOVE from register to register is
+faster in the core than what was measured, whatever its form was. It is mostly the CPU's part of the dialog, for which UM30
+has no row, and yac68k takes 2 clocks for each of its bus cycles: probably too few.
 
 #### Speed of the 68030
 

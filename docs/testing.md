@@ -294,8 +294,8 @@ cd build && ctest
 - `m68030_measured_clocks_test` (with `YAC68K_WITH_68030`): short sequences in a loop, all in the caches, beside the clocks
   measured on a real MC68030 with an MC68882. Where the core, the manual and the measurement agree, all three have to be the
   same; where they do not, the core has to give the clocks that the
-  [README](../README.md#the-68030-beside-a-real-one) names. With bus cycles of 2 to 12 clocks, by `step()` and `run()`,
-  through the Bus, in fast pages and with `setBlockMemory()`
+  [README](../README.md#the-68030-beside-a-real-one) names. By `step()` and `run()`, through the Bus, in fast pages
+  and with `setBlockMemory()`; the sequences without the FPU with bus cycles of 2, 3, 4, 5 and 12 clocks
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
   machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
   and both caches. It compares both ATCs, the replacement counters, the tags of the
