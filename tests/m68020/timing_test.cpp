@@ -1354,9 +1354,9 @@ void testCoprocessor() {
         cpu.getRegisters(now);
         expect(now.pc == HANDLER && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER);
         // The cycle that failed is not one of the exception's; the long row ($B) has 25, more than there are. The start of
-        // the instruction, and its operand's address, have passed before
+        // the instruction, its operand's address and the cycle that failed (3) have passed before
         const int fault = find("Bus Cycle Fault (Long)")->cache.clocks;
-        const int most = 14 + 4 + fault + 3 * larger(0, f.data - 1 - 25);
+        const int most = 14 + 4 + 3 + fault + 3 * larger(0, f.data - 1 - 25);
         expect(f.clocks == most, name, "clocks", f.clocks, most);
         bus.failAt = 1;
         runs++;

@@ -441,7 +441,8 @@ What of this is not in the manual:
 - RTE of a frame $9: Table 8-24 has the next read of the response register in its row. Here that read takes its own time, in
   the next `step()`, and the row 5 clocks less.
 - A bus error in the dialog adds its row to the clocks that have passed, and the RTE that goes on in the dialog its own
-  before the next access: the access that failed counts, nothing else twice.
+  before the next access: the access that failed counts, nothing else twice. A bus error before the first access to the
+  coprocessor (code, the format word of FRESTORE) is as in other instructions.
 - Nothing of a coprocessor instruction overlaps with its neighbours, also not with a write before it (a choice).
 
 #### Details of the 68020

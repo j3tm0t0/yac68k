@@ -32,22 +32,50 @@ public:
     std::vector<int> seen; // the clocks at the accesses to the coprocessor
     int fetches = 0;       // of code
     int fail = -1;         // the access that has a bus error, counted from 0
-    bool failed = false;
+    int failOperand = -1;  // the same for the operands in memory
+    int operands = 0;      // that were complete
+    int left = 0;          // how many times more
     uint64_t marked = 0;   // the clock at the last write to MARK
     bool repeat = false;   // the answers again and again
 
     Computer() : cpu(this) { memset(ram, 0, sizeof ram); }
-    uint8_t read8(uint32_t a, int) override { return ram[a % SIZE]; }
-    uint16_t read16(uint32_t a, int) override { return (uint16_t)(ram[a % SIZE] << 8 | ram[(a + 1) % SIZE]); }
+    uint8_t read8(uint32_t a, int fc) override {
+        operand(a, false, fc);
+        return ram[a % SIZE];
+    }
+    uint16_t word(uint32_t a) const { return (uint16_t)(ram[a % SIZE] << 8 | ram[(a + 1) % SIZE]); }
+    uint16_t read16(uint32_t a, int fc) override {
+        operand(a, false, fc);
+        return word(a);
+    }
     uint32_t read32(uint32_t a, int fc) override {
         if (a >= CODE && a < DATA) fetches++;
-        return (uint32_t)read16(a, fc) << 16 | read16(a + 2, fc);
+        operand(a, false, fc);
+        return (uint32_t)word(a) << 16 | word(a + 2);
     }
-    void write8(uint32_t a, uint8_t v, int) override {
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        operand(a, true, fc);
         if (a == MARK) marked = cpu.cycles();
         ram[a % SIZE] = v;
     }
-    void write16(uint32_t a, uint16_t v, int) override { put(a, v); }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        operand(a, true, fc);
+        put(a, v);
+    }
+    void write32(uint32_t a, uint32_t v, int fc) override {
+        operand(a, true, fc);
+        put(a, v >> 16);
+        put(a + 2, v & 0xffff);
+    }
+    // The bus error of an operand in memory
+    void operand(uint32_t a, bool write, int fc) {
+        if (a < DATA || a >= DATA + 0x200 || operands != failOperand || !left) {
+            operands += a >= DATA && a < DATA + 0x200;
+            return;
+        }
+        left--;
+        cpu.busError(a, write, fc);
+    }
     void put(uint32_t a, uint32_t v) {
         ram[a % SIZE] = (uint8_t)(v >> 8);
         ram[(a + 1) % SIZE] = (uint8_t)v;
@@ -55,8 +83,8 @@ public:
     bool access(uint32_t a) {
         seen.push_back((int)(cpu.cycles() - begin));
         (void)a;
-        if ((int)seen.size() - 1 != fail || failed) return true;
-        failed = true;
+        if ((int)seen.size() - 1 != fail || !left) return true;
+        if (--left) seen.pop_back(); // the same again
         return false;
     }
     bool cpuSpaceRead(uint32_t a, int, uint32_t& v) override {
@@ -165,6 +193,8 @@ const std::vector<Case>& cases() {
         // Exceptions: Table 8-24, after the start. FRESTORE with the format error after its start (18)
         {"pre-instruction exception", {0xf200, 0}, {0x1c30}, START + 22, {}, -1, 0, 2},
         {"mid-instruction exception", {0xf200, 0}, {0x1d30}, START + 32, {}, -1, 0, 2},
+        {"mid-instruction exception, vector 13", {0xf200, 0}, {0x1d0d}, START + 32, {}, -1, 0, 2},
+        {"pre-instruction exception, vector 14", {0xf200, 0}, {0x1c0e}, START + 22, {}, -1, 0, 2},
         {"protocol violation", {0xf200, 0}, {0x0000}, START + 32, {}, -1, 0, 2},
         {"FRESTORE, format error", {0xf350}, {0x0200}, 18 + 2 + 24, {}, -1, 0, 2},
         // Not in the manual: the accesses, and 2 before the next response (choices)
@@ -211,14 +241,15 @@ void start(Computer& m, const Case& c, uint32_t d7 = 0) {
     r.ssp = STACK;
     r.sr = 0x2700;
     r.pc = CODE + 4;
-    r.prefetch[0] = (uint16_t)m.read16(CODE + 4, 6);
-    r.prefetch[1] = (uint16_t)m.read16(CODE + 6, 6);
+    r.prefetch[0] = (uint16_t)m.word(CODE + 4);
+    r.prefetch[1] = (uint16_t)m.word(CODE + 6);
     m.cpu.setRegisters(r);
     m.script = c.script;
     m.at = 0;
     m.select = c.select;
     m.seen.clear();
-    m.failed = false;
+    m.left = 0;
+    m.operands = 0;
     m.fetches = 0;
     m.begin = m.cpu.cycles();
 }
@@ -278,27 +309,39 @@ void checkFaults(const Case& c, m68k::Model model) {
     for (int way = STEP; way <= (model == m68k::Model::M68030 ? WITH_BLOCKS : RUN); way++) {
         if (!setUp(m, c, model, (Way)way)) fail(c, model, "the setup", 0, 1);
         m.put(HANDLER, 0x4e73);
-        int accesses = 2;
-        for (int k = 0; k < accesses; k++) { // 0: without a fault
-            m.fail = k ? k : -1;
+        int accesses = 2, operands = 0;
+        for (int k = 0, times = 1; k < accesses + operands; times == 2 || !k ? (k++, times = 1) : times++) { // 0: without a fault; from accesses on: an operand in memory
+            const bool memory = k >= accesses;
+            m.fail = k && !memory ? k : -1;
+            m.failOperand = memory ? k - accesses : -1;
             int clocks = 0;
             for (int pass = 0; pass < 2; pass++) {
                 start(m, c);
-                for (int i = 0; i < (k ? 2 : 1); i++) way == STEP ? m.cpu.step() : m.cpu.run(1);
+                m.left = k ? times : 0; // the access fails again in the RTE that goes on with it
+                for (int i = 0; i < (k ? 1 + times : 1); i++) way == STEP ? m.cpu.step() : m.cpu.run(1);
                 clocks = (int)(m.cpu.cycles() - m.begin);
             }
             m68k::Registers r;
             m.cpu.getRegisters(r);
             if (r.pc != CODE + 4 + 2 * c.code.size()) fail(c, model, "the PC after a fault", (int)r.pc, k);
-            if (!k) accesses = (int)m.seen.size();
-            else if ((int)m.seen.size() != accesses + 1) fail(c, model, "accesses with a fault", (int)m.seen.size(), accesses + 1);
+            if (!k) {
+                accesses = (int)m.seen.size();
+                operands = m.operands;
+            }
+            const int calls = (int)m.seen.size(), made = accesses + (k && !memory);
+            if (calls != made) fail(c, model, "accesses with a fault", calls, made);
+            if (m.operands != operands) fail(c, model, "operands with a fault", m.operands, operands);
             const bool scc = (c.code[0] & 0x01c0) == 0x40 && c.code[0] < 0xf278; // no clock for it in Table 8-20
             const int share = m.fetches ? !scc + (model == m68k::Model::M68030) : 0;
-            const int want = c.clocks + (k ? rows + share : 0);
+            // FRESTORE's format word comes before its first access to the coprocessor: the instruction begins again, and
+            // what was before the fault is not counted, as in other instructions
+            const int failed = model == m68k::Model::M68020 ? 3 : 2; // (the wait state of the 68030 stays)
+            const bool again = memory && k == accesses && (c.code[0] & 0x01c0) == 0x0140;
+            const int want = c.clocks + (k ? times * (rows - (again ? failed : 0)) + share : 0);
             if (clocks != want || m.fetches > 1) fail(c, model, "clocks with a fault", clocks, want);
             runs++;
         }
-        m.fail = -1;
+        m.fail = m.failOperand = -1;
     }
 }
 

@@ -10774,8 +10774,9 @@
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: cpTRAPcc: only its bus cycles]
-- copRow(10, 5);
-+ copRow(0, 5);
+- copPass(10);
+- exception(7, pc_, 0);
++ exception(7, pc_, 0);
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: an operand to Dn takes no longer than from it]
@@ -10814,8 +10815,8 @@
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: a mid-instruction exception as a pre-instruction one]
-- format == 9 ? 8 : 7
-+ 7
+- formatError ? 9 : format == 9 ? 8 : 7
++ formatError ? 9 : 7
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: memory indirect as (d32,B)]
@@ -10917,4 +10918,20 @@
 
 [Clocks of a coprocessor instruction: the first access counts beside the start]
 - t020_.data--;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an answer that asks for vector 13 as a protocol violation]
+- const bool violation = vector == 13 && format == 9 && ((copResp_ >> 8) & 0x3f) != 0x1d;
++ const bool violation = vector == 13 && format == 9;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a memory cycle that fails takes no time]
+- if (HAS_COP && dialog && t020_.row < 0) copPass(0);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an instruction that RTE of $B begins again counts RTE's cycles]
+- if (HAS_COP && op >= 0xf000 && (MODEL == 2 || (op & 0x0e00))) {
+- endRteUnit020();
+- beginTiming020();
+- }
 @ m68020/coprocessor_clocks_test

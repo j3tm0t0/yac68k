@@ -42,7 +42,8 @@
 //   - Each read of the response CIR: a bus cycle of 5 clocks, then 4 (Figure 8-4). The coprocessor sees it after 3, where
 //     the figures let it begin with the instruction. 1 more before the CPU reads it again after a null primitive (10
 //     from one to the next, 8.4, Figure 8-3), 2 after a transfer (Figure 8-5).
-//   - Any other access: 3, and the coprocessor sees it at the end, from where UM81 8-24 counts.
+//   - Any other access: 3, and the coprocessor sees it at the end, from where UM81 8-24 counts. But the first access of
+//     an instruction it sees at the start, before any clock of the instruction.
 //   - The end: 4 (Table 8-10), or Table 8-20 for a conditional instruction; 8-23 for FSAVE and FRESTORE. Code fetched
 //     there costs its share of the worst case, elsewhere its bus cycles.
 //   - A transfer of an operand: what Tables 8-11, 8-12, 8-21 and 8-22 have beyond these, and the time of Table 8-1 for
@@ -214,16 +215,21 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
     copDialog_ = false;
     setInInstr(0);
+    // UM81 Table 8-24: 22 clocks with 5 bus cycles, mid-instruction 32 with 8, the format error 24 with 5; the write of
+    // the control CIR before it, 3 clocks, is part of that (none for a protocol violation, which is no answer that asks
+    // for vector 13). Format $2 is not in the table: as pre-instruction. Before the jump, whose fetch may end the step;
+    // the vector's cycle comes after it
+    if (vector != 11) {
+        const bool formatError = ((copOp_ >> 6) & 7) >= 4; // cpSAVE, cpRESTORE
+        const bool violation = vector == 13 && format == 9 && ((copResp_ >> 8) & 0x3f) != 0x1d;
+        t020_.data--;
+        copRow((formatError ? 9 : format == 9 ? 8 : 7) - (violation ? 0 : 3), format == 9 ? 7 : 4);
+        t020_.data++;
+    }
     jumpVector(handler);
     copTraceTake_ = false;
     if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
-    // UM81 Table 8-24: 22 clocks with 5 bus cycles, mid-instruction 32 with 8, the format error 24 with 5; the write of
-    // the control CIR before it, 3 clocks, is part of that (none for a protocol violation). Format $2 is not in the
-    // table: as pre-instruction
-    if (vector != 11) {
-        const bool format14 = vector == 14 && format == 0;
-        copRow((format14 ? 9 : format == 9 ? 8 : 7) - (vector == 13 && format == 9 ? 0 : 3), format == 9 ? 8 : 5);
-    }
+    if (vector != 11) copPass(0); // the read of the vector
 }
 
 // Frame $9 at a_[7] (already lowered by 20)
@@ -679,8 +685,9 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
             copDone();
         }
         if (tf) {
+            copPass(10);          // UM81 Table 8-20: 25 clocks with 5 bus cycles
             exception(7, pc_, 0); // frame $2: the next instruction, and the cpTRAPcc's address (UM20 7.5.2.4)
-            copRow(10, 5);        // UM81 Table 8-20: 25 clocks with 5 bus cycles
+            copRow(0, 5);
         }
         return;
     }
