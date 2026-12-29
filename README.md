@@ -1134,7 +1134,8 @@ were written. It is one computer. The core gives, with the sequence many times i
 | MOVE.L from a misaligned address, a hit | 6 | 4 with (An), 5 with (d16,An) | not given |
 | BSR, RTS and BRA together | 20.1 | 21, and what a bus cycle has beyond 3 clocks | 21 without wait states |
 
-Where they differ, the core stays as it is:
+That a taken Bcc agrees rests on an assumption: that it skips the ADDA.L, which the measurement does not say. BRA has no
+row in section 11; its 6 is that of a taken Bcc (11-48). Where they differ, the core stays as it is:
 
 - MULU: the manual gives the longest time, which depends on the data (11-41), but not how. yac68k always takes the longest.
 - A misaligned operand: the tables are for aligned ones (11-24). The data cache is asked for one of the two long words
@@ -1155,12 +1156,20 @@ the form that was measured is not known):
 | FMUL | 61 | 59 | 76 - 17 |
 | FDIV | 91 | 91 | 108 - 17 |
 | FSQRT | 93 | 93 | 110 - 17 |
-| FMOVE.X | 18 | 10 | 21, less what overlaps |
+| FMOVE.X | 18 | 10 | 21 (our reading, see below) |
 
-The 17 clocks are the head, in which the instruction overlaps the one before. The clock of the FPU and the length of the
-bus cycles to it are not known, so the 2 clocks between some of these say nothing sure. FMOVE from register to register is
-faster in the core than what was measured, whatever its form was. The 10 clocks are what the `Mc68881` takes for it as an
-MC68882 after its first response ([docs/fpu.md](docs/fpu.md#timing)).
+The table of that manual is for an MC68020 with the same clock as the FPU, memory cycles of 3 clocks and reads of the
+response register of 5 clocks. It says that a 68030 is always faster than that, but not by how much. The 17 clocks are the
+head, in which the instruction overlaps the one before. The clock of the FPU and the length of the bus cycles to it are not
+known, so the 2 clocks between some of these say nothing sure.
+
+FMOVE from register to register has a head of 21, all of its time, but no tail (footnote * of the table). We read this, and
+the example in Table 8-5, so that a run of them has no overlap: 21 each. The core gives less than the manual and less than
+what was measured. 11 of the 21 clocks are the start of the instruction by the CPU (8.4), the other 10 the work of the FPU
+([docs/fpu.md](docs/fpu.md#timing)). On the CPU side the core takes only 2 clocks for each bus cycle of a coprocessor
+instruction, as there is no row for one ([Time of the 68030](#time-of-the-68030)). So the start of each FMOVE is over while
+the FPU still does the one before, and only the 10 clocks are left. Which form was measured is not known. FMOVE.X to memory
+takes longer in the core than the 18 clocks, so the comparison depends on that.
 
 #### Speed of the 68030
 

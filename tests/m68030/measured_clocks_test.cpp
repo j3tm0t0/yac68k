@@ -1,7 +1,7 @@
 // The clocks of short sequences in the core beside those that were measured on a real MC68030 (25 MHz, with an MC68882,
 // both caches on with write allocation, no burst, no translation) and those of the manuals: the MC68030 User's Manual
-// (UM30), section 11, and Table 8-3 of the MC68881/MC68882 User's Manual (UM81) for the FPU. README, "Time of the 68030",
-// has the same table and says what the differences are.
+// (UM30), section 11, and Table 8-3 of the MC68881/MC68882 User's Manual (UM81) for the FPU. README, "The 68030 beside a
+// real one", has the same table and says what the differences are.
 //
 // The wait states of the computer and the operands of the sequences are not known, and not always the exact form. So the
 // integer sequences run with several bus classes, and the comment of a row says what was assumed.
@@ -193,7 +193,7 @@ int main() {
     static const Sequence same[] = {
         {"ADD.L D1,D2", {0xd481}, 2, 2, 2},
         {"NOP", {0x4e71}, 2, 2, 2},
-        {"BRA.B", {0x6002, 0x4e71}, 6, 6, 6},
+        {"BRA.B", {0x6002, 0x4e71}, 6, 6, 6}, // UM30 has no row for it: that of Bcc, taken
         {"DBRA, taken", {0x51c8, 0x0002}, 6, 6, 6},
         {"Bcc.B taken, over an ADDA.L", {0x6602, 0xd3c1}, 6, 6, 6}, // assumed: ADDA only runs if it is not taken
         {"Bcc.B not taken, ADDA.L", {0x6702, 0xd3c1}, 6, 6, 4 + 2},
@@ -228,24 +228,33 @@ int main() {
             for (const Sequence& s : others) check(s, m, (Way)way, 6);
         }
     }
-    // The FPU, with 1.5 in all registers, from register to register (assumed). manual: the total of UM81 Table 8-3 less
-    // the overlap with the same instruction before, min(head, tail)
+    // The FPU, with 1.5 in all registers, from register to register (assumed). manual: the total of UM81 Table 8-3, which
+    // is for an MC68020, less the overlap with the same instruction before, min(head, tail). The core gives the same
     static const Sequence floating[] = {
-        {"FCMP.X FP0,FP1", {0xf200, 0x00b8}, 23, 21, 38 - 17}, {"FADD.X FP0,FP1", {0xf200, 0x00a2}, 41, 39, 56 - 17},
-        {"FSUB.X FP0,FP1", {0xf200, 0x00a8}, 41, 39, 56 - 17}, {"FMUL.X FP0,FP1", {0xf200, 0x00a3}, 61, 59, 76 - 17},
-        {"FDIV.X FP0,FP1", {0xf200, 0x00a0}, 91, 91, 108 - 17}, {"FSQRT.X FP0,FP1", {0xf200, 0x0084}, 93, 93, 110 - 17},
+        {"FCMP.X FP0,FP1", {0xf200, 0x00b8}, 23, 21, 38 - 17},
+        {"FADD.X FP0,FP1", {0xf200, 0x00a2}, 41, 39, 56 - 17},
+        {"FSUB.X FP0,FP1", {0xf200, 0x00a8}, 41, 39, 56 - 17},
+        {"FMUL.X FP0,FP1", {0xf200, 0x00a3}, 61, 59, 76 - 17},
     };
-    for (const Sequence& s : floating) {
-        if (s.core != s.manual) {
+    // and these are also what was measured
+    static const Sequence floatingSame[] = {
+        {"FDIV.X FP0,FP1", {0xf200, 0x00a0}, 91, 91, 108 - 17},
+        {"FSQRT.X FP0,FP1", {0xf200, 0x0084}, 93, 93, 110 - 17},
+    };
+    const auto checkFpu = [](const Sequence& s, bool measured) {
+        if (s.core != s.manual || (measured && s.measured != s.core)) {
             failures++;
-            printf("  %s: not as the manual\n", s.name);
+            printf("  %s: not the same\n", s.name);
         }
-        for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, memories[1], (Way)way, 0);
-    }
-    // The core: the 10 clocks of the FPU after its first response (docs/fpu.md). UM81: 21, less what overlaps. The FPU
-    // hides 4 of the 6 clocks of the DBRA
-    const Sequence move = {"FMOVE.X FP0,FP1", {0xf200, 0x0080}, 18, 10, 0};
-    for (int way = STEP; way <= WITH_BLOCKS; way++) check(move, memories[1], (Way)way, 2);
+        for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, {0, 0}, (Way)way, 0);
+    };
+    for (const Sequence& s : floating) checkFpu(s, false);
+    for (const Sequence& s : floatingSame) checkFpu(s, true);
+    // UM81: head 21, no tail (footnote * of the table), so nothing overlaps in a run of them (our reading; Table 8-5).
+    // The core: the 10 clocks of the FPU after its first response (docs/fpu.md). The start by the CPU, 11 of the 21
+    // clocks (UM81 8.4), takes only its bus cycles and is over before that. The FPU hides 4 of the 6 clocks of the DBRA
+    const Sequence move = {"FMOVE.X FP0,FP1", {0xf200, 0x0080}, 18, 10, 21};
+    for (int way = STEP; way <= WITH_BLOCKS; way++) check(move, {0, 0}, (Way)way, 2);
     printf("%s: m68030 measured_clocks_test (%d runs, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);
     return failures ? 1 : 0;
 }
