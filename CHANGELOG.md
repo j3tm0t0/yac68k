@@ -11,8 +11,9 @@ the changes listed under "Unreleased".
 
 - 68060 with `M68060Unit::setBlockMemory()`: the stack that `run()` takes has a limit, about 64 KB more than without that
   memory in 64-bit builds and 8 KB in 32-bit ones, with any optimization. Before, it depended on the compiler and its
-  options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Builds with Clang on x86-64 and
-  64-bit ARM are the same as before ([README](README.md#speed-of-the-68060), #341).
+  options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Optimized builds with GCC can take
+  more than before, about 44 KB on 64-bit ARM. Builds with Clang on x86-64 and 64-bit ARM are the same as before
+  ([README](README.md#speed-of-the-68060), #341).
 - 68060: a program that does not call `M68060Unit::setBlockMemory()` is linked without the code for it, about 1 MB on an
   ARM Cortex-M3, if its linker removes unused sections ([Memory](docs/platforms.md#memory), #340).
 - 68060 with that memory: with GCC 14.2 and `-fsanitize=undefined` it no longer crashes (a fault of the compiler, #349).
