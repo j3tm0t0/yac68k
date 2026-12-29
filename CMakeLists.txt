@@ -472,6 +472,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_timing_test tests/m68030/timing_test.cpp)
     target_link_libraries(yac68k_m68030_timing_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_timing_test COMMAND yac68k_m68030_timing_test)
+    # Short sequences beside the clocks of a real MC68030 with an MC68882
+    add_executable(yac68k_m68030_measured_clocks_test tests/m68030/measured_clocks_test.cpp)
+    target_link_libraries(yac68k_m68030_measured_clocks_test PRIVATE yac68k::yac68k yac68k::mc68881)
+    add_test(NAME m68030_measured_clocks_test COMMAND yac68k_m68030_measured_clocks_test)
     # The fast path of translated accesses: random programs with and without it
     add_executable(yac68k_m68030_fast_path_test tests/m68030/fast_path_test.cpp)
     target_link_libraries(yac68k_m68030_fast_path_test PRIVATE yac68k::yac68k)
