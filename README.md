@@ -1129,8 +1129,9 @@ with the caches on or off. It is still an interpreter in portable C++: it writes
 the Bus see is the same with it and without it, to the clock, and so is the saved state.
 
 - Without this call nothing changes. The memory is this `Cpu`'s alone, at any address, until `setBlockMemory()` is called
-  again; `nullptr` gives it back. Do not call it from a Bus callback. It stays set across `reset()`, `loadState()` and
-  `setModel()`; the other models do not use it (the 68060 has [its own](#speed-of-the-68060)). It holds nothing that has to be saved:
+  again; `nullptr` gives it back. That holds for the call with `nullptr` too: it still reads and writes the old memory, so
+  free it after that call, not before. Do not call it from a Bus callback. It stays set
+  across `reset()`, `loadState()` and `setModel()`; the other models do not use it (the 68060 has [its own](#speed-of-the-68060)). It holds nothing that has to be saved:
   a state from a `Cpu` with it loads into one without it, and the other way round. A `Cpu` cannot be copied or
   moved, so neither can what is in the memory.
 - How much: 7 to 15 times the size of the program's code that runs often. 1 MB is enough for a small program, 4 MB for one
@@ -1140,8 +1141,9 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   transparent translation register is set, and code with a trace bit set runs as without the memory (2 to 3% slower).
   `step()` does not use it.
 - Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
-  TST, CMPI and BTST also do with operands that call the Bus, only not as fast. The rarer ones (the FPU, bit
-  fields, multiplication and division of long words, memory indirect modes) are executed one at a time, as without the memory.
+  TST, CMPI and BTST also do with operands that call the Bus, only not as fast; best are bytes and aligned words in
+  pages whose bus class has a port width. The rarer ones (the FPU, bit fields, multiplication and division of long words,
+  memory indirect modes) are executed one at a time, as without the memory.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and
@@ -1151,7 +1153,7 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   that free on the stack of a thread. (A compiler option that makes every frame larger, a stack alignment of many bytes for
   example, adds to it. The limit is for hosts whose stack grows to lower addresses, as on all but a few old ones such as
   PA-RISC.)
-- Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
+- Code size: it adds about 450 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
   it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 
 #### Choices of the 68030

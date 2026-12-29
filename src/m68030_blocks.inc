@@ -19,6 +19,8 @@
 //   block is left just there
 // - An operand that is not one or two bus cycles to a fast page goes through the core's read() and write(), in the state
 //   that the instruction has there (open()). What a callback may change (README, "Callbacks") is looked at after it
+// - Most bytes and words of such operands take one bus cycle, and call the Bus directly with only the state made that a
+//   callback may see (openLean()). The rest of the state is made if that call ends with a bus error or changes something
 // - All that is not done here (another instruction, a write into the block, ...) goes through execOne(), from the exact
 //   state before the instruction (put()): step()
 // - run() ends before the first instruction that would start at its end or later: each Uop looks. What the saved state has
@@ -122,7 +124,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // left; run() goes on with it at once. Asked wherever the way through the blocks can come by again, and after what
     // takes much stack, also before an instruction begins again (B3_LEARN: up to three times for TRAP). So from one time to
     // the next it is at most the instructions of one block, each once.
-    // The stack has to grow to lower addresses
+    // run() cannot stand still by that, however small STACK is: where it is asked an instruction has ended, or a page is
+    // known that was not.
+    // The stack has to grow to lower addresses.
+    // (GCC makes no jump of the last call of a function that has the address of a parameter: f goes by value to what is
+    // not inlined, and no struct comes back in memory)
 #ifdef B3_ALWAYS_TAIL
     static YAC68K_ALWAYS_INLINE void bottom(Blocks030*) {}
     static YAC68K_ALWAYS_INLINE bool deep(const Blocks030*) { return false; }
@@ -173,7 +179,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint8_t w[3] = {}; // the wait states of 1, 2, 4 bytes, with the clock of an asynchronous cycle
         uint8_t kind = 0;  // NO_FILL: not cachable, BURST: termination 2. 0: nobody has asked yet (learn())
     };
-    enum : uint8_t { NO_FILL = 1, BURST = 2, KNOWN = 4 };
+    // DIRECT: no fast page, but its class has a port width. A byte or aligned word that the port takes in one cycle is
+    // one call of the Bus then, with the wait states w (MORE: not that way, more than one cycle or very many wait states)
+    enum : uint8_t { NO_FILL = 1, BURST = 2, KNOWN = 4, DIRECT = 8 };
+    enum : uint8_t { MORE = 255 };
     enum { READ, WRITE, FETCH };
     // f: from bit 32 the wait states of a fetch, then these
     enum : uint64_t { DATA = (uint64_t)1 << 40, FILL = (uint64_t)1 << 41 };
@@ -190,9 +199,20 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     uint32_t miss_; // the long words of cur_ that are not in the cache, when it was looked at last
     uint8_t odd_;
     uint8_t mode_, to_; // of the operand for rdBus(), stBus(); mmBus()
-    uint32_t value_;
-    const Uop* rest_; // the one in cur_ before which the last run() ended, or nullptr
-    uint64_t leftAt_; // the clock then: if it is another at the next run(), step() may have fetched something
+    // The call of the Bus that is running, for restOf()
+    struct Call {
+        const Uop* u;
+        uint64_t cyc, f;  // before it
+        uint32_t a, v;    // its address; a write: the value
+        uint32_t *an, by; // the address register that has changed (or nullptr), and by how much
+        uint32_t read;    // the operand read before a write
+        uint8_t size, w;  // the wait states
+        bool write, both; // both: it follows a read, with
+        uint8_t w0, hit;  // these wait states, or a hit in the data cache (1)
+    } call_;
+    uint32_t value_, a_, to2_; // for them too: the value to write, the address, mmBus(): that of the write
+    const Uop* rest_;          // the one in cur_ before which the last run() ended, or nullptr
+    uint64_t leftAt_;          // the clock then: if it is another at the next run(), step() may have fetched something
     // The last instruction before resumed_ and its block. 0: the core did it; bit 0: it is just before, not a jump
     uintptr_t from_;
     const Block* fromBlock_;
@@ -297,9 +317,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return (changes | (uint8_t)cacheChanged | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
                 (uint32_t)(disabled_ ^ (uint8_t)c->cacheDisabled_)) == 0;
     }
+    // (opActive_: a callback has left an operand with longjmp(). The core's next one ends that)
     static YAC68K_ALWAYS_INLINE bool busy(const Core* c) {
-        return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->atcBad_ || (c->tc_ & TC_E) ||
-               ((c->tt0_ | c->tt1_) & TT_E);
+        return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->opActive_ || c->atcBad_ ||
+               (c->tc_ & TC_E) || ((c->tt0_ | c->tt1_) & TT_E);
     }
     // The page of an access that is not done here: true if that was only because nobody had asked for it yet
     YAC68K_ALWAYS_INLINE bool learn(Core* c, uint32_t a, int what) {
@@ -313,7 +334,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             unsigned cache = 0;
             p.host = c->hostCycle(page << 16, 1 << n, what == FETCH ? c->fcProg() : c->fcData(), what == WRITE, waits,
                                   cache);
-            if (!p.host) break;
+            if (!p.host) {
+                if (what != FETCH) busPage(c, page, what, p);
+                break;
+            }
             if (waits > 250) {
                 p.host = nullptr;
                 break;
@@ -323,6 +347,16 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
         pages_[s_][what][page] = p;
         return p.host != nullptr;
+    }
+    // A page without fast memory
+    static void busPage(const Core* c, uint32_t page, int what, Page& p) {
+        CycleClass k;
+        if (c->cyclePage(page << 16, c->fcData(), what == WRITE, k) || !k.width) return;
+        p.kind = (uint8_t)(KNOWN | DIRECT | (k.inhibit == 2 ? NO_FILL : 0));
+        for (int n = 0; n < 2; n++) {
+            const int w = k.waits[(what == WRITE ? 3 : 0) + n] + (k.termination == 0 ? 1 : 0); // (as in cycle030())
+            p.w[n] = w < 250 && 8 << n <= k.width ? (uint8_t)w : (uint8_t)MORE;
+        }
     }
     YAC68K_NOINLINE bool newPage(Core* c, uint32_t pc) {
         away_ = true;
@@ -553,7 +587,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(cyc >= end)) B3_TAIL atEnd(B3_PASS);
         B3_TAIL step(B3_PASS);
     }
-    static YAC68K_NOINLINE void stepCore(Core* c) { c->execOne(); }
+    static YAC68K_NOINLINE void stepCore(Core* c) {
+        c->blocks_->slow = nullptr;
+        c->execOne();
+    }
     // The instruction of u through execOne(), then on in the block if that is possible
     static YAC68K_NOINLINE void step(B3_ARGS) {
         put(B3_PASS);
@@ -598,19 +635,26 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // done here and the block goes on; else its last prefetch and its time are the core's too (finish()). A bus error
     // leaves with a longjmp: the core has all that it needs for it
     struct Access {
-        unsigned over;  // (put())
-        unsigned k, k0; // the long words that the instruction fetches from the Bus; those before the operand
-        unsigned late;  // 1: a write after the last prefetch
+        int32_t over;      // (put())
+        uint32_t k;        // the long words that the instruction fetches from the Bus
+        uint16_t k0, late; // those before the operand; 1: a write after the last prefetch
+        // The bits of the long words up to the last one that it has fetched. They are cleared in f only for speed: nothing
+        // reads them again, but the next commit() would fill the cache once more
+        uint32_t done;
     };
-    static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f, bool write) {
+    Access access_; // of fetchOperand()
+    static YAC68K_NOINLINE Access open(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t f, bool write) {
         const Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a),
                        late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
+        b->slow = u;
         Access x;
-        const unsigned carry = b->carryAt(n, u, x.over);
+        unsigned over;
+        const unsigned carry = b->carryAt(n, u, over);
+        x.over = (int32_t)over;
         const uint32_t pc = (n->key & ~1u) + 2 * a;
         const unsigned l0 = longOf(n, a + 1), l1 = longOf(n, last);
-        x.late = late;
+        x.late = (uint16_t)late;
         c->t020_.carry = (uint8_t)carry;
         c->pc_ = pc;
         c->ird_ = (uint16_t)op;
@@ -622,17 +666,17 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         c->t020_.op = (uint16_t)op;
         const unsigned m = misses<true>(u, f);
         x.k = m;
-        const uint32_t before = (uint32_t)f & ((2u << l1) - 1) & ~((2u << l0) - 1);
+        x.done = (2u << l1) - 1;
+        const uint32_t before = (uint32_t)f & x.done & ~((2u << l0) - 1);
         x.k0 = before ? (before & (before - 1)) ? 2 : 1 : 0;
         c->t020_.fetchLongs = c->t020_.fetchCycles = (uint16_t)x.k0;
-        c->cycles_ = cyc + (uint64_t)(int64_t)(int)x.over + x.k0 * ((unsigned)(f >> 32) & 0xff);
+        c->cycles_ = cyc + (uint64_t)(int64_t)x.over + x.k0 * ((unsigned)(f >> 32) & 0xff);
         c->pc_ = pc + 2 * (last - a - 1);
         c->irc_ = word(n, last);
         if (late) c->ird_ = word(n, last - 1);
         c->holdKey_ = ((c->pc_ + 2) & ~3u) | HOLD_VALID | (n->key & 1);
         c->holdData_ = n->val(l1);
         b->commit(c, n, f, l1);
-        f &= ~(uint64_t)((2u << l1) - 1);
         return x;
     }
     // Whether the rest of the instruction of u, and the block, can go on after the access
@@ -641,7 +685,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                                        uint32_t old = 0) {
         const uint32_t v = d ? *d : 0;
         if (d) *d = old;
-        if (!late) c->prefetch();
+        if (!late) {
+            c->noteFaultPc(faultPcOf(c)); // (its callback can leave run() too)
+            c->prefetch();
+        }
         if (d) *d = v;
         c->endInstr020();
         lastOf(c, b->cur_, u, false);
@@ -665,31 +712,191 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     struct Got {
         uint32_t v;
         bool clean;
-        Access x;
     };
     template <int S>
-    static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t& f) {
+    static YAC68K_NOINLINE Got fetchOperand(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t f) {
         Got g;
-        g.x = open(c, u, cyc, b, f, false);
+        b->access_ = open(c, u, cyc, b, f, false);
         b->indexed(c);
         const uint32_t a = addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm);
         g.v = c->template read<S>(a, b->mode_ >= ABS && u->m);
         g.clean = b->clean(c);
         return g;
     }
+    // ---- The short way for most of them: one bus cycle to a page that is DIRECT
+    //
+    // Only what a callback may see is made before the call (README, "Callbacks"), and what stays if it never comes back:
+    // the registers, the PC, the two words behind it, the clock and the fields of the saved state. What open() and read() or
+    // write() leave besides is for a bus error, and for finish(): restOf() makes it then
+
+    // Whether the operand of S bytes at a is one: a byte or an aligned word. A read: with the data cache on it has missed
+    // there already (load())
+    template <int S, bool WR> static YAC68K_ALWAYS_INLINE bool direct(const Page* pages, uint32_t a, uint64_t f) {
+        if (S == 4 || YAC68K_UNLIKELY((a >> 24) || (a & (S - 1)))) return false;
+        const Page& p = pages[a >> 16];
+        return (p.kind & DIRECT) && p.w[S >> 1] != MORE && (WR || !(f & DATA) || (p.kind & NO_FILL));
+    }
+    // What of open() is needed before the call; w: the wait states until its end
+    static YAC68K_ALWAYS_INLINE Access openLean(Core* c, const Uop* u, uint64_t cyc, Blocks030* b, uint64_t f,
+                                                unsigned w, bool write) {
+        const Block* const n = b->cur_;
+        const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a),
+                       late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
+        const unsigned l0 = longOf(n, a + 1), l1 = longOf(n, last);
+        Access x;
+        x.late = (uint16_t)late;
+        x.k = misses<true>(u, f);
+        x.done = (2u << l1) - 1;
+        const uint32_t before = (uint32_t)f & x.done & ~((2u << l0) - 1);
+        x.k0 = before ? (before & (before - 1)) ? 2 : 1 : 0;
+        unsigned over;
+        c->t020_.carry = (uint8_t)b->carryAt(n, u, over);
+        x.over = (int32_t)over;
+        c->cycles_ = cyc + (uint64_t)(int64_t)x.over + x.k0 * ((unsigned)(f >> 32) & 0xff) + w;
+        const uint32_t pc = (n->key & ~1u) + 2 * (last - 1);
+        c->pc_ = pc;
+        c->ird_ = late ? word(n, last - 1) : (uint16_t)op;
+        c->irc_ = word(n, last);
+        c->curOp_ = write && b->mode_ == PD && op >> 12 != 4 ? c->ird_ : (uint16_t)op;
+        c->noTrace_ = c->faultPcSet_ = false;
+        c->holdKey_ = ((pc + 2) & ~3u) | HOLD_VALID | (n->key & 1);
+        c->holdData_ = n->val(l1);
+        b->commit(c, n, f, l1);
+        return x;
+    }
+    // (An)+ and -(An): An changes before the call
+    template <int S> static YAC68K_ALWAYS_INLINE void moveAn(Core* c, Call& k, unsigned mode, unsigned r) {
+        k.an = nullptr;
+        if (mode != PI && mode != PD) return;
+        k.an = &R(c, r);
+        k.by = mode == PI ? stepOf<S>(r) : 0 - stepOf<S>(r);
+        *k.an += k.by;
+    }
+    // CpuState::faultPc while the operand of an instruction is read or written, here or by the core (`slow`): what ea() and
+    // opMove() have left. Worked out only for a callback that has left run() (saveState(), endCall())
+    static uint32_t faultPcOf(const CpuCore* core) {
+        const Core* const c = static_cast<const Core*>(core);
+        const Blocks030* const b = static_cast<const Blocks030*>(c->blocks_);
+        const Call& k = b->call_;
+        const bool direct = b->fault != nullptr, write = direct ? k.write : c->opWrite_;
+        const Uop* const u = direct ? k.u : static_cast<const Uop*>(b->slow);
+        const unsigned op = word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))), from = op & 0x3f;
+        if (write && op >> 12 != 4) {                                               // MOVE
+            const unsigned mode = from >= 0x10 && from != 0x3c ? b->to_ : b->mode_; // (from memory: mmBus())
+            return mode == AI || mode == PI ? c->pc_ + 4 : Core::NO_FAULT_PC;
+        }
+        const unsigned mode = b->mode_;
+        const uint32_t pc = c->pc_ - (write ? 2 : 0); // (CLR writes after its last prefetch)
+        if (mode == PD && (direct ? k.size : c->opSize_) != 4) return pc + 4;
+        return mode == DI || mode == IX || mode == PCX || (mode == ABS && !write && u->m) ? pc : Core::NO_FAULT_PC;
+    }
+    static YAC68K_NOINLINE void restOf(CpuCore* core) {
+        Core* const c = static_cast<Core*>(core);
+        Blocks030* const b = static_cast<Blocks030*>(c->blocks_);
+        const Call& k = b->call_; // (by and read, w0, hit only if an and both say so)
+        b->fault = nullptr;
+        const uint64_t now = c->cycles_;
+        const uint16_t curOp = c->curOp_;
+        const uint32_t flags[4] = {c->snapFlags_[1], c->snapFlags_[2], c->snapFlags_[3], c->snapFlags_[4]};
+        if (k.an) *k.an -= k.by;
+        // (without FILL: the cache has them already, and may have been cleared since)
+        (void)open(c, k.u, k.cyc, b, k.f & ~(uint64_t)FILL, k.write && !k.both);
+        b->indexed(c);
+        if (k.an) *k.an += k.by;
+        if (k.write)
+            for (int i = 0; i < 4; i++) c->snapFlags_[i + 1] = flags[i];
+        if (k.both) {
+            if (k.hit) c->hitRead030();
+            else
+                c->busCycle030(k.w0, false);
+            c->noteRead020(k.read);
+        }
+        c->busCycle030(k.w, k.write);
+        c->opAddr_ = k.a;
+        c->opSize_ = k.size;
+        c->opDone_ = 0;
+        c->opWrite_ = k.write;
+        c->opActive_ = true;
+        c->opFc_ = (uint8_t)(b->fc_ + (k.write ? 0 : b->mode_ >= ABS && k.u->m));
+        if (k.write) c->opValue_ = k.v;
+        c->curOp_ = curOp;
+        c->cycles_ = now;
+    }
+    // After the call, if clean() says no: as after read() or write()
+    static YAC68K_NOINLINE void allOf(Core* c, uint32_t v) {
+        restOf(c);
+        c->opActive_ = false;
+        if (c->opWrite_) c->istate_ += Core::IS_CYCLE;
+        else
+            c->noteRead020(v);
+    }
+    struct Direct {
+        uint64_t cyc;
+        uint64_t v; // bit 32: not clean, and the state is that after read()
+    };
+    template <int S> static YAC68K_NOINLINE Direct readDirect(Core* c, const Uop* u, uint64_t cyc, Blocks030* b,
+                                                              uint64_t f, uint32_t a) {
+        const unsigned w = b->rp_[a >> 16].w[S >> 1], mode = b->mode_;
+        const Access x = openLean(c, u, cyc, b, f, w, false);
+        Call& k = b->call_;
+        k.u = u, k.cyc = cyc, k.f = f, k.a = a, k.size = S, k.w = (uint8_t)w, k.write = k.both = false;
+        moveAn<S>(c, k, mode, u->rs);
+        const int fc = (int)b->fc_ + (mode >= ABS && u->m);
+        b->fault = &restOf;
+        Direct r;
+        r.v = S == 1 ? c->bus_->read8(a, fc) : c->bus_->read16(a, fc);
+        if (YAC68K_UNLIKELY(!b->clean(c))) {
+            allOf(c, (uint32_t)r.v);
+            r.v |= (uint64_t)1 << 32;
+            r.cyc = 0;
+            return r;
+        }
+        b->fault = nullptr;
+        const unsigned tail = u->tail + w, over = u->hop < tail ? u->hop : tail; // (as timeOf())
+        r.cyc = c->cycles_ - (uint64_t)(int64_t)x.over + u->clk - over + (((u->x + over) * x.k) >> u->dv) +
+                (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff);
+        return r;
+    }
+    template <int S> static YAC68K_ALWAYS_INLINE void callWrite(Core* c, Blocks030* b, uint32_t a, uint32_t v) {
+        const int fc = (int)b->fc_;
+        b->fault = &restOf;
+        if (S == 1) c->bus_->write8(a, (uint8_t)v, fc);
+        else
+            c->bus_->write16(a, (uint16_t)v, fc);
+    }
+    static YAC68K_ALWAYS_INLINE void keepFlags(Core* c) { // (flagsOf() comes before a write)
+        c->snapFlags_[1] = c->flagN_;
+        c->snapFlags_[2] = c->flagZ_;
+        c->snapFlags_[3] = c->flagV_;
+        c->snapFlags_[4] = c->flagC_;
+    }
+    // The long words that are in the cache after the operand of u (open())
+    static YAC68K_ALWAYS_INLINE uint32_t done(const Blocks030* b, const Uop* u, unsigned late) {
+        const Block* const n = b->cur_;
+        return (2u << longOf(n, n->at((unsigned)(u - n->uops()) + 1) + late)) - 1;
+    }
     // The time at the end of an instruction with such a read
-    static YAC68K_NOINLINE uint64_t timeOf(Core* c, const Uop* u, uint64_t f, const Access& x) {
+    static YAC68K_NOINLINE uint64_t timeOf(Core* c, const Uop* u, uint64_t f, Access x) {
         const Timing020& t = c->t020_;
         const bool hit = t.hitBits030 & 1;
         const unsigned tail = u->tail + t.readWait030[0], cycles = (unsigned)t.reads030 - t.hits030;
         const unsigned over = hit ? u->over : u->hop < tail ? u->hop : tail;
         c->t020_.counting = false;
-        return c->cycles_ - (uint64_t)(int64_t)(int)x.over + (hit ? u->hit : u->clk) - over +
+        return c->cycles_ - (uint64_t)(int64_t)x.over + (hit ? u->hit : u->clk) - over +
                (((u->x + over) * x.k) >> u->dv) + (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
                (cycles > 1 ? 2 * (cycles - 1) : 0);
     }
     template <int OP, int S> static YAC68K_NOINLINE void rdBus(B3_ARGS) {
-        const Got g = fetchOperand<S>(c, u, cyc, b, f);
+        Got g;
+        const bool lone = direct<S, false>(b->rp_, b->a_, f);
+        if (YAC68K_LIKELY(lone)) {
+            const Direct r = readDirect<S>(c, u, cyc, b, f, b->a_);
+            g.v = (uint32_t)r.v;
+            g.clean = !(r.v >> 32);
+            cyc = r.cyc;
+        } else {
+            g = fetchOperand<S>(c, u, cyc, b, f);
+        }
         const uint32_t old = R(c, u->rd);
         operate<OP, S>(c, u, g.v);
         if (YAC68K_UNLIKELY(!g.clean)) {
@@ -697,13 +904,42 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const bool after = OP == MOVE || OP == ADD || OP == SUB || OP == AND || OP == OR;
             return finish(c, u, b, 0, after ? &R(c, u->rd) : nullptr, old);
         }
-        cyc = timeOf(c, u, f, g.x);
+        if (!lone) cyc = timeOf(c, u, f, b->access_);
+        f &= ~(uint64_t)done(b, u, 0);
         u++;
         if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
         B3_TAIL u->fn(B3_PASS);
     }
     // st()
     template <int S> static YAC68K_NOINLINE void stBus(B3_ARGS) {
+        if (YAC68K_LIKELY((direct<S, true>(b->wp_, b->a_, f)))) {
+            const uint32_t a = b->a_, v = b->value_;
+            const unsigned w = b->wp_[a >> 16].w[S >> 1], mode = b->mode_;
+            const Access x = openLean(c, u, cyc, b, f, w, true);
+            const bool after = mode == PI && !x.late; // MOVE changes An after the write, CLR before it
+            Call& k = b->call_;
+            k.u = u, k.cyc = cyc, k.f = f, k.a = a, k.v = v, k.size = S, k.w = (uint8_t)w, k.write = true,
+            k.both = false;
+            moveAn<S>(c, k, after ? (unsigned)AI : mode, u->rd);
+            keepFlags(c);
+            flagsOf<S>(c, v);
+            if (f & DATA) c->template dcWriteEntry<S>(a, v, (int)b->fc_);
+            callWrite<S>(c, b, a, v);
+            const bool clean = b->clean(c);
+            if (YAC68K_UNLIKELY(!clean)) allOf(c, 0);
+            b->fault = nullptr;
+            if (after) R(c, u->rd) += stepOf<S>(u->rd);
+            if (YAC68K_UNLIKELY(!clean)) return finish(c, u, b, x.late);
+            const uint64_t time = u->clk +
+                                  (x.k == 0   ? 0
+                                   : x.k == 1 ? u->x
+                                              : u->hit) +
+                                  (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff);
+            cyc = c->cycles_ - (uint64_t)(int64_t)x.over;
+            f &= ~(uint64_t)x.done;
+            if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+            B3_WROTE(time, w);
+        }
         const Access x = open(c, u, cyc, b, f, true);
         b->indexed(c);
         const uint32_t v = b->value_;
@@ -723,7 +959,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                                         : u->hit) +
                               (k - x.k0) * ((unsigned)(f >> 32) & 0xff) +
                               (t.writes030 > 1 ? 2 * ((unsigned)t.writes030 - 1) : 0);
-        cyc = c->cycles_ - (uint64_t)(int64_t)(int)x.over;
+        cyc = c->cycles_ - (uint64_t)(int64_t)x.over;
+        f &= ~(uint64_t)x.done;
         c->t020_.counting = false;
         if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
         B3_WROTE(time, w);
@@ -1165,6 +1402,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             undo<S, M>(c, u->rs);
             B3_LEARN(a, READ);
             b->mode_ = (uint8_t)M;
+            b->a_ = a;
             if (S == 4 && pageOfTwo(b->rp_, a)) B3_TAIL rdTwo<OP>(B3_PASS);
             B3_TAIL rdBus<OP, S>(B3_PASS);
         }
@@ -1183,6 +1421,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             B3_LEARN(a, WRITE);
             b->mode_ = (uint8_t)M;
             b->value_ = v;
+            b->a_ = a;
             if (S == 4 && pageOfTwo(b->wp_, a)) B3_TAIL stTwo(B3_PASS);
             B3_TAIL stBus<S>(B3_PASS);
         }
@@ -1219,6 +1458,52 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     // mm() to (An) and (An)+
     template <int S> static YAC68K_NOINLINE void mmBus(B3_ARGS) {
+        // From a fast page, or the data cache, to a DIRECT one
+        uint32_t got;
+        unsigned w0;
+        bool hit;
+        if (YAC68K_LIKELY((direct<S, true>(b->wp_, b->to2_, f))) &&
+            load<S>(c, b, f, b->a_, b->mode_ == ABS ? u->m : 0u, got, w0, hit)) {
+            const uint32_t t = b->to2_;
+            const unsigned ww = b->wp_[t >> 16].w[S >> 1], mode = b->mode_;
+            const Access x = openLean(c, u, cyc, b, f, w0 + ww, false);
+            Call& k = b->call_;
+            k.u = u, k.cyc = cyc, k.f = f, k.a = t, k.v = k.read = got, k.size = S, k.w = (uint8_t)ww;
+            k.write = k.both = true, k.w0 = (uint8_t)w0, k.hit = hit;
+            moveAn<S>(c, k, mode, u->rs);
+            keepFlags(c);
+            flagsOf<S>(c, got);
+            if (f & DATA) c->template dcWriteEntry<S>(t, got, (int)b->fc_);
+            callWrite<S>(c, b, t, got);
+            const bool clean = b->clean(c);
+            if (YAC68K_UNLIKELY(!clean)) allOf(c, 0);
+            b->fault = nullptr;
+            if (b->to_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
+            if (YAC68K_UNLIKELY(!clean)) return finish(c, u, b, 0);
+            const unsigned tail = u->tail + w0, over = hit ? u->over : u->hop < tail ? u->hop : tail; // (as timeOf())
+            cyc = c->cycles_ - (uint64_t)(int64_t)x.over + (hit ? u->hit : u->clk) - over +
+                  (((u->x + over) * x.k) >> u->dv) + (x.k - x.k0) * ((unsigned)(f >> 32) & 0xff);
+            f &= ~(uint64_t)x.done;
+            if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+            B3_WROTE(0, ww);
+        }
+        // The other way round
+        uint8_t* const q = direct<S, false>(b->rp_, b->a_, f) ? target<S>(b, b->to2_, w0) : nullptr;
+        if (q) {
+            const Direct r = readDirect<S>(c, u, cyc, b, f, b->a_);
+            const bool clean = !(r.v >> 32); // (then q is still right)
+            got = (uint32_t)r.v;
+            flagsOf<S>(c, got);
+            if (clean) store<S>(c, b, f, b->to2_, q, got);
+            else
+                c->template write<S>(b->to2_, got);
+            if (b->to_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
+            if (YAC68K_UNLIKELY(!clean)) return finish(c, u, b, 0);
+            cyc = r.cyc;
+            f &= ~(uint64_t)done(b, u, 0);
+            if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+            B3_WROTE(w0, w0);
+        }
         const Access x = open(c, u, cyc, b, f, false);
         b->indexed(c);
         const uint32_t v =
@@ -1230,6 +1515,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const unsigned w = c->t020_.writeWait030,
                        more = c->t020_.writes030 > 1 ? 2 * ((unsigned)c->t020_.writes030 - 1) : 0;
         cyc = timeOf(c, u, f, x);
+        f &= ~(uint64_t)x.done;
         if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
         B3_WROTE(more, w);
     }
@@ -1244,12 +1530,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(!q || !load<S>(c, b, f, a, M == ABS ? u->m : 0u, v, w, hit))) {
             undo<S, D>(c, u->rd);
             undo<S, M>(c, u->rs);
-            if (q) B3_LEARN(a, READ);
-            else
-                B3_LEARN(t, WRITE);
+            if (!q) B3_LEARN(t, WRITE);
+            B3_LEARN(a, READ);
             if (D == AI || D == PI) {
                 b->mode_ = (uint8_t)M;
                 b->to_ = (uint8_t)D;
+                b->a_ = a;
+                b->to2_ = t;
                 B3_TAIL mmBus<S>(B3_PASS);
             }
             B3_SLOW;
@@ -1602,19 +1889,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     // A jump to an instruction of the same block. imm: the bits of the long words that it fetches there, imm2: its number,
     // xs: how much is taken off the time for the tail of this one, less what is at the end of the one before it
-    YAC68K_ALWAYS_INLINE const Uop* local(Core* c, const Uop* u, uint64_t& cyc, uint64_t& f) {
+    template <bool KNOWN> YAC68K_ALWAYS_INLINE const Uop* local(Core*, const Uop* u, uint64_t& cyc, uint64_t& f) {
         const Block* const n = cur_;
-        // miss_: from the last look at the cache; since then the block has only filled some of them. If none of those that
-        // it has gone through is there, there is nothing to look at again
-        const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
-        const bool forward = (below & done) == done;
-        if (!icache_) f = bits_ | miss_;
-        else if (!forward && (miss_ & done))
-            again(c, u, f);
-        else if (forward && miss_ && !(f & FILL))
-            again(c, u, f);
-        else
-            f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
+        if (!KNOWN) {
+            const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
+            if (!icache_) f = bits_ | miss_;
+            else
+                f &= ~(uint64_t)(below & ~done); // forward: it does not fetch these
+        }
         const unsigned m = (unsigned)f & u->imm, k = (m & (m - 1)) ? 2 : m ? 1 : 0;
         cyc += u->clk + ((u->x * k) >> u->dv) + k * ((unsigned)(f >> 32) & 0xff);
         late_ = u->top;
@@ -1622,22 +1904,37 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         fromBlock_ = n;
         return resumed_ = n->uops() + u->imm2;
     }
-    YAC68K_NOINLINE void again(Core* c, const Uop* u, uint64_t& f) {
+    // Whether again() has to come before it.
+    // miss_: from the last look at the cache; since then the block has only filled some of them. If none of those that
+    // it has gone through is there, there is nothing to look at again
+    YAC68K_ALWAYS_INLINE bool stale(const Uop* u, uint64_t f) const {
+        if (!icache_ || !miss_) return false;
+        const uint32_t done = (2u << u->over) - 1, below = (u->imm & (0u - u->imm)) - 1;
+        return (below & done) == done ? !(f & FILL) : (miss_ & done) != 0;
+    }
+    YAC68K_NOINLINE uint64_t again(Core* c, const Uop* u, uint64_t f) {
         commit(c, cur_, f, u->over);
         (void)verify(c, cur_, f); // (it is as it was)
-        f &= ~(uint64_t)((u->imm & (0u - u->imm)) - 1);
+        return f & ~(uint64_t)((u->imm & (0u - u->imm)) - 1);
     }
-#define B3_LOCAL                                                                                                       \
+#define B3_LOCAL(KNOWN)                                                                                                \
     do {                                                                                                               \
         const int over = (int8_t)u->xs;                                                                                \
-        u = b->local(c, u, cyc, f);                                                                                    \
+        u = b->template local<KNOWN>(c, u, cyc, f);                                                                    \
         const bool left = cyc >= end B3_OR_DEEP;                                                                       \
         cyc -= (uint64_t)(int64_t)over;                                                                                \
         if (YAC68K_UNLIKELY(left)) B3_TAIL atEnd(B3_PASS);                                                             \
         B3_TAIL u->fn(B3_PASS);                                                                                        \
     } while (0)
     // A branch that is taken: to another instruction of the block, to another block
-    static YAC68K_NOINLINE void near(B3_ARGS) { B3_LOCAL; }
+    static YAC68K_NOINLINE void nearAgain(B3_ARGS) { // (apart: near() needs few registers without the call)
+        f = b->again(c, u, f);
+        B3_LOCAL(true);
+    }
+    static YAC68K_NOINLINE void near(B3_ARGS) {
+        if (YAC68K_UNLIKELY(b->stale(u, f))) B3_TAIL nearAgain(B3_PASS);
+        B3_LOCAL(false);
+    }
     static YAC68K_NOINLINE void far(B3_ARGS) {
         cyc += u->clk;
         u = go(c, u, cyc, end, b, f, u->imm, b->block(u->imm2), u->top);
@@ -1646,7 +1943,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     static void bra(B3_ARGS) {
         B3_ENTER;
-        B3_LOCAL;
+        B3_TAIL near(B3_PASS);
     }
     // Taken: clk, x for 1 << dv fetches, top, over: the number of the last long word fetched before. Not: hit, tail; hop:
     // how much smaller its head is (Bcc.B)
@@ -2627,6 +2924,7 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         do {
             while (c->cycles_ < end) {
                 if (B::enter(c, b, end)) continue;
+                b->slow = nullptr;
                 bool on;
                 if (b->away_) { // no blocks for code there, or with this state: likely also not for the next instructions
                     int n = 64;

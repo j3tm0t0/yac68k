@@ -347,7 +347,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.halted = halted_;
     s.stopped = stopped_;
     s.inGroup0 = inGroup0_;
-    s.faultPc = faultPcSet_ ? faultPc_ : NO_FAULT_PC;
+    s.faultPc = leftOperand() ? blocks_->faultPc(this) : faultPcSet_ ? faultPc_ : NO_FAULT_PC;
     s.faultNotInstr = faultNotInstr_;
     s.noTrace = noTrace_;
     s.inIack = inIack_;
@@ -1200,8 +1200,10 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
-// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030
+// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030. endCall() reads and
+// writes the old memory: it is the Cpu's until this returns
 bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
+    endCall();
     blocks_ = nullptr;
     if (!memory) return true;
     if (size < least) return false;
@@ -1210,12 +1212,15 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     blocks_ = reinterpret_cast<BlockHead*>(start);
 #ifdef YAC68K_WITH_68030
     blocks_->run = &goBlocks030;
+    blocks_->faultPc = &faultPc030;
 #endif
     const size_t most = (size_t)1 << 31; // the blocks have offsets of 32 bits
     blocks_->size = (size < most ? size : most) - (size_t)(start - at);
     blocks_->cacheChanged = true;
     blocks_->made = false;
     blocks_->changes = BlockHead::ALL;
+    blocks_->fault = nullptr;
+    blocks_->slow = nullptr;
     return true;
 }
 

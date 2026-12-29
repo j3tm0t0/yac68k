@@ -181,6 +181,7 @@ void detail::CpuCore::goBlocks060(CpuCore* c, uint64_t end) { static_cast<Core<6
 #endif
 #ifdef YAC68K_WITH_68030
 void detail::CpuCore::goBlocks030(CpuCore* c, uint64_t end) { static_cast<Core<3>*>(c)->runBlocks030(end); }
+uint32_t detail::CpuCore::faultPc030(const CpuCore* c) { return Core<3>::Blocks030::faultPcOf(c); }
 static_assert(sizeof(Core<3>) == sizeof(detail::CpuCore) && alignof(Core<3>) == alignof(detail::CpuCore),
               "Core<MODEL> must not add data members");
 #endif
@@ -278,7 +279,10 @@ static bool objectsSet(const detail::CpuCore* c, Model model) {
 
 bool Cpu::setModel(Model model) {
     if (!modelAvailable(model) || !objectsSet(core(), model)) return false;
-    if (model != core()->model_) switchTo(storage_, model);
+    if (model != core()->model_) {
+        core()->endCall();
+        switchTo(storage_, model);
+    }
     return true;
 }
 
@@ -492,6 +496,7 @@ template <int MODEL> int stepCore(Core<MODEL>* c) {
         c->aborted();
         return (int)(c->cycles_ - start);
     }
+    if (MODEL == 3) c->endCall();
     c->execOne();
     return (int)(c->cycles_ - start);
 }

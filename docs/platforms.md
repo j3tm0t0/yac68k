@@ -284,17 +284,17 @@ The blocks of decoded instructions are a large part of the code. On ARM Cortex-M
 
 | | code of the blocks | the core with that model, all code | most of it |
 | --- | ---: | ---: | --- |
-| 68030 | 428 KB | 716 KB | `rd()`, instructions with an operand in memory and a register: 201 KB; `mm()`, MOVE from memory to memory: 69 KB |
+| 68030 | 446 KB | 734 KB | `rd()`, instructions with an operand in memory and a register: 201 KB; `mm()`, MOVE from memory to memory: 69 KB |
 | 68060 | 1,042 KB | 1,260 KB | `moveToM()`, `toMem()`, `toD()` and `toA()`: 728 KB |
 
 These are templates, with a function for each operation, size and addressing mode.
 
 A program that does not call `Cpu::setBlockMemory()` (68030) or `M68060Unit::setBlockMemory()` (68060) is linked without
 them if unused sections are removed (`-ffunction-sections` with `--gc-sections`, or `-dead_strip` on macOS): the code of
-a small program with the 68060 is 198 KB then, and 1,261 KB with the call. CI checks this for both models
-(`make -C tests/baremetal check-without-blocks MODELS=-DYAC68K_WITH_68060`, or `_68030`). The library has them in every
-build with the model; those of the 68060 make it 1.5 MB larger since 1.2.1. A build without the 68030 has 164 bytes more
-for its blocks.
+a small program with the 68060 is 198 KB then, and 1,261 KB with the call (GCC; with Clang 254 KB and 1,215 KB). CI
+checks this for both models (`make -C tests/baremetal check-without-blocks MODELS=-DYAC68K_WITH_68060`, or `_68030`).
+The library has them in every build with the model; those of the 68060 make it 1.5 MB larger since 1.2.1. A build
+without the 68030 has 164 bytes more for its blocks.
 
 In 1.2.1, with Apple Clang, the `__text` section of `m68k.cpp.o` grew from 110,840 to 118,452 bytes (+6.9%) for the 68000 alone and
 from 1,191,888 to 1,263,112 bytes (+6.0%) for all models, compared with 1.2.0. On Linux arm64 with

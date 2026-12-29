@@ -59,7 +59,7 @@ all src/m68030_blocks.inc line 1 static void run(Core<MODEL>*, uint64_t) {}
 # Blocks030::busy() and clean(): a fetch with a mark (fetchHook_) comes with pipeFault_, which is in attention_, and the
 # images of an RTE are only there while the instruction with the bus error runs again. An instruction of a block fetches
 # from its own page, and that this page is not fast any more ends same() first.
-all src/m68030_blocks.inc never-true@060 1 return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->atcBad_ || (c->tc_ & TC_E) ||
+all src/m68030_blocks.inc never-true@060 1 return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->opActive_ || c->atcBad_ ||
 all src/m68030_blocks.inc never-false@078 1 YAC68K_ALWAYS_INLINE bool clean(const Core* c) const { return same(c) && !c->fetchHook_ && rest(cur_); }
 
 # Blocks030::lastOf(): only line 0 has instructions with `bits`, and of line 8 DIVU.W and DIVS.W, for which line & 7 is 0,
@@ -115,7 +115,8 @@ all src/m68030_blocks.inc never-false@050 1 if (d.writes && d.kind != GENERIC &&
 # the CI and the bare metal test need it, but the coverage is measured with Clang.
 all src/m68030_blocks.inc never-true@013 1 if (deep(b)) B3_TAIL atEnd(B3_PASS);
 all src/m68030_blocks.inc never-true@061 1 if (YAC68K_UNLIKELY(cyc >= end || c->attention_) || deep(b)) B3_TAIL atEnd(B3_PASS);
-all src/m68030_blocks.inc never-true@047 1,2 if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+all src/m68030_blocks.inc never-true@047 2,5 if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
+all src/m68030_blocks.inc never-true@051 1,3-4 if (YAC68K_UNLIKELY(c->attention_) || deep(b)) end = 0;
 all src/m68030_blocks.inc never-true@041 1 const bool left = cyc >= end || deep(b);
 all src/m68030_blocks.inc never-true@025 2 if (deep(b)) B3_TAIL atEnd(B3_PASS);
 
