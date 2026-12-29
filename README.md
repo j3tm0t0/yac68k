@@ -1130,8 +1130,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
 
 - Without this call nothing changes. The memory is this `Cpu`'s alone, at any address, until `setBlockMemory()` is called
   again; `nullptr` gives it back. Do not call it from a Bus callback, nor after one that has left `run()` with a
-  `longjmp` of its own or a C++ exception before the next `run()`, `step()`, `reset()` or `loadState()`. It stays set across `reset()`, `loadState()` and
-  `setModel()`; the other models do not use it (the 68060 has [its own](#speed-of-the-68060)). It holds nothing that has to be saved:
+  `longjmp` of its own or a C++ exception before the next `run()`, `step()`, `reset()` or `loadState()`. It stays set
+  across `reset()`, `loadState()` and `setModel()`; the other models do not use it (the 68060 has [its own](#speed-of-the-68060)). It holds nothing that has to be saved:
   a state from a `Cpu` with it loads into one without it, and the other way round. A `Cpu` cannot be copied or
   moved, so neither can what is in the memory.
 - How much: 7 to 15 times the size of the program's code that runs often. 1 MB is enough for a small program, 4 MB for one
