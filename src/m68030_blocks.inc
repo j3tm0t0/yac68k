@@ -250,7 +250,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->nowhere_ = Block();
         b->nowhere_.key = ~0u;
         b->drop();
-        b->faultPc = &faultPcOf;
         b->made = true;
     }
     // The memory is full: all of it is given up, but not so often that the program is slower than without. If it was filled

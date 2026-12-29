@@ -196,13 +196,8 @@ public:
     // run() can take more stack with it, at most about 64 KB in 64-bit builds and 8 KB in 32-bit ones; about 1 KB in
     // optimized builds with Clang on x86-64 and 64-bit ARM
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
-    bool setBlockMemory(void* memory, size_t size) {
-        blockMemory_ = size >= MIN_BLOCK_MEMORY ? memory : nullptr;
-        blockSize_ = blockMemory_ ? size : 0;
-        blocks_ = nullptr;
-        near_ = nullptr;
-        return blockMemory_ != nullptr || memory == nullptr;
-    }
+    // A program that never calls this can be linked without the code for it (--gc-sections; docs/platforms.md)
+    bool setBlockMemory(void* memory, size_t size);
 
 private:
     friend class detail::CpuCore;
@@ -232,8 +227,11 @@ private:
     // The most clocks that an FP instruction goes on beside the integer unit: FSQRT.L with memory indirect addressing,
     // 70 + 2 + 3 (Table 10-25 and its notes) less the 1 in the OEP
     static constexpr uint64_t FPU_AHEAD = 74;
-    void *blockMemory_ = nullptr, *blocks_ = nullptr; // blocks_: Core<6>::Blocks in it, made by the next run()
-    size_t blockSize_ = 0;
+    // With the memory of setBlockMemory(): run() to the clock end, CpuCore::goBlocks060(). Only setBlockMemory() names
+    // that function, and the core calls it only through this, so that a linker can leave out the code
+    void (*goBlocks_)(detail::CpuCore* c, uint64_t end) = nullptr;
+    void* blocks_ = nullptr; // Core<6>::Blocks in that memory; the memory itself until the next run() makes them:
+    size_t blockSize_ = 0;   // its size until then, after that 0
     // The branch cache: Cache060State::Branches
     enum : uint32_t { BRANCHES = 256, BRANCH_VALID = 4, BRANCH_SUPER = 0x40, BRANCH_COUNT = 3 };
     uint32_t branches_[BRANCHES] = {};

@@ -860,9 +860,33 @@ void stopped() {
         if (!same("stopped, all", (uint32_t)n, a.seen(true), b.seen(true))) return;
     }
 }
+// The memory given, taken back, too little and given again between two runs: it is used only in between, whatever is in it
+void otherMemory() {
+    for (int k = 0; k < 2; k++) {
+        Machine& m = machines[k];
+        need("start()", m.start(nullptr, 0) && begin(m, CACR_ALL, 0, TT_ALL));
+        Code c = {m, CODE};
+        c.w(0x5280), c.w(0xd280), c.w(0x60fa); // addq.l #1,d0; add.l d0,d1; bra to the addq.l
+        m.enter(entry(CODE, true));
+    }
+    Machine &a = machines[0], &b = machines[1];
+    const size_t least = m68k::M68060Unit::MIN_BLOCK_MEMORY;
+    for (uint32_t i = 0; i < 24; i++) {
+        const bool given = i % 4 == 1 || i % 4 == 2; // without, given, given at another place, taken back
+        memset(memory, 0x55, least + 64);
+        if (i % 4 == 3 && i % 8 == 7) need("too little", !a.unit.setBlockMemory(memory, least - 1));
+        else need("setBlockMemory()", a.unit.setBlockMemory(given ? memory + i : nullptr, given ? least : 0));
+        for (int n = 0; n < 3; n++) a.cpu.run(1000 + i), b.cpu.run(1000 + i);
+        if (!same("other memory", i, a.seen(true), b.seen(true))) return;
+        size_t used = 0;
+        for (size_t k = 0; k < least + 64; k++) used += memory[k] != 0x55;
+        need("memory that is used only while it is given", (used > 0) == given);
+    }
+}
 void cases() {
     longRun();
     stopped();
+    otherMemory();
     m68k::M68060Unit& unit = machines[0].unit;
     need("setBlockMemory() with too little", !unit.setBlockMemory(memory, m68k::M68060Unit::MIN_BLOCK_MEMORY - 1));
     need("setBlockMemory() with nothing", unit.setBlockMemory(nullptr, 0));
