@@ -125,7 +125,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     // takes much stack, also before an instruction begins again (B3_LEARN: up to three times for TRAP). So from one time to
     // the next it is at most the instructions of one block, each once.
     // run() cannot stand still by that, however small STACK is: where it is asked an instruction has ended, or a page is
-    // known that was not
+    // known that was not.
     // The stack has to grow to lower addresses.
     // (GCC makes no jump of the last call of a function that has the address of a parameter: f goes by value to what is
     // not inlined, and no struct comes back in memory)
