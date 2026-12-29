@@ -64,7 +64,7 @@ public:
     uint64_t last = 0;         // the clock at the last call
     bool backwards = false;
     // During an instruction: cycles() is the time at its start plus the wait states so far (README). Whether those of
-    // the present cycle are in it is left open
+    // the present cycle are in it is left open. Not in the dialog with a coprocessor, whose clocks pass meanwhile
     bool timed = false, wrong = false;
     uint64_t start = 0;
     int waits = 0, done = 0; // wait states of one bus cycle, and the cycles before this one
@@ -135,7 +135,7 @@ public:
         last = now;
         const uint64_t before = start + (uint64_t)(waits * done);
         const uint64_t w = (uint64_t)waits;
-        if (timed && now != before && now != before + w && !(failed && now + w == before)) wrong = true;
+        if (timed && !script && now != before && now != before + w && !(failed && now + w == before)) wrong = true;
     }
     uint32_t in(uint32_t a, int size, int fc) {
         clock();
@@ -1364,8 +1364,9 @@ void testCoprocessor() {
     const int stackPorts[] = {16, 8};
     for (int port : stackPorts) {
         bus.stackPort = port;
+        // Table 8-24 has 5 bus cycles; here are 5 on the port of 16 bits, 9 on that of 8
         testCoprocessorStep("cpGEN, pre-instruction exception, narrow stack", Code().add(0xf200).add(0), s, {0x1c30}, 3,
-                            HANDLER, 14 + 22 + (port == 8 ? 3 * 7 : 3 * 1));
+                            HANDLER, 14 + 22 + (port == 8 ? 3 * 4 : 0));
     }
 
     // The steps after the first one. An instruction that waits reads the response register again: 9

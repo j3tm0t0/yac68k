@@ -40,7 +40,8 @@ the changes listed under "Unreleased".
   Before, it took 3 clocks (68020) or 2 (68030) for each bus cycle, all at its end. Programs with an FPU mostly take longer:
   FMOVE.X FP0,FP1 one after the other 18 clocks, as measured on a real MC68030, not 10. With `Mc68881::setTiming(true)` the
   number of reads of the response register while the FPU is busy changes too. For the 68030 the numbers are an inference
-  ([README](README.md#time-of-a-coprocessor-instruction), #354).
+  ([README](README.md#time-of-a-coprocessor-instruction), #354). `sizeof(Cpu)` is 8 bytes larger on 64-bit hosts: compile a
+  program that uses this library again.
 
 ## 1.4.0 (2026-12-29)
 
