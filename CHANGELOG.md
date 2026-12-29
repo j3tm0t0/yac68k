@@ -13,8 +13,8 @@ the changes listed under "Unreleased".
   exception of the program), a later bus error could crash the host program, halt the CPU, or be taken for another access,
   and on the 68060 later accesses could go to wrong addresses. The next `step()`, `run()` or `reset()` now begins with
   nothing in progress. The README says what a program can expect after that
-  ([Leaving a callback](README.md#leaving-a-callback)). `sizeof(Cpu)` is 8 bytes smaller on a 64-bit host: compile a program
-  that uses this library again (#352).
+  ([Leaving a callback](README.md#leaving-a-callback)). The members of `Cpu` have other places, and
+  `sizeof(Cpu)` can be a little smaller: compile a program that uses this library again (#352).
 - 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has a
   port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache on only
   with `cacheInhibit` 2). The calls, their order and the clocks at each call are the same. On a Cortex-A76 a loop that polls
