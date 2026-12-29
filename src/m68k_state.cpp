@@ -72,11 +72,7 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
-    inIack_ = false; // this and writeFaults_: as in Core::enter()
-    if (writeFaults_) {
-        writeFaults_ = 0;
-        updateSlow040();
-    }
+    inIack_ = false; // (saveState() shows it; Core::enter() clears writeFaults_ and what is in clearRerun())
     // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
     if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
         failedFetch_ = 0;
@@ -92,7 +88,6 @@ void CpuCore::setRegisters(const Registers& r) {
     pfMark_[1] = mark1;
     pfLow_ = low;
     fetchHook_ = pipeFault_ = mark0 != 0;
-    clearRerun();
     forgetXlat();     // to be safe: no register here changes a translation
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again

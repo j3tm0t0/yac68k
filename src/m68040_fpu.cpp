@@ -73,7 +73,10 @@ void M68040Fpu::saveState(Fpu040State& s) const {
     M68040FpuRegisters r;
     getRegisters(r);
     s.version = Fpu040State::VERSION;
-    for (int i = 0; i < 8; i++) s.fp[i] = r.fp[i];
+    for (int i = 0; i < 8; i++) { // not whole structs, whose padding would come along
+        s.fp[i].signExp = r.fp[i].signExp;
+        s.fp[i].mant = r.fp[i].mant;
+    }
     s.fpcr = r.fpcr;
     s.fpsr = r.fpsr;
     s.fpiar = r.fpiar;

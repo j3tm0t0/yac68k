@@ -2533,7 +2533,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
-- How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
+- How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler. The save functions of
+  `Cpu` and of the FPUs do not write the bytes between the fields of a struct: a program that writes structs as raw memory, or
+  compares two of them by bytes, has to clear them (`memset()`) before it saves into them.
 - A `Cpu` cannot be copied or moved. To snapshot a CPU, or to start a second one from the same point, save the state
   and load it into the same or another `Cpu`. A newly constructed `Cpu` can take the state without `reset()`. Map its
   fast pages before or after `loadState()`, and restore your memory and devices with it. From

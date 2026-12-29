@@ -6917,8 +6917,8 @@
 
 [MC68060 access error: after setRegisters() a bus error goes back to a write that has ended]
 - inIack_ = false;
-- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
-+ if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
+- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
++ if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
 @ leave_callback_test
 
 [MC68060 access error: the second part of a write has the cache mode of the first]
@@ -6930,10 +6930,6 @@
 - lose060(faultStatus060() | FSLW_SBE, undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? u.fieldAddr_ : u.access_.addr);
 + lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_DOUBLE ? u.fieldAddr_ : u.access_.addr);
 @ m68060/access_error_test
-
-[MC68060 access error: a lost write stays pending after setRegisters()]
-= equivalent: the next step(), run() or reset() drops it (Core::leftUnit()), and until then nothing looks at it
-- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
 
 [MC68060 access error: a lost write stays pending after loadState()]
 - writeFaults_ = 0;
@@ -8882,12 +8878,6 @@
 + if (!copWaitValid(model_, state, copOp_, copInternal_, state == COP_RESTORE ? copFormat_ : 0, interrupts))
 @ m68020/fault_sweep_test
 
-[68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
-= equivalent: the next step(), run() or reset() ends it (Core::enter(), leftUnit()), and until then nothing looks at it
-- clearRerun();
-- forgetXlat();
-+ forgetXlat();
-
 [68020 faults: a run by RTE that a callback has left goes on after loadState()]
 - clearRerun();
 - for (int i = 0; i < 8; i++) {
@@ -10713,3 +10703,42 @@
 - if (MODEL == 6) lockHeld060_ = false;
 + if (MODEL == 6) lockHeld060_ = false;
 @ leave_callback_test
+
+[Saved states: the padding of the 68040's FP registers comes from the stack]
+- s.fp[i].signExp = r.fp[i].signExp;
+- s.fp[i].mant = r.fp[i].mant;
+- }
+- s.fpcr = r.fpcr;
+- s.fpsr = r.fpsr;
+- s.fpiar = r.fpiar;
+- s.used = fpu_.used();
++ s.fp[i] = r.fp[i];
++ }
++ s.fpcr = r.fpcr;
++ s.fpsr = r.fpsr;
++ s.fpiar = r.fpiar;
++ s.used = fpu_.used();
+@ saved_state_bytes_test
+
+[Saved states: the padding of the MC68881's FP registers is written]
+- s.fp[i].signExp = fp_[i].signExp;
+- s.fp[i].mant = fp_[i].mant;
++ s.fp[i] = fp_[i];
+@ saved_state_bytes_test
+
+[Saved states: the padding of the MC68881's exceptional operand is written]
+- s.exceptional.signExp = exceptional_.signExp;
+- s.exceptional.mant = exceptional_.mant;
++ s.exceptional = exceptional_;
+@ saved_state_bytes_test
+
+[MC68040 access error: after a double fault the failed write is still pending]
+- writeFaults_ = 0;
+- updateSlow040();
+- accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
+-                !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr, n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
++ accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
++                !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr, n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
++ writeFaults_ = 0;
++ updateSlow040();
+@ m68040/access_error_test
