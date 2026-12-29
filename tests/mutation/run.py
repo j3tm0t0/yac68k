@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mutation check: do the unit tests notice when the core is wrong?
 
-    tests/mutation/run.py [--only TEXT | --check] [--shard I/N] [--jobs N] [--cxx c++]
+    tests/mutation/run.py [--only TEXT | --changed BASE [--list] | --check] [--shard I/N] [--minutes N] [--jobs N]
+                          [--cxx c++]
 
 Each entry of tests/mutation/mutations.txt changes one place of src/ or include/. The core is built with that change
 (in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
@@ -9,10 +10,11 @@ tests/*/*_test.cpp, except those that need GNU MPFR) runs with it. A change that
 
 Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
 marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand: after a change of
-the structure of the core, after a change of the tests, and for a new CPU model. CI runs only --check, which
+the structure of the core, after a change of the tests, and for a new CPU model. CI runs --check, which
 builds and tests the unchanged core, so that the script keeps working, and fails (exit status 1) for entries that no
-longer fit the source or name a test that does not run, so that a change of the core updates them. See
-docs/testing.md.
+longer fit the source or name a test that does not run, so that a change of the core updates them. For a pull request it
+also runs --changed: the entries that the difference to BASE concerns (tests/mutation/changed.py), each one only until a
+test, that of the entry if it names one, has noticed it. See docs/testing.md.
 """
 import argparse
 import os
@@ -23,8 +25,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+import changed as changes
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SUFFIXES = (".cpp", ".h", ".hpp", ".inc")
@@ -88,15 +93,26 @@ def tokens(text):
     return [(m[0], m.start(), m.end()) for m in TOKEN.finditer(text) if not m[1]]
 
 
+class Code(list):
+    """The tokens of a file, with the index of each"""
+
+    def __init__(self, text):
+        super().__init__(tokens(text))
+        self.names, self.places = [t for t, _, _ in self], {}
+        for i, t in enumerate(self.names):
+            self.places.setdefault(t, []).append(i)
+
+
 def find(mutation, sources):
     """The only place of the old text in the code, as (path, start, end); otherwise a message. Tokens are compared, so
     spaces, line breaks and comments make no difference, and a comment, a string or a part of a name is no match."""
     old = [t for t, _, _ in tokens(mutation.old)]
     places = []
     for path, code in sources.items():
-        names = [t for t, _, _ in code]
-        places += [(path, code[i][1], code[i + len(old) - 1][2]) for i in range(len(names) - len(old) + 1)
-                   if names[i:i + len(old)] == old]
+        # The rarest token of the text says where to look: this is done for every entry
+        at, rest = min(((at, code.places.get(t, ())) for at, t in enumerate(old)), key=lambda p: len(p[1]))
+        places += [(path, code[i - at][1], code[i - at + len(old) - 1][2]) for i in rest
+                   if i >= at and code.names[i - at:i - at + len(old)] == old]
     if len(places) == 1:
         return places[0], None
     where = ", ".join(position(*p[:2]) for p in places)
@@ -108,14 +124,17 @@ def position(path, start):
 
 
 class Builder:
-    def __init__(self, cxx, tmp):
-        self.cxx, self.tmp = cxx, tmp
+    def __init__(self, cxx, tmp, jobs):
+        self.cxx, self.tmp, self.jobs = cxx, tmp, jobs
         tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
         # Not the comparisons with GNU MPFR, which need that library
         self.tests = [t for t in tests if "<mpfr.h>" not in t.read_text(encoding="utf-8")]
         self.left_out = [self.name(t) for t in tests if t not in self.tests]
         self.units = sorted((ROOT / "src").glob("*.cpp"))
-        self.limits = {}  # seconds, by the index of the test: run()
+        # By the index of the test: the seconds that it took with the unchanged core, and those that it may take
+        self.seconds, self.limits = {}, {}
+        self.uses, self.unit_uses, self.reference = {}, {}, {}
+        self.locks = {source: threading.Lock() for source in self.units + self.tests}
 
     def compile(self, source, tree, out, optimize="-O1"):
         """Compiles the copy in `tree` of a file of src/ or tests/, and writes the names of the files used to a .d file
@@ -133,83 +152,146 @@ class Builder:
         r = subprocess.run(command, capture_output=True, text=True, cwd=directory)
         return (r.stderr or f"exit status {r.returncode}") if r.returncode else None
 
-    def compile_original(self, tree):
-        """Compiles the tests with the unchanged headers, and notes which files of src/ and include/ each one uses"""
-        self.original, self.uses = tree, []
-        for i, t in enumerate(self.tests):
-            error = self.compile(t, tree, tree / f"test{i}.o")
-            if error:
+    def used(self, tree, source, out):
+        """The files of the tree that went into `out`, from its .d file, and a message if there is a wrong one"""
+        rule = out.with_suffix(".d").read_text(encoding="utf-8")
+        files = [(tree / f).resolve() for f in shlex.split(rule.split(": ", 1)[1].replace("\\\n", " "))]
+        for f in files:
+            if ROOT / "src" in f.parents or ROOT / "include" in f.parents:
+                return None, f"{source} includes {f} by an absolute path: it would not see the change"
+        return {f.relative_to(tree.resolve()) for f in files if tree.resolve() in f.parents}, None
+
+    def compile_test(self, i):
+        """Compiles a test with the unchanged headers, if that is not done, and notes which files of src/ and include/ it
+        uses"""
+        with self.locks[self.tests[i]]:
+            if i in self.uses:
+                return None
+            out = self.original / f"test{i}.o"
+            error = self.compile(self.tests[i], self.original, out)
+            if not error:
+                uses, error = self.used(self.original, self.tests[i], out)
+            if not error:
+                self.uses[i] = uses
+            return error
+
+    def run_original(self, tree, copy, tests):
+        """Builds the unchanged core in `tree` and runs these tests (their indexes) with it, which sets their time
+        limits. `copy` is a second tree of the same, for code_of(). Returns what run() does"""
+        self.original, self.copy = tree, copy
+        with ThreadPoolExecutor(self.jobs) as pool:
+            for error in pool.map(self.compile_test, tests):
+                if error:
+                    return None, error
+
+            def unit(source):
+                out = tree / f"core_{source.stem}.o"
+                error = self.compile(source, tree, out)
+                if not error:
+                    self.unit_uses[source], error = self.used(tree, source, out)
                 return error
-            rule = (tree / f"test{i}.d").read_text(encoding="utf-8")
-            files = [(tree / f).resolve() for f in shlex.split(rule.split(": ", 1)[1].replace("\\\n", " "))]
-            for f in files:
-                if ROOT / "src" in f.parents or ROOT / "include" in f.parents:
-                    return f"{t} includes {f} by an absolute path: it would not see the change"
-            self.uses.append({f.relative_to(tree.resolve()) for f in files if tree.resolve() in f.parents})
-        return None
+            for error in pool.map(unit, self.units):
+                if error:
+                    return None, error
+            core = [str(tree / f"core_{u.stem}.o") for u in self.units]
+            failed = {}
+            for i, (status, seconds, error) in zip(tests, pool.map(
+                    lambda i: self.run_test(tree, core, i, None, UNCHANGED), tests)):
+                if error:
+                    return None, error
+                self.seconds[i], self.limits[i] = seconds, max(LEAST, FACTOR * seconds)
+                if status:
+                    failed[self.name(self.tests[i])] = " (timeout)" if status == "timeout" else ""
+        return failed, None
 
     def code(self, tree, source):
         """The object code of a file of src/ or tests/ with the core of `tree`. Without optimization, so that a change
         without effect is still seen, but one in code that is not compiled (an unused file or template) is not"""
-        out = tree / "compare.o"
+        out = tree / f"compare{(self.units + self.tests).index(source)}.o"
         error = self.compile(source, tree, out, "-O0")
         if error:
             sys.exit(error)
-        return out.read_bytes()
+        code = out.read_bytes()
+        out.unlink()
+        return code
 
-    def compile_reference(self, copy):
-        """Notes the code of the original for same_code(). Returns a message if the code of `copy`, a second copy of the
-        original, differs from it: then same_code() could never find a change that is not compiled"""
-        self.reference = {}
-        for source in self.units + self.tests:
-            self.reference[source] = self.code(self.original, source)
-            if self.code(copy, source) != self.reference[source]:
-                return (f"two copies of the unchanged core give different code for {source.relative_to(ROOT)} (is the "
-                        "path of the directory in it?)")
-        return None
+    def code_of(self, source):
+        """The code of the original, for same_code(), and a message if that of a second copy of the original differs from
+        it: then same_code() could never find a change that is not compiled"""
+        with self.locks[source]:
+            if source not in self.reference:
+                code = self.code(self.original, source)
+                self.reference[source] = code, None if self.code(self.copy, source) == code else (
+                    f"two copies of the unchanged core give different code for {source.relative_to(ROOT)} (is the path "
+                    "of the directory in it?)")
+            return self.reference[source]
 
     def same_code(self, tree, changed):
         """Whether the core of `tree`, where the file `changed` differs from the original, compiles to the same code.
         The tests that use the file count too: inline functions of the header may be called only there"""
-        users = [t for t, uses in zip(self.tests, self.uses) if changed in uses]
-        return all(self.code(tree, source) == self.reference[source] for source in self.units + users)
+        for i in range(len(self.tests)):
+            error = self.compile_test(i)
+            if error:
+                sys.exit(error)
+        users = [u for u in self.units if changed in self.unit_uses[u]] + [
+            t for i, t in enumerate(self.tests) if changed in self.uses[i]]
+        for source in users:
+            code, error = self.code_of(source)
+            if error:
+                sys.exit(error)
+            if self.code(tree, source) != code:
+                return False
+        return True
 
     @staticmethod
     def name(test):
         return test.relative_to(ROOT / "tests").with_suffix("").as_posix()
 
-    def run(self, tree, changed=None):
-        """Builds the core of `tree`, where the file `changed` differs from the original, and runs the tests. Returns
-        {name: how it ended} of those that fail, or a compiler error. The first run, with changed=None, is that of the
-        unchanged core: it sets the time limits of the others"""
+    def run_test(self, tree, core, i, changed, limit):
+        """Links a test with the objects of the core and runs it: (exit status or "timeout", seconds, None), or an error
+        of the compiler as the last one"""
+        program, test_object = tree / f"test{i}", self.original / f"test{i}.o"
+        error = self.compile_test(i)
+        if not error and changed in self.uses[i]:
+            test_object = tree / f"test{i}.o"
+            error = self.compile(self.tests[i], tree, test_object)
+        error = error or self.error([self.cxx, "-pthread", str(test_object), *core, "-o", str(program)])
+        if error:
+            return None, 0, error
+        start = time.monotonic()
+        try:
+            status = subprocess.run([str(program)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=limit).returncode
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+        program.unlink()
+        return status, time.monotonic() - start, None
+
+    def run(self, tree, changed, order, enough=None):
+        """Builds the core of `tree`, where the file `changed` differs from the original, and runs the tests in this
+        order (their indexes), until one fails that is in `enough`. Returns {name: how it ended} of those that fail, or a
+        compiler error"""
         core = []
         for unit in self.units:
             out = tree / f"core_{unit.stem}.o"
-            error = self.compile(unit, tree, out)
-            if error:
-                return None, error
+            if changed in self.unit_uses[unit]:
+                error = self.compile(unit, tree, out)
+                if error:
+                    return None, error
+            else:
+                out = self.original / out.name
             core.append(str(out))
         failed = {}
-        for i, t in enumerate(self.tests):
-            program, test_object = tree / f"test{i}", self.original / f"test{i}.o"
-            error = None
-            if changed in self.uses[i]:
-                test_object = tree / f"test{i}.o"
-                error = self.compile(t, tree, test_object)
-            error = error or self.error([self.cxx, "-pthread", str(test_object), *core, "-o", str(program)])
+        for i in order:
+            # Without a limit: --changed has not run it with the unchanged core, as it was to be needed only if the test
+            # that an entry names does not notice it, which is an error in any case
+            status, _, error = self.run_test(tree, core, i, changed, self.limits.get(i, LEAST))
             if error:
                 return None, error
-            start = time.monotonic()
-            try:
-                status = subprocess.run([str(program)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        timeout=self.limits[i] if changed else UNCHANGED).returncode
-            except subprocess.TimeoutExpired:
-                status = "timeout"
-            if not changed:
-                self.limits[i] = max(LEAST, FACTOR * (time.monotonic() - start))
             if status:
-                failed[self.name(t)] = " (timeout)" if status == "timeout" else ""
-            program.unlink()
+                failed[self.name(self.tests[i])] = " (timeout)" if status == "timeout" else ""
+                if enough and i in enough:
+                    break
         return failed, None
 
     def tree(self, name):
@@ -221,17 +303,54 @@ class Builder:
         return tree
 
 
+def concerned(base, mutations, places, texts):
+    """The mutations that the difference to `base` concerns, the nearest first, as [((order, why), mutation)], and the
+    members that are too common to select by"""
+    change = changes.Change(ROOT, base, texts, tokens)
+    before = changes.old_entries(ROOT, change.commit, read_mutations)
+    selected = []
+    for m in mutations:
+        old, (path, start, _) = before.get(m.name), places[m.name]
+        if not old or any(getattr(old, a) != getattr(m, a) for a in ("old", "new", "equivalent", "test")):
+            why = 0, "is new" if not old else "has changed"
+        else:
+            why = change.reason(path.relative_to(ROOT).as_posix(), texts[path].count("\n", 0, start) + 1,
+                                [t for t, _, _ in tokens(m.old)])
+        if why:
+            selected.append((why, m))
+    selected.sort(key=lambda s: s[0][0])  # (stable)
+    return selected, change.common
+
+
+def select_changed(base, mutations, places, texts):
+    """The mutations of concerned(); prints which, and why"""
+    selected, common = concerned(base, mutations, places, texts)
+    for (_, text), m in selected:
+        print(f"selected        [{m.name}] (mutations.txt:{m.line}): {text}")
+    if common:
+        print(f"in changed lines, but in too many places to select by: {', '.join(common)}")
+    return [m for _, m in selected]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--only", metavar="TEXT", help="only the mutations with TEXT in the name")
+    group.add_argument("--changed", metavar="BASE", help="only the mutations that the changes since the branch left the "
+                       "commit BASE concern, and those that are new or changed (tests/mutation/changed.py)")
     group.add_argument("--check", action="store_true", help="no mutation, only test the unchanged core")
     parser.add_argument("--shard", metavar="I/N", default="1/1",
                         help="only part I of N of the mutations, for a run on N machines")
+    parser.add_argument("--list", action="store_true", help="with --changed: only say which, and why")
+    parser.add_argument("--minutes", type=float, metavar="N",
+                        help="start no mutation after N minutes; those left out are counted, but are no failure")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
     args = parser.parse_args()
 
+    started = time.monotonic()
+    if args.list and not args.changed:
+        sys.exit("--list is for --changed")
     cxx = shutil.which(args.cxx)
     if not cxx:
         sys.exit(f"there is no compiler \"{args.cxx}\" (one command, without options)")
@@ -243,7 +362,7 @@ def main():
 
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
-    code = {p: tokens(text) for p, text in texts.items()}
+    code = {p: Code(text) for p, text in texts.items()}
 
     def stale(m, error):
         print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
@@ -260,10 +379,19 @@ def main():
     selected = [m for m in mutations if places[m.name] and (not args.only or args.only in m.name)]
     if args.only and not selected:
         sys.exit(f"no mutation that applies has \"{args.only}\" in its name")
+    if args.changed:
+        selected = select_changed(args.changed, selected, places, texts)
+        print(f"{len(selected)} of {len(mutations)} mutations selected", flush=True)
+        if args.list:
+            return 0
     selected = selected[int(shard[1]) - 1::int(shard[2])]
+    if args.changed and not selected:
+        print(f"{'FAIL' if bad else 'PASS'}: nothing to run, {bad} with a problem")
+        return 1 if bad else 0
 
     with tempfile.TemporaryDirectory(prefix="yac68k-mutation-") as tmp:
-        builder = Builder(os.path.abspath(cxx), pathlib.Path(tmp))  # absolute, as it runs in other directories
+        builder = Builder(os.path.abspath(cxx), pathlib.Path(tmp),
+                          args.jobs)  # absolute, as it runs in other directories
         if builder.left_out:
             print(f"left out, as they need GNU MPFR: {', '.join(builder.left_out)}")
         for m in mutations:
@@ -274,16 +402,21 @@ def main():
                 sys.exit(f"mutations.txt:{m.line}: {error}")
             stale(m, error)
             bad += places[m.name] is not None  # otherwise it is counted already
-        original = builder.tree("original")
-        failed, error = None, builder.compile_original(original)
-        if not error:
-            failed, error = builder.run(original)
+        everything = list(range(len(builder.tests)))
+        number_of = {builder.name(t): i for i, t in enumerate(builder.tests)}
+        needed = everything
+        if args.changed and all(m.test for m in selected):
+            needed = sorted({number_of[m.test] for m in selected})
+        failed, error = builder.run_original(builder.tree("original"), builder.tree("copy"), needed)
         if error or failed:
             tests = error or ", ".join(name + end for name, end in failed.items())
             sys.exit(f"it does not work with the unchanged core: {tests}")
-        error = builder.compile_reference(builder.tree("copy"))
-        if error:
-            sys.exit(error)
+        if not args.changed:  # otherwise for the files that need it: same_code()
+            with ThreadPoolExecutor(args.jobs) as pool:
+                for _, error in pool.map(builder.code_of, builder.units + builder.tests):
+                    if error:
+                        sys.exit(error)
+        print(f"the unchanged core: {(time.monotonic() - started) / 60:.1f} minutes", flush=True)
         if args.check:
             if bad:
                 print(f"FAIL: {len(builder.tests)} tests pass with the unchanged core, but {bad} of {len(mutations)} "
@@ -294,22 +427,32 @@ def main():
 
         def check(item):
             number, m = item
+            if args.minutes and time.monotonic() - started > 60 * args.minutes:
+                return m, None, None, None
             path, start, end = places[m.name]
             tree = builder.tree(str(number))
             relative = path.relative_to(ROOT)
             text = texts[path]
             (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
-            failed, error = builder.run(tree, relative)
+            order, enough = everything, None
+            if args.changed and m.test:  # the others only if this one does not notice it, for the message
+                order = [number_of[m.test]] + [i for i in everything if i != number_of[m.test]]
+                enough = everything
+            elif args.changed and not m.equivalent:  # those that take the least time first
+                order = enough = sorted(everything, key=lambda i: builder.seconds[i])
+            failed, error = builder.run(tree, relative, order, enough)
             unused = not error and not failed and builder.same_code(tree, relative)
             shutil.rmtree(tree)
             return m, failed, error, unused
 
-        noticed = equivalent = 0
+        noticed = equivalent = late = 0
         with ThreadPoolExecutor(args.jobs) as pool:
             for m, failed, error, unused in pool.map(check, enumerate(selected)):
                 what = f"[{m.name}] (mutations.txt:{m.line}, {position(*places[m.name][:2])})"
                 tests = ", ".join(name + end for name, end in failed.items()) if failed else "no test"
-                if error:
+                if unused is None:
+                    late += 1
+                elif error:
                     print(f"DOES NOT BUILD  {what}:\n{error[:2000]}")
                     bad += 1
                 elif unused:
@@ -330,7 +473,10 @@ def main():
                 else:
                     print(f"noticed         {what}: {tests}")
                     noticed += 1
-    left_out = len(mutations) - len(selected) - sum(not p for p in places.values())
+                sys.stdout.flush()
+    if late:
+        print(f"NOT RUN         {late} of {len(selected)} mutations: --minutes {args.minutes:g} are over")
+    left_out = len(mutations) - len(selected) - sum(not p for p in places.values()) + late
     print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "
           f"{bad} with a problem" + (f", {left_out} not run" if left_out else ""))
     return 1 if bad else 0

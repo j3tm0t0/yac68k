@@ -598,6 +598,7 @@ does not show such gaps, because it only counts what was executed, not what was 
 tests/mutation/run.py                 # all; some hours on one machine
 tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
+tests/mutation/run.py --changed main  # those that the changes since the branch left main concern
 tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part of a run on 16 machines
 ```
 
@@ -611,10 +612,32 @@ With a change, a test that runs longer than 5 minutes, or 5 times as long as wit
 counts as noticing it, with `(timeout)` in the output. With the unchanged core the limit is 30 minutes.
 
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
-structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so
+structure of the core or of the tests, and for a new CPU model. CI runs `--check`: the unchanged core must pass, so
 that the script keeps working. Entries that no longer fit the source, or name a test that does not run, fail it too, so
 that a change of the core that moves an entry's text corrects the entry in the same pull request. The entries are in
-`tests/mutation/mutations.txt`:
+`tests/mutation/mutations.txt`.
+
+For a pull request CI also runs `--changed`, on at most 8 machines (`mutation-select` and `mutation-changed`; nothing if
+neither `src/`, `include/` nor `mutations.txt` changes). It selects these entries, and says why for each one (`--list`
+says only that):
+
+1. those that are new or changed;
+2. those in a function with changed code. Comments and spaces do not count;
+3. those whose old text names a member (`name_`), or a function that ends or clears state (`clear...`, `reset...`,
+   `left...`, `leave...`, `end...`), that is in a changed line: another function may do now what the entry's line does,
+   and then no test notices the entry any more (#365). Names that `src/` and `include/` have more than 60 times are left
+   out and listed;
+4. those in a function that uses a macro, a member, a constant, a type or a table whose declaration has changed.
+
+Where it cannot tell what a change belongs to, it takes the whole file. An entry runs only until a test has noticed it,
+and the test that the entry names comes first, so that an entry takes much less time than in the full run; the result is
+the same. After 25 minutes a machine starts no more entries. The job then gives a warning with their number, and does not
+fail for them: start the workflow "Mutations" for such a pull request. The selection is a heuristic, and a change of a
+test alone selects nothing. So it does not replace the full run before a release, which is best started as soon as the
+last change of `src/` is in `main` ([release.md](release.md#checklist)). `tests/mutation/changed_selftest.py` checks the
+selection.
+
+An entry looks like this:
 
 ```
 [CHK: exception for a value equal to the bound]

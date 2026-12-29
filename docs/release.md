@@ -11,8 +11,11 @@ How to release a version. The version rules are in [compatibility.md](compatibil
    - Rename "Unreleased" in the changelog to the version and the date, and start a new empty "Unreleased".
    - Compile the Quick start code of the README by hand. CI does not compile the README.
    - Run the full mutation check ([testing.md](testing.md#mutation-check)): the workflow "Mutations" on the branch
-     (`mutations-ok` must pass), or `tests/mutation/run.py` on one machine (it must end with `PASS`). CI runs only its
-     `--check`, which makes no mutation; it fails when an entry no longer fits the source.
+     (`mutations-ok` must pass), or `tests/mutation/run.py` on one machine (it must end with `PASS`). It takes
+     about three hours: start it as soon as the last change of `src/` for the version is in `main`, on a branch
+     `mutation-*` from there, and not only when the version is ready. It counts for the release if `src/`, `include/` and
+     `tests/` are the same. The jobs of the pull requests do not replace it: they run only the entries that a heuristic
+     selects.
 3. Merge it when CI and the reviews pass.
 4. Wait until `ci-ok` and `baremetal-ok` have passed on the merge commit on `main`. Pushing a tag does not run CI: the
    workflows run only for pull requests and pushes to `main` and to `release-*` branches.
@@ -71,7 +74,7 @@ job, and the SingleStepTests commit in `tests/sst/fetch.sh`.
 
 Both workflows run for every pull request and every push to `main` or to a branch `release-*` ([From a release
 branch](#from-a-release-branch)). Branch protection requires `ci-ok` and `baremetal-ok`. Each passes only when every
-other job of its workflow passed.
+other job of its workflow passed (`mutation-changed` is skipped when a change concerns no entry of the mutation check).
 
 `build`, on Linux amd64, Linux arm64 and macOS arm64 with the default compilers:
 
