@@ -7,6 +7,7 @@
 // fast pages and of pages that call the Bus, with random bus classes and values of CACR. The Bus calls all that it may.
 //
 // Arguments: the number of random programs, the first one, and the most clocks of a run() (1: one instruction each)
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,6 +58,10 @@ struct Machine : public m68k::Bus {
     uint32_t badPage = 0xffffffff; // accesses to these 256 bytes end with a bus error
     uint32_t eventEvery = 0;       // each so many calls the Bus does something else too
     uint32_t calls = 0, eventCount = 0;
+    jmp_buf out;
+    uint32_t once = 0, onceAt = 0; // what the next call does (operands())
+    uint32_t onceTo = 0;           // 6: only in a call with the PC from onceAt to here, after `skip` of them
+    uint32_t skip = 0, skipThen = 0;
     bool floating = false;
     uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a read or write
 
@@ -90,6 +95,18 @@ struct Machine : public m68k::Bus {
     }
     // What a callback may do (README, "Callbacks")
     void event() {
+        const uint32_t now = once;
+        if (now >= 6) {
+            const uint32_t pc = cpu->pc();
+            if (pc < onceAt || pc > onceTo || skip-- > 0) return;
+        }
+        once = 0;
+        if (now == 7) map(0, false, false), once = 6, skip = skipThen; // and then in a later one
+        if (now == 2) map(9, false, false);
+        if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
+        if (now == 6) longjmp(out, 1);
+        if (now == 4) cpu->addCycles(9), cpu->endRun();
+        if (now == 5) map(0, false, false), badPage = CODE & ~0xffu; // a bus error in the next prefetch
         if (!eventEvery || ++calls % eventEvery) return;
         Random r(++eventCount * 2654435761u + eventEvery);
         const uint32_t page = r.below(16) | r.below(16) << 4;
@@ -189,7 +206,7 @@ struct Machine : public m68k::Bus {
         cpu.reset(new m68k::Cpu(this));
         fpu.reset(new m68k::Mc68881(m68k::FpuModel::MC68882));
         hash = 0;
-        calls = eventCount = eventEvery = 0;
+        calls = eventCount = eventEvery = once = 0;
         badPage = 0xffffffff;
         need("setModel()", cpu->setModel(m68k::Model::M68030));
         if (memory) memset(memory, 0xa5, size < 300000 ? size : 300000); // it need not be cleared
@@ -792,7 +809,6 @@ void steps() {
         return;
     }
 }
-// JSR and BSR push the return address into the first words of the subroutine
 // The same, and setCycles() or loadState() set the clock back to that of the last run(): it does not tell of step() then
 void stepsAndClock() {
     for (uint32_t n = 0; n < 2 * 16; n++) {
@@ -1046,6 +1062,217 @@ void firstTrap() {
     }
 }
 // Runs of a few clocks: they end before each instruction of a loop
+// One operand through the Bus in the ways that the blocks tell apart: the instruction and its mode, the port and the address,
+// the caches, where run() ends, and what the callback does: nothing, a bus error (RTE makes the access again), another fast
+// page, another word in the block, waits and the end of run(), a bus error in the prefetch
+void operands() {
+    static const uint16_t kOne[] = {
+        0x1010, 0x4a10, 0x3018, 0x4a60, 0x1018, 0x1020, 0x2010, 0xd018, 0xb010, 0xc060,                 // from (a0)
+        0x1080, 0x30c0, 0x3100, 0x1100, 0x10c0, 0x4210, 0x4218, 0x4260, 0x2080, 0x42a0, 0x20c0, 0x2100, // to it
+        0x1099, 0x10d9, 0x3091, 0x10a1, 0x30e1, 0x2099, 0x1290, 0x12d0, 0x32d8, 0x12a0, 0x32e0, 0x22d8, // and (a1)
+        0x1098, 0x10d8 // from (a0) to it
+    };
+    static const uint16_t kMore[][3] = {
+        // MOVE and BTST from the device, MOVE to it, from memory too
+        {0x2028, 8, 0},      {0x3028, 2, 0}, {0x0810, 3, 0},      {0x1030, 0x1804, 0}, {0x1039, 5, 0x100},
+        {0x3039, 5, 0x102},  {0x1140, 4, 0}, {0x13c0, 5, 0x100},  {0x10b9, 0, 0x2014}, {0x10f8, 0x2014, 0},
+        {0x30b1, 0x5804, 0}, {0x30e9, 4, 0}, {0x103b, 0x8800, 0}, {0x303b, 0x8800, 0}};
+    static const uint32_t kCaches[] = {0, 1, 0x100, 0x101, 0x2101, 0x300};
+    const uint32_t ones = sizeof kOne / sizeof *kOne, kinds = ones + sizeof kMore / sizeof *kMore;
+    for (uint32_t n = 0; n < kinds * 9 * 6; n++) {
+        const uint32_t kind = n % kinds;
+        const uint16_t one[3] = {kind < ones ? kOne[kind] : (uint16_t)0, 0, 0};
+        const uint16_t* const code = kind < ones ? one : kMore[kind - ones];
+        const uint32_t port = n / kinds % 9, cache = n / (kinds * 9);
+        twoMachines(kCaches[cache]);
+        for (Machine& m : machines) {
+            Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
+            v.w(0).w(0x3000);
+            h.w(0x5287).w(0x4e73);                                              // addq.l #1,d7; rte
+            c.w(0x41f9).w(5).w(0x100 + port / 4).w(0x43f8).w(0x2010).w(0x5280); // lea $50100,a0, or odd; lea $2010,a1
+            for (int i = 0; i < 3 && (i == 0 || code[i] || code[2]); i++) c.w(code[i]); // (addq.l #1,d0 before it)
+            const uint32_t behind = c.p;
+            c.w(0x5282).w(0x40c3).w(0x5284).w(0x6000); // addq.l #1,d2; move sr,d3; addq.l #1,d4; bra
+            c.w((CODE - c.p) & 0xffff);
+            for (uint32_t i = 0; i < 64; i++) m.store(0x2000 + i, 1, 37 * i), m.store(0x500f0 + i, 1, 91 * i);
+            need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+            m68k::BusClass k;
+            k.portWidth = port % 4 == 0 ? 16 : port % 4 == 1 ? 8 : 32;
+            k.cacheInhibit = port % 4 == 3 ? 1 : 2;
+            k.termination = port % 4 == 2 ? 1 : 0;
+            k.waits.read8 = 1, k.waits.read16 = 2, k.waits.read32 = 3;
+            k.waits.write8 = 4, k.waits.write16 = 5, k.waits.write32 = 6;
+            if (port == 8) { // the most, and a few less
+                k.waits.read8 = 248, k.waits.read16 = 254;
+                k.waits.write8 = 254, k.waits.write16 = 248;
+            }
+            need("setBusClass()", m.cpu->setBusClass(3, k));
+            need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
+            enter(m, CODE);
+            (void)m.cpu->run(3000);
+            for (uint32_t i = 0; i < 72; i++) {
+                m.badPage = i / 12 == 1 ? i % 2 ? 0x50100 : 0x50000 : 0xffffffff;
+                m.onceAt = behind;
+                m.once = i % 6 == 0 ? i / 12 : 0;
+                m.mix((uint64_t)m.cpu->run(1 + (n + i * 7) % 90));
+                m.seen();
+                m.mixAll(m.ram + 0x2000, 64);
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("operand of %04x, port %u, caches %u: differs\n", (unsigned)code[0], port, cache);
+        failures++;
+        return;
+    }
+}
+// The callback of such an operand leaves run() with longjmp(). The saved state is the same then, and a bus error of the next
+// step(), reset() or run() is that of its own access. Or the block memory is taken away or changed
+void leaveCall() {
+    struct Code {
+        uint16_t word[3], words, calls; // calls: of the Bus for its operands, with a port of 16 bits
+    };
+    static const Code kCode[] = {
+        // reads
+        {{0x1018}, 1, 1},
+        {{0x3010}, 1, 1},
+        {{0x1020}, 1, 1},
+        {{0x3028, 2}, 2, 1},
+        {{0x4a28, 3}, 2, 1},
+        {{0x1030, 0x1804}, 2, 1},
+        {{0x0828, 3, 5}, 3, 1},
+        {{0x2018}, 1, 2},
+        {{0x1039, 5, 0x120}, 3, 1},
+        {{0x0c28, 7, 3}, 3, 1},
+        {{0x2028, 4}, 2, 2},
+        {{0x2020}, 1, 2},
+        // writes
+        {{0x3100}, 1, 1},
+        {{0x1080}, 1, 1},
+        {{0x30c0}, 1, 1},
+        {{0x1140, 4}, 2, 1},
+        {{0x4210}, 1, 1},
+        {{0x4220}, 1, 1},
+        {{0x4268, 6}, 2, 1},
+        {{0x4239, 5, 0x120}, 3, 1},
+        {{0x10bc, 9}, 2, 1},
+        {{0x2080}, 1, 2},
+        {{0x2100}, 1, 2},
+        {{0x42a8, 4}, 2, 2},
+        {{0x4230, 0x1804}, 2, 1},
+        // MOVE from memory; the last three: also from the device
+        {{0x10d9}, 1, 1},
+        {{0x12d8}, 1, 1},
+        {{0x30a9, 4}, 2, 1},
+        {{0x32a8, 4}, 2, 1},
+        {{0x20d9}, 1, 2},
+        {{0x22d8}, 1, 2},
+        {{0x12a0}, 1, 1},
+        {{0x3090}, 1, 2},
+        {{0x10e8, 4}, 2, 2},
+        {{0x20a8, 4}, 2, 4},
+        // relative to the PC, the first from 0x4fe00
+        {{0x103a, 0x0312}, 2, 1},
+        {{0x303b, 0x8800}, 2, 1},
+        // MOVE.L, then ADD, which goes through the core
+        {{0x2028, 4, 0xd110}, 3, 4},
+    };
+    const uint32_t codes = sizeof kCode / sizeof *kCode, kinds = 47;
+    static unsigned char other[m68k::Cpu::MIN_BLOCK_MEMORY];
+    for (uint32_t n = 0; n < codes * kinds * 4; n++) {
+        const Code& code = kCode[n % codes];
+        const uint32_t kind = n / codes % kinds, call = n / (codes * kinds);
+        const uint32_t start = code.word[0] == 0x103a ? 0x4fe00 : CODE;
+        const bool narrow = call == 3, clear = kind == 30; // the instruction cache, before the call and after it
+        if (!narrow && call >= code.calls) continue;
+        twoMachines(clear);
+        for (Machine& m : machines) {
+            Words v = {m, 8}, h = {m, 0x3000}, c = {m, start};
+            v.w(0).w(0x3000);
+            h.w(0x5287).w(0x60fc); // addq.l #1,d7; bra
+            c.w(0x41f9).w(5).w(0x120).w(0x43f8).w(0x2010).w(0x5280);
+            m.onceAt = c.p;
+            for (uint32_t i = 0; i < code.words; i++) c.w(code.word[i]);
+            m.onceTo = c.p;                  // (CLR and MOVE to -(An) write after the last prefetch)
+            c.w(0x5281).w(0x4e71).w(0x4e71); // addq.l #1,d1; nop; nop; move.b (a0),d2; bra to the start
+            c.w(0x1410).w(0x6000);
+            c.w((start - c.p) & 0xffff);
+            need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+            m68k::BusClass k;
+            k.portWidth = narrow ? 8 : 16;
+            need("setBusClass()", m.cpu->setBusClass(3, k));
+            need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
+            enter(m, start);
+            static m68k::CpuState on20; // the same program on a 68020
+            const bool has20 = kind == 46 && m.cpu->setModel(m68k::Model::M68020);
+            if (has20) {
+                enter(m, start);
+                m.cpu->saveState(on20);
+                need("setModel()", m.cpu->setModel(m68k::Model::M68030));
+                enter(m, start);
+            }
+            (void)m.cpu->run(2000);
+            if (clear) clearInstructionCache(m);
+            m.once = kind >= 34 && kind < 45 ? 7 : 6;
+            m.skipThen = kind - 34;
+            m.skip = narrow ? 0 : call;
+            if (setjmp(m.out) == 0) (void)m.cpu->run(2000);
+            need("the callback of the operand has left run()", m.once == 0);
+            m.once = 0;
+            m.seen();
+            if (clear) clearInstructionCache(m);
+            if (kind == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            m.mix(g.pc), m.mix(g.a[0]), m.mix(g.a[1]), m.mix(g.sr), m.mix(m.cpu->cycles());
+            if (kind >= 31 && kind <= 33 && &m == machines) { // it is not read after that
+                need("setBlockMemory()", kind == 31   ? m.cpu->setBlockMemory(nullptr, 0)
+                                         : kind == 32 ? m.cpu->setBlockMemory(other, sizeof other)
+                                                      : m.cpu->setBlockMemory(memory, sizeof memory));
+                if (kind < 33) memset(memory, 0xee, 300000);
+            }
+            if (has20) need("loadState()", m.cpu->loadState(on20));
+            if (kind >= 45) { // and once more, out of step()
+                m.once = 6;
+                m.skip = narrow || code.calls < 2 ? 0 : code.calls - 2u; // (of ADD behind MOVE.L: the read)
+                for (volatile int i = 0; i < 80 && m.once; i = i + 1)
+                    if (setjmp(m.out) == 0) (void)m.cpu->step();
+                need("the callback of the operand has left step()", m.once == 0);
+                m.once = 0;
+            }
+            if (kind >= 31 && !has20) m.seen();
+            if (has20) {
+                static m68k::CpuState left;
+                memset(static_cast<void*>(&left), 0, sizeof left);
+                m.cpu->saveState(left);
+                m.mixAll(&left, sizeof left);
+                need("setModel()", m.cpu->setModel(m68k::Model::M68030));
+            }
+            if (kind == 5) {                                // a 68020 goes on, then the 68030 again
+                (void)m.cpu->setModel(m68k::Model::M68020); // (false: a build without it)
+                for (int i = 0; i < 3; i++) m.mix((uint64_t)m.cpu->step());
+                need("setModel()", m.cpu->setModel(m68k::Model::M68030));
+            }
+            for (uint32_t i = 6; i <= kind && !clear && kind < 31; i++)
+                m.mix((uint64_t)m.cpu->run(1)); // more and more is done after it
+            if (kind == 0) m.mix((uint64_t)m.cpu->run(0)), m.seen();
+            if (kind == 2) {
+                m.badPage = 0;
+                m.map(0, false, false);
+                m.cpu->reset();
+            }
+            m.badPage = 0x50100;
+            if (kind == 3 || kind == 4 || kind >= 6)
+                m.map(start >> 16, false, false), m.badPage = start; // the next prefetch
+            for (int i = 0; i < 9; i++) m.mix(kind % 3 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
+            m.seen();
+        }
+        // The frame too
+        if (machines[0].hash == machines[1].hash && !memcmp(machines[0].ram, machines[1].ram, RAM)) continue;
+        printf("a callback that leaves run(): differs (%04x, case %u, call %u)\n", (unsigned)code.word[0], kind, call);
+        failures++;
+        return;
+    }
+}
 void shortRuns() {
     for (uint32_t cacr = 0; cacr < 2; cacr++) {
         twoMachines(cacr);
@@ -1355,7 +1582,8 @@ int main(int argc, char** argv) {
     if (argc <= 1)
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
-            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget();
+            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
+            leaveCall();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

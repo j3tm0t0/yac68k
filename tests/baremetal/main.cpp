@@ -297,10 +297,30 @@ bool checkBlocks030() {
         0x4ff9, 0x0002, 0x8000, 0x7200, 0x4e71, // lea $28000,a7; moveq #n,d1; nop
         0x5381, 0x66fc, 0x4e40, 0x60fe,         // subq.l #1,d1; bne to it; trap #0; bra *
     };
-    for (int n = 0; n < 37; n++) {
-        const uint16_t* const code = n > 4 ? trap : n > 1 ? kShort[n - 2] : n ? kCore : kLoop;
-        const unsigned words = (n > 4 ? sizeof trap : n > 1 ? sizeof kShort[0] : sizeof kLoop) / 2;
+    // From n = 37 on: bytes and words in a page whose bus class has a port width. D7 shows that this loop has run, not one
+    // that is still in the instruction cache
+    static uint16_t device[] = {
+        0x7e00, 0x263c, 0x0000, 0x0000, 0x4e7b, 0x3002, // moveq #n,d7; move.l #...,d3; movec d3,cacr
+        0x41f8, 0x4000, 0x43f9, 0x0005, 0x6000,         // lea $4000,a0; lea $56000,a1
+        0x45f9, 0x0005, 0x6100, 0x72ff,                 // lea $56100,a2; moveq #-1,d1
+        0x5280, 0x1411, 0x1282, 0x1290, 0x1091,         // addq.l #1,d0; move.b (a1),d2; d2,(a1); (a0),(a1); (a1),(a0)
+        0x4a51, 0x3280, 0x1498, 0x5388, 0x0c11, 0x0005, // tst.w (a1); move.w d0,(a1); move.b (a0)+,(a2); subq.l #1,a0;
+        0x4e71, 0x4e71, 0x1411,                         // cmpi.b #5,(a1); nop; nop, or movec d3,cacr; move.b (a1),d2
+        0x5341, 0x66e0, 0x60cc,                         // subq.w #1,d1; bne to the addq.l; bra to the lea
+    };
+    alignas(16) static unsigned char extension[2][m68k::Cpu::extensionSize(1)];
+    for (int n = 0; n < 37 + 12; n++) {
+        const int bus = n - 37; // the caches (3), the port (2), and whether the instruction cache is cleared in each pass
+        const uint16_t* const code = bus >= 0 ? device : n > 4 ? trap : n > 1 ? kShort[n - 2] : n ? kCore : kLoop;
+        const unsigned words =
+            (bus >= 0 ? sizeof device : n > 4 ? sizeof trap : n > 1 ? sizeof kShort[0] : sizeof kLoop) / 2;
         trap[3] = (uint16_t)(0x7200 + n - 3);
+        if (bus >= 0) {
+            device[0] = (uint16_t)(0x7e00 + n);
+            device[3] = (uint16_t)((bus % 3 == 0 ? 0 : bus % 3 == 1 ? 1 : 0x101) | (bus >= 6 ? 8 : 0));
+            device[26] = bus >= 6 ? 0x4e7b : 0x4e71;
+            device[27] = bus >= 6 ? 0x3002 : 0x4e71;
+        }
         ok = with.setBlockMemory(memory, sizeof memory) && ok;
         uint32_t stack[2] = {0, 0};
         for (int i = 0; i < 2; i++) {
@@ -311,7 +331,7 @@ bool checkBlocks030() {
                 board.ram[0x1000 + 2 * k] = (uint8_t)(code[k] >> 8);
                 board.ram[0x1001 + 2 * k] = (uint8_t)code[k];
             }
-            if (n > 4) { // the handler: RTE in the last word of page 1
+            if (n > 4 && bus < 0) { // the handler: RTE in the last word of page 1
                 static const uint8_t kVector[] = {0, 1, 0xff, 0xfe};
                 for (int k = 0; k < 4; k++) board.ram[0x80 + k] = kVector[k];
                 board.ram[0xfffe] = 0x4e;
@@ -320,13 +340,22 @@ bool checkBlocks030() {
             ok = cpu.setModel(m68k::Model::M68030) && ok;
             cpu.setFastPage(false, 0, board.ram, board.ram);
             for (int k = 0; k < 3; k++) cpu.setFastPage(true, k, board.ram, board.ram); // the same memory in each
+            if (bus >= 0) {
+                m68k::BusClass k;
+                k.portWidth = bus / 3 % 2 ? 32 : 16;
+                k.cacheInhibit = 2;
+                k.waits.read8 = 1, k.waits.write8 = 2;
+                ok = cpu.setExtension(extension[i], sizeof extension[i]) && cpu.setBusClass(1, k) &&
+                     cpu.setPageClass(5, 1, 1) && ok;
+            }
             cpu.reset();
             if (n > 4) cpu.setCycles(1000); // (no blocks in the first 256)
-            stack[i] = runDeep(cpu, n > 4 ? 1500 : 1000000);
+            stack[i] = runDeep(cpu, bus >= 0 ? 200000 : n > 4 ? 1500 : 1000000);
         }
         m68k::Registers a;
         with.getRegisters(a);
-        ok = ok && sameEnd(with, without) && (n > 1 || a.d[0] > 1000) && memory[4096] != 0;
+        ok = ok && sameEnd(with, without) && (n > 1 || a.d[0] > 1000) && memory[4096] != 0 &&
+             (bus < 0 || (a.d[7] == (uint32_t)n && a.d[0] > 200));
         ok = ok && stack[1] != ~0u;
         if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         if (ok && n > 4 && n < 36) continue;
