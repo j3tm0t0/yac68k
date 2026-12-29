@@ -1153,7 +1153,7 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   that free on the stack of a thread. (A compiler option that makes every frame larger, a stack alignment of many bytes for
   example, adds to it. The limit is for hosts whose stack grows to lower addresses, as on all but a few old ones such as
   PA-RISC.)
-- Code size: it adds about 430 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
+- Code size: it adds about 450 KB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without
   it if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 
 #### Choices of the 68030
