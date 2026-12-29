@@ -44,8 +44,7 @@ all src/m68060_blocks.inc never-true@013 1 if (b->full_ || cyc >= end || deep(b)
 
 # Blocks::deep(): always false with clang::musttail, as Blocks030::deep() below.
 all src/m68060_blocks.inc never-true@039 1 if (b->full_ || cyc >= end || deep(b)) return;
-all src/m68060_blocks.inc never-true@013 1 if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS);
-all src/m68060_blocks.inc never-false@112 1 if (YAC68K_LIKELY(f.pc == pc && f.past == past && f.block->gen == b->gen_ && !b->full_ && cyc < end && !deep(b) && !more(c, *f.block))) {
+all src/m68060_blocks.inc never-true@macro:29:28 1 if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS);
 
 # Blocks::find(): the place in found_ comes from a hash with cfg in it, so a block of another cfg for the same pc and past
 # is at another place, but for a rare collision. The rest of the condition is covered.
