@@ -1176,7 +1176,7 @@ void leaveCall() {
         // MOVE.L, then ADD, which goes through the core
         {{0x2028, 4, 0xd110}, 3, 4},
     };
-    const uint32_t codes = sizeof kCode / sizeof *kCode, kinds = 46;
+    const uint32_t codes = sizeof kCode / sizeof *kCode, kinds = 47;
     static unsigned char other[m68k::Cpu::MIN_BLOCK_MEMORY];
     for (uint32_t n = 0; n < codes * kinds * 4; n++) {
         const Code& code = kCode[n % codes];
@@ -1202,6 +1202,14 @@ void leaveCall() {
             need("setBusClass()", m.cpu->setBusClass(3, k));
             need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
             enter(m, start);
+            static m68k::CpuState on20; // the same program on a 68020
+            const bool has20 = kind == 46 && m.cpu->setModel(m68k::Model::M68020);
+            if (has20) {
+                enter(m, start);
+                m.cpu->saveState(on20);
+                need("setModel()", m.cpu->setModel(m68k::Model::M68030));
+                enter(m, start);
+            }
             (void)m.cpu->run(2000);
             if (clear) clearInstructionCache(m);
             m.once = kind >= 34 && kind < 45 ? 7 : 6;
@@ -1222,15 +1230,23 @@ void leaveCall() {
                                                       : m.cpu->setBlockMemory(memory, sizeof memory));
                 if (kind < 33) memset(memory, 0xee, 300000);
             }
-            if (kind == 45) { // and once more, out of step()
+            if (has20) need("loadState()", m.cpu->loadState(on20));
+            if (kind >= 45) { // and once more, out of step()
                 m.once = 6;
-                m.skip = narrow ? 0 : code.calls - 1u; // (behind MOVE.L: ADD, which goes through the core)
+                m.skip = narrow || code.calls < 2 ? 0 : code.calls - 2u; // (of ADD behind MOVE.L: the read)
                 for (volatile int i = 0; i < 80 && m.once; i = i + 1)
                     if (setjmp(m.out) == 0) (void)m.cpu->step();
                 need("the callback of the operand has left step()", m.once == 0);
                 m.once = 0;
             }
-            if (kind >= 31) m.seen();
+            if (kind >= 31 && !has20) m.seen();
+            if (has20) {
+                static m68k::CpuState left;
+                memset(static_cast<void*>(&left), 0, sizeof left);
+                m.cpu->saveState(left);
+                m.mixAll(&left, sizeof left);
+                need("setModel()", m.cpu->setModel(m68k::Model::M68030));
+            }
             if (kind == 5) {                                // a 68020 goes on, then the 68030 again
                 (void)m.cpu->setModel(m68k::Model::M68020); // (false: a build without it)
                 for (int i = 0; i < 3; i++) m.mix((uint64_t)m.cpu->step());

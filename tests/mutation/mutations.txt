@@ -10469,6 +10469,10 @@
 - b->slow = nullptr;
 @ m68030/blocks_test
 
+[68030 blocks: faultPc of an old operand of a block after loadState() with another model]
+- , blocks_->slow = nullptr
+@ m68030/blocks_test
+
 [68030 blocks: faultPc of MOVE from memory comes from the mode of its source]
 - from >= 0x10 && from != 0x3c ? b->to_ :
 @ m68030/blocks_test

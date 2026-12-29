@@ -883,7 +883,7 @@ public:
         opLock_ = 0xffff;
         rerunDepth_ = 0;
         copDialog_ = false;
-        if (blocks_) blocks_->fault = nullptr;
+        if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr; // (loadState() can change the model)
     }
     // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
     // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
