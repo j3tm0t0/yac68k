@@ -2119,7 +2119,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (a & 3) {
             Two t;
             (void)loadTwo(c, b, f, a, 0, t);
-            return t.w + t.w2 + !t.bus;
+            return t.w + t.w2; // (RTE: no clock for a second look-up, as in twoHits030(). A vector is aligned)
         }
         uint32_t v;
         unsigned w;

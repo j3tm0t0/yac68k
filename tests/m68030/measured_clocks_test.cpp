@@ -95,6 +95,9 @@ struct Memory {
     int clocks() const { return termination ? 2 + waits : 3 + waits; } // of a bus cycle
 };
 
+const uint16_t RTE = 0x4e73, RTS = 0x4e75;
+bool returns(const Sequence& s) { return s.words[0] == RTE || s.words[0] == RTS; }
+
 enum Way { STEP, RUN, FAST_PAGES, WITH_BLOCKS };
 
 // The clock at the end of `passes` passes through the loop
@@ -106,6 +109,17 @@ uint64_t clocksOf(Computer& c, const Sequence& s, const Memory& m, Way way, int 
         ram[p + 1] = (uint8_t)w;
         p += 2;
     };
+    if (returns(s)) { // each of them goes to the next one, with a frame of its own
+        put(0x4ff8); // LEA DATA.W,A7, with the offset
+        put(DATA + s.offset);
+        const uint32_t size = s.words[0] == RTE ? 8 : 4;
+        for (uint32_t i = 0; i < COPIES; i++) {
+            const uint32_t to = p + 2 * (i + 1), at = DATA + s.offset + size * i + (size == 8 ? 2 : 0);
+            if (size == 8) ram[at - 2] = 0x27; // the SR; the format word is 0
+            ram[at + 2] = (uint8_t)(to >> 8);
+            ram[at + 3] = (uint8_t)to;
+        }
+    }
     for (int i = 0; i < COPIES; i++)
         for (int k = 0; k < s.count; k++) put(s.words[k]);
     put(0x51cf); // DBRA D7,CODE
@@ -186,6 +200,46 @@ void check(const Sequence& s, const Memory& m, Way way, int loop) {
     }
 }
 
+// The clocks of TRAP #0 (or of an interrupt of level 5) whose vector is in the data cache
+int64_t exceptionClocks(Computer& c, uint32_t vbr, bool interrupt) {
+    const uint32_t HANDLER = 0x2000;
+    memset(ram, 0, sizeof ram);
+    const auto put = [&](uint32_t a, uint32_t w) {
+        ram[a] = (uint8_t)(w >> 8);
+        ram[a + 1] = (uint8_t)w;
+    };
+    for (int i = 0; i < 4; i++) put(CODE + 2 * (uint32_t)i, interrupt ? 0x4e71 : 0x4e40);
+    put(HANDLER, RTE);
+    put(vbr + 4 * (interrupt ? 24 + 5 : 32) + 2, HANDLER);
+    bool ok = c.cpu.setModel(m68k::Model::M68030);
+    for (int page = 0; page < 2; page++) c.cpu.setFastPage(true, page, nullptr, nullptr);
+    m68k::ControlRegisters control;
+    c.cpu.getControlRegisters(control);
+    control.vbr = vbr;
+    control.cacr = 0x2101 | 0x0808;
+    ok = c.cpu.setControlRegisters(control) && ok;
+    m68k::Registers r = m68k::Registers();
+    r.ssp = STACK;
+    r.sr = 0x2000;
+    r.pc = CODE;
+    r.prefetch[0] = r.prefetch[1] = interrupt ? 0x4e71 : 0x4e40;
+    c.cpu.setRegisters(r);
+    int64_t clocks = 0;
+    for (int i = 0; i < 2; i++) { // the second time the vector is in the cache
+        c.cpu.setIPL(interrupt ? 5 : 0);
+        clocks = c.cpu.step();
+        c.cpu.setIPL(0);
+        ok = ok && c.cpu.pc() == HANDLER;
+        c.cpu.step(); // RTE
+        if (interrupt) c.cpu.step(); // NOP: the last instruction before the next interrupt is not the RTE
+    }
+    if (!ok) {
+        printf("  the exception with VBR %x did not run\n", (unsigned)vbr);
+        failures++;
+    }
+    return clocks;
+}
+
 } // namespace
 
 int main() {
@@ -217,6 +271,11 @@ int main() {
         {"MOVE.W (A0),D1, in one long word, a hit", {0x3210}, 0, 4, 0, 1},
         {"MOVE.W (A0),D1, in two long words, a hit", {0x3210}, 0, 5, 0, 3},
         {"ADD.L (A0),D1, address + 2, a hit", {0xd290}, 0, 5, 0, 2},
+        // RTE takes none: the PC of its frame lies on two long words in the first case and not in the second
+        {"RTE, stack at a multiple of 4, hits", {RTE}, 0, 18, 18},
+        {"RTE, stack + 2, hits", {RTE}, 0, 18, 18, 2},
+        {"RTS, hits", {RTS}, 0, 9, 9},
+        {"RTS, stack + 2, hits", {RTS}, 0, 10, 0, 2},
         {"MOVEM.L (A0),D1-D3, hits", {0x4cd0, 0x000e}, 0, 22, 2 + 8 + 4 * 3},
         {"MOVEM.L (A0),D1-D3, address + 2, hits", {0x4cd0, 0x000e}, 0, 25, 0, 2},
         // The write of BSR is a bus cycle: its wait states count, but the head of RTS overlaps one of them. RTS reads
@@ -233,7 +292,18 @@ int main() {
     for (int way = STEP; way <= WITH_BLOCKS; way++) {
         for (const Memory& m : memories) {
             for (const Sequence& s : same) check(s, m, (Way)way, 6);
-            for (const Sequence& s : others) check(s, m, (Way)way, 6);
+            for (const Sequence& s : others) check(s, m, (Way)way, returns(s) ? 6 + 4 : 6); // LEA: 4
+        }
+    }
+    // The vector on two long words: no clock more, as in RTE (a choice)
+    for (int interrupt = 0; interrupt < 2; interrupt++) {
+        static Computer c;
+        const int64_t one = exceptionClocks(c, 0x6000, interrupt != 0), two = exceptionClocks(c, 0x6002, interrupt != 0);
+        runs++;
+        if (one != two) {
+            failures++;
+            printf("  %s, the vector on two long words: got %d, want %d\n", interrupt ? "interrupt" : "TRAP #0", (int)two,
+                   (int)one);
         }
     }
     // The FPU, with 1.5 in all registers, from register to register (assumed). manual: the total of UM81 Table 8-3, which

@@ -10522,13 +10522,28 @@
 @ m68030/blocks_test
 
 [68030: a misaligned operand in the data cache takes no clock for the second look-up]
-- if ((uint8_t)(t020_.hits030 - hits) == 2) cycles_ += 1;
+- twoHits030(hits);
 @ m68030/measured_clocks_test
 
 [68030: a misaligned operand takes that clock also if one of its two long words misses]
-- if ((uint8_t)(t020_.hits030 - hits) == 2) cycles_ += 1;
-+ if ((uint8_t)(t020_.hits030 - hits) >= 1) cycles_ += 1;
+- (uint8_t)(t.hits030 - hits) == 2
++ (uint8_t)(t.hits030 - hits) >= 1
 @ m68030/blocks_test
+
+[68030: the frame of RTE takes the clock of a misaligned operand]
+- t.op != 0x4e73 && t.exc < 0
++ t.exc < 0
+@ m68030/measured_clocks_test
+
+[68030: the vector of a trap takes the clock of a misaligned operand]
+- t.exc < 0 && t.row < 0) cycles_ += 1;
++ t.row < 0) cycles_ += 1;
+@ m68030/measured_clocks_test
+
+[68030: the vector of an interrupt takes the clock of a misaligned operand]
+- t.exc < 0 && t.row < 0) cycles_ += 1;
++ t.exc < 0) cycles_ += 1;
+@ m68030/measured_clocks_test
 
 [68030 blocks: a misaligned operand in the data cache takes no clock for the second look-up]
 - t.more = t.w2 + (t.bus == 1 ? 0 : t.bus ? 2 : 1);
@@ -10540,7 +10555,7 @@
 + ; bus += t.bus;
 @ m68030/measured_clocks_test
 
-[68030 blocks: RTE with a misaligned stack in the data cache takes no clock for the second look-ups]
-- return t.w + t.w2 + !t.bus;
-+ return t.w + t.w2;
-@ m68030/blocks_test
+[68030 blocks: RTE with a misaligned stack in the data cache takes a clock for each second look-up]
+- return t.w + t.w2;
++ return t.w + t.w2 + !t.bus;
+@ m68030/measured_clocks_test

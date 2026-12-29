@@ -24,8 +24,8 @@ the changes listed under "Unreleased".
 ### Emulated behaviour
 
 - 68030: an operand on two long words that are both in the data cache takes 1 clock more, for the second look-up, as measured on
-  a real MC68030 with MOVE.L (d16,An),Dn. The manual gives no time for it. The same clock for other instructions, for words and
-  for each register of MOVEM is an inference ([README](README.md#the-68030-beside-a-real-one), #353).
+  a real MC68030 with MOVE.L (d16,An),Dn. The manual gives no time for it. The same clock for most other reads is an
+  inference; RTE, vectors and bit fields in 5 bytes take none ([README](README.md#the-68030-beside-a-real-one), #353).
 
 ## 1.4.0 (2026-12-29)
 

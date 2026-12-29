@@ -161,7 +161,7 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
         addr += (uint32_t)n;
         size -= n;
     }
-    if ((uint8_t)(t020_.hits030 - hits) == 2) cycles_ += 1; // the second look-up (src/m68030_timing.inc, rule 4)
+    twoHits030(hits);
     return v;
 }
 
