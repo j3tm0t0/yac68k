@@ -259,7 +259,9 @@ cd build && ctest
   after each `run()` the saved states of the CPU, the MMU, both caches and the FPU, at the end the memory. The programs have loops, calls, exceptions,
   writes into their own code, and every value of CACR; the Bus fails, adds cycles, asks for interrupts, ends the run, changes
   fast pages and writes into the code. Between two runs long words of the instruction cache are lost, which no
-  program can do. Also every instruction word in a loop and at the end of a page, more code than the memory has room for,
+  program can do. Also operands on ports of each width, with what a callback may do in them, and a callback that leaves
+  `run()` in each kind of them, every
+  instruction word in a loop and at the end of a page, more code than the memory has room for,
   and the stack that a long `run()` needs. `m68030_blocks_test COUNT FIRST CLOCKS` runs other programs, with at
   most so many clocks in a `run()`
 - `m68030_blocks_*_test`: other tests of the 68030 again, where each `Cpu` has this memory (`tests/m68030/with_blocks.h`)

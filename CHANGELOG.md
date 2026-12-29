@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has a
+  port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache on only
+  with `cacheInhibit` 2). The calls, their order and the clocks at each call are the same. On a Cortex-A76 a loop that polls
+  bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc loop in fast pages runs
+  26% faster in long runs with the caches off and 31% with both on: branches inside a block no longer use more and more of
+  the stack (#345).
 - 68060 with `M68060Unit::setBlockMemory()`: the stack that `run()` takes has a limit, about 64 KB more than without that
   memory in 64-bit builds and 8 KB in 32-bit ones, with any optimization. Before, it depended on the compiler and its
   options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Optimized builds with GCC can take
