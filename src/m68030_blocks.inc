@@ -588,7 +588,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (YAC68K_UNLIKELY(cyc >= end)) B3_TAIL atEnd(B3_PASS);
         B3_TAIL step(B3_PASS);
     }
-    static YAC68K_NOINLINE void stepCore(Core* c) { c->execOne(); }
+    static YAC68K_NOINLINE void stepCore(Core* c) {
+        c->blocks_->slow = nullptr;
+        c->execOne();
+    }
     // The instruction of u through execOne(), then on in the block if that is possible
     static YAC68K_NOINLINE void step(B3_ARGS) {
         put(B3_PASS);
@@ -645,6 +648,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()), a = n->at(i), op = word(n, a),
                        late = write && (op >> 12 == 4 || b->mode_ == PD), last = n->at(i + 1) + late;
+        b->slow = u;
         Access x;
         unsigned over;
         const unsigned carry = b->carryAt(n, u, over);
@@ -676,28 +680,16 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->commit(c, n, f, l1);
         return x;
     }
-    // CpuState::faultPc while the operand of u is read or written, at c->pc_: what ea() and opMove() of the core have left.
-    // both: MOVE from memory writes
-    static uint32_t faultPcAt(const Core* c, const Blocks030* b, const Uop* u, unsigned size, bool write, bool both) {
-        const Block* const n = b->cur_;
-        const bool clr = write && !both && word(n, n->at((unsigned)(u - n->uops()))) >> 12 == 4;
-        const unsigned mode = both ? b->to_ : b->mode_;
-        const uint32_t pc = c->pc_ - (clr ? 2 : 0); // (CLR writes after its last prefetch)
-        if (write && !clr) return mode == AI || mode == PI ? pc + 4 : Core::NO_FAULT_PC;
-        if (mode == PD && size != 4) return pc + 4;
-        return mode == DI || mode == IX || mode == PCX || (mode == ABS && !write && u->m) ? pc : Core::NO_FAULT_PC;
-    }
-    static void noteFaultPc(Core* c, const Blocks030* b, const Uop* u, unsigned size, bool write, bool both) {
-        c->faultPc_ = faultPcAt(c, b, u, size, write, both);
-        c->faultPcSet_ = c->faultPc_ != Core::NO_FAULT_PC;
-    }
     // Whether the rest of the instruction of u, and the block, can go on after the access
     YAC68K_ALWAYS_INLINE bool clean(const Core* c) const { return same(c) && !c->fetchHook_ && rest(cur_); }
     static YAC68K_NOINLINE void finish(Core* c, const Uop* u, Blocks030* b, unsigned late, uint32_t* d = nullptr,
                                        uint32_t old = 0) {
         const uint32_t v = d ? *d : 0;
         if (d) *d = old;
-        if (!late) c->prefetch();
+        if (!late) {
+            c->noteFaultPc(faultPcOf(c)); // (its callback can leave run() too)
+            c->prefetch();
+        }
         if (d) *d = v;
         c->endInstr020();
         lastOf(c, b->cur_, u, false);
@@ -727,7 +719,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         Got g;
         b->access_ = open(c, u, cyc, b, f, false);
         b->indexed(c);
-        noteFaultPc(c, b, u, S, false, false);
         const uint32_t a = addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm);
         g.v = c->template read<S>(a, b->mode_ >= ABS && u->m);
         g.clean = b->clean(c);
@@ -782,10 +773,23 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         k.by = mode == PI ? stepOf<S>(r) : 0 - stepOf<S>(r);
         *k.an += k.by;
     }
+    // CpuState::faultPc while the operand of an instruction is read or written, here or by the core (`slow`): what ea() and
+    // opMove() have left. Worked out only for a callback that has left run() (saveState(), endCall())
     static uint32_t faultPcOf(const CpuCore* core) {
-        const Blocks030* const b = static_cast<const Blocks030*>(core->blocks_);
+        const Core* const c = static_cast<const Core*>(core);
+        const Blocks030* const b = static_cast<const Blocks030*>(c->blocks_);
         const Call& k = b->call_;
-        return faultPcAt(static_cast<const Core*>(core), b, k.u, k.size, k.write, k.both);
+        const bool direct = b->fault != nullptr, write = direct ? k.write : c->opWrite_;
+        const Uop* const u = direct ? k.u : static_cast<const Uop*>(b->slow);
+        const unsigned op = word(b->cur_, b->cur_->at((unsigned)(u - b->cur_->uops()))), from = op & 0x3f;
+        if (write && op >> 12 != 4) {                                               // MOVE
+            const unsigned mode = from >= 0x10 && from != 0x3c ? b->to_ : b->mode_; // (from memory: mmBus())
+            return mode == AI || mode == PI ? c->pc_ + 4 : Core::NO_FAULT_PC;
+        }
+        const unsigned mode = b->mode_;
+        const uint32_t pc = c->pc_ - (write ? 2 : 0); // (CLR writes after its last prefetch)
+        if (mode == PD && (direct ? k.size : c->opSize_) != 4) return pc + 4;
+        return mode == DI || mode == IX || mode == PCX || (mode == ABS && !write && u->m) ? pc : Core::NO_FAULT_PC;
     }
     static YAC68K_NOINLINE void restOf(CpuCore* core) {
         Core* const c = static_cast<Core*>(core);
@@ -799,7 +803,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         // (without FILL: the cache has them already, and may have been cleared since)
         (void)open(c, k.u, k.cyc, b, k.f & ~(uint64_t)FILL, k.write && !k.both);
         b->indexed(c);
-        noteFaultPc(c, b, k.u, k.size, k.write, k.both);
         if (k.an) *k.an += k.by;
         if (k.write)
             for (int i = 0; i < 4; i++) c->snapFlags_[i + 1] = flags[i];
@@ -940,7 +943,6 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
         const Access x = open(c, u, cyc, b, f, true);
         b->indexed(c);
-        noteFaultPc(c, b, u, S, true, false);
         const uint32_t v = b->value_;
         const uint32_t a = addressOf<S>(c, b->mode_, u->rd, u->xd, u->imm2);
         if (S < 4 && b->mode_ == PD && c->curOp_ >> 12 != 4) c->curOp_ = c->ird_; // as opMove() (for a bus error)
@@ -1493,12 +1495,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             const bool clean = !(r.v >> 32); // (then q is still right)
             got = (uint32_t)r.v;
             flagsOf<S>(c, got);
-            if (clean) {
-                store<S>(c, b, f, b->to2_, q, got);
-            } else {
-                noteFaultPc(c, b, u, S, true, true);
+            if (clean) store<S>(c, b, f, b->to2_, q, got);
+            else
                 c->template write<S>(b->to2_, got);
-            }
             if (b->to_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
             if (YAC68K_UNLIKELY(!clean)) return finish(c, u, b, 0);
             cyc = r.cyc;
@@ -1508,11 +1507,9 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
         const Access x = open(c, u, cyc, b, f, false);
         b->indexed(c);
-        noteFaultPc(c, b, u, S, false, false);
         const uint32_t v =
             c->template read<S>(addressOf<S>(c, b->mode_, u->rs, u->xs, u->imm), b->mode_ >= ABS && u->m);
         flagsOf<S>(c, v);
-        noteFaultPc(c, b, u, S, true, true);
         c->template write<S>(R(c, u->rd), v);
         if (b->to_ == PI) R(c, u->rd) += stepOf<S>(u->rd);
         if (YAC68K_UNLIKELY(!b->clean(c))) return finish(c, u, b, 0);
@@ -2928,6 +2925,7 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         do {
             while (c->cycles_ < end) {
                 if (B::enter(c, b, end)) continue;
+                b->slow = nullptr;
                 bool on;
                 if (b->away_) { // no blocks for code there, or with this state: likely also not for the next instructions
                     int n = 64;

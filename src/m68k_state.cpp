@@ -347,7 +347,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.halted = halted_;
     s.stopped = stopped_;
     s.inGroup0 = inGroup0_;
-    s.faultPc = blocks_ && blocks_->fault ? blocks_->faultPc(this) : faultPcSet_ ? faultPc_ : NO_FAULT_PC;
+    s.faultPc = leftOperand() ? blocks_->faultPc(this) : faultPcSet_ ? faultPc_ : NO_FAULT_PC;
     s.faultNotInstr = faultNotInstr_;
     s.noTrace = noTrace_;
     s.inIack = inIack_;
@@ -1219,6 +1219,7 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     blocks_->made = false;
     blocks_->changes = BlockHead::ALL;
     blocks_->fault = nullptr;
+    blocks_->slow = nullptr;
     return true;
 }
 

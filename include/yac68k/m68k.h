@@ -1111,7 +1111,9 @@ public:
         // Set while the Bus is called for an operand with only the state that a callback may see (Blocks030::Call):
         // Core<3>::busError() needs the rest
         void (*fault)(CpuCore* c);
-        uint32_t (*faultPc)(const CpuCore* c); // CpuState::faultPc while `fault` is set
+        // The last instruction whose operand went through the core from a block, if the core has done none since
+        const void* slow;
+        uint32_t (*faultPc)(const CpuCore* c); // CpuState::faultPc while leftOperand()
     };
     void mapChanged(int page = -1) {
         if (!blocks_) return;
@@ -1123,9 +1125,21 @@ public:
         if (blocks_) blocks_->cacheChanged = true;
     }
     BlockHead* blocks_ = nullptr;
-    // A callback has left the last run() with longjmp(): the state is made as read() and write() leave it then
+    void noteFaultPc(uint32_t pc) {
+        faultPc_ = pc;
+        faultPcSet_ = pc != NO_FAULT_PC;
+    }
+    // A callback has left the last run() in an operand of a block
+    bool leftOperand() const { return blocks_ && (blocks_->fault || (blocks_->slow && opActive_)); }
+    // Then the state is made as read() and write() leave it
     void endCall() {
-        if (blocks_ && blocks_->fault) blocks_->fault(this);
+        if (!blocks_) return;
+        if (leftOperand()) {
+            const uint32_t pc = blocks_->faultPc(this);
+            if (blocks_->fault) blocks_->fault(this);
+            noteFaultPc(pc);
+        }
+        blocks_->slow = nullptr;
     }
     bool setBlockMemory(void* memory, size_t size, size_t least);
     static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()

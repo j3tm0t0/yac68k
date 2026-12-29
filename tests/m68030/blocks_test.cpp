@@ -61,7 +61,7 @@ struct Machine : public m68k::Bus {
     jmp_buf out;
     uint32_t once = 0, onceAt = 0; // what the next call does (operands())
     uint32_t onceTo = 0;           // 6: only in a call with the PC from onceAt to here, after `skip` of them
-    uint32_t skip = 0;
+    uint32_t skip = 0, skipThen = 0;
     bool floating = false;
     uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a read or write
 
@@ -101,7 +101,7 @@ struct Machine : public m68k::Bus {
             if (pc < onceAt || pc > onceTo || skip-- > 0) return;
         }
         once = 0;
-        if (now == 7) map(0, false, false), once = 6, skip = 0; // and then in the next one
+        if (now == 7) map(0, false, false), once = 6, skip = skipThen; // and then in a later one
         if (now == 2) map(9, false, false);
         if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
         if (now == 6) longjmp(out, 1);
@@ -1132,18 +1132,51 @@ void leaveCall() {
         uint16_t word[3], words, calls; // calls: of the Bus for its operands, with a port of 16 bits
     };
     static const Code kCode[] = {
-        {{0x1018}, 1, 1},           {{0x3010}, 1, 1},         {{0x1020}, 1, 1},       {{0x3028, 2}, 2, 1}, // reads
-        {{0x4a28, 3}, 2, 1},        {{0x1030, 0x1804}, 2, 1}, {{0x0828, 3, 5}, 3, 1}, {{0x2018}, 1, 2},    //
-        {{0x1039, 5, 0x120}, 3, 1}, {{0x0c28, 7, 3}, 3, 1},   {{0x2028, 4}, 2, 2},    {{0x2020}, 1, 2},    //
-        {{0x3100}, 1, 1},           {{0x1080}, 1, 1},         {{0x30c0}, 1, 1},       {{0x1140, 4}, 2, 1}, // writes
-        {{0x4210}, 1, 1},           {{0x4220}, 1, 1},         {{0x4268, 6}, 2, 1},    {{0x10bc, 9}, 2, 1}, //
-        {{0x2080}, 1, 2},           {{0x2100}, 1, 2},         {{0x42a8, 4}, 2, 2},    {{0x4230, 0x1804}, 2, 1},
-        {{0x10d9}, 1, 1},           {{0x12d8}, 1, 1},         {{0x30a9, 4}, 2, 1},    {{0x32a8, 4}, 2, 1}, // MOVE from
-        {{0x20d9}, 1, 2},           {{0x22d8}, 1, 2},         {{0x12a0}, 1, 1},       {{0x3090}, 1, 2},    // memory
-        {{0x10e8, 4}, 2, 2},        {{0x20a8, 4}, 2, 4},                                                   // the device
-        {{0x103a, 0x0312}, 2, 1},   {{0x303b, 0x8800}, 2, 1}, // relative to the PC, the first from START
+        // reads
+        {{0x1018}, 1, 1},
+        {{0x3010}, 1, 1},
+        {{0x1020}, 1, 1},
+        {{0x3028, 2}, 2, 1},
+        {{0x4a28, 3}, 2, 1},
+        {{0x1030, 0x1804}, 2, 1},
+        {{0x0828, 3, 5}, 3, 1},
+        {{0x2018}, 1, 2},
+        {{0x1039, 5, 0x120}, 3, 1},
+        {{0x0c28, 7, 3}, 3, 1},
+        {{0x2028, 4}, 2, 2},
+        {{0x2020}, 1, 2},
+        // writes
+        {{0x3100}, 1, 1},
+        {{0x1080}, 1, 1},
+        {{0x30c0}, 1, 1},
+        {{0x1140, 4}, 2, 1},
+        {{0x4210}, 1, 1},
+        {{0x4220}, 1, 1},
+        {{0x4268, 6}, 2, 1},
+        {{0x4239, 5, 0x120}, 3, 1},
+        {{0x10bc, 9}, 2, 1},
+        {{0x2080}, 1, 2},
+        {{0x2100}, 1, 2},
+        {{0x42a8, 4}, 2, 2},
+        {{0x4230, 0x1804}, 2, 1},
+        // MOVE from memory; the last three: also from the device
+        {{0x10d9}, 1, 1},
+        {{0x12d8}, 1, 1},
+        {{0x30a9, 4}, 2, 1},
+        {{0x32a8, 4}, 2, 1},
+        {{0x20d9}, 1, 2},
+        {{0x22d8}, 1, 2},
+        {{0x12a0}, 1, 1},
+        {{0x3090}, 1, 2},
+        {{0x10e8, 4}, 2, 2},
+        {{0x20a8, 4}, 2, 4},
+        // relative to the PC, the first from 0x4fe00
+        {{0x103a, 0x0312}, 2, 1},
+        {{0x303b, 0x8800}, 2, 1},
+        // MOVE.L, then ADD, which goes through the core
+        {{0x2028, 4, 0xd110}, 3, 4},
     };
-    const uint32_t codes = sizeof kCode / sizeof *kCode, kinds = 35;
+    const uint32_t codes = sizeof kCode / sizeof *kCode, kinds = 46;
     static unsigned char other[m68k::Cpu::MIN_BLOCK_MEMORY];
     for (uint32_t n = 0; n < codes * kinds * 4; n++) {
         const Code& code = kCode[n % codes];
@@ -1171,7 +1204,8 @@ void leaveCall() {
             enter(m, start);
             (void)m.cpu->run(2000);
             if (clear) clearInstructionCache(m);
-            m.once = kind == 34 ? 7 : 6;
+            m.once = kind >= 34 && kind < 45 ? 7 : 6;
+            m.skipThen = kind - 34;
             m.skip = narrow ? 0 : call;
             if (setjmp(m.out) == 0) (void)m.cpu->run(2000);
             need("the callback of the operand has left run()", m.once == 0);
@@ -1187,6 +1221,14 @@ void leaveCall() {
                                          : kind == 32 ? m.cpu->setBlockMemory(other, sizeof other)
                                                       : m.cpu->setBlockMemory(memory, sizeof memory));
                 if (kind < 33) memset(memory, 0xee, 300000);
+            }
+            if (kind == 45) { // and once more, out of step()
+                m.once = 6;
+                m.skip = narrow ? 0 : code.calls - 1u; // (behind MOVE.L: ADD, which goes through the core)
+                for (volatile int i = 0; i < 80 && m.once; i = i + 1)
+                    if (setjmp(m.out) == 0) (void)m.cpu->step();
+                need("the callback of the operand has left step()", m.once == 0);
+                m.once = 0;
             }
             if (kind >= 31) m.seen();
             if (kind == 5) {                                // a 68020 goes on, then the 68030 again

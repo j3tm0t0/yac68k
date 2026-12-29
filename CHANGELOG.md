@@ -13,7 +13,7 @@ the changes listed under "Unreleased".
   port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache on only
   with `cacheInhibit` 2). The calls, their order and the clocks at each call are the same. On a Cortex-A76 a loop that polls
   bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc loop in fast pages runs
-  27% faster in long runs with the caches off and 31% with both on: branches inside a block no longer use more and more of
+  26% faster in long runs with the caches off and 31% with both on: branches inside a block no longer use more and more of
   the stack (#345).
 
 ## 1.4.0 (2026-12-29)

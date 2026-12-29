@@ -10374,12 +10374,9 @@
 @ m68030/blocks_test
 
 [68030 blocks: the write of a MOVE goes to a page that the callback of its read has taken away]
-- if (clean) {
-- store<S>(c, b, f, b->to2_, q, got);
-- } else {
-- noteFaultPc(c, b, u, S, true, true);
+- if (clean) store<S>(c, b, f, b->to2_, q, got);
+- else
 - c->template write<S>(b->to2_, got);
-- }
 + store<S>(c, b, f, b->to2_, q, got);
 @ m68030/blocks_test
 
@@ -10432,44 +10429,52 @@
 + blocks_ = nullptr;
 @ m68030/blocks_test
 
-[68030 blocks: the saved state after a direct call that a callback has left has no faultPc]
-- blocks_ && blocks_->fault ? blocks_->faultPc(this) :
+[68030 blocks: the saved state after an operand that a callback has left has no faultPc]
+- leftOperand() ? blocks_->faultPc(this) :
 @ m68030/blocks_test
 
-[68030 blocks: no faultPc after a read through the core that a callback has left]
-- noteFaultPc(c, b, u, S, false, false);
-- const uint32_t a
-+ const uint32_t a
+[68030 blocks: no faultPc after an operand through the core that a callback has left]
+- (blocks_->fault || (blocks_->slow && opActive_))
++ blocks_->fault
 @ m68030/blocks_test
 
-[68030 blocks: no faultPc after a write through the core that a callback has left]
-- noteFaultPc(c, b, u, S, true, false);
+[68030 blocks: faultPc of the instruction before, after an operand has ended]
+- (blocks_->slow && opActive_)
++ blocks_->slow
 @ m68030/blocks_test
 
-[68030 blocks: no faultPc after the read of MOVE through the core that a callback has left]
-- noteFaultPc(c, b, u, S, false, false);
-- const uint32_t v
-+ const uint32_t v
+[68030 blocks: no faultPc once run() has ended an operand that a callback has left]
+- if (blocks_->fault) blocks_->fault(this);
+- noteFaultPc(pc);
++ if (blocks_->fault) blocks_->fault(this);
 @ m68030/blocks_test
 
-[68030 blocks: no faultPc after the write of MOVE through the core that a callback has left]
-- noteFaultPc(c, b, u, S, true, true);
-- c->template write<S>(R(c, u->rd), v);
-+ c->template write<S>(R(c, u->rd), v);
+[68030 blocks: no faultPc in the prefetch after an operand that changed something]
+- c->noteFaultPc(faultPcOf(c));
 @ m68030/blocks_test
 
-[68030 blocks: no faultPc after the write of MOVE that comes after a change in its direct read]
-- noteFaultPc(c, b, u, S, true, true);
-- c->template write<S>(b->to2_, got);
-+ c->template write<S>(b->to2_, got);
+[68030 blocks: faultPc of an old operand of a block after one of step()]
+- blocks_->slow = nullptr;
+- }
+- bool setBlockMemory
++ }
++ bool setBlockMemory
 @ m68030/blocks_test
 
-[68030 blocks: no faultPc once run() has ended a direct call that a callback has left]
-- noteFaultPc(c, b, k.u, k.size, k.write, k.both);
+[68030 blocks: faultPc of an old operand of a block after one of an instruction that the core does in it]
+- c->blocks_->slow = nullptr;
+@ m68030/blocks_test
+
+[68030 blocks: faultPc of an old operand of a block after one of an instruction without a block]
+- b->slow = nullptr;
+@ m68030/blocks_test
+
+[68030 blocks: faultPc of MOVE from memory comes from the mode of its source]
+- from >= 0x10 && from != 0x3c ? b->to_ :
 @ m68030/blocks_test
 
 [68030 blocks: faultPc of CLR is after its last prefetch]
-- - (clr ? 2 : 0)
+- - (write ? 2 : 0)
 +
 @ m68030/blocks_test
 
@@ -10479,17 +10484,14 @@
 @ m68030/blocks_test
 
 [68030 blocks: faultPc of a long word at -(An)]
-- if (mode == PD && size != 4) return pc + 4;
-+ if (mode == PD) return pc + 4;
+- if (mode == PD && (direct ? k.size : c->opSize_) != 4)
++ if (mode == PD)
 @ m68030/blocks_test
 
 [68030 blocks: MOVE from a direct page to a fast one does not write]
-- if (clean) {
-- store<S>(c, b, f, b->to2_, q, got);
-- } else {
-- noteFaultPc(c, b, u, S, true, true);
+- if (clean) store<S>(c, b, f, b->to2_, q, got);
+- else
 - c->template write<S>(b->to2_, got);
-- }
 + if (!clean) c->template write<S>(b->to2_, got);
 @ m68030/blocks_test
 
