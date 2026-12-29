@@ -142,7 +142,10 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
     if (copHandlerDid_ || copResend_) {
         const bool did = copHandlerDid_ && copPending(cir, size, false);
         copHandlerDid_ = copResend_ = false;
-        if (did) return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+        if (did) {
+            if (cir <= 0x06) copPass(2 + 4); // (as below)
+            return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+        }
     }
     copPass(3); // to where the coprocessor sees the access: the end, or of a cycle of 5 clocks 3
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)

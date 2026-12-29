@@ -34,6 +34,7 @@ public:
     int fail = -1;         // the access that has a bus error, counted from 0
     int failOperand = -1;  // the same for the operands in memory
     int operands = 0;      // that were complete
+    uint32_t failedCir = 0;
     int left = 0;          // how many times more
     uint64_t marked = 0;   // the clock at the last write to MARK
     bool repeat = false;   // the answers again and again
@@ -82,8 +83,8 @@ public:
     }
     bool access(uint32_t a) {
         seen.push_back((int)(cpu.cycles() - begin));
-        (void)a;
         if ((int)seen.size() - 1 != fail || !left) return true;
+        failedCir = a & 0x1f;
         if (--left) seen.pop_back(); // the same again
         return false;
     }
@@ -298,47 +299,76 @@ void check(const Case& c, m68k::Model model) {
     }
 }
 
+// The handler of a bus error at access k does the read or write: its value in the frame, and DF clear
+void handle(Computer& m, const Case& c) {
+    m68k::Registers r;
+    m.cpu.getRegisters(r);
+    const uint32_t sp = r.ssp, v = m.failedCir == 0x14 ? c.select : m.failedCir <= 6 && m.at < m.script.size() ? m.script[m.at++] : 0;
+    m.put(sp + 10, m.word(sp + 10) & ~0x100u);
+    m.put(sp + 0x2c, 0);
+    m.put(sp + 0x2e, v);
+}
+
 // Each access to the coprocessor after the first one has a bus error, and the handler is an RTE, which goes on in the
 // dialog. What that takes more is the same at each of them, so nothing before or after the fault counts twice: the access
 // that failed (3) and the rows Bus Cycle Fault (Long) and RTE (Long Fault): 79 and 92 on the 68020 (UM20 8-40), 62 and 76
 // on the 68030 (UM30 11-51), and there 46 for the wait states of the frame. After RTE an instruction of two words may
 // have to fetch the next long word again: its share at the end (cases()), on the 68030 with its wait state
-void checkFaults(const Case& c, m68k::Model model) {
+// mode: 0 as above; the handler does the access to the coprocessor (DF clear), which is not made again; or the operand
+// is misaligned, two bus cycles for each long word
+enum Fault { AGAIN_BY_RTE, BY_HANDLER, MISALIGNED };
+void checkFaults(const Case& c, m68k::Model model, Fault mode) {
     static Computer m;
     const int rows = model == m68k::Model::M68020 ? 3 + 79 + 92 : 3 + 62 + 76 + 46;
     for (int way = STEP; way <= (model == m68k::Model::M68030 ? WITH_BLOCKS : RUN); way++) {
         if (!setUp(m, c, model, (Way)way)) fail(c, model, "the setup", 0, 1);
         m.put(HANDLER, 0x4e73);
-        int accesses = 2, operands = 0;
-        for (int k = 0, times = 1; k < accesses + operands; times == 2 || !k ? (k++, times = 1) : times++) { // 0: without a fault; from accesses on: an operand in memory
+        int accesses = 2, operands = 0, base = c.clocks;
+        uint32_t next = 0;
+        const int most = mode == BY_HANDLER ? 1 : 2;
+        for (int k = 0, times = 1; k < accesses + operands; times == most || !k ? (k++, times = 1) : times++) { // 0: without a fault; from accesses on: an operand in memory
             const bool memory = k >= accesses;
             m.fail = k && !memory ? k : -1;
             m.failOperand = memory ? k - accesses : -1;
             int clocks = 0;
             for (int pass = 0; pass < 2; pass++) {
                 start(m, c);
+                if (mode == MISALIGNED) {
+                    m68k::Registers r;
+                    m.cpu.getRegisters(r);
+                    r.a[0] += 2;
+                    m.cpu.setRegisters(r);
+                }
                 m.left = k ? times : 0; // the access fails again in the RTE that goes on with it
-                for (int i = 0; i < (k ? 1 + times : 1); i++) way == STEP ? m.cpu.step() : m.cpu.run(1);
+                for (int i = 0; i < (k ? 1 + times : 1); i++) {
+                    if (mode == BY_HANDLER && i) handle(m, c);
+                    way == STEP ? m.cpu.step() : m.cpu.run(1);
+                }
                 clocks = (int)(m.cpu.cycles() - m.begin);
             }
             m68k::Registers r;
             m.cpu.getRegisters(r);
-            if (r.pc != CODE + 4 + 2 * c.code.size()) fail(c, model, "the PC after a fault", (int)r.pc, k);
             if (!k) {
                 accesses = (int)m.seen.size();
-                operands = m.operands;
+                operands = mode == BY_HANDLER ? 0 : m.operands;
+                next = r.pc;
+                if (mode == MISALIGNED) base += 3 * m.operands / 2; // (the words are two calls)
             }
-            const int calls = (int)m.seen.size(), made = accesses + (k && !memory);
+            if (r.pc != next) fail(c, model, "the PC after a fault", (int)r.pc, (int)next);
+            const int calls = (int)m.seen.size(), made = accesses + (k && !memory && mode != BY_HANDLER);
             if (calls != made) fail(c, model, "accesses with a fault", calls, made);
-            if (m.operands != operands) fail(c, model, "operands with a fault", m.operands, operands);
+            if (mode != BY_HANDLER && m.operands != operands) fail(c, model, "operands with a fault", m.operands, operands);
             const bool scc = (c.code[0] & 0x01c0) == 0x40 && c.code[0] < 0xf278; // no clock for it in Table 8-20
             const int share = m.fetches ? !scc + (model == m68k::Model::M68030) : 0;
             // FRESTORE's format word comes before its first access to the coprocessor: the instruction begins again, and
             // what was before the fault is not counted, as in other instructions
             const int failed = model == m68k::Model::M68020 ? 3 : 2; // (the wait state of the 68030 stays)
             const bool again = memory && k == accesses && (c.code[0] & 0x01c0) == 0x0140;
-            const int want = c.clocks + (k ? times * (rows - (again ? failed : 0)) + share : 0);
-            if (clocks != want || m.fetches > 1) fail(c, model, "clocks with a fault", clocks, want);
+            const int want = base + (k ? times * (rows - (again ? failed : 0)) + share - (mode == BY_HANDLER ? 3 : 0) : 0);
+            // With more words of code, or a branch, the fetches again after RTE can come inside the dialog, 3 clocks each
+            const bool open = c.more < 0 && c.code.size() > 1, ok = open ? clocks >= want - share && clocks <= want - share + 3 * m.fetches
+                                                                         : clocks == want && m.fetches <= 1;
+            if (!ok) fail(c, model, "clocks with a fault", clocks, want);
             runs++;
         }
         m.fail = m.failOperand = -1;
@@ -381,11 +411,24 @@ int main() {
         if (!m68k::Cpu::modelAvailable(model)) continue;
         for (const Case& c : cases()) {
             check(c, model);
+            if (strstr(c.name, "exception") || strstr(c.name, "violation") || strstr(c.name, "error") || strstr(c.name, ", trap"))
+                continue;
+            checkFaults(c, model, AGAIN_BY_RTE);
+            checkFaults(c, model, BY_HANDLER);
+            if (strstr(c.name, "bytes from (A0)") || strstr(c.name, "bytes to (A0)") || strstr(c.name, "long word from (A0)"))
+                checkFaults(c, model, MISALIGNED);
             if (c.more < 0 || c.clocks == START + 1 || !strcmp(c.name, "FSAVE, come again") ||
                 !strcmp(c.name, "FRESTORE, not ready"))
-                continue; // it branches, traps or waits, or only the first instruction is in the cache
-            checkFaults(c, model);
+                continue; // it branches or waits
             if ((c.code[0] & 0x38) != 0x18 && (c.code[0] & 0x38) != 0x20) checkLoop(c, model); // (A0 would move)
+        }
+        // Line F, which the coprocessor asks for, takes its row, and the operands before it do not count again
+        static Computer f;
+        const Case lineF("line F", {0xf210, 0}, {0x1c0b}, 0, {}, -1), late("12 bytes, then line F", {0xf210, 0}, {0x960c, 0x1c0b}, 0, {}, -1);
+        for (int way = STEP; way <= RUN; way++) {
+            const int alone = clocksOf(f, lineF, model, (Way)way, true), both = clocksOf(f, late, model, (Way)way, true);
+            if (both - alone != 31 + 2) fail(late, model, "clocks", both - alone, 31 + 2);
+            runs++;
         }
         // At an odd word they are fetched at the end: 1 clock (Figure 8-4, Table 8-10). The cycle of the 68030 is one of
         // 2 clocks with a wait state, which counts beside it. With a NOP before, whose fetch brought the word for the start

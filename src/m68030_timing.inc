@@ -833,6 +833,7 @@ template <int MODEL> void Core<MODEL>::copPass(int clocks) {
     const int cycles = t.data + t.fetchCycles;
     cycles_ += (uint64_t)(clocks + (MODEL == 3 ? 2 : 3) * cycles);
     t.data = t.fetchLongs = t.fetchCycles = 0;
+    if (MODEL == 3) begin030(); // the reads and writes too, for a row after the dialog (line F)
     t.carryNext = 0;
 }
 

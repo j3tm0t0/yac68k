@@ -423,7 +423,7 @@ So FMOVE.X FP0,FP1 takes the CPU 14 + 4 = 18 clocks. The FPU works beside that, 
 
 - The tables include their bus cycles of 3 clocks. yac68k counts those that happen instead (rule 3 above; 3 clocks each on
   the 68020, on the 68030 2 and the wait states of the bus class), so none counts twice. Accesses to the coprocessor are 3
-  clocks, and 5 for the response register. What your Bus adds with `addCycles()` comes on top.
+  clocks, and 5 for reads of the response and restore registers. What your Bus adds with `addCycles()` comes on top.
 - Code from the Bus costs its bus cycles, and at the end of the instruction a share of the worst case (Tables 8-10, 8-20
   and 8-23).
 
@@ -437,7 +437,7 @@ What of this is not in the manual:
 - Table 8-6 (control registers and FMOVEM) adds two clocks if the coprocessor is an MC68882. The CPU does not know which
   one it has: not done (a choice). The tables of the other instructions say nothing like that.
 - Primitives that only other coprocessors use take their accesses, and 2 clocks before the next read of the response
-  register, as after an operand (an inference).
+  register, as after an operand; a transfer from the instruction stream as an immediate operand (inferences).
 - RTE of a frame $9: Table 8-24 has the next read of the response register in its row. Here that read takes its own time, in
   the next `step()`, and the row 5 clocks less.
 - A bus error in the dialog adds its row to the clocks that have passed, and the RTE that goes on in the dialog its own

@@ -10726,7 +10726,9 @@
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: the read of the response register has 3 clocks]
+- if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
 - if (cir <= 0x06) copPass(2 + 4);
++ if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
 + if (cir <= 0x06) copPass(4);
 @ m68020/coprocessor_clocks_test
 
@@ -10934,4 +10936,16 @@
 - endRteUnit020();
 - beginTiming020();
 - }
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a response that the handler read takes no time]
+- if (cir <= 0x06) copPass(2 + 4);
+- return copHandlerValue_
++ return copHandlerValue_
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: line F after the dialog counts its operands again]
+- if (MODEL == 3) begin030();
+- t.carryNext = 0;
++ t.carryNext = 0;
 @ m68020/coprocessor_clocks_test
