@@ -205,17 +205,22 @@ void check(const Sequence& s, const Memory& m, Way way, int loop) {
     }
 }
 
-// The clocks of TRAP #0 (or of an interrupt of level 5) whose vector is in the data cache
-int64_t exceptionClocks(Computer& c, uint32_t vbr, bool interrupt) {
+// The clocks of an exception whose vector is in the data cache
+enum Exception { TRAP, INTERRUPT, FRESTORE }; // TRAP #0; of level 5; the format error of an invalid format word
+const char* const exceptionNames[] = {"TRAP #0", "interrupt", "FRESTORE"};
+int64_t exceptionClocks(Computer& c, uint32_t vbr, Exception kind) {
+    const bool interrupt = kind == INTERRUPT;
+    const uint32_t op = interrupt ? 0x4e71 : kind == TRAP ? 0x4e40 : 0xf350; // NOP, TRAP #0, FRESTORE (A0)
     const uint32_t HANDLER = 0x2000;
     memset(ram, 0, sizeof ram);
     const auto put = [&](uint32_t a, uint32_t w) {
         ram[a] = (uint8_t)(w >> 8);
         ram[a + 1] = (uint8_t)w;
     };
-    for (int i = 0; i < 4; i++) put(CODE + 2 * (uint32_t)i, interrupt ? 0x4e71 : 0x4e40);
+    for (int i = 0; i < 4; i++) put(CODE + 2 * (uint32_t)i, op);
     put(HANDLER, RTE);
-    put(vbr + 4 * (interrupt ? 24 + 5 : 32) + 2, HANDLER);
+    put(DATA, 0xffff);
+    put(vbr + 4 * (interrupt ? 24 + 5 : kind == TRAP ? 32 : 14) + 2, HANDLER);
     bool ok = c.cpu.setModel(m68k::Model::M68030);
     for (int page = 0; page < 2; page++) c.cpu.setFastPage(true, page, nullptr, nullptr);
     m68k::ControlRegisters control;
@@ -227,7 +232,8 @@ int64_t exceptionClocks(Computer& c, uint32_t vbr, bool interrupt) {
     r.ssp = STACK;
     r.sr = 0x2000;
     r.pc = CODE;
-    r.prefetch[0] = r.prefetch[1] = interrupt ? 0x4e71 : 0x4e40;
+    r.a[0] = DATA;
+    r.prefetch[0] = r.prefetch[1] = (uint16_t)op;
     c.cpu.setRegisters(r);
     int64_t clocks = 0;
     for (int i = 0; i < 2; i++) { // the second time the vector is in the cache
@@ -239,7 +245,7 @@ int64_t exceptionClocks(Computer& c, uint32_t vbr, bool interrupt) {
         if (interrupt) c.cpu.step(); // NOP: the last instruction before the next interrupt is not the RTE
     }
     if (!ok) {
-        printf("  the exception with VBR %x did not run\n", (unsigned)vbr);
+        printf("  %s with VBR %x did not run\n", exceptionNames[kind], (unsigned)vbr);
         failures++;
     }
     return clocks;
@@ -344,13 +350,13 @@ int main() {
         }
     }
     // The vector on two long words: no clock more, as in RTE (a choice)
-    for (int interrupt = 0; interrupt < 2; interrupt++) {
+    for (int kind = TRAP; kind <= FRESTORE; kind++) {
         static Computer c;
-        const int64_t one = exceptionClocks(c, 0x6000, interrupt != 0), two = exceptionClocks(c, 0x6002, interrupt != 0);
+        const int64_t one = exceptionClocks(c, 0x6000, (Exception)kind), two = exceptionClocks(c, 0x6002, (Exception)kind);
         runs++;
         if (one != two) {
             failures++;
-            printf("  %s, the vector on two long words: got %d, want %d\n", interrupt ? "interrupt" : "TRAP #0", (int)two,
+            printf("  %s, the vector on two long words: got %d, want %d\n", exceptionNames[kind], (int)two,
                    (int)one);
         }
     }

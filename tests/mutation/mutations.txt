@@ -10531,13 +10531,13 @@
 @ m68030/measured_clocks_test
 
 [68030: a misaligned operand takes that clock also if one of its two long words misses]
-- (uint8_t)(t.hits030 - hits) == 2
-+ (uint8_t)(t.hits030 - hits) >= 1
+- (uint8_t)(t.hits030 - hits) != 2
++ (uint8_t)(t.hits030 - hits) < 1
 @ m68030/blocks_test
 
 [68030: the frame of RTE takes the clock of a misaligned operand]
-- t.op != 0x4e73 && t.exc < 0
-+ t.exc < 0
+- t.op == 0x4e73 || t.exc >= 0
++ t.exc >= 0
 @ m68030/measured_clocks_test
 
 [68030: an instruction that RTE runs again takes no clock for a second look-up]
@@ -10555,13 +10555,21 @@
 @ m68030/measured_clocks_test
 
 [68030: the vector of a trap takes the clock of a misaligned operand]
-- t.exc < 0 && t.row < 0) cycles_ += 1;
-+ t.row < 0) cycles_ += 1;
+- t.exc >= 0 || t.row >= 0) return;
+- if (copDialog_ && copExc_) return;
++ t.row >= 0) return;
++ if (copDialog_ && copExc_) return;
 @ m68030/measured_clocks_test
 
 [68030: the vector of an interrupt takes the clock of a misaligned operand]
-- t.exc < 0 && t.row < 0) cycles_ += 1;
-+ t.exc < 0) cycles_ += 1;
+- t.exc >= 0 || t.row >= 0) return;
+- if (copDialog_ && copExc_) return;
++ t.exc >= 0) return;
++ if (copDialog_ && copExc_) return;
+@ m68030/measured_clocks_test
+
+[68030: the vector of a coprocessor's exception takes the clock of a misaligned operand]
+- if (copDialog_ && copExc_) return; // copTake(): t.exc has only its vector 11
 @ m68030/measured_clocks_test
 
 [68030 blocks: a misaligned operand in the data cache takes no clock for the second look-up]

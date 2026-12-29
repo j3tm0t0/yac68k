@@ -239,7 +239,9 @@ template <int MODEL> void Core<MODEL>::hitRead030() {
 // chip, and their rows have the reads of the frame and the vector
 template <int MODEL> void Core<MODEL>::twoHits030(uint8_t hits) {
     const Timing020& t = t020_;
-    if ((uint8_t)(t.hits030 - hits) == 2 && t.op != 0x4e73 && t.exc < 0 && t.row < 0) cycles_ += 1;
+    if ((uint8_t)(t.hits030 - hits) != 2 || t.op == 0x4e73 || t.exc >= 0 || t.row >= 0) return;
+    if (copDialog_ && copExc_) return; // copTake(): t.exc has only its vector 11
+    cycles_ += 1;
 }
 
 // The table search (searchTables(), src/m68030_mmu.inc): its start, and each descriptor read or written. bus: the
