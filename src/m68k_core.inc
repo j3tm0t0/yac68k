@@ -799,8 +799,7 @@ template <int MODEL> void Core<MODEL>::leftUnit() {
 
 template <int MODEL> void Core<MODEL>::reset() {
     enter();
-    if (MODEL >= 2) leftUnit(); // also of a CPU that has halted, whose unit has ended
-    if (MODEL == 6) endBusLock(); // LOCK of BUSCR (src/m68k_state.cpp)
+    if (MODEL >= 2) leftUnit(); // also of a CPU that has halted, whose unit has ended. LOCK of BUSCR: reset060()
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;

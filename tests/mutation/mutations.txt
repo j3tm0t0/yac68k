@@ -6169,12 +6169,6 @@
 - if (s.lock == LOCK_ENDED && !(s.control.buscr & BUSCR_LE)) return false;
 @ m68060/saved_state_fields_test
 
-[Bus lock: reset() leaves the lock of a callback that left step()]
-- if (MODEL == 6) endBusLock();
-- vbr_ = 0;
-+ vbr_ = 0;
-@ m68060/lock_test
-
 [Bus lock: loadState() leaves the external lock]
 - core()->endBusLock();
 @ m68060/lock_test

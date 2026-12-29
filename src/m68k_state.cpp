@@ -1008,8 +1008,9 @@ void CpuCore::exceptionBuscr060() {
 }
 
 // The bus lock that a callback has left by leaving step() (longjmp, a C++ exception) inside TAS, CAS, CAS2 or a table
-// search, and LOCK of BUSCR, end with one busLock(false): reset(), loadState(), a change of model. With L set, LOCK of
-// BUSCR that was waiting or asserted waits for the next operand again; one that the write with LE has ended stays so
+// search, and LOCK of BUSCR, end with one busLock(false): Core::leftUnit(), loadState(), a change of model. With L set,
+// LOCK of BUSCR that was waiting or asserted waits for the next operand again; one that the write with LE has ended
+// stays so
 void CpuCore::endBusLock() {
     bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
     busLocked_ = walkLocked_ = false;

@@ -862,6 +862,8 @@ void lockLeft(Model model, bool le) {
         if (!holds && mem.locked) failure(c, "the bus is still locked after NOP");
         for (int i = 0; i < 2; i++) (void)rig->cpu.step();
         if (mem.locked != (holds && !le)) failure(c, "the lock after TAS and MOVE");
+        rig->cpu.reset();
+        if (mem.locked) failure(c, "the bus is still locked after reset()");
         if (mem.twice) failure(c, "busLock() with the state that it has");
         runs++;
     }
