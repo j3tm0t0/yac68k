@@ -1111,6 +1111,7 @@ public:
         // Set while the Bus is called for an operand with only the state that a callback may see (Blocks030::Call):
         // Core<3>::busError() needs the rest
         void (*fault)(CpuCore* c);
+        uint32_t (*faultPc)(const CpuCore* c); // CpuState::faultPc while `fault` is set
     };
     void mapChanged(int page = -1) {
         if (!blocks_) return;
@@ -1344,8 +1345,7 @@ public:
     // for a small program and 4 Mbytes for a large one (7 to 15 times the size of the code that runs often); any
     // address. The memory is this CPU's until this is called again, with nullptr to go on without. In any build and on
     // any model, but only the two use it (the 68060 has its own: M68060Unit::setBlockMemory()); it stays set across
-    // setModel(), loadState() and reset(). Not from a Bus callback, nor right after one that has left run()
-    // by itself (README). False if size is too small: then it has none.
+    // setModel(), loadState() and reset(). Not from a Bus callback. False if size is too small: then it has none.
     // run() can take more stack with it, at most about 64 KB in 64-bit builds and 8 KB in 32-bit ones; about 1 KB in
     // optimized builds with Clang on x86-64 and 64-bit ARM
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;

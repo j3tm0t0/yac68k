@@ -60,6 +60,8 @@ struct Machine : public m68k::Bus {
     uint32_t calls = 0, eventCount = 0;
     jmp_buf out;
     uint32_t once = 0, onceAt = 0; // what the next call does (operands())
+    uint32_t onceTo = 0;           // 6: only in a call with the PC from onceAt to here, after `skip` of them
+    uint32_t skip = 0;
     bool floating = false;
     uintptr_t deepest = ~(uintptr_t)0; // the lowest address of the stack in a read or write
 
@@ -94,7 +96,12 @@ struct Machine : public m68k::Bus {
     // What a callback may do (README, "Callbacks")
     void event() {
         const uint32_t now = once;
+        if (now >= 6) {
+            const uint32_t pc = cpu->pc();
+            if (pc < onceAt || pc > onceTo || skip-- > 0) return;
+        }
         once = 0;
+        if (now == 7) map(0, false, false), once = 6, skip = 0; // and then in the next one
         if (now == 2) map(9, false, false);
         if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
         if (now == 6) longjmp(out, 1);
@@ -1118,56 +1125,92 @@ void operands() {
         return;
     }
 }
-// The callback of such an operand leaves run() with longjmp(). A bus error of the next step(), reset() or run() is that
-// of its own access then
+// The callback of such an operand leaves run() with longjmp(). The saved state is the same then, and a bus error of the next
+// step(), reset() or run() is that of its own access. Or the block memory is taken away or changed
 void leaveCall() {
-    static const uint16_t kCode[] = {0x1018, 0x3100, 0x10d9, 0x12d8, 0x4210}; // reads, writes, both
-    for (uint32_t n = 0; n < 5 * 31; n++) {
-        const bool clear = n / 5 == 30; // the instruction cache, before the call and after it
+    struct Code {
+        uint16_t word[3], words, calls; // calls: of the Bus for its operands, with a port of 16 bits
+    };
+    static const Code kCode[] = {
+        {{0x1018}, 1, 1},           {{0x3010}, 1, 1},         {{0x1020}, 1, 1},       {{0x3028, 2}, 2, 1}, // reads
+        {{0x4a28, 3}, 2, 1},        {{0x1030, 0x1804}, 2, 1}, {{0x0828, 3, 5}, 3, 1}, {{0x2018}, 1, 2},    //
+        {{0x1039, 5, 0x120}, 3, 1}, {{0x0c28, 7, 3}, 3, 1},   {{0x2028, 4}, 2, 2},    {{0x2020}, 1, 2},    //
+        {{0x3100}, 1, 1},           {{0x1080}, 1, 1},         {{0x30c0}, 1, 1},       {{0x1140, 4}, 2, 1}, // writes
+        {{0x4210}, 1, 1},           {{0x4220}, 1, 1},         {{0x4268, 6}, 2, 1},    {{0x10bc, 9}, 2, 1}, //
+        {{0x2080}, 1, 2},           {{0x2100}, 1, 2},         {{0x42a8, 4}, 2, 2},    {{0x4230, 0x1804}, 2, 1},
+        {{0x10d9}, 1, 1},           {{0x12d8}, 1, 1},         {{0x30a9, 4}, 2, 1},    {{0x32a8, 4}, 2, 1}, // MOVE from
+        {{0x20d9}, 1, 2},           {{0x22d8}, 1, 2},         {{0x12a0}, 1, 1},       {{0x3090}, 1, 2},    // memory
+        {{0x10e8, 4}, 2, 2},        {{0x20a8, 4}, 2, 4},                                                   // the device
+        {{0x103a, 0x0312}, 2, 1},   {{0x303b, 0x8800}, 2, 1}, // relative to the PC, the first from START
+    };
+    const uint32_t codes = sizeof kCode / sizeof *kCode, kinds = 35;
+    static unsigned char other[m68k::Cpu::MIN_BLOCK_MEMORY];
+    for (uint32_t n = 0; n < codes * kinds * 4; n++) {
+        const Code& code = kCode[n % codes];
+        const uint32_t kind = n / codes % kinds, call = n / (codes * kinds);
+        const uint32_t start = code.word[0] == 0x103a ? 0x4fe00 : CODE;
+        const bool narrow = call == 3, clear = kind == 30; // the instruction cache, before the call and after it
+        if (!narrow && call >= code.calls) continue;
         twoMachines(clear);
         for (Machine& m : machines) {
-            Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
+            Words v = {m, 8}, h = {m, 0x3000}, c = {m, start};
             v.w(0).w(0x3000);
             h.w(0x5287).w(0x60fc); // addq.l #1,d7; bra
-            c.w(0x41f9).w(5).w(0x120).w(0x43f8).w(0x2010).w(0x5280).w(kCode[n % 5]).w(0x5281);
-            c.w(0x4e71).w(0x1410).w(0x60ea); // the word of kCode; addq.l #1,d1; nop; move.b (a0),d2; bra to the start
+            c.w(0x41f9).w(5).w(0x120).w(0x43f8).w(0x2010).w(0x5280);
+            m.onceAt = c.p;
+            for (uint32_t i = 0; i < code.words; i++) c.w(code.word[i]);
+            m.onceTo = c.p;                  // (CLR and MOVE to -(An) write after the last prefetch)
+            c.w(0x5281).w(0x4e71).w(0x4e71); // addq.l #1,d1; nop; nop; move.b (a0),d2; bra to the start
+            c.w(0x1410).w(0x6000);
+            c.w((start - c.p) & 0xffff);
             need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
             m68k::BusClass k;
-            k.portWidth = 16;
+            k.portWidth = narrow ? 8 : 16;
             need("setBusClass()", m.cpu->setBusClass(3, k));
             need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
-            enter(m, CODE);
+            enter(m, start);
             (void)m.cpu->run(2000);
             if (clear) clearInstructionCache(m);
-            m.once = 6;
+            m.once = kind == 34 ? 7 : 6;
+            m.skip = narrow ? 0 : call;
             if (setjmp(m.out) == 0) (void)m.cpu->run(2000);
-            need("the callback has left run()", m.once == 0);
+            need("the callback of the operand has left run()", m.once == 0);
+            m.once = 0;
             m.seen();
             if (clear) clearInstructionCache(m);
-            if (n / 5 == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
+            if (kind == 1) m.cpu->setCycles(~(uint64_t)0 - 50); // run() compares the clocks in another way then
             m68k::Registers g;
             m.cpu->getRegisters(g);
             m.mix(g.pc), m.mix(g.a[0]), m.mix(g.a[1]), m.mix(g.sr), m.mix(m.cpu->cycles());
-            if (n / 5 == 5) {                               // a 68020 goes on, then the 68030 again
+            if (kind >= 31 && kind <= 33 && &m == machines) { // it is not read after that
+                need("setBlockMemory()", kind == 31   ? m.cpu->setBlockMemory(nullptr, 0)
+                                         : kind == 32 ? m.cpu->setBlockMemory(other, sizeof other)
+                                                      : m.cpu->setBlockMemory(memory, sizeof memory));
+                if (kind < 33) memset(memory, 0xee, 300000);
+            }
+            if (kind >= 31) m.seen();
+            if (kind == 5) {                                // a 68020 goes on, then the 68030 again
                 (void)m.cpu->setModel(m68k::Model::M68020); // (false: a build without it)
                 for (int i = 0; i < 3; i++) m.mix((uint64_t)m.cpu->step());
                 need("setModel()", m.cpu->setModel(m68k::Model::M68030));
             }
-            for (uint32_t i = 6; i <= n / 5 && !clear; i++)
+            for (uint32_t i = 6; i <= kind && !clear && kind < 31; i++)
                 m.mix((uint64_t)m.cpu->run(1)); // more and more is done after it
-            if (n / 5 == 2) {
+            if (kind == 0) m.mix((uint64_t)m.cpu->run(0)), m.seen();
+            if (kind == 2) {
                 m.badPage = 0;
                 m.map(0, false, false);
                 m.cpu->reset();
             }
             m.badPage = 0x50100;
-            if (n / 5 == 3 || n / 5 == 4 || n / 5 >= 6) m.map(0, false, false), m.badPage = CODE; // the next prefetch
-            for (int i = 0; i < 9; i++) m.mix(n / 5 % 3 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
+            if (kind == 3 || kind == 4 || kind >= 6)
+                m.map(start >> 16, false, false), m.badPage = start; // the next prefetch
+            for (int i = 0; i < 9; i++) m.mix(kind % 3 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
             m.seen();
         }
         // The frame too
         if (machines[0].hash == machines[1].hash && !memcmp(machines[0].ram, machines[1].ram, RAM)) continue;
-        printf("a callback that leaves run(): differs (case %u)\n", n);
+        printf("a callback that leaves run(): differs (%04x, case %u, call %u)\n", (unsigned)code.word[0], kind, call);
         failures++;
         return;
     }

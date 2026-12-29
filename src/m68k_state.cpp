@@ -347,7 +347,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.halted = halted_;
     s.stopped = stopped_;
     s.inGroup0 = inGroup0_;
-    s.faultPc = faultPcSet_ ? faultPc_ : NO_FAULT_PC;
+    s.faultPc = blocks_ && blocks_->fault ? blocks_->faultPc(this) : faultPcSet_ ? faultPc_ : NO_FAULT_PC;
     s.faultNotInstr = faultNotInstr_;
     s.noTrace = noTrace_;
     s.inIack = inIack_;
@@ -1200,9 +1200,10 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
-// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030. (Without endCall():
-// the program may use the old memory for something else already)
+// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030. The old memory is
+// read once more if a callback has left run() with longjmp(): it is the Cpu's until this returns
 bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
+    endCall();
     blocks_ = nullptr;
     if (!memory) return true;
     if (size < least) return false;
