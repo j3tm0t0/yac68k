@@ -10961,8 +10961,13 @@
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: an immediate operand for control registers as any other]
-- copPass((copIrc_ & 0xe000) == 0x8000 ? (len == 4 ? 2 : 1) : 3 + len / 4);
+- copPass(control ? (len == 4 ? 2 : 1) : 3 + len / 4);
 + copPass(3 + len / 4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the condition of cpScc as a command for control registers]
+- const bool control = (copOp_ & 0x01c0) == 0 &&
++ const bool control =
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: two immediate operands for control registers as one]

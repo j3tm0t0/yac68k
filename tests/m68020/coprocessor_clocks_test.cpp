@@ -38,8 +38,13 @@ public:
     int left = 0;          // how many times more
     uint64_t marked = 0;   // the clock at the last write to MARK
     bool repeat = false;   // the answers again and again
+    bool failAck = false;  // a bus error in the interrupt acknowledge cycle
 
     Computer() : cpu(this) { memset(ram, 0, sizeof ram); }
+    int interruptAck(int) override {
+        if (failAck) cpu.busError(0xfffffff0, false, 7);
+        return -1;
+    }
     uint8_t read8(uint32_t a, int fc) override {
         operand(a, false, fc);
         return ram[a % SIZE];
@@ -157,6 +162,7 @@ const std::vector<Case>& cases() {
         {"2 FPcr, immediate", {0xf23c, 0x9800, 0, 1, 0, 1}, {0x9608, DONE}, START + 18 + END, {}, -1},
         {"3 FPcr, immediate", {0xf23c, 0x9c00, 0, 1, 0, 1, 0, 1}, {0x960c, DONE}, START + 21 + END, {}, -1},
         {"FPcr from (A0)", {0xf210, 0x9000}, {0x9504, DONE}, START + 19 + 2 + END, {}, 3},
+        {"FScc D0, words from the code", {0xf240, 0x9000, 0, 1}, {0x8f04, TRUE_}, START + 18 + END, {}, -1}, // no command
         // To the CPU: Table 8-21, as for one control register
         {"long word to Dn", {0xf200, 0}, {0xb104, DONE}, START + 17 + END, {0, 8, 17, 25}, 3},
         {"long word to (A0)", {0xf210, 0}, {0xb204, DONE}, START + 19 + 2 + END, {0, 8, 21, 29}, 3},
@@ -318,9 +324,12 @@ void checkInterrupt(m68k::Model model, bool master) {
         m.cpu.getControlRegisters(control);
         control.isp = STACK - 0x400;
         if (!m.cpu.setControlRegisters(control)) fail(c, model, "the setup", 0, 1);
-        int clocks = 0;
+        const int want = c.clocks - (model == m68k::Model::M68030 ? c.missing : 0);
         m68k::Registers r;
-        for (int pass = 0; pass < 2; pass++) { // the second time with the handler in the cache
+        // First the handler comes from the Bus: a long word. Then it is in the cache, at last also with a bus error in the
+        // acknowledge cycle (a spurious interrupt)
+        for (int pass = 0; pass < 3; pass++) {
+            m.failAck = pass == 2;
             start(m, c);
             m.cpu.getRegisters(r);
             r.sr = master ? 0x3000 : 0x2000;
@@ -332,14 +341,14 @@ void checkInterrupt(m68k::Model model, bool master) {
             const uint64_t begin = m.cpu.cycles();
             if (way == STEP) m.cpu.step();
             else m.cpu.run(1);
-            clocks = (int)(m.cpu.cycles() - begin);
+            const int clocks = (int)(m.cpu.cycles() - begin);
             m.cpu.setIPL(0);
+            m.cpu.getRegisters(r);
+            const int frame = (int)m.word(STACK - 20 + 6), wanted = pass == 2 ? 0x9060 : 0x906c;
+            if (r.pc != HANDLER || frame != wanted) fail(c, model, "the frame", frame, wanted);
+            if (clocks != want + (pass ? 0 : 3)) fail(c, model, "clocks", clocks, want + (pass ? 0 : 3));
         }
-        m.cpu.getRegisters(r);
-        const uint32_t frame = m.word(STACK - 20 + 6);
-        if (r.pc != HANDLER || frame >> 12 != 9) fail(c, model, "the frame", (int)frame, 0x906c);
-        const int want = c.clocks - (model == m68k::Model::M68030 ? c.missing : 0);
-        if (clocks != want) fail(c, model, "clocks", clocks, want);
+        m.failAck = false;
     }
 }
 

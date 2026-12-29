@@ -870,13 +870,14 @@ template <int MODEL> void Core<MODEL>::copBusy() {
 // Transfer from instruction stream (UM20 7.4.7): len bytes (even) from the scanPC to the operand CIR, long words and
 // a last word
 template <int MODEL> void Core<MODEL>::copFromStream(int len) {
+    const bool control = (copOp_ & 0x01c0) == 0 && (copIrc_ & 0xe000) == 0x8000; // cpGEN; (cpBcc: a displacement)
     for (int i = 0; i < len; i += 4) {
         const int n = len - i >= 4 ? 4 : 2;
         if (copStep()) {
             copHeld_ = n == 4 ? readExtLong() : readExt();
             // 18, 22 and 26 clocks for 1 to 3 long words (UM81 Table 8-12), but 16, 18 and 21 to control registers (8-21,
-            // cache case): the command word tells which
-            if (i == 0 && len > 2) copPass((copIrc_ & 0xe000) == 0x8000 ? (len == 4 ? 2 : 1) : 3 + len / 4);
+            // cache case)
+            if (i == 0 && len > 2) copPass(control ? (len == 4 ? 2 : 1) : 3 + len / 4);
             copDone();
         }
         if (copStep()) {

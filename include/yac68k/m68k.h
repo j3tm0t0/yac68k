@@ -631,8 +631,8 @@ public:
         uint16_t capped030 = 0;
         uint16_t walkClocks030 = 0, walkFirst030 = 0;
         // 68030: the long words of code from the Bus since Blocks030 last cleared this. fetchLongs is only for the time,
-        // and the dialog with a coprocessor begins it again inside an instruction (copPass())
-        uint16_t busLongs030 = 0;
+        // and the dialog with a coprocessor begins it again inside an instruction (copPass()). 32 bits: a coprocessor can ask for words without end
+        uint32_t busLongs030 = 0;
     } t020_;
     // 68020 bus faults, what every operand, fetch or instruction uses (the others, and what these are, further down).
     // Here for the small offset, as t020_. The constants that start an operand are together: one store
