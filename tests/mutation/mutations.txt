@@ -2075,12 +2075,14 @@
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
 - if (copStep()) {
 -     a_[reg] -= (uint32_t)len;
+-     copPass(7);
 -     copDone();
 - }
 - copMove(a_[reg], len, true, false);
 + copMove(a_[reg], len, true, false);
 + if (copStep()) {
 +     a_[reg] -= (uint32_t)len;
++     copPass(7);
 +     copDone();
 + }
 @ m68020/fpu_test
@@ -10872,6 +10874,8 @@
 
 [Clocks of a coprocessor instruction: cpSAVE, not ready: at once]
 - copPass(10);
+- noTrace_ = true;
++ noTrace_ = true;
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: cpRESTORE, not ready: at once]
@@ -10920,6 +10924,8 @@
 
 [Clocks of a coprocessor instruction: the first access counts beside the start]
 - t020_.data--;
+- copDialog_ = true;
++ copDialog_ = true;
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: an answer that asks for vector 13 as a protocol violation]
@@ -10948,4 +10954,8 @@
 - if (MODEL == 3) begin030();
 - t.carryNext = 0;
 + t.carryNext = 0;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a second indexed address has the time of the first]
+- t020_.ixCount = 0;
 @ m68020/coprocessor_clocks_test

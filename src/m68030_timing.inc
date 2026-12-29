@@ -855,12 +855,13 @@ template <int MODEL> void Core<MODEL>::copEnd(int clocks, int more, int prefetch
 
 // The time of the operation word's effective address in UM81 Table 8-1, cache case, without the read of a memory
 // indirect mode, which has its bus cycle. (d16,An) and (d16,PC) in the full format: (d16,B)
-template <int MODEL> int Core<MODEL>::copEaTime() const {
+template <int MODEL> int Core<MODEL>::copEaTime() {
     static const uint8_t memoryIndirect[3][3] = {{8, 8, 10}, {10, 10, 12}, {16, 16, 18}}; // by the two displacements
     const int mode = (copOp_ >> 3) & 7, reg = copOp_ & 7;
     if (mode < 2) return 0;
     if (mode != 6 && !(mode == 7 && reg == 3)) return mode == 3 || mode == 4 ? 6 : mode == 7 && reg == 1 ? 4 : 2;
     const int k = t020_.ixKind[0];
+    t020_.ixCount = 0; // a second primitive may evaluate the address again, with other extension words
     if (MODEL == 3) {
         if (k >= K30_MI) return memoryIndirect[(k - K30_MI) / 6][(k - K30_MI) % 6 / 2];
         return k == K30_IX ? 4 : k == K30_IX_F || k == K30_B ? 6 : k == K30_D32_B ? 14 : 8;

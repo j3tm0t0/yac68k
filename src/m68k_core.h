@@ -1044,7 +1044,7 @@ public:
     bool copFirstAccess(int cir, bool write, uint32_t& v);
     uint32_t copRead(int cir, int size);
     void copPass(int clocks);
-    int copEaTime() const;
+    int copEaTime();
     void copRow(int internal, int cycles);
     void copEnd(int clocks, int more, int prefetches);
     void copWrite(int cir, int size, uint32_t v);

@@ -146,6 +146,7 @@ const std::vector<Case>& cases() {
         {"long word from ([d16,B],d32)", {0xf230, 0, 0x0163, 0, 0, 0}, {0x9504, DONE}, START + 19 + 15 + END, {}, -1},
         {"long word from ([d32,B])", {0xf230, 0, 0x0171, 0, 0}, {0x9504, DONE}, START + 19 + 19 + END, {}, -1},
         {"long word from ([d32,B],d32)", {0xf230, 0, 0x0173, 0, 0, 0, 0}, {0x9504, DONE}, START + 19 + 21 + END, {}, -1},
+        {"long words from (A0,D0) and (d32,B)", {0xf230, 0, 0, 0x0170, 0, 0}, {0x9504, 0x9504, DONE}, START + 2 * 19 + 4 + 14 + END, {}, -1},
         {"byte, immediate", {0xf23c, 0, 1}, {0x9501, DONE}, START + 14 + END, {}, -1},
         {"word, immediate", {0xf23c, 0, 1}, {0x9502, DONE}, START + 14 + END, {}, -1},
         {"long word, immediate", {0xf23c, 0, 0, 1}, {0x9504, DONE}, START + 18 + END, {}, -1},

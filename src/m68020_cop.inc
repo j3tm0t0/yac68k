@@ -216,8 +216,6 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     // and its fault comes when the word is used, after the trace handler (as for a trap, src/m68020_exc.inc)
     const bool general = ((copOp_ >> 6) & 7) == 0;
     copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
-    copDialog_ = false;
-    setInInstr(0);
     // UM81 Table 8-24: 22 clocks with 5 bus cycles, mid-instruction 32 with 8, the format error 24 with 5; the write of
     // the control CIR before it, 3 clocks, is part of that (none for a protocol violation, which is no answer that asks
     // for vector 13). Format $2 is not in the table: as pre-instruction. Before the jump, whose fetch may end the step;
@@ -229,6 +227,8 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
         copRow((formatError ? 9 : format == 9 ? 8 : 7) - (violation ? 0 : 3), format == 9 ? 7 : 4);
         t020_.data++;
     }
+    copDialog_ = false;
+    setInInstr(0);
     jumpVector(handler);
     copTraceTake_ = false;
     if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
@@ -688,7 +688,7 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
             copDone();
         }
         if (tf) {
-            copPass(10);          // UM81 Table 8-20: 25 clocks with 5 bus cycles
+            copPass(10); // UM81 Table 8-20: 25 clocks with 5 bus cycles
             exception(7, pc_, 0); // frame $2: the next instruction, and the cpTRAPcc's address (UM20 7.5.2.4)
             copRow(0, 5);
         }
