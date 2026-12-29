@@ -37,7 +37,7 @@ template <class S> struct Fields {
     void list(); // below, for each struct
     // An array of numbers and a number have no padding. For numbers of type bool, uint8_t, ... and enums
     template <class T> void field(const T& f) {
-        const size_t at = (size_t)(reinterpret_cast<const unsigned char*>(&f) - reinterpret_cast<const unsigned char*>(&s));
+        const size_t at = (size_t)(reinterpret_cast<uintptr_t>(&f) - reinterpret_cast<uintptr_t>(&s));
         for (size_t i = 0; i < sizeof f; i++) used[at + i] = true;
     }
     void field(const m68k::FpuExtended& x) { field(x.signExp), field(x.mant); }
