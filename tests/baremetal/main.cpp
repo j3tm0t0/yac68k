@@ -581,7 +581,7 @@ bool checkBlocks060() {
         if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         putBlocks("68060", ok, stack, most);
     }
-    // Less than the README allows, and little more than it takes (4.6 KB with GCC 16 and -O1): so a check of the stack that
+    // Less than the README allows, and little more than it takes (4.4 KB with GCC 16 and -O1): so a check of the stack that
     // is missing in the blocks shows
     return ok && most <= 4800;
 }

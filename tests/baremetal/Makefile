@@ -2,6 +2,7 @@
 # Used by CI (.github/workflows/baremetal.yml).
 #   make -C tests/baremetal run                 # GCC (arm-none-eabi-g++)
 #   make -C tests/baremetal check-without-fpu   # a program without the FPU must not link any of it
+#   make -C tests/baremetal check-without-blocks MODELS=-DYAC68K_WITH_68060   # nor the blocks, if it does not use them
 #   make -C tests/baremetal run COMPILER=clang  # Clang (links with arm-none-eabi-g++ for libgcc)
 #   make -C tests/baremetal run MODELS=-DYAC68K_WITH_68020   # with other CPU models in the core
 #   make -C tests/baremetal run OPT=-O0         # with another optimization
@@ -110,9 +111,35 @@ check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf $(BUILD)/fpu_040_
 	grep -E '$(NOT_ON_CHIP)' $(BUILD)/fpu_040_only.map $(BUILD)/fpu_060_only.map; test $$? -eq 1
 	@echo "only the arithmetic and the registers in the programs with the FPU of the MC68040 or MC68060"
 
+# The same for the code of the blocks of decoded instructions (setBlockMemory() of the 68030 and the 68060). It is in the
+# same object as the rest of the core, so a section for each function and --gc-sections leave it out. The program is
+# linked without and with the call; the second one shows that the search finds that code.
+SECTION_OBJS := $(addprefix $(BUILD)/sections/,$(addsuffix .o,$(notdir $(YAC68K_SRCS))))
+$(BUILD)/sections:
+	mkdir -p $@
+$(BUILD)/sections/%.cpp.o: %.cpp $(HDRS) | $(BUILD)/sections
+	$(CXX) $(CXXFLAGS) -ffunction-sections -fdata-sections -c -o $@ $<
+$(BUILD)/sections/with_blocks.o: blocks_link.cpp $(HDRS) | $(BUILD)/sections
+	$(CXX) $(CXXFLAGS) -DWITH_BLOCKS -c -o $@ $<
+$(BUILD)/sections/without_blocks.o: blocks_link.cpp $(HDRS) | $(BUILD)/sections
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+$(BUILD)/with_blocks.elf $(BUILD)/without_blocks.elf: $(BUILD)/%.elf: $(BUILD)/sections/%.o $(SECTION_OBJS) $(TEST_OBJS) link.ld
+	$(LD) $(LDFLAGS) -Wl,--gc-sections -o $@ $(filter-out link.ld,$^) $(LDLIBS)
+
+BLOCKS := (Blocks(030)?::|goBlocks|[rR]unBlocks)
+# Members of Core<3>::Blocks030 and Core<6>::Blocks, and what calls them. With one of the two models in MODELS: else one could hide that the other is missing
+check-without-blocks: $(BUILD)/with_blocks.elf $(BUILD)/without_blocks.elf
+	test $(words $(filter -DYAC68K_WITH_68030 -DYAC68K_WITH_68060,$(MODELS))) -eq 1
+	$(CROSS)size $^
+	$(CROSS)nm -C $(BUILD)/with_blocks.elf > $(BUILD)/with_blocks.nm
+	$(CROSS)nm -C $(BUILD)/without_blocks.elf > $(BUILD)/without_blocks.nm
+	grep -Eq '$(BLOCKS)' $(BUILD)/with_blocks.nm
+	grep -E '$(BLOCKS)' $(BUILD)/without_blocks.nm; test $$? -eq 1
+	@echo "no blocks of decoded instructions in the program that does not call setBlockMemory()"
+
 clean:
 	rm -rf build-*
-.PHONY: run clean core-objs check-without-fpu sizes
+.PHONY: run clean core-objs check-without-fpu check-without-blocks sizes
 
 # sizeof(m68k::Cpu), as the size of an array in a small object; then text, data and bss of the core's objects
 $(BUILD)/cpu_size.o: $(YAC68K_DIR)/include/yac68k/m68k.h | $(BUILD)
