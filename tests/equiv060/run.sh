@@ -15,7 +15,7 @@
 #   REGS=1        the registers and translate() inside the Bus calls too. The library does not promise when an instruction
 #                 changes them, so a difference that only this shows need not be an error
 #   LIMIT=600     seconds (to 1000000) for one process of at most 50 seeds. A tree that takes longer is a difference
-#   STOP=1        no more seeds after a difference
+#   STOP=1        no more seeds after a difference or a failure
 #
 # tests/equiv060/run.sh stats [SEEDS]: what the programs of so many seeds (200) do.
 set -eu -o pipefail
@@ -64,10 +64,14 @@ make_program() {
         { cat "$build/$1.log"; echo "the build with $2 failed"; exit 2; }
 }
 
-# The library of the base is kept: its sources are those of a commit
+# The library of the base is kept: its sources are those of a commit. Built again with another compiler, version of it or
+# options. CMake takes those of CXXFLAGS too
+version=$("${CXX:-c++}" --version) || { echo "${CXX:-c++} --version failed"; exit 2; }
 commit=$(git -C "$repo" rev-parse "$base^{commit}")
 name=base-$(echo "$commit" | cut -c1-12)
-source=$build/src-$commit made="$commit ${CXX:-} ${CMAKE_ARGS:-}"
+source=$build/src-$commit made="$commit ${CXX:-} ${CMAKE_ARGS:-}
+CXXFLAGS ${CXXFLAGS:-}
+$version"
 if [ ! -e "$build/$name.made" ] || [ "$made" != "$(cat "$build/$name.made")" ]; then
     rm -rf "${build:?}/$name.made" "${source:?}"
     mkdir "$source"
@@ -98,7 +102,7 @@ command -v perl > /dev/null || { echo "perl is missing"; exit 2; }
 start=$(date +%s)
 # Both programs for a chunk of seeds from $1 on
 one() {
-    [ -z "$STOP" ] || [ ! -e "$OUT/differs" ] || return 0
+    [ -z "$STOP" ] || { [ ! -e "$OUT/differs" ] && [ ! -e "$OUT/failed" ]; } || return 0
     local s=$1 n=$CHUNK a b
     [ $(( s + n )) -le "$END" ] || n=$(( END - s ))
     a=$OUT/$s.a b=$OUT/$s.b
@@ -106,8 +110,8 @@ one() {
     limited "$B" $OPTIONS "$s" "$n" > "$b" 2>&1 || {
         local status=$?
         case $status in
-        2 | 126 | 127) # equiv060 has 2 when it cannot begin, so it compared nothing
-            failed "the program of the tree did not run: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" ;;
+        2 | 126 | 127) # equiv060 has 2 when it cannot begin or write its output
+            failed "the program of the tree did not run or could not write its output: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" ;;
         *) differs "seeds $s, $n: exit status $status of the tree" ;;
         esac
     }

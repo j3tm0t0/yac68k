@@ -297,12 +297,28 @@ if(YAC68K_BUILD_TESTS)
       endif()
       add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
     endforeach()
+    # The core once more, with nearly no room for the calls that stay on the stack: run() has to go on also where the frame
+    # of one function is more than the limit (YAC68K_BLOCK_STACK, src/m68060_blocks.inc)
+    add_executable(yac68k_m68060_blocks_stack tests/m68060/blocks_test.cpp ${YAC68K_SOURCES} ${YAC68K_FPU_060_SOURCES})
+    target_include_directories(yac68k_m68060_blocks_stack PRIVATE ${YAC68K_INCLUDE_DIRS})
+    target_compile_features(yac68k_m68060_blocks_stack PRIVATE cxx_std_11)
+    target_compile_definitions(yac68k_m68060_blocks_stack PRIVATE YAC68K_WITH_68060 YAC68K_BLOCK_STACK=1)
+    if(YAC68K_SETJMP_HEADER)
+      target_compile_definitions(yac68k_m68060_blocks_stack PRIVATE "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
+    endif()
+    if(MSVC) # as for yac68k
+      target_compile_options(yac68k_m68060_blocks_stack PRIVATE /EHs-c- /GR- /wd4324 /wd4611)
+    else()
+      target_compile_options(yac68k_m68060_blocks_stack PRIVATE -fno-exceptions -fno-rtti)
+    endif()
+    add_test(NAME m68060_blocks_stack COMMAND yac68k_m68060_blocks_stack)
     # Random programs: the hash of everything that can be seen is that of the last change that was meant to change the
     # 68060 (#320; tests/equiv060/run.sh compares more programs with another version, and shows the first difference)
     add_executable(yac68k_m68060_equiv_test tests/equiv060/equiv060.cpp)
     target_link_libraries(yac68k_m68060_equiv_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_equiv_test COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:yac68k_m68060_equiv_test>
-      -DHASH=375bda46316006de -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
+      "-DEMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}" -DHASH=375bda46316006de
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
     if(YAC68K_WITH_68020)
       # Programs on the MC68060 with a small floating-point support package (tests/m68060/fp_software.h), against the
       # MC68020 with the MC68881

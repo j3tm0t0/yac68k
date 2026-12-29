@@ -2156,9 +2156,15 @@ What the program and the Bus see stays the same, to the clock, with two differen
 - So what makes it fast is what makes a real 68060 fast: both caches, the store buffer, the branch cache and superscalar
   dispatch on, and the program's memory cachable. RAM and ROM should be fast pages, as the lines of the caches are
   filled from them.
-- The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM; GCC
-  does so with `-O2` and `-O3`, not with `-O0` or `-Og`. Elsewhere the results are the same, but it is slower and needs
-  more stack: about 1 MB with GCC `-O0`, 2 MB with Clang `-O0` on other processors.
+- The compiler should turn a call at the end of a function into a jump. Clang is told to on x86-64 and 64-bit ARM. GCC
+  does so in most functions with `-O2` and `-O3`, not with `-O0`, `-O1` or `-Og`: there the results are the same, but it is
+  slower.
+- Stack: where the calls do not become jumps they add up, also in a few functions with GCC `-O2` and `-O3`, so `run()`
+  looks at the stack and begins again when it has used much of it. It takes at most about 64 KB more than without the
+  memory in 64-bit builds and 8 KB more in 32-bit ones, also without optimization, whatever the program does and however
+  long it runs. Keep that free on the stack of a thread. Optimized builds with Clang on x86-64 and 64-bit ARM take about
+  1 KB more. (Options that make every frame larger add to it, and the stack has to grow to lower addresses, as for the
+  [68030](#speed-of-the-68030).)
 
 #### Choices of the 68060
 
@@ -2371,15 +2377,16 @@ it: on the 68010 and 68020 it goes into the frame, and RTE runs the cycle again 
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
-read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
-`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
-the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
-call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`, `setControlRegisters()`,
-`setMmuRegisters()`, `setBusClass()`, `setPageClass()` or `setBlockMemory()`: a change in the middle of an operand, a line fill or a burst
-would take one part of it from the cache and the other from memory, or translate or end its cycles in two ways. Do not snoop a line in a `read32()` or
-`write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
-the push writes old data over that of the device.
+`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `setFastPage32()` / `clearFastPages()`, and the
+functions that only read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory
+callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`,
+`cpuSpaceWrite`, and on the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or
+`resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`,
+`setControlRegisters()`, `setMmuRegisters()`, `setBusClass()`, `setPageClass()` or `setBlockMemory()`: a change in the
+middle of an operand, a line fill or a burst would take one part of it from the cache and the other from memory, or
+translate or end its cycles in two ways. Do not snoop a line in a `read32()` or `write32()` of its own line fill or
+push: it is in no cache then, so the function does nothing for it, and the rest of the push writes old data over that of
+the device.
 
 ### Registers and STOP
 
