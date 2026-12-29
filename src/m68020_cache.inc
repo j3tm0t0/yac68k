@@ -97,6 +97,7 @@ template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::busFetch020(uint32_t addr,
     const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;
+    if (MODEL == 3) t020_.busLongs030++;
     return v;
 }
 

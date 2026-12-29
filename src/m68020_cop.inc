@@ -48,8 +48,9 @@
 //     there costs its share of the worst case, elsewhere its bus cycles.
 //   - A transfer of an operand: what Tables 8-11, 8-12, 8-21 and 8-22 have beyond these, and the time of Table 8-1 for
 //     the effective address. FMOVEM from memory: 31 clocks for a register, as in both rows of Table 8-6 (8-21 has 23).
-//   - Exceptions: Table 8-24. Its RTE of frame $9 has the read of the response CIR that follows. Here that read has its
-//     own time, and the row of RTE is 5 clocks less (rowTime020(), rowTime030()).
+//   - Exceptions, and interrupts with frame $9 (src/m68020_exc.inc): Table 8-24. Its RTE of frame $9 has the read of
+//     the response CIR that follows. Here that read has its own time, and the row of RTE is 5 clocks less
+//     (rowTime020(), rowTime030()).
 //   The tables have 3 clocks for a bus cycle of the memory. The cycles that happen count instead, by the rules of the
 //   model. What only other coprocessors ask for is not in the manual: its accesses, and 2 before the next response.
 
@@ -873,7 +874,9 @@ template <int MODEL> void Core<MODEL>::copFromStream(int len) {
         const int n = len - i >= 4 ? 4 : 2;
         if (copStep()) {
             copHeld_ = n == 4 ? readExtLong() : readExt();
-            if (i == 0 && len > 2) copPass(3 + len / 4); // (18, 22 and 26 clocks for 1 to 3 long words, UM81 Table 8-12)
+            // 18, 22 and 26 clocks for 1 to 3 long words (UM81 Table 8-12), but 16, 18 and 21 to control registers (8-21,
+            // cache case): the command word tells which
+            if (i == 0 && len > 2) copPass((copIrc_ & 0xe000) == 0x8000 ? (len == 4 ? 2 : 1) : 3 + len / 4);
             copDone();
         }
         if (copStep()) {

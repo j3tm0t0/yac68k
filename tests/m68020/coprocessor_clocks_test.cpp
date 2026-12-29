@@ -152,6 +152,11 @@ const std::vector<Case>& cases() {
         {"long word, immediate", {0xf23c, 0, 0, 1}, {0x9504, DONE}, START + 18 + END, {}, -1},
         {"8 bytes, immediate", {0xf23c, 0, 0, 1, 0, 1}, {0x9608, DONE}, START + 22 + END, {}, -1},
         {"12 bytes, immediate", {0xf23c, 0, 0, 1, 0, 1, 0, 1}, {0x960c, DONE}, START + 26 + END, {}, -1},
+        // To control registers (FMOVE.L and FMOVEM.L #<data>,FPcr): Table 8-21 has rows of its own
+        {"FPcr, immediate", {0xf23c, 0x9000, 0, 1}, {0x9504, DONE}, START + 16 + END, {}, -1},
+        {"2 FPcr, immediate", {0xf23c, 0x9800, 0, 1, 0, 1}, {0x9608, DONE}, START + 18 + END, {}, -1},
+        {"3 FPcr, immediate", {0xf23c, 0x9c00, 0, 1, 0, 1, 0, 1}, {0x960c, DONE}, START + 21 + END, {}, -1},
+        {"FPcr from (A0)", {0xf210, 0x9000}, {0x9504, DONE}, START + 19 + 2 + END, {}, 3},
         // To the CPU: Table 8-21, as for one control register
         {"long word to Dn", {0xf200, 0}, {0xb104, DONE}, START + 17 + END, {0, 8, 17, 25}, 3},
         {"long word to (A0)", {0xf210, 0}, {0xb204, DONE}, START + 19 + 2 + END, {0, 8, 21, 29}, 3},
@@ -301,6 +306,43 @@ void check(const Case& c, m68k::Model model) {
     }
 }
 
+// An interrupt while the instruction waits (frame $9): UM81 Table 8-24, 36 clocks, and 47 with M set, which makes a second
+// frame. The table has 8 and 11 bus cycles; here are 7 and 9, and on the 68030 the acknowledge cycle has no wait state
+void checkInterrupt(m68k::Model model, bool master) {
+    static Computer m;
+    const Case c = {"cpGEN, an interrupt inside", {0xf200, 0}, {AGAIN}, master ? 47 : 36, {}, -1, 0, master ? 3 : 2};
+    for (int way = STEP; way <= (model == m68k::Model::M68030 ? WITH_BLOCKS : RUN); way++) {
+        runs++;
+        if (!setUp(m, c, model, (Way)way)) fail(c, model, "the setup", 0, 1);
+        m68k::ControlRegisters control;
+        m.cpu.getControlRegisters(control);
+        control.isp = STACK - 0x400;
+        if (!m.cpu.setControlRegisters(control)) fail(c, model, "the setup", 0, 1);
+        int clocks = 0;
+        m68k::Registers r;
+        for (int pass = 0; pass < 2; pass++) { // the second time with the handler in the cache
+            start(m, c);
+            m.cpu.getRegisters(r);
+            r.sr = master ? 0x3000 : 0x2000;
+            r.ssp = STACK;
+            m.cpu.setRegisters(r);
+            if (way == STEP) m.cpu.step();
+            else m.cpu.run(1);
+            m.cpu.setIPL(3);
+            const uint64_t begin = m.cpu.cycles();
+            if (way == STEP) m.cpu.step();
+            else m.cpu.run(1);
+            clocks = (int)(m.cpu.cycles() - begin);
+            m.cpu.setIPL(0);
+        }
+        m.cpu.getRegisters(r);
+        const uint32_t frame = m.word(STACK - 20 + 6);
+        if (r.pc != HANDLER || frame >> 12 != 9) fail(c, model, "the frame", (int)frame, 0x906c);
+        const int want = c.clocks - (model == m68k::Model::M68030 ? c.missing : 0);
+        if (clocks != want) fail(c, model, "clocks", clocks, want);
+    }
+}
+
 // The handler of a bus error at access k does the read or write: its value in the frame, and DF clear
 void handle(Computer& m, const Case& c) {
     m68k::Registers r;
@@ -411,6 +453,7 @@ void checkLoop(const Case& c, m68k::Model model) {
 int main() {
     for (m68k::Model model : {m68k::Model::M68020, m68k::Model::M68030}) {
         if (!m68k::Cpu::modelAvailable(model)) continue;
+        for (int master = 0; master < 2; master++) checkInterrupt(model, master != 0);
         for (const Case& c : cases()) {
             check(c, model);
             if (strstr(c.name, "exception") || strstr(c.name, "violation") || strstr(c.name, "error") || strstr(c.name, ", trap"))

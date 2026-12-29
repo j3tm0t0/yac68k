@@ -179,13 +179,21 @@ struct Machine : public m68k::Bus {
     }
     void busLock(bool locked) override { note(locked, 0, 13, 0); }
     void resetDevices() override { note(0, 0, 11, 0); }
+    uint64_t fpuAt = 0; // the clock up to which the FPU has worked
+    void fpuWorks() {   // (between() sets the clock back too)
+        const uint64_t now = cpu->cycles(), passed = now > fpuAt ? now - fpuAt : 0;
+        fpu->addCycles((uint32_t)(passed < 100000 ? passed : 100000));
+        fpuAt = now;
+    }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
+        fpuWorks();
         const bool ok = fpu->cpuSpaceRead(a, size, v);
         note(a, v, size, 7);
         return ok;
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
         note(a, v, 8 + size, 7);
+        fpuWorks();
         return fpu->cpuSpaceWrite(a, size, v);
     }
     int portWidth(uint32_t a, int fc) override {
@@ -206,6 +214,7 @@ struct Machine : public m68k::Bus {
         cpu.reset(new m68k::Cpu(this));
         fpu.reset(new m68k::Mc68881(m68k::FpuModel::MC68882));
         hash = 0;
+        fpuAt = 0;
         calls = eventCount = eventEvery = once = 0;
         badPage = 0xffffffff;
         need("setModel()", cpu->setModel(m68k::Model::M68030));
@@ -285,6 +294,7 @@ struct Program {
     void instruction() {
         static const uint32_t kMove[3] = {0x1000, 0x3000, 0x2000};
         const uint32_t d = dn(), e = dn(), z = r.below(3), size = z << 6, quick = r.next() & 0xf00, move = kMove[z];
+        if (m.floating && r.oneIn(3)) return floatingPoint(d, e);
         switch (r.below(51)) {
         case 0: w(0x7000 | d << 9 | (r.next() & 255)); break; // MOVEQ
         case 1: w(0x5000 | quick | size | e); break;          // ADDQ, SUBQ
@@ -351,17 +361,32 @@ struct Program {
         case 46: system(d); break;
         case 47: ea(0x4000 | r.below(4) << 9 | size, true); break;   // NEGX, CLR, NEG, NOT
         case 48: ea(0x0100 | d << 9 | r.below(4) << 6, true); break; // bits in memory
-        case 49:
-            if (!m.floating) w(0x5282);
-            else if (r.below(2))
-                w(0xf200 | e), w(0x4000 | d << 7 | (r.below(2) ? 0x22 : 0)); // FMOVE.L, FADD.L Dn,FPm
-            else
-                w(0xf200), w(d << 10 | e << 7 | (r.below(2) ? 0x23 : 0x22)); // FMUL, FADD
-            break;
+        case 49: w(0x5282); break;
         default:
             if (r.oneIn(6)) w(r.next()); // anything
             else
                 w(0x4680 | e); // NOT.L
+        }
+    }
+    void floatingPoint(uint32_t d, uint32_t e) {
+        static const uint32_t kFormat[6] = {0, 1, 2, 4, 5, 6}; // not packed decimal
+        const uint32_t memory = 0x10 | r.below(3) << 3 | an(), format = kFormat[r.below(6)] << 10;
+        switch (r.below(12)) {
+        case 0:
+        case 1: w(0xf200 | e), w(0x4000 | d << 7 | (r.below(2) ? 0x22 : 0)); break;       // FMOVE.L, FADD.L Dn,FPm
+        case 2:
+        case 3: w(0xf200), w(d << 10 | e << 7 | (r.below(2) ? 0x20 + r.below(4) : 0)); break; // FMOVE, FDIV, FADD, FMUL
+        case 4: w(0xf200 | memory), w(0x4000 | format | d << 7); break;                   // FMOVE to FPn
+        case 5: w(0xf200 | memory), w(0x6000 | format | d << 7); break;                   // and to memory
+        case 6: w(0xf200 | e), w(0x6000 | d << 7); break;                                 // FMOVE.L FPn,Dn
+        case 7: w(0xf23c), w(0x9000), w(0), w(r.below(3) ? 0 : r.next() & 0xfff0); break; // FMOVE.L #,FPCR: exceptions
+        case 8: w(0xf310 | r.below(2) << 4 | an()); break;                                // FSAVE (An) or -(An)
+        case 9: w(0xf350 | r.below(2) << 3 | an()); break;                                // FRESTORE (An) or (An)+
+        case 10: w(0xf280 | r.below(32)), w(2); break;                                    // FBcc to the next instruction
+        default:
+            if (r.below(2)) w(0xf220 | an()), w(0xe000 | (r.next() & 0xff)); // FMOVEM.X
+            else
+                w(0xf218 | an()), w(0xd000 | (r.next() & 0xff));
         }
     }
     void stack(uint32_t d) {
@@ -421,7 +446,25 @@ struct Program {
         default: w(0x4eb8), w(to);
         }
     }
+    // A little longer than the instruction cache (or a little shorter): its first and last instructions, most of them of the
+    // FPU, take each other's places there, so that a block fetches them from the Bus. Few of them leave the loop
+    void longLoop() {
+        w(0x7000 | 7 << 9 | (2 + r.below(6))); // moveq #n,d7
+        const uint32_t top = p, end = p + 244 + 2 * r.below(16);
+        while (p < end) {
+            const uint32_t d = r.below(7), e = r.below(7);
+            if (r.oneIn(60)) floatingPoint(d, e);
+            else if (r.below(8))
+                w(0xf200), w(d << 10 | e << 7 | (r.below(2) ? 0x22 : 0)); // FMOVE, FADD
+            else if (r.below(2))
+                w(0xd080 | d << 9 | e); // ADD.L
+            else
+                w(0x4e71);
+        }
+        w(0x51cf), w(top - p); // dbf d7
+    }
     void part() {
+        if (m.floating && r.oneIn(3)) return longLoop();
         const uint32_t count = dn(), n = 1 + r.below(9);
         const bool loop = r.below(3) != 0;
         if (loop) w(0x7000 | count << 9 | r.below(12));
@@ -500,6 +543,7 @@ uint32_t entryOf(const Program& p, Random& r, bool wild) {
 
 void setUp(Machine& m, Random& r, Program& p, const Case& c) {
     m.floating = r.oneIn(3);
+    if (m.floating) m.fpu->setTiming(r.below(2) != 0);
     if (c.wild) wildProgram(m, r);
     else
         p.make();
@@ -1556,6 +1600,72 @@ void controlRegisters() {
     }
     need("MOVEC from the control registers: the same with the memory", machines[0].hash == machines[1].hash);
 }
+// Instructions of the FPU that the block fetches from the Bus: a loop 4 bytes larger than the instruction cache, with 16
+// groups of 4 FMOVE.X, and of 6 NOP and 2 FSAVE
+void floatingLoop() {
+    static const uint16_t kGroup[2][8] = {{0xf200, 0x0080, 0xf200, 0x0080, 0xf200, 0x0080, 0xf200, 0x0080},
+                                          {0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71, 0xf311, 0xf311}};
+    for (int n = 0; n < 8; n++) {
+        twoMachines(0x2101);
+        uint64_t clocks[2];
+        for (int k = 0; k < 2; k++) {
+            Machine& m = machines[k];
+            m.fpu->setTiming((n & 2) != 0);
+            need("setExtension()", m.cpu->setExtension(m.extension, sizeof m.extension));
+            m68k::BusClass b;
+            b.waits.read8 = b.waits.read16 = b.waits.read32 = b.waits.write8 = b.waits.write16 = b.waits.write32 = (n & 4) != 0;
+            b.termination = 1;
+            b.portWidth = 32;
+            need("setBusClass()", m.cpu->setBusClass(0, b));
+            Words c = {m, CODE};
+            for (int i = 0; i < 16; i++)
+                for (uint32_t v : kGroup[n & 1]) c.w(v);
+            c.w(0x51cf).w((CODE - c.p) & 0xffff).w(0x4e72).w(0x2700); // dbf d7; stop #$2700
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[1] = DATA;
+            g.d[7] = 20;
+            m.cpu->setRegisters(g);
+            for (int i = 0; i < 100; i++) m.mix((uint64_t)m.cpu->run(1000)), m.seen();
+            m.cpu->getRegisters(g);
+            clocks[k] = m.fpuAt; // of the last access to the FPU
+            need("the loop with FPU instructions ends", g.pc == CODE + 260); // at the STOP
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a loop with FPU instructions from the Bus: differs (case %d: the last access at %llu, without the memory %llu)\n",
+               n, (unsigned long long)clocks[0], (unsigned long long)clocks[1]);
+        failures++;
+        return;
+    }
+}
+// An instruction whose answer is a pre-instruction exception, and a handler that is an RTE: it begins again and again
+void floatingException() {
+    for (uint32_t place = 0; place < 8; place++) {
+        for (uint32_t cacr = 0; cacr < 2; cacr++) {
+            twoMachines(cacr);
+            for (Machine& m : machines) {
+                Words v = {m, 4 * 50}, h = {m, 0x610 + 2 * place}, c = {m, CODE + 2 * place};
+                v.w(0).w(0x610 + 2 * place); // divide by zero
+                h.w(0x4e73);
+                c.w(0xf23c).w(0x9000).w(0).w(0x0400);         // fmove.l #$400,fpcr: DZ on
+                c.w(0xf23c).w(0x5880).w(1);                   // fmove.b #1,fp1
+                c.w(0xf23c).w(0x5800).w(0);                   // fmove.b #0,fp0
+                c.w(0xf200).w(0x00a0);                        // fdiv.x fp0,fp1
+                c.w(0xf200).w(0x0328).w(0xf200).w(0x0328);    // fsub.x fp0,fp6
+                enter(m, CODE + 2 * place);
+                for (uint32_t i = 0; i < 80; i++) m.mix((uint64_t)m.cpu->run(1 + 37 * i % 500)), m.seen();
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                need("the exception comes again and again", g.pc == 0x610 + 2 * place || g.pc == CODE + 2 * place + 24);
+            }
+            if (machines[0].hash == machines[1].hash) continue;
+            printf("an FPU exception again and again: differs (place %u, CACR %u)\n", place, cacr);
+            failures++;
+            return;
+        }
+    }
+}
 void interface() {
     Machine& m = machines[0];
     m.fresh(nullptr, 0);
@@ -1600,8 +1710,8 @@ int main(int argc, char** argv) {
     if (argc <= 1)
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
-            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(), controlRegisters(),
-            leaveCall();
+            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
+            controlRegisters(), floatingLoop(), floatingException(), leaveCall();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

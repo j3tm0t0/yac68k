@@ -1402,7 +1402,7 @@ void testCoprocessor() {
         bus.script = waiting;
         bus.scriptLength = 3;
     }
-    // An interrupt in between, with frame $9: the row of an interrupt and the cycles beyond it. Then the RTE, with its
+    // An interrupt in between, with frame $9: UM81 Table 8-24, 36 clocks with 8 bus cycles. Then the RTE, with its
     // row, which has the 5 clocks of the read of the response, and what follows it: 4 and the 4 of the end
     for (int port = 32; port >= 8; port /= 2)
         for (int throwaway = 0; throwaway < 2; throwaway++) {
@@ -1435,7 +1435,7 @@ void testCoprocessor() {
                 expect(now.pc == HANDLER, name, "no interrupt", (long)now.pc, HANDLER);
                 expect(bus.mem[now.ssp + 6] == 0x90, name, "not a frame $9", bus.mem[now.ssp + 6], 0x90);
                 cycles = bus.data + bus.spaceCycles();
-                least = find("Interrupt (I-Stack)")->cache.clocks + 3 * larger(0, cycles - 6);
+                least = 36 + 3 * larger(0, cycles - 8);
                 if (pass) expect(clocks == least, name, "clocks of the interrupt", clocks, least);
                 if (throwaway) { // below the frame $9
                     now.ssp -= 8;

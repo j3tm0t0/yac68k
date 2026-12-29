@@ -170,7 +170,7 @@ cd build && ctest
   compared in their order. `m68030_coprocessor_dialog_test` (with `YAC68K_WITH_68030` as well) runs the dialogs on the
   68030
 - `m68020_coprocessor_clocks_test` (with `YAC68K_WITH_68020`; the 68030 too with `YAC68K_WITH_68030`): the clocks of
-  coprocessor instructions beside the sums of the tables in UM81 8.5, and the clock at which the coprocessor sees an access;
+  coprocessor instructions beside the sums of the tables in UM81 8.5, and the clock at which the coprocessor sees an access; an interrupt inside one;
   with `step()`, `run()` and block memory
 - `m68020_coprocessor_fault_test` and `m68020_fpu_fault_test` (with `YAC68K_WITH_68020`; with `YAC68K_WITH_68030` as
   well also as `m68030_...`): each access of a coprocessor instruction fails in turn, and after the handler's RTE the
@@ -260,11 +260,12 @@ cd build && ctest
 - `m68030_blocks_test` (with `YAC68K_WITH_68030`): `Cpu::setBlockMemory()`. Two CPUs run the same random programs, one with
   the memory and one without it. Compared are each call of the Bus with the clock, `pc()` and the registers in it, and
   after each `run()` the saved states of the CPU, the MMU, both caches and the FPU, at the end the memory. The programs have loops, calls, exceptions,
+  instructions of an MC68882 with and without its time (also in loops a little longer than the instruction cache),
   writes into their own code, and every value of CACR; the Bus fails, adds cycles, asks for interrupts, ends the run, changes
   fast pages and writes into the code. Between two runs long words of the instruction cache are lost, which no
   program can do. Also operands on ports of each width, with what a callback may do in them, and a callback that leaves
   `run()` in each kind of them, every
-  instruction word in a loop and at the end of a page, more code than the memory has room for,
+  instruction word in a loop and at the end of a page, FPU instructions that a block fetches from the Bus, more code than the memory has room for,
   and the stack that a long `run()` needs. `m68030_blocks_test COUNT FIRST CLOCKS` runs other programs, with at
   most so many clocks in a `run()`
 - `m68030_blocks_*_test`: other tests of the 68030 again, where each `Cpu` has this memory (`tests/m68030/with_blocks.h`)

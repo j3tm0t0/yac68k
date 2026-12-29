@@ -411,15 +411,24 @@ clocks. yac68k takes the cache case of these tables, and lets the clocks pass wh
 | Operand of 1 to 3 long words from memory, or to it | 19, 25, 31 | Tables 8-11, 8-21 |
 | Operand from Dn; to Dn | 14; 17 | Tables 8-11, 8-21 |
 | Immediate operand of a byte or word, or of 1 to 3 long words | 14, 18, 22, 26 | Table 8-12 |
+| Immediate operand for 1 to 3 control registers of the FPU | 16, 18, 21 | Table 8-21 |
 | Effective address of the operand, more | 2 to 21 | Table 8-1 |
 | FMOVEM, for each FP register to memory; from memory | 25; 31 | Tables 8-21, 8-6 |
 | End of FBcc, taken or not; of the other conditional instructions | 6 or 4; 4 to 29 | Table 8-20 |
 | FSAVE; FRESTORE, without the frame | 16; 21 | Tables 8-9, 8-22, 8-23 |
 | Each long word of the frame | 6 | Tables 8-22, 8-23 |
 | Exception before an instruction; inside one | 22; 32 | Table 8-24 |
+| Interrupt inside an instruction (frame $9); with M set | 36; 47 | Table 8-24 |
 
 So FMOVE.X FP0,FP1 takes the CPU 14 + 4 = 18 clocks. The FPU works beside that, if it has a time
 ([docs/fpu.md](docs/fpu.md#timing)).
+
+FMOVE.L FP0,D0 takes 14 + 10 + 17 + 4 = 45, and to (A0) with its 2 for the address 49; FMOVE.D takes 55 and FMOVE.X 61. The 10
+are a second read of the response register: the MC68881 answers the first one with "come again", because it has to convert
+the number (8.5.2.2). The 17 to 31 of the transfer do not have them. In the manual that time is in the conversion, a table
+of its own (8-16, never less than 16 clocks), so it does not count twice. With `Mc68881::setTiming(true)` the CPU reads on
+until the number is ready: FMOVE.S, .D and .X of an ordinary number to (A0) take 79, 85 and 71 clocks, 3 less than Table 8-2
+with those 2. The MC68882 lets the CPU go with the request for the transfer in FMOVE.S, .D and .X: 38, 44 and 50.
 
 - The tables include their bus cycles of 3 clocks. yac68k counts those that happen instead (rule 3 above; 3 clocks each on
   the 68020, on the 68030 2 and the wait states of the bus class), so none counts twice. Accesses to the coprocessor are 3
@@ -438,6 +447,8 @@ What of this is not in the manual:
   one it has: not done (a choice). The tables of the other instructions say nothing like that.
 - Primitives that only other coprocessors use take their accesses, and 2 clocks before the next read of the response
   register, as after an operand; a transfer from the instruction stream as an immediate operand (inferences).
+- An interrupt before an instruction of the coprocessor, or when it begins again after a busy primitive, is like any other. Table 8-24 has 26
+  clocks and 41 with M set, as the 68020's manual; the 68030's has 23 and 33, which yac68k takes there.
 - RTE of a frame $9: Table 8-24 has the next read of the response register in its row. Here that read takes its own time, in
   the next `step()`, and the row 5 clocks less.
 - A bus error in the dialog adds its row to the clocks that have passed, and the RTE that goes on in the dialog its own
