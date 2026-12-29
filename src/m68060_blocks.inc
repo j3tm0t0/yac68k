@@ -403,7 +403,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
         }
     }
     void forgetPlace(int unit, uint32_t i) {
-        Place& p = (unit ? write_ : read_)[i];
+        Place* const places = unit ? write_ : read_;
+        Place& p = places[i];
         p.key = p.busKey = near_[unit * PLACES + i].key = noKey(i);
     }
     // The same for the addresses that are this one but for the bits that are not in mask, at least 4 KB
@@ -415,7 +416,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
             for (uint32_t n = 0; n < PLACES / 32; n++)
                 for (uint32_t m = used_[unit][n]; m; m &= m - 1) {
                     const uint32_t i = 32 * n + lowest(m);
-                    const Place& p = (unit ? write_ : read_)[i];
+                    const Place* const places = unit ? write_ : read_;
+                    const Place& p = places[i];
                     // (all of them, if one is of the page: that is right for each)
                     if ((p.key & mask) == a || (p.busKey & mask) == a || (near_[unit * PLACES + i].key & mask) == a) forgetPlace(unit, i);
                 }
@@ -777,7 +779,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     }
     // A long word at 4n + 2, in one or two lines that the cache has: whether readSplit() or writeSplit() can do it
     static YAC68K_ALWAYS_INLINE bool cached(Core* c, Blocks* b, uint32_t a, bool write) {
-        const Place* const p = &(write ? b->write_ : b->read_)[(a >> 4) & (PLACES - 1)];
+        const Place* const places = write ? b->write_ : b->read_;
+        const Place* const p = &places[(a >> 4) & (PLACES - 1)];
         if ((p->key != ((a & ~15u) | b->bias_) || (*p->tag & p->mask) != p->want || (!p->line && p->lines != b->linesAt(a))) &&
             !b->place(c, a & ~15u, write))
             return false;
@@ -1118,7 +1121,9 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // Finds out where the 16 bytes of a are, for reads or for writes. False: the instruction goes the slow way
     YAC68K_NOINLINE bool place(Core* c, uint32_t a, bool write) {
         Unit6& m = *c->unit060_;
-        Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
+        // Not (write ? write_ : read_)[...]: with -fsanitize=undefined of GCC 14.2 what is written to p is lost then (#349)
+        Place* const places = write ? write_ : read_;
+        Place& p = places[(a >> 4) & (PLACES - 1)];
         used_[write][(a >> 9) & (PLACES / 32 - 1)] |= 1u << ((a >> 4) & 31);
         p.tag = &noTag_;
         p.want = 1;
@@ -2207,7 +2212,8 @@ template <int MODEL> struct Core<MODEL>::Blocks {
     // Whether the operand of size s of u with this mode is in the cache: then nothing waits for it, nor it for anything
     template <int S> bool here(Core* c, int m, int r, uint32_t k, unsigned x, bool write, bool& bus) {
         const uint32_t a = addrOf<S>(c, m, r, k, x);
-        const Place& p = (write ? write_ : read_)[(a >> 4) & (PLACES - 1)];
+        const Place* const places = write ? write_ : read_;
+        const Place& p = places[(a >> 4) & (PLACES - 1)];
         if (p.key != keyOf<S>(a, bias_) || (*p.tag & p.mask) != p.want || (!p.line && p.lines != linesAt(a))) {
             if (S == 4 && (a & 3) == 2 && (a & 0xffe) != 0xffe) // two words in lines
                 return !write && cached(c, this, a, false) && cached(c, this, a + 2, false);
