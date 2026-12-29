@@ -10374,9 +10374,12 @@
 @ m68030/blocks_test
 
 [68030 blocks: the write of a MOVE goes to a page that the callback of its read has taken away]
-- if (clean) store<S>(c, b, f, b->to2_, q, got);
-- else
+- if (clean) {
+- store<S>(c, b, f, b->to2_, q, got);
+- } else {
+- noteFaultPc(c, b, u, S, true, true);
 - c->template write<S>(b->to2_, got);
+- }
 + store<S>(c, b, f, b->to2_, q, got);
 @ m68030/blocks_test
 
@@ -10481,9 +10484,13 @@
 @ m68030/blocks_test
 
 [68030 blocks: MOVE from a direct page to a fast one does not write]
-- if (clean) store<S>(c, b, f, b->to2_, q, got);
-- else
-+ if (!clean)
+- if (clean) {
+- store<S>(c, b, f, b->to2_, q, got);
+- } else {
+- noteFaultPc(c, b, u, S, true, true);
+- c->template write<S>(b->to2_, got);
+- }
++ if (!clean) c->template write<S>(b->to2_, got);
 @ m68030/blocks_test
 
 [68030 blocks: the words of a direct call that a callback has left go into the instruction cache once more]
