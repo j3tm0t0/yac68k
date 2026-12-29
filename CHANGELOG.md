@@ -13,24 +13,29 @@ the changes listed under "Unreleased".
 
 The 68030 with block memory gets faster in loops that poll a device and, built with GCC, in loops with branches. A Bus
 callback can leave the CPU for good, with `longjmp()`, and the CPU can be used again after that. The blocks of the 68060
-have a limit for the stack that they take, and are linked only into programs that use them. On the 68030 a misaligned read
-from the data cache takes 1 clock more, as on a real chip. The members of `Cpu` have other places, and `sizeof(Cpu)` can be
-a little smaller: compile a program that uses this library again.
+have a limit for the stack that they take, and a linker can leave them out of a program that does not use them. On the
+68030 most reads of an operand on two long words that are both in the data cache take 1 clock more, after a measurement on
+a real chip. The members of `Cpu` have other places, and `sizeof(Cpu)` can be a little smaller: compile a program that uses
+this library again.
 
-- 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has a
-  port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache on only
-  with `cacheInhibit` 2). The calls, their order and the clocks at each call are the same. On a Cortex-A76 a loop that polls
-  bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc loop in fast pages runs
-  26% faster in long runs with the caches off and 31% with both on: branches inside a block no longer use more and more of
-  the stack. The call that takes the memory back or replaces it, also with `nullptr`, now reads and writes the old memory:
-  free that after the call, not before (#345).
+- 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has
+  a port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache
+  on only with `cacheInhibit` 2; not with about 250 wait states or more). The calls, their order and the clocks at each
+  call are the same. On a Cortex-A76 a loop that polls bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc
+  loop in fast pages runs 26% faster in long runs with the caches off and 31% with both on: branches inside a block no
+  longer use more and more of the stack. The call that takes the memory back or replaces it, also with `nullptr`, now
+  reads and writes the old memory: free that after the call, not before. The code is 18 KB larger on an ARM Cortex-M3
+  (GCC, `-O2`) (#345).
 - Fixed: when a Bus callback had left `step()`, `run()`, `reset()` or a snoop function for good (`longjmp()` or a C++
   exception of the program), a later bus error could crash the host program, halt the CPU, or be taken for another access,
   and on the 68060 later accesses could go to wrong addresses. The next `step()`, `run()` or `reset()` now begins with
-  nothing in progress. `reset()` also ends an `endRun()` that came after such a `run()`: before, `step()` still executed
-  nothing after it, until the next `run()`. The README says what a program can expect after leaving a callback
-  ([Leaving a callback](README.md#leaving-a-callback)). `step()` and `run(1)` take up to about 2% more host instructions for this,
-  depending on the model; in long runs it costs nothing (#352, #359).
+  nothing in progress, and calls `busLock(false)` first if the callback left a locked access (TAS, CAS, a table search);
+  one that a 68060 program holds with BUSCR goes on, except in `reset()`. `reset()` also ends an `endRun()` that came
+  after such a `run()`: before, `step()` still executed nothing after it, until the next `run()`. The README says what a
+  program can expect after leaving a callback ([Leaving a callback](README.md#leaving-a-callback)), and where a C++
+  exception can do it: not on macOS, for example, unless the library is built with `-funwind-tables`. `step()` and
+  `run(1)` take up to about 2% more host instructions for this, depending on the model; in long runs it costs nothing
+  (#352, #359).
 - 68060 with `M68060Unit::setBlockMemory()`: the stack that `run()` takes has a limit, about 64 KB more than without that
   memory in 64-bit builds and 8 KB in 32-bit ones, with any optimization. Before, it depended on the compiler and its
   options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Optimized builds with GCC can take
@@ -44,7 +49,8 @@ a little smaller: compile a program that uses this library again.
 
 - 68030: an operand on two long words that are both in the data cache takes 1 clock more, for the second look-up, as measured on
   a real MC68030 with MOVE.L (d16,An),Dn. The manual gives no time for it. The same clock for most other reads is an
-  inference; RTE, vectors and bit fields in 5 bytes take none ([README](README.md#the-68030-beside-a-real-one), #353).
+  inference; RTE, vectors and bit fields in 5 bytes take none. Operands of the FPU take it for each of their long words, but
+  it does not show where the CPU waits for the FPU ([README](README.md#the-68030-beside-a-real-one), #353).
 
 ## 1.4.0 (2026-12-29)
 
