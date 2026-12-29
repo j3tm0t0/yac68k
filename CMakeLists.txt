@@ -220,9 +220,9 @@ if(YAC68K_BUILD_TESTS)
                                                       YAC68K_TEST_HAS_68030=$<BOOL:${YAC68K_WITH_68030}>
                                                       YAC68K_TEST_HAS_68040=$<BOOL:${YAC68K_WITH_68040}>
                                                       YAC68K_TEST_HAS_68060=$<BOOL:${YAC68K_WITH_68060}>)
-  # Leaving a Bus callback by longjmp() or a C++ exception. The test includes the FPUs of the 68040 and 68060
+  # Leaving a Bus callback by longjmp() or a C++ exception. The test includes the FPUs
   add_executable(yac68k_leave_callback_test tests/leave_callback_test.cpp)
-  target_link_libraries(yac68k_leave_callback_test PRIVATE yac68k::yac68k)
+  target_link_libraries(yac68k_leave_callback_test PRIVATE yac68k::yac68k yac68k::mc68881)
   if(YAC68K_WITH_68040)
     target_link_libraries(yac68k_leave_callback_test PRIVATE yac68k::fpu_040)
   endif()

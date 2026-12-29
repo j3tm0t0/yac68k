@@ -803,6 +803,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
+    running_ = endRequest_ = false; // of a run() that a callback has left
     failedFetch_ = 0;
     failedFetchAtc_ = false;
     if (MODEL >= 1) endContinuation();

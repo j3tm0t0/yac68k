@@ -384,10 +384,10 @@ cd build && ctest
   bus error frames, `run()` across a bus error, `loadState()` checks, `pc()`.
 - `leave_callback_test`: programs of which each call to the Bus once leaves `step()`, `run()`, `reset()` or a snoop
   function for good, by `longjmp()` or a C++ exception; then a bus error in an operand, a fetch, an acknowledge cycle or the
-  frame of an interrupt, which has to be taken as usual. On every model, with caches, table searches, a coprocessor, CALLM,
-  loop mode, bus errors before it, and block memory. With `all` it runs every combination (about a minute). The exceptions
-  only run where the library has unwind tables by default; elsewhere, for example on macOS, build it with `-funwind-tables`
-  and the test with `-DCAN_THROW=1`.
+  frame of an interrupt, which has to be taken as usual. On every model, with caches, table searches, a coprocessor, the
+  MC68881, CALLM, RESET, loop mode, bus errors before it, and block memory. With `all` it runs every combination (a minute
+  or more). The exceptions only run where the library has unwind tables by default; elsewhere, for example on macOS, build
+  it with `-funwind-tables` and the test with `-DCAN_THROW=1`.
 - `fpu_arith_test`: the arithmetic of the MC68881/MC68882 (`src/fpu_*.cpp`, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
 - `fpu_test`: the registers and command words of the same FPU (`src/fpu.cpp`): all 65,536 command words against a table

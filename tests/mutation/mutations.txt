@@ -10512,6 +10512,16 @@
 + if (MODEL >= 2) inWalk_
 @ leave_callback_test
 
+[Leaving a callback: reset() leaves the endRun() of a run() that was left]
+- running_ = endRequest_ = false; // of a run()
++ running_ = false; // of a run()
+@ leave_callback_test
+
+[Leaving a callback: endRun() after reset() still ends a run() that was left]
+- running_ = endRequest_ = false; // of a run()
++ endRequest_ = false; // of a run()
+@ leave_callback_test
+
 [Leaving a callback: 68000: the next bus error in step() halts the CPU]
 - if (MODEL == 0) inGroup0_ = inIack_ = false;
 + if (MODEL == 0) inIack_ = false;

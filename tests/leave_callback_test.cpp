@@ -8,7 +8,7 @@
 // What is expected: the CPU is not halted and takes the exception, with the address and the kind of the access in its
 // frame. What the rest of the instruction that was left does is not defined, so nothing else is compared.
 //
-// Without arguments it runs a part of the combinations (usual()); with "all" every one, which takes minutes.
+// Without arguments it runs a part of the combinations (usual()); with "all" every one, which takes a minute or more.
 // Arguments to run one (all optional, "-" for any): the name of the model, program, number of the way to run, number of
 // what comes after, "longjmp" or "throw", number of the call
 #include <setjmp.h>
@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "yac68k/m68k.h"
+#include "yac68k/mc68881.h"
 #ifdef YAC68K_WITH_68040
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
@@ -75,6 +76,7 @@ enum : unsigned {
     SURE = 1 << 16,       // no bus error of the program can come after the leave
     COP_DONE = 1 << 17,   // the handler of COP_ERROR has made the access: it clears DF
     COP_POST = 1 << 18,   // the coprocessor asks for a post-instruction exception
+    FPU = 1 << 19,        // the coprocessor is an m68k::Mc68881
 };
 
 struct Program {
@@ -90,6 +92,7 @@ const std::vector<Program>& programs() {
         {"trace", ANY, TRACE, {0x4e71, 0x2010}},
         {"TRAP and BKPT", ANY, 0, {0x4e41, 0x4848}},
         {"reset()", ANY, RESET, {0x2010}},
+        {"RESET", ANY, 0, {0x4e70, 0x2010}},
         // MOVE.L $2400,D0; MOVE.L D0,$2404; MOVEM.L $2408,D0-D5; JSR SUB; ADD.L D0,$241c
         {"bus errors", ANY, ERRORS,
          {0x2039, 0, 0x2400, 0x23c0, 0, 0x2404, 0x4cf9, 0x003f, 0, 0x2408, 0x4eb9, 0, SUB, 0xd1b9, 0, 0x241c}},
@@ -116,6 +119,9 @@ const std::vector<Program>& programs() {
         {"coprocessor, bus error, made by the handler", M23, COP_ERROR | COP_DONE, {0xf210, 0x4400}},
         {"coprocessor, exception and trace", M23, COP_POST | TRACE, {0xf210, 0x4400}},
         {"coprocessor, no answer", M23, REFUSED, {0xf210, 0x4400}},
+        // FMOVE.D (A0),FP0; FADD.X FP0,FP0; FMOVEM.X FP0-FP1,(A1); FMOVEM.X (A1),FP0-FP1; FBNE +2; FSAVE (A2); FRESTORE (A2)
+        {"MC68881", M23, FPU,
+         {0xf210, 0x5400, 0xf200, 0x0022, 0xf211, 0xf0c0, 0xf211, 0xd0c0, 0xf28e, 0x0002, 0xf312, 0xf352}},
         {"CALLM", M2, 0, {0x06d0, 0x0000}},
         // MOVEC D6,CACR clears the caches of the 68030
         {"cache fills", M23, CACHES | BURST,
@@ -166,6 +172,7 @@ class Mem : public m68k::Bus {
 public:
     uint8_t m[0x10000];
     m68k::Cpu* cpu = nullptr;
+    m68k::Mc68881 fpu; // FPU
     unsigned flags = 0;
     // The first part: the call that leaves
     bool counting = false, throws = false;
@@ -278,8 +285,10 @@ public:
         call();
         return (a & 0xfff0) == FILLER_DATA;
     }
+    void resetDevices() override { call(); }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
         call();
+        if (after < 0 && (flags & FPU)) return fpu.cpuSpaceRead(a, size, v);
         if (after == COPROCESSOR && !(a & 0xf0000)) { // a BKPT of the program: NOP
             v = 0x4e71;
             return true;
@@ -302,8 +311,9 @@ public:
         if (size == 2) v &= 0xffff;
         return true;
     }
-    bool cpuSpaceWrite(uint32_t a, int, uint32_t v) override {
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
         call();
+        if (after < 0 && (flags & FPU)) return fpu.cpuSpaceWrite(a, size, v);
         note('W', a);
         copLast = v;
         return after >= 0 || !(flags & REFUSED);
@@ -830,6 +840,25 @@ void lockEnds(Model model) {
     }
 }
 
+// reset() after a run() that was left: endRun() before it or after it has no effect on the next step()
+void requestLeft(Model model) {
+    const Program move = {"endRun() and reset()", ANY, 0, {0x2010}};
+    for (int later = 0; later < 2; later++) {
+        const Case c = {model, &move, RUN, OPERAND, false, 3};
+        std::unique_ptr<Rig> rig(new Rig);
+        if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+        rig->mem.leaveAt = c.leaveAt;
+        rig->mem.counting = true;
+        if (!rig->leaves(c)) return failure(c, "run() was not left");
+        if (!later) rig->cpu.endRun();
+        rig->cpu.reset();
+        if (later) rig->cpu.endRun();
+        (void)rig->cpu.step(); // MOVEQ #1,D7
+        if (rig->cpu.pc() != CODE + 2) failure(c, later ? "endRun() after it" : "endRun() before it", rig->cpu.pc());
+        runs++;
+    }
+}
+
 // LOCK of the 68060. With LE in the BUSCR the next write ends it, whatever was left in it. Without, it stays until L is
 // cleared, and TAS changes nothing; after L is cleared, TAS has its own lock
 void lockLeft(Model model, bool le) {
@@ -893,6 +922,7 @@ int main(int argc, char** argv) {
         const Model model = (Model)n;
         if (!m68k::Cpu::modelAvailable(model) || !arg(1, modelName(model))) continue;
         const int g = group(model);
+        if (argc == 1) requestLeft(model);
         if (g >= 1 && g <= 3 && argc == 1) repeated(model);
         if (g >= 2 && argc == 1) lockEnds(model);
         if ((g == 2 || g == 3) && argc == 1) traceLeft(model);
