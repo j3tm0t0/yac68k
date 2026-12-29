@@ -2323,15 +2323,16 @@ it: on the 68010 and 68020 it goes into the frame, and RTE runs the cycle again 
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
-read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
-`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
-the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
-call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`, `setControlRegisters()`,
-`setMmuRegisters()`, `setBusClass()`, `setPageClass()` or `setBlockMemory()`: a change in the middle of an operand, a line fill or a burst
-would take one part of it from the cache and the other from memory, or translate or end its cycles in two ways. Do not snoop a line in a `read32()` or
-`write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
-the push writes old data over that of the device.
+`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `setFastPage32()` / `clearFastPages()`, and the
+functions that only read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory
+callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`,
+`cpuSpaceWrite`, and on the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or
+`resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`,
+`setControlRegisters()`, `setMmuRegisters()`, `setBusClass()`, `setPageClass()` or `setBlockMemory()`: a change in the
+middle of an operand, a line fill or a burst would take one part of it from the cache and the other from memory, or
+translate or end its cycles in two ways. Do not snoop a line in a `read32()` or `write32()` of its own line fill or
+push: it is in no cache then, so the function does nothing for it, and the rest of the push writes old data over that of
+the device.
 
 ### Registers and STOP
 
