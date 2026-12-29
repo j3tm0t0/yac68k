@@ -53,7 +53,7 @@ const int LEVEL = 3, DZ = 50, OPERR = 52;     // vectors: UM Table 6-1 (6-4)
 class Board : public m68k::Bus {
 public:
     uint8_t ram[SIZE];
-    uint64_t last = 0; // the time of the FPU, in clocks of the CPU. The FPU has twice as many
+    uint64_t last = 0; // the time of the FPU, which has the clock of the CPU
     int acknowledged = 0;
     Mc68881* chip = nullptr;
     m68k::Cpu* cpu = nullptr;
@@ -84,7 +84,7 @@ public:
         return chip->cpuSpaceWrite(a, size, v);
     }
     void pass() {
-        chip->addCycles((uint32_t)(2 * (cpu->cycles() - last)));
+        chip->addCycles((uint32_t)(cpu->cycles() - last));
         last = cpu->cycles();
     }
     uint32_t get(uint32_t a, int size) const {

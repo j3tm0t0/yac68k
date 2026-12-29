@@ -1278,8 +1278,7 @@ void testTrace() {
 }
 
 // An instruction of a coprocessor that waits, an interrupt with frame $9, and the RTE from it. All cycles take 3 clocks
-// here (asynchronous), but those in CPU space: they have no bus class, so 2 clocks and no wait state (the choice of
-// the README). The handler has a NOP before the RTE, so that nothing overlaps
+// here (asynchronous). The row of RTE has the 5 clocks of the read of the response, 4 follow, and 4 for the end. The handler has a NOP before the RTE, so that nothing overlaps
 void testCoprocessorFrame() {
     const char* const name = "frame $9";
     static const uint16_t waiting[] = {0x8900, 0x8900, 0x0802};
@@ -1315,9 +1314,9 @@ void testCoprocessorFrame() {
     expect(now().pc == CODE + 8, name, "PC after the RTE", (long)now().pc, CODE + 8);
     Model m;
     m.add(find("RTE (Coprocessor)"));
-    const int more = data - m.reads(), want = m.clocksAfter(0, 1) + (more > 0 ? 3 * more : more) + 3 * space;
-    expect(clocks == want - space, name, "clocks of the RTE and the response", clocks, want - space);
-    credit(clocks == want - space, m);
+    const int more = data - m.reads(), want = m.clocksAfter(0, 1) + (more > 0 ? 3 * more : more) + 4 + 4;
+    expect(clocks == want && space == 1, name, "clocks of the RTE and the response", clocks, want);
+    credit(clocks == want && space == 1, m);
     bus.script = nullptr;
     runs++;
 }
@@ -1999,7 +1998,8 @@ void testLongCycles() {
 }
 
 // cpSAVE and cpRESTORE of the longest state frame, 252 bytes and its format (written as a long word, read as a word),
-// over an 8-bit port. No row: 2 clocks for each bus cycle (README), 3 for the asynchronous ones of the data
+// over an 8-bit port. The times of the MC68881/MC68882 User's Manual, Tables 8-9, 8-22 and 8-23, and 2 for (A0),
+// are for a memory of 32 bits: 3 clocks more for each further cycle (asynchronous)
 void testLongFrames() {
     static const uint16_t none = 0;
     bus.script = &none;
@@ -2014,7 +2014,9 @@ void testLongFrames() {
         const Result r = measure(name, Code().add(op), s, u);
         const int cycles = op == 0xf310 ? 256 : 254;
         expect(r.data == cycles, name, "data cycles", r.data, cycles);
-        expect(r.clocks == 3 * r.data + 2 * r.space, name, "clocks", r.clocks, 3 * r.data + 2 * r.space);
+        const int longs = 63, inTables = longs + 1;
+        const int want = (op == 0xf310 ? 15 + 1 : 18 + 3) + 2 + 6 * longs + 3 * (r.data - inTables);
+        expect(r.clocks == want, name, "clocks", r.clocks, want);
         runs++;
     }
     bus.dataPort = 32;

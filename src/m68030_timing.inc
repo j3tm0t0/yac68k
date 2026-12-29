@@ -56,8 +56,8 @@
 // - NBCD in memory: as NEG; EXTB.L as EXT; TST An as TST Dn; MULS.L as MULU.L (the same row; gen.py checks).
 // - PTEST: the row of level 0, and the time of the table search for levels 1 to 7 (the row of level 6 is a maximum
 //   that includes a search).
-// - A unit without a row (a coprocessor instruction; RTE with the format error) takes 2 clocks for each bus cycle
-//   and at least 1 clock.
+// - A unit without a row (RTE with the format error) takes 2 clocks for each bus cycle and at least 1 clock. A
+//   coprocessor instruction: src/m68020_cop.inc.
 //
 // Timing020 (t020_) keeps its meanings; carry is the tail that the last unit left. The fields ending in 030 are the
 // data accesses of the unit, in their order.
@@ -382,7 +382,7 @@ template <int MODEL> YAC68K_HOT int64_t Core<MODEL>::prefetchTime030(int extra, 
 template <int MODEL> void Core<MODEL>::chargeUnknown030() {
     Timing020& t = t020_;
     int64_t total = 2 * (int64_t)(t.data + t.fetchCycles);
-    if (total == 0) total = 1;
+    if (total == 0 && t.op < 0xf000) total = 1; // (the clocks of a coprocessor instruction have passed: copPass())
     cycles_ += (uint64_t)total;
     t.carry = 0;
     t.counting = false;
@@ -813,6 +813,7 @@ template <int MODEL> YAC68K_NOINLINE typename Core<MODEL>::Parts030 Core<MODEL>:
         uint64_t v = 0;
         for (int i = 0; i < t.n; i++) v = v ? seq030(v, instr030[R30_RTE_THROWAWAY]) : instr030[R30_RTE_THROWAWAY];
         s.op = v ? seq030(v, instr030[rows[t.var]]) : instr030[rows[t.var]];
+        if (t.var == 9 && t.exc < 0) s.op -= C030(5, 5, 0, 0, 0, 0, 0, 0); // as on the 68020: the read of the response CIR
         return s;
     }
     case S30_MOVEC: s.op = instr030[t.var ? R30_MOVEC_RN_CR_B : R30_MOVEC_RN_CR_A]; return s;
@@ -821,6 +822,52 @@ template <int MODEL> YAC68K_NOINLINE typename Core<MODEL>::Parts030 Core<MODEL>:
     case S30_MMU: return withEa030(op, code, t.var);
     default: return s; // S30_UNKNOWN
     }
+}
+
+// ---------------------------------------------------------------- the dialog with a coprocessor, 68020 and 68030
+
+// `clocks` of the CPU pass at once, and the bus cycles of the memory since the last call: 3 clocks each, on the 68030 2
+// (their wait states have passed). src/m68020_cop.inc has the rules. Nothing of the unit overlaps with the next one
+template <int MODEL> void Core<MODEL>::copPass(int clocks) {
+    Timing020& t = t020_;
+    const int cycles = t.data - copData_ + t.fetchCycles - copFetches_;
+    cycles_ += (uint64_t)(clocks + (MODEL == 3 ? 2 : 3) * cycles);
+    t.data = copData_;
+    t.fetchLongs = copLongs_;
+    t.fetchCycles = copFetches_;
+    t.carryNext = 0;
+}
+
+// After an exception of a coprocessor instruction: the time of a row with `cycles` bus cycles and `internal` clocks
+// beside them. More cycles than the row's count too
+template <int MODEL> void Core<MODEL>::copRow(int internal, int cycles) {
+    const int less = cycles - (t020_.data - copData_);
+    copPass(internal + (less > 0 ? (MODEL == 3 ? 2 : 3) * less : 0));
+}
+
+// The end of an instruction: `clocks`, and for each long word of code fetched from the Bus since the last copPass() a
+// share of the worst case's `more` clocks, which are for `prefetches` of them, as in the rows of the 68020
+template <int MODEL> void Core<MODEL>::copEnd(int clocks, int more, int prefetches) {
+    Timing020& t = t020_;
+    const int longs = t.fetchLongs - copLongs_;
+    t.fetchCycles = (uint16_t)(t.fetchCycles - longs); // (the further cycles of a narrow port count as any)
+    copPass(clocks + more * longs / prefetches);
+}
+
+// The time of the operation word's effective address in UM81 Table 8-1, cache case, without the read of a memory
+// indirect mode, which has its bus cycle. (d16,An) and (d16,PC) in the full format: (d16,B)
+template <int MODEL> int Core<MODEL>::copEaTime() const {
+    static const uint8_t memoryIndirect[3][3] = {{8, 8, 10}, {10, 10, 12}, {16, 16, 18}}; // by the two displacements
+    const int mode = (copOp_ >> 3) & 7, reg = copOp_ & 7;
+    if (mode < 2) return 0;
+    if (mode != 6 && !(mode == 7 && reg == 3)) return mode == 3 || mode == 4 ? 6 : mode == 7 && reg == 1 ? 4 : 2;
+    const int k = t020_.ixKind[0];
+    if (MODEL == 3) {
+        if (k >= K30_MI) return memoryIndirect[(k - K30_MI) / 6][(k - K30_MI) % 6 / 2];
+        return k == K30_IX ? 4 : k == K30_IX_F || k == K30_B ? 6 : k == K30_D32_B ? 14 : 8;
+    }
+    if (k >= EK_MI) return memoryIndirect[(k - EK_MI) / 3][(k - EK_MI) % 3];
+    return k == EK_IX8 ? 4 : k == EK_IX16 || k == EK_B ? 6 : k == EK_D32B ? 14 : 8;
 }
 
 } // namespace detail

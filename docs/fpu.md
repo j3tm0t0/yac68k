@@ -420,6 +420,8 @@ On a 68010 use `read16()` and `write16()`, because it has a 16-bit bus and split
 - An access that goes over the end of a register is several bus cycles, each with its own effect. If it leaves the
   addresses of the coprocessor, the result is false, but the cycles before that have taken effect.
 - With `setTiming(true)`, call `addCycles()` with the time that has passed before each access, as on a 16-bit bus.
+  `Cpu::cycles()` goes on during the dialog, by the clocks that the manual gives for the CPU's part
+  ([README](../README.md#time-of-a-coprocessor-instruction)).
 
 ## Transcendental functions
 

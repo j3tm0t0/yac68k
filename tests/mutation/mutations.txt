@@ -10713,3 +10713,128 @@
 - if (MODEL == 6) lockHeld060_ = false;
 + if (MODEL == 6) lockHeld060_ = false;
 @ leave_callback_test
+
+[Clocks of a coprocessor instruction: the response register is seen at the end of its cycle]
+- copPass(3);
+- opAddr_ = a;
+- opSize_ = (uint8_t)size;
+- opPart_ = 0;
++ copPass(cir <= 6 ? 5 : 3);
++ opAddr_ = a;
++ opSize_ = (uint8_t)size;
++ opPart_ = 0;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the read of the response register has 3 clocks]
+- if (cir <= 0x06) copPass(2 + 4);
++ if (cir <= 0x06) copPass(4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a busy response has no clock of its own]
+- if (ca) return copPass(1), copSuspend(COP_RESPONSE, ia), COP_ENDED;
++ if (ca) return copSuspend(COP_RESPONSE, ia), COP_ENDED;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no clocks between a transfer and the next response]
+- copPass(2);
+- continue;
++ continue;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no clocks after the supervisor check]
+- copPass(2);
+- return COP_AGAIN;
++ return COP_AGAIN;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: code at the end of a general instruction costs a bus cycle]
+- copEnter(COPP_END, 0);
+- if (copStep()) {
+- prefetch();
+- copEnd(4, 1, 1);
++ copEnter(COPP_END, 0);
++ if (copStep()) {
++ prefetch();
++ copPass(4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a taken branch as one not taken]
+- copEnd(tf ? 6 : 4, 3, 2);
++ copEnd(4, 3, 2);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the count of cpDBcc at its end]
+- copEnd(10, 5, 3);
++ copEnd(6, 5, 3);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpScc: a false condition takes as long]
+- 5 - !tf
++ 5
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpTRAPcc: only its bus cycles]
+- copRow(10, 5);
++ copRow(0, 5);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an operand to Dn or memory takes no longer than from it]
+- if (toMem) copPass(3);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no time for the effective address of an operand]
+- copPass(2 + copEaTime());
++ copPass(2);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no time for the length of an immediate operand]
+- copPass(3 + len / 4);
++ copPass(4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: FMOVEM from memory: 23 clocks for a register]
+- copPass(13);
++ copPass(5);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpSAVE begins at once]
+- copPass(12);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpRESTORE: no time for the effective address]
+- copPass(6 + copEaTime());
++ copPass(6);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the frame of an exception without its missing cycles]
+- (less > 0 ? (MODEL == 3 ? 2 : 3) * less : 0)
++ 0
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a mid-instruction exception as a pre-instruction one]
+- format == 9 ? 8 : 7
++ 7
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: memory indirect as (d32,B)]
+- if (k >= K30_MI) return memoryIndirect[(k - K30_MI) / 6][(k - K30_MI) % 6 / 2];
++ if (k >= K30_MI) return 14;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: 68020: memory indirect as (d32,B)]
+- if (k >= EK_MI) return memoryIndirect[(k - EK_MI) / 3][(k - EK_MI) % 3];
++ if (k >= EK_MI) return 14;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the bus cycles of the 68030 take 3 clocks]
+- cycles_ += (uint64_t)(clocks + (MODEL == 3 ? 2 : 3) * cycles);
++ cycles_ += (uint64_t)(clocks + 3 * cycles);
+@ m68020/coprocessor_clocks_test
+
+[68020: RTE of frame $9 counts the read of the response twice]
+- if (t.var == 9 && t.exc < 0) s.t -= T020(5, 5, 5, 0, 0, 0);
+@ m68020/timing_test
+
+[68030: RTE of frame $9 counts the read of the response twice]
+- if (t.var == 9 && t.exc < 0) s.op -= C030(5, 5, 0, 0, 0, 0, 0, 0);
+@ m68030/timing_test

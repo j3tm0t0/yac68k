@@ -38,9 +38,9 @@
 //   stack, 6 with one.
 // - (d16,An,Xn) of the tables is the full format with a word displacement, a base and an index; a word displacement
 //   without one of them is (d16,B).
-// - A unit without a row takes 3 clocks for each of its bus cycles, and at least 1 clock: a coprocessor instruction
-//   (UM section 8 has no row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a
-//   frame format that has no row (and its format error). RTE takes the row of the frame that ends it, plus RTE
+// - A unit without a row takes 3 clocks for each of its bus cycles, and at least 1 clock: RTE with a frame format that
+//   has no row (and its format error). A coprocessor instruction (UM section 8 has no row for them) takes the clocks of
+//   src/m68020_cop.inc, which pass during its dialog. RTE takes the row of the frame that ends it, plus RTE
 //   (Throwaway) for each throwaway frame before it (the footnote of UM 8-40).
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
@@ -661,6 +661,8 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, 0, 0, 0, 0};
             if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);
+            // (the read of the response CIR that follows is in this row: UM81 8-40. It has its own time here)
+            if (t.var == 9 && t.exc < 0) s.t -= T020(5, 5, 5, 0, 0, 0);
             row = rows[t.var];
             break;
         }

@@ -1043,6 +1043,10 @@ public:
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);
     uint32_t copRead(int cir, int size);
+    void copPass(int clocks);
+    int copEaTime() const;
+    void copRow(int internal, int cycles);
+    void copEnd(int clocks, int more, int prefetches);
     void copWrite(int cir, int size, uint32_t v);
     void copDialog(bool resume = false);
     int copPrimitive(uint16_t w);

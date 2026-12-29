@@ -169,6 +169,9 @@ cd build && ctest
   coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
   compared in their order. `m68030_coprocessor_dialog_test` (with `YAC68K_WITH_68030` as well) runs the dialogs on the
   68030
+- `m68020_coprocessor_clocks_test` (with `YAC68K_WITH_68020`; the 68030 too with `YAC68K_WITH_68030`): the clocks of
+  coprocessor instructions beside the sums of the tables in UM81 8.5, and the clock at which the coprocessor sees an access;
+  with `step()`, `run()` and block memory
 - `m68020_coprocessor_fault_test` and `m68020_fpu_fault_test` (with `YAC68K_WITH_68020`; with `YAC68K_WITH_68030` as
   well also as `m68030_...`): each access of a coprocessor instruction fails in turn, and after the handler's RTE the
   registers, the memory and the coprocessor have to be as without the fault. The first one has a scripted coprocessor

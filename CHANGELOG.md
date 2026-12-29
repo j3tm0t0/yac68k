@@ -35,6 +35,12 @@ the changes listed under "Unreleased".
 - 68030: an operand on two long words that are both in the data cache takes 1 clock more, for the second look-up, as measured on
   a real MC68030 with MOVE.L (d16,An),Dn. The manual gives no time for it. The same clock for most other reads is an
   inference; RTE, vectors and bit fields in 5 bytes take none ([README](README.md#the-68030-beside-a-real-one), #353).
+- 68020 and 68030: a coprocessor instruction takes the clocks that the MC68881/MC68882 User's Manual gives for the CPU's part
+  (start, dialog, operands, effective address, conditions, FSAVE and FRESTORE, exceptions), and they pass during the dialog.
+  Before, it took 3 clocks (68020) or 2 (68030) for each bus cycle, all at its end. Programs with an FPU mostly take longer:
+  FMOVE.X FP0,FP1 one after the other 18 clocks, as measured on a real MC68030, not 10. With `Mc68881::setTiming(true)` the
+  number of reads of the response register while the FPU is busy changes too. For the 68030 the numbers are an inference
+  ([README](README.md#time-of-a-coprocessor-instruction), #354).
 
 ## 1.4.0 (2026-12-29)
 
