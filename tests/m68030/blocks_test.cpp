@@ -1072,11 +1072,11 @@ void operands() {
         {0x30b1, 0x5804, 0}, {0x30e9, 4, 0}, {0x103b, 0x8800, 0}, {0x303b, 0x8800, 0}};
     static const uint32_t kCaches[] = {0, 1, 0x100, 0x101, 0x2101, 0x300};
     const uint32_t ones = sizeof kOne / sizeof *kOne, kinds = ones + sizeof kMore / sizeof *kMore;
-    for (uint32_t n = 0; n < kinds * 8 * 6; n++) {
+    for (uint32_t n = 0; n < kinds * 9 * 6; n++) {
         const uint32_t kind = n % kinds;
         const uint16_t one[3] = {kind < ones ? kOne[kind] : (uint16_t)0, 0, 0};
         const uint16_t* const code = kind < ones ? one : kMore[kind - ones];
-        const uint32_t port = n / kinds % 8, cache = n / (kinds * 8);
+        const uint32_t port = n / kinds % 9, cache = n / (kinds * 9);
         twoMachines(kCaches[cache]);
         for (Machine& m : machines) {
             Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
@@ -1095,6 +1095,10 @@ void operands() {
             k.termination = port % 4 == 2 ? 1 : 0;
             k.waits.read8 = 1, k.waits.read16 = 2, k.waits.read32 = 3;
             k.waits.write8 = 4, k.waits.write16 = 5, k.waits.write32 = 6;
+            if (port == 8) { // the most, and a few less
+                k.waits.read8 = 248, k.waits.read16 = 254;
+                k.waits.write8 = 254, k.waits.write16 = 248;
+            }
             need("setBusClass()", m.cpu->setBusClass(3, k));
             need("setPageClass()", m.cpu->setPageClass(5, 1, 3));
             enter(m, CODE);

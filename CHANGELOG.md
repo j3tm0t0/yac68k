@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has a
+  port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache on only
+  with `cacheInhibit` 2). The calls, their order and the clocks at each call are the same. On a Cortex-A76 a loop that polls
+  bytes in such a page runs 35 to 54% faster. Built with GCC, short loops in fast pages run up to 31% faster too: branches
+  inside a block no longer use more and more of the stack (#345).
+
 ## 1.4.0 (2026-12-29)
 
 The 68030 gets faster, most of all with memory that the program gives it, and some
@@ -39,11 +45,6 @@ this library again.
   misses with `cacheInhibit` 2 in such pages take the shorter way too, whatever the port. The calls, their order
   and the clocks at each call are the same. On a Cortex-A76 loops on the 68030 that write, read or copy long words in such a
   page with `cacheInhibit` 2 run 34 to 74% faster with the data cache on (#337).
-- 68030 with `Cpu::setBlockMemory()`: bytes and aligned words in a page that is not fast, below 16 MB, whose bus class has a
-  port width that takes them in one bus cycle, call the Bus with less work before each call (reads with the data cache on only
-  with `cacheInhibit` 2). The calls, their order and the clocks at each call are the same. On a Cortex-A76 a loop that polls
-  bytes in such a page runs 35 to 54% faster. Built with GCC, short loops in fast pages run up to 31% faster too: branches
-  inside a block no longer use more and more of the stack (#345).
 
 ### Emulated behaviour
 
