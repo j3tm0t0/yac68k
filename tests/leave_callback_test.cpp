@@ -883,6 +883,75 @@ void resetLeft(Model model) {
     runs++;
 }
 
+// setRegisters(), loadState() and setModel() end what was left at once, not only the next step(): saveState() shows none
+// of it (CpuState::inIack and faultPc)
+void stateLeft(Model model) {
+    static std::unique_ptr<unsigned char[]> blocks(new unsigned char[BLOCK_SIZE]);
+    const int g = group(model);
+    const Model other = model != Model::M68000 ? Model::M68000 : Model::M68010;
+    for (const Program& p : programs()) {
+        if (!(p.models & (g == 6 ? M6 : 1u << g)) || ((p.flags & TABLES_ON) && !paged(model))) continue;
+        for (int way : {(int)STEP, (int)RUN_BLOCKS_STEP}) {
+            if (way == RUN_BLOCKS_STEP && g != 3) continue;
+            for (int then = 0; then < 3; then++) {
+                bool left = true;
+                for (unsigned at = 1; left && at < 400; at++) {
+                    const Case c = {model, &p, way, OPERAND, false, at};
+                    std::unique_ptr<Rig> rig(new Rig);
+                    if (!rig->start(c, blocks.get())) return failure(c, "the program cannot start");
+                    rig->mem.leaveAt = at;
+                    rig->mem.counting = true;
+                    left = rig->leaves(c);
+                    rig->mem.counting = false;
+                    m68k::Registers r;
+                    rig->cpu.getRegisters(r);
+                    if (then == 0) rig->cpu.setRegisters(r);
+                    else if (then == 1 && !rig->cpu.loadState(rig->state)) failure(c, "loadState() refused");
+                    else if (then == 2 && !rig->cpu.setModel(other)) break; // (not in this build)
+                    m68k::CpuState s;
+                    rig->cpu.saveState(s);
+                    static const char* const names[] = {"setRegisters()", "loadState()", "setModel()"};
+                    if (s.inIack) failure(c, names[then], 1);
+                    if (then < 2 && s.faultPc != rig->state.faultPc) failure(c, names[then], s.faultPc);
+                    runs++;
+                }
+            }
+        }
+    }
+}
+
+// A buffered write of the 68060 that has failed, whose access error was to come after the instruction: it does not come
+// after the CPU was another model for a step
+void writeLeft(Model model) {
+    if (!m68k::Cpu::modelAvailable(Model::M68020)) return;
+    // MOVEM.L D0-D3,$2404
+    const Program p = {"a failed write, then two changes of model", M6, ERRORS | STORE_BUFFER, {0x48f9, 0x000f, 0, 0x2404}};
+    for (unsigned at = 1; at < 60; at++) {
+        const Case c = {model, &p, STEP, OPERAND, false, at};
+        std::unique_ptr<Rig> rig(new Rig);
+        if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+        rig->mem.leaveAt = at;
+        rig->mem.counting = true;
+        const bool left = rig->leaves(c);
+        rig->mem.counting = false;
+        if (!left) return;
+        rig->mem.flags = 0; // no more bus errors
+        for (uint32_t a = CODE; a < DATA; a += 2) rig->mem.put(a, 2, 0x4e71);
+        rig->mem.put(handler(2), 2, 0x4e71); // not RTE: the exception shows in the PC and SSP
+        if (!rig->cpu.setModel(Model::M68020)) return failure(c, "setModel()");
+        (void)rig->cpu.step();
+        m68k::Registers r;
+        rig->cpu.getRegisters(r);
+        if (r.pc < CODE || r.pc >= SUB) continue; // in a handler (an RTE that was left: its frame is not one of the 68020)
+        const uint32_t ssp = r.ssp;
+        if (!rig->cpu.setModel(model)) return failure(c, "setModel()");
+        for (int i = 0; i < 4; i++) (void)rig->cpu.step();
+        rig->cpu.getRegisters(r);
+        if (r.ssp != ssp || r.pc < CODE || r.pc >= DATA) failure(c, "an exception", r.pc);
+        runs++;
+    }
+}
+
 // LOCK of the 68060. With LE in the BUSCR the next write ends it, whatever was left in it. Without, it stays until L is
 // cleared, and TAS changes nothing; after L is cleared, TAS has its own lock
 void lockLeft(Model model, bool le) {
@@ -946,7 +1015,8 @@ int main(int argc, char** argv) {
         const Model model = (Model)n;
         if (!m68k::Cpu::modelAvailable(model) || !arg(1, modelName(model))) continue;
         const int g = group(model);
-        if (argc == 1) requestLeft(model);
+        if (argc == 1) requestLeft(model), stateLeft(model);
+        if (g == 6 && argc == 1) writeLeft(model);
         if (g >= 1 && g <= 3 && argc == 1) repeated(model);
         if (g >= 2 && argc == 1) lockEnds(model);
         if ((g == 2 || g == 3) && argc == 1) traceLeft(model);

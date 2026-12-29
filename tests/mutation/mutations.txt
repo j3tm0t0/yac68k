@@ -6919,7 +6919,7 @@
 - inIack_ = false;
 - if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
 + if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
-@ m68060/access_error_test
+@ leave_callback_test
 
 [MC68060 access error: the second part of a write has the cache mode of the first]
 - if (rest) writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[1]);
@@ -6932,8 +6932,8 @@
 @ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after setRegisters()]
+= equivalent: the next step(), run() or reset() drops it (Core::leftUnit()), and until then nothing looks at it
 - if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
-@ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after loadState()]
 - writeFaults_ = 0;
@@ -7528,15 +7528,15 @@
 - inIack_ = false;
 - inWalk_ = walkLocked_ = inFill_ = false;
 + inWalk_ = walkLocked_ = inFill_ = false;
-@ m68060/access_error_test
+@ leave_callback_test
 
 [MC68060 access error: after setModel() a bus error goes back to a write that has ended]
 - c->inIack_ = false;
-@ m68060/access_error_test
+@ leave_callback_test
 
 [MC68060 access error: a lost write stays pending after setModel()]
 - c->writeFaults_ = 0;
-@ m68060/access_error_test
+@ leave_callback_test
 
 [MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, fast);
@@ -8883,10 +8883,10 @@
 @ m68020/fault_sweep_test
 
 [68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
+= equivalent: the next step(), run() or reset() ends it (Core::enter(), leftUnit()), and until then nothing looks at it
 - clearRerun();
 - forgetXlat();
 + forgetXlat();
-@ m68020/fault_test
 
 [68020 faults: a run by RTE that a callback has left goes on after loadState()]
 - clearRerun();
@@ -10493,10 +10493,10 @@
 + c->t020_.counting = false;
 = equivalent: only slower: no later instruction looks at these bits, and the words would go into the cache once more
 
-[68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
+[68030 blocks: after setRegisters() a direct call that a callback has left with longjmp() still counts]
 - if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr;
 + if (blocks_) blocks_->slow = nullptr;
-@ m68030/blocks_test
+@ leave_callback_test
 
 [68030: a misaligned operand in the data cache takes no clock for the second look-up]
 - twoHits030(hits);
