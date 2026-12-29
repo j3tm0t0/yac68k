@@ -242,8 +242,8 @@ int main() {
         }
         for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, memories[1], (Way)way, 0);
     }
-    // Limited by the CPU's part of the dialog, which has no row in the manual (README): 2 clocks for each bus cycle.
-    // UM81: 21, less what overlaps. The FPU hides 4 of the 6 clocks of the DBRA
+    // The core: the 10 clocks of the FPU after its first response (docs/fpu.md). UM81: 21, less what overlaps. The FPU
+    // hides 4 of the 6 clocks of the DBRA
     const Sequence move = {"FMOVE.X FP0,FP1", {0xf200, 0x0080}, 18, 10, 0};
     for (int way = STEP; way <= WITH_BLOCKS; way++) check(move, memories[1], (Way)way, 2);
     printf("%s: m68030 measured_clocks_test (%d runs, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);
