@@ -1070,7 +1070,7 @@ template <int MODEL> bool Core<MODEL>::copMultiple(uint16_t w) {
                 copDone();
             }
         } else {
-            const int skipped = copSkip_, steps = 2 * (len / 4) + (len % 4 == 0 ? 0 : len % 4 == 3 ? 3 : 2);
+            const int skipped = copSkip_, steps = 2 * ((len + 3) / 4); // (len is even)
             copMove(addr + (uint32_t)(k * len), len, toMem, pcRel);
             if (skipped < steps) copPass(toMem ? 7 : 13);
         }

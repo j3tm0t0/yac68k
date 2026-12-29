@@ -754,6 +754,8 @@ typename Core<MODEL>::Parts030 Core<MODEL>::withEa030(uint16_t op, uint16_t code
     return s;
 }
 
+static constexpr uint64_t response030 = C030(5, 5, 0, 0, 0, 0, 0, 0); // a read of the response CIR
+
 // The time of the instruction op from the tables: its parts, s.op 0 for none
 template <int MODEL> YAC68K_NOINLINE typename Core<MODEL>::Parts030 Core<MODEL>::rowTime030(uint16_t op) {
     const Timing020& t = t020_;
@@ -813,7 +815,7 @@ template <int MODEL> YAC68K_NOINLINE typename Core<MODEL>::Parts030 Core<MODEL>:
         uint64_t v = 0;
         for (int i = 0; i < t.n; i++) v = v ? seq030(v, instr030[R30_RTE_THROWAWAY]) : instr030[R30_RTE_THROWAWAY];
         s.op = v ? seq030(v, instr030[rows[t.var]]) : instr030[rows[t.var]];
-        if (t.var == 9 && t.exc < 0) s.op -= C030(5, 5, 0, 0, 0, 0, 0, 0); // as on the 68020: the read of the response CIR
+        if (t.var == 9 && t.exc < 0) s.op -= response030; // as on the 68020: the read of the response CIR
         return s;
     }
     case S30_MOVEC: s.op = instr030[t.var ? R30_MOVEC_RN_CR_B : R30_MOVEC_RN_CR_A]; return s;
@@ -854,11 +856,10 @@ template <int MODEL> void Core<MODEL>::copEnd(int clocks, int more, int prefetch
 }
 
 // The time of the operation word's effective address in UM81 Table 8-1, cache case, without the read of a memory
-// indirect mode, which has its bus cycle. (d16,An) and (d16,PC) in the full format: (d16,B)
+// indirect mode, which has its bus cycle; not for Dn and An. (d16,An) and (d16,PC) in the full format: (d16,B)
 template <int MODEL> int Core<MODEL>::copEaTime() {
     static const uint8_t memoryIndirect[3][3] = {{8, 8, 10}, {10, 10, 12}, {16, 16, 18}}; // by the two displacements
     const int mode = (copOp_ >> 3) & 7, reg = copOp_ & 7;
-    if (mode < 2) return 0;
     if (mode != 6 && !(mode == 7 && reg == 3)) return mode == 3 || mode == 4 ? 6 : mode == 7 && reg == 1 ? 4 : 2;
     const int k = t020_.ixKind[0];
     t020_.ixCount = 0; // a second primitive may evaluate the address again, with other extension words

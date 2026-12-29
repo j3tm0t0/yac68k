@@ -196,6 +196,7 @@ const std::vector<Case>& cases() {
         {"pre-instruction exception", {0xf200, 0}, {0x1c30}, START + 22, {}, -1, 0, 2},
         {"mid-instruction exception", {0xf200, 0}, {0x1d30}, START + 32, {}, -1, 0, 2},
         {"mid-instruction exception, vector 13", {0xf200, 0}, {0x1d0d}, START + 32, {}, -1, 0, 2},
+        {"pre-instruction exception, vector 13", {0xf200, 0}, {0x1c0d}, START + 22, {}, -1, 0, 2},
         {"pre-instruction exception, vector 14", {0xf200, 0}, {0x1c0e}, START + 22, {}, -1, 0, 2},
         {"protocol violation", {0xf200, 0}, {0x0000}, START + 32, {}, -1, 0, 2},
         {"FRESTORE, format error", {0xf350}, {0x0200}, 18 + 2 + 24, {}, -1, 0, 2},

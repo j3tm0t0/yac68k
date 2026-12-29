@@ -531,6 +531,8 @@ static const uint8_t moveDst020[64] = {0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5
                                        0, 1, 2, 3, 4, 5, NO, NO, 0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6,
                                        0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6};
 
+static constexpr uint64_t response020 = T020(5, 5, 5, 0, 0, 0); // a read of the response CIR
+
 // The time of the instruction op from the tables, with its effective addresses: the sum of the cells, or UNKNOWN_T
 template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::rowTime020(uint16_t op) {
     const uint16_t code = timeRows_[index_[op]];
@@ -662,7 +664,7 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
             if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);
             // (the read of the response CIR that follows is in this row: UM81 Table 8-24. It has its own time here)
-            if (t.var == 9 && t.exc < 0) s.t -= T020(5, 5, 5, 0, 0, 0);
+            if (t.var == 9 && t.exc < 0) s.t -= response020;
             row = rows[t.var];
             break;
         }

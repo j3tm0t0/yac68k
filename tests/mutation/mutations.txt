@@ -10839,11 +10839,11 @@
 @ m68020/coprocessor_clocks_test
 
 [68020: RTE of frame $9 counts the read of the response twice]
-- if (t.var == 9 && t.exc < 0) s.t -= T020(5, 5, 5, 0, 0, 0);
+- if (t.var == 9 && t.exc < 0) s.t -= response020;
 @ m68020/timing_test
 
 [68030: RTE of frame $9 counts the read of the response twice]
-- if (t.var == 9 && t.exc < 0) s.op -= C030(5, 5, 0, 0, 0, 0, 0, 0);
+- if (t.var == 9 && t.exc < 0) s.op -= response030;
 @ m68030/timing_test
 
 [Clocks of a coprocessor instruction: cpSAVE has no time for the effective address]

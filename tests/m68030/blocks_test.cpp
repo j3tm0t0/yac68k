@@ -1538,6 +1538,23 @@ void pushIntoTarget() {
         return;
     }
 }
+// MOVEC from each control register that a block reads, in a loop
+void controlRegisters() {
+    twoMachines(1);
+    m68k::Registers g[2];
+    for (int k = 0; k < 2; k++) {
+        Machine& m = machines[k];
+        Words c = {m, CODE};
+        c.w(0x7005).w(0x4e7b).w(0x0001).w(0x7001).w(0x4e7b).w(0x0000); // moveq #5,d0; movec d0,dfc; moveq #1,d0; .. sfc
+        c.w(0x4e7a).w(0x2001).w(0x4e7a).w(0x3000).w(0x4e7a).w(0x4002); // movec dfc,d2; sfc,d3; cacr,d4
+        c.w(0x4e7a).w(0x5801).w(0x4e7a).w(0x6802).w(0x4ef8).w(CODE & 0xffff); // vbr,d5; caar,d6; jmp
+        enter(m, CODE);
+        for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(50 + 7 * i)), m.seen();
+        m.cpu->getRegisters(g[k]);
+        need("MOVEC from DFC and SFC", g[k].d[2] == 5 && g[k].d[3] == 1);
+    }
+    need("MOVEC from the control registers: the same with the memory", machines[0].hash == machines[1].hash);
+}
 void interface() {
     Machine& m = machines[0];
     m.fresh(nullptr, 0);
@@ -1582,7 +1599,7 @@ int main(int argc, char** argv) {
     if (argc <= 1)
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
-            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
+            trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(), controlRegisters(),
             leaveCall();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
