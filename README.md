@@ -2427,7 +2427,7 @@ A Bus callback can also leave the call that it is in (`step()`, `run()`, `reset(
 - To go on from a defined state, call `reset()`, or load one that was saved before the call that was left: `loadState()`,
   with the functions for the caches, the MMU and the FPU if the model has them. `setRegisters()` sets the registers only.
 - `endRun()` between leaving `run()` and the next `run()` is not ignored: `step()` then executes nothing until
-  that `run()`. `reset()` ends that state too.
+  that `run()`, one with `cycles` > 0. `reset()` ends that state too.
 
 A C++ exception does the same if it can pass the functions of the library. The library is built without exceptions, so
 that depends on the compiler: it works where there are unwind tables for such code too, by default on Windows (64 bits) and
