@@ -2479,11 +2479,12 @@ void testDoubleFaults() {
 void testAfterDoubleFault() {
     fill();
     title = "after a double fault: a write, then the frame";
-    // MOVE.L D1,(A0); MOVE.L (A1),(A0); MOVEM.L D0-D3,(A0); MOVE16 (A1)+,(A0)+; BFINS D1,(A0){4:32}; UNPK D1,(A0)-; TAS (A0)
+    // MOVE.L D1,(A0); MOVE.L (A1),(A0); MOVEM.L D0-D3,(A0); MOVE16 (A1)+,(A0)+; BFINS D1,(A0){4:32};
+    // UNPK -(A1),-(A0),#0; TAS (A0)
     const uint16_t kWrites[][3] = {{0x2081, NOP, NOP}, {0x2091, NOP, NOP}, {0x48d0, 0x000f, NOP}, {0xf621, 0x8000, NOP},
-                                   {0xefd0, 0x1100, NOP}, {0x8181, 0, NOP}, {0x4ad0, NOP, NOP}};
-    int halted = 0;
-    for (const uint16_t(&w)[3] : kWrites)
+                                   {0xefd0, 0x1100, NOP}, {0x8189, 0, NOP}, {0x4ad0, NOP, NOP}};
+    for (const uint16_t(&w)[3] : kWrites) {
+        int halted = 0;
         for (int user = 0; user < 2; user++)
             for (int at = 0; at < 6; at++) {
                 sr0 = user ? 0 : 0x2700;
@@ -2518,7 +2519,8 @@ void testAfterDoubleFault() {
                 check("data calls", (unsigned)(mem.count - count), 0);
                 mem.undo();
             }
-    expect("no double faults", halted >= 28);
+        expect("no double fault in user or supervisor mode", halted >= 2);
+    }
     sr0 = 0x2700;
     nWords = 1;
 }
