@@ -10640,6 +10640,6 @@
 
 [Leaving a callback: a coprocessor's trace is still to come]
 - if (HAS_COP) copTraceTake_ = false;
-- if (MODEL >= 4 && writeFaults_) {
-+ if (MODEL >= 4 && writeFaults_) {
+- if (MODEL == 6) lockHeld060_ = false;
++ if (MODEL == 6) lockHeld060_ = false;
 @ leave_callback_test
