@@ -110,7 +110,7 @@ for each platform in the job summary. In one run (CI machines, so only a rough c
 
 ## Size and speed of the models
 
-The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, of version 1.3.0. For each model
+The speed measurements use Apple Clang 21 on macOS arm64, CMake Release, of version 1.4.0. For each model
 and mode we counted the host instructions retired for 100 million emulated cycles with
 `/usr/bin/time -l ./yac68k_bench fixed MODE 100 MODEL`. This includes startup. Small differences of a few tenths
 of a percent can depend on the build and the run. Elapsed time also depends on the host and its load.
@@ -119,6 +119,24 @@ of a percent can depend on the build and the run. Elapsed time also depends on t
 ([Tests](testing.md)). A negative percentage means fewer host instructions for the same work. Compare fixed
 cycle counts only when the emulated cycles per instruction (cpi) agree. The suffix `c` enables caches, `m` enables
 the MMU with 4 KB pages and `cm` enables both.
+
+### 1.4.0 against 1.3.0
+
+Both builds include all models, and the mixed loop takes the same number of emulated cycles per instruction in both. With
+memory for decoded instructions ([Speed of the 68030](../README.md#speed-of-the-68030)) `run()` of the 68030 goes through
+blocks of instructions in fast pages. The loop fits in this memory; a program that does not gains less. Through the Bus and
+with the MMU the 68030 cannot use the memory, and it costs a little there. The other models change by at most 1.1%.
+
+| Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | ---: | ---: | ---: |
+| 68030, without block memory | -0.1% | -0.1% | 0.0% |
+| 68030, with block memory | +2.9% | -81.1% | -0.1% |
+| 68030c, without block memory | -1.0% | -11.5% | -9.2% |
+| 68030c, with block memory | +1.9% | -79.2% | -9.3% |
+| 68030m, without block memory | +2.0% | -0.2% | -0.1% |
+| 68030m, with block memory | +3.4% | +2.5% | +0.5% |
+| 68030cm, without block memory | -1.5% | -1.6% | -1.3% |
+| 68030cm, with block memory | +0.8% | +0.9% | -1.3% |
 
 ### 1.3.0 against 1.2.1
 

@@ -471,8 +471,8 @@ cd build && ctest
   `68020c`, `68030c`, `68040c` and `68060c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm`,
   `68040cm` and `68060cm` both. `68060cs` and `68060cms` have the store buffer, the branch cache and superscalar
   dispatch on too. Do not compare the forms of one model with each other by `fixed`: their cycles per
-  instruction differ. The 68060 gets 2 Mbytes for decoded instructions (`setBlockMemory()`), and none with `NO_BLOCKS=1` in
-  the environment.
+  instruction differ. The 68030 and the 68060 get 2 Mbytes for decoded instructions (`setBlockMemory()`), and none with
+  `NO_BLOCKS=1` in the environment.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
