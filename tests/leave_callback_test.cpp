@@ -859,6 +859,30 @@ void requestLeft(Model model) {
     }
 }
 
+// The same for a reset() that the busLock(false) of the 68060's LOCK leaves. (What was wrong shows only in a build with
+// YAC68K_CHECK_ATTENTION)
+void resetLeft(Model model) {
+    const Program lock = {"BUSCR, reset()", M6, 0, {0x4e7b, 0x5008, 0x2010, 0x2280}}; // as "BUSCR"
+    const Case c = {model, &lock, RUN, OPERAND, false, 0};
+    std::unique_ptr<Rig> rig(new Rig);
+    if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+    rig->mem.leaveLocked = true;
+    if (!setjmp(rig->mem.out)) (void)rig->cpu.run(1500);
+    rig->mem.leaveLocked = false;
+    if (!rig->mem.locked) return failure(c, "the bus is not locked");
+    rig->cpu.endRun();
+    rig->mem.calls = 0;
+    rig->mem.leaveAt = 1; // busLock(false)
+    rig->mem.counting = true;
+    if (!setjmp(rig->mem.out)) rig->cpu.reset();
+    if (rig->mem.counting || rig->mem.locked) return failure(c, "reset() was not left there");
+    (void)rig->cpu.step();
+    rig->cpu.reset();
+    (void)rig->cpu.step(); // MOVEQ #1,D7
+    if (rig->cpu.pc() != CODE + 2) failure(c, "step() after another reset()", rig->cpu.pc());
+    runs++;
+}
+
 // LOCK of the 68060. With LE in the BUSCR the next write ends it, whatever was left in it. Without, it stays until L is
 // cleared, and TAS changes nothing; after L is cleared, TAS has its own lock
 void lockLeft(Model model, bool le) {
@@ -927,6 +951,7 @@ int main(int argc, char** argv) {
         if (g >= 2 && argc == 1) lockEnds(model);
         if ((g == 2 || g == 3) && argc == 1) traceLeft(model);
         if (g >= 4 && argc == 1 && paged(model)) searchLeft(model);
+        if (g == 6 && argc == 1) resetLeft(model);
         if (g == 6 && argc == 1) lockLeft(model, true), lockLeft(model, false);
         for (const Program& p : programs()) {
             if (!(p.models & (g == 6 ? M6 : 1u << g)) || !arg(2, p.name)) continue;
