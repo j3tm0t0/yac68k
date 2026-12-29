@@ -1200,8 +1200,8 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
-// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030. The old memory is
-// read once more if a callback has left run() with longjmp(): it is the Cpu's until this returns
+// size: the bytes from the aligned start on. Nothing else is written before the first run() of a 68030. endCall() reads and
+// writes the old memory: it is the Cpu's until this returns
 bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     endCall();
     blocks_ = nullptr;

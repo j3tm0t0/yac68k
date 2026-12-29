@@ -1357,7 +1357,8 @@ public:
     // Memory for decoded instructions, which make the 68030 and 68EC030 several times as fast (README, "Speed of the
     // 68030"); what they do is the same with it, to the clock. size: at least MIN_BLOCK_MEMORY bytes, better 1 Mbyte
     // for a small program and 4 Mbytes for a large one (7 to 15 times the size of the code that runs often); any
-    // address. The memory is this CPU's until this is called again, with nullptr to go on without. In any build and on
+    // address. The memory is this CPU's until this is called again, with nullptr to go on without. That call still reads
+    // and writes the old memory: free it after the call, not before. In any build and on
     // any model, but only the two use it (the 68060 has its own: M68060Unit::setBlockMemory()); it stays set across
     // setModel(), loadState() and reset(). Not from a Bus callback. False if size is too small: then it has none.
     // run() can take more stack with it, at most about 64 KB in 64-bit builds and 8 KB in 32-bit ones; about 1 KB in
