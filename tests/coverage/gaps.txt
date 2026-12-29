@@ -40,7 +40,11 @@ all src/m68060_blocks.inc never-true@017 1 if (++serial_ == 1u << 24) full_ = tr
 # Blocks::onward(): the table of what comes before an instruction gets full in Blocks::number() while a block is made or in
 # run(); that it is full just here, after an instruction that waited, takes a chance that no program of the tests had. The
 # other half of the condition is covered.
-all src/m68060_blocks.inc never-true@013 1 if (b->full_ || cyc >= end) return;
+all src/m68060_blocks.inc never-true@013 1 if (b->full_ || cyc >= end || deep(b)) return;
+
+# Blocks::deep(): always false with clang::musttail, as Blocks030::deep() below.
+all src/m68060_blocks.inc never-true@039 1 if (b->full_ || cyc >= end || deep(b)) return;
+all src/m68060_blocks.inc never-true@macro:29:28 1 if (YAC68K_UNLIKELY(deep(b))) B6_TAIL atEnd(B6_PASS);
 
 # Blocks::find(): the place in found_ comes from a hash with cfg in it, so a block of another cfg for the same pc and past
 # is at another place, but for a rare collision. The rest of the condition is covered.

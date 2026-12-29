@@ -177,6 +177,42 @@ bool runProgram(bool useRun) {
     return check(cpu, "step", kStepCycles);
 }
 
+#if defined(YAC68K_WITH_68030) || defined(YAC68K_WITH_68060)
+// run(), and the stack that it takes, filled with a pattern before. ~0 if it takes all that is filled, or more
+const uint32_t kBlockStack = 8 * 1024; // bytes more with memory for decoded instructions than without, as in the README
+__attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu, int64_t clocks) {
+    volatile uint32_t* top;
+    __asm__ volatile("mov %0, sp" : "=r"(top));
+    volatile uint32_t* p = top - 2 * kBlockStack / 4;
+    while (p < top) *p++ = 0x5ac3a53c;
+    cpu.run(clocks);
+    p = top - 2 * kBlockStack / 4;
+    while (p < top && *p == 0x5ac3a53c) p++;
+    const uint32_t used = (uint32_t)(top - p) * 4;
+    return used < 2 * kBlockStack ? used : ~0u;
+}
+// The results of checkBlocks030() and checkBlocks060()
+bool sameEnd(const m68k::Cpu& with, const m68k::Cpu& without) {
+    m68k::Registers a, b;
+    with.getRegisters(a);
+    without.getRegisters(b);
+    bool ok = with.cycles() == without.cycles() && a.pc == b.pc && a.sr == b.sr && a.ssp == b.ssp;
+    for (int i = 0; i < 8; i++) ok = ok && a.d[i] == b.d[i];
+    for (int i = 0; i < 7; i++) ok = ok && a.a[i] == b.a[i];
+    return ok;
+}
+void putBlocks(const char* model, bool ok, const uint32_t* stack, uint32_t most) {
+    semihostPuts(model);
+    semihostPuts(ok ? " blocks ok, stack " : " blocks FAILED, stack ");
+    putDec(stack[0]);
+    semihostPuts(" bytes, without them ");
+    putDec(stack[1]);
+    semihostPuts(", at most more ");
+    putDec(most);
+    semihostPuts("\n");
+}
+#endif
+
 #ifdef YAC68K_WITH_68030
 // The program on an MC68030 with the MMU (each page maps to itself) and both caches on: once without interruption, and
 // once saved after every step and loaded into another Cpu. The clocks and registers have to be the same at the end
@@ -233,18 +269,7 @@ bool check030() {
 }
 
 // A long run() with memory for decoded instructions (Cpu::setBlockMemory()) and one without: the same registers and
-// clocks. Also the stack that the first takes, filled with a pattern before
-const uint32_t kBlockStack = 8 * 1024; // bytes more than without, as in the README
-__attribute__((noinline)) uint32_t runDeep(m68k::Cpu& cpu, int64_t clocks) {
-    volatile uint32_t* top;
-    __asm__ volatile("mov %0, sp" : "=r"(top));
-    volatile uint32_t* p = top - 2 * kBlockStack / 4;
-    while (p < top) *p++ = 0x5ac3a53c;
-    cpu.run(clocks);
-    p = top - 2 * kBlockStack / 4;
-    while (p < top && *p == 0x5ac3a53c) p++;
-    return (uint32_t)(top - p) * 4;
-}
+// clocks. Also the stack that the first takes
 bool checkBlocks030() {
     static const uint16_t kLoop[] = {
         0x41f8, 0x4000, 0x43f8, 0x5000, 0x72ff, // lea $4000,a0; lea $5000,a1; moveq #-1,d1
@@ -327,23 +352,14 @@ bool checkBlocks030() {
             if (n > 4) cpu.setCycles(1000); // (no blocks in the first 256)
             stack[i] = runDeep(cpu, bus >= 0 ? 200000 : n > 4 ? 1500 : 1000000);
         }
-        m68k::Registers a, b;
+        m68k::Registers a;
         with.getRegisters(a);
-        without.getRegisters(b);
-        ok = ok && with.cycles() == without.cycles() && a.pc == b.pc && a.sr == b.sr && (n > 1 || a.d[0] > 1000) &&
-             memory[4096] != 0 && (bus < 0 || (a.d[7] == (uint32_t)n && a.d[0] > 200));
-        for (int i = 0; i < 8; i++) ok = ok && a.d[i] == b.d[i];
-        for (int i = 0; i < 7; i++) ok = ok && a.a[i] == b.a[i];
-        ok = ok && a.ssp == b.ssp;
-        if (stack[0] > stack[1] + most) most = stack[0] - stack[1];
+        ok = ok && sameEnd(with, without) && (n > 1 || a.d[0] > 1000) && memory[4096] != 0 &&
+             (bus < 0 || (a.d[7] == (uint32_t)n && a.d[0] > 200));
+        ok = ok && stack[1] != ~0u;
+        if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         if (ok && n > 4 && n < 36) continue;
-        semihostPuts(ok ? "68030 blocks ok, stack " : "68030 blocks FAILED, stack ");
-        putDec(stack[0]);
-        semihostPuts(" bytes, without them ");
-        putDec(stack[1]);
-        semihostPuts(", at most more ");
-        putDec(most);
-        semihostPuts("\n");
+        putBlocks("68030", ok, stack, most);
     }
     return ok && most <= kBlockStack;
 }
@@ -450,8 +466,128 @@ bool runLc060() {
     semihostPuts(ok ? "68LC060 ok\n" : "68LC060 FAILED\n");
     return ok;
 }
+
+// As checkBlocks030(), with the memory of the unit (M68060Unit::setBlockMemory()) and the caches on. Only here all of the
+// stack is seen, also in loops that never call the Bus
+enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 0x20, NO_CACHE = 0x60 };
+struct Loop060 {
+    uint16_t words[15]; // repeated `times` times, then BRA back to the start
+    uint8_t count;
+    uint8_t times;
+    uint8_t mode; // of the data: NO_CACHE: each access is one to memory, in a fast page or at $104000 through the Bus
+};
+// The code in the instruction cache is that of the memory, not that of the loop before
+bool ownCode(const m68k::Cpu& cpu) {
+    static m68k::Cache060State s;
+    if (!cpu.saveCache060State(s)) return false;
+    int lines = 0;
+    for (uint32_t i = 0; i < 512; i++) {
+        const uint32_t a = (s.inst.tag[i] & ~0x3ffu) | (i / 4 % 128) << 4;
+        if (!(s.inst.tag[i] & 1) || a < 0x1000 || a >= 0x3000) continue;
+        for (uint32_t k = 0; k < 4; k++)
+            if (s.inst.data[i][k] != peek32(a + 4 * k)) return false;
+        lines++;
+    }
+    return lines > 0;
+}
+bool checkBlocks060() {
+    // A0: $4000. A1: $104000, which calls the Bus. A2: $5002
+    static const Loop060 kLoops[] = {
+        {{0x5280, 0xd480}, 2, 20, COPYBACK},         // addq.l #1,d0; add.l d0,d2
+        {{0x2210, 0x2401}, 2, 20, COPYBACK},         // move.l (a0),d1; move.l d1,d2
+        {{0x2080, 0x2401}, 2, 20, COPYBACK},         // move.l d0,(a0); move.l d1,d2
+        {{0xd190, 0x4a90}, 2, 20, COPYBACK},         // add.l d0,(a0); tst.l (a0)
+        {{0xc300}, 1, 40, COPYBACK},                 // abcd d0,d1: through the core
+        {{0x5281, 0xc300}, 2, 20, COPYBACK},         // addq.l #1,d1; abcd d0,d1
+        {{0x2211, 0x2401}, 2, 20, NO_CACHE},         // move.l (a1),d1; move.l d1,d2
+        {{0x4a11}, 1, 40, NO_CACHE},                 // tst.b (a1)
+        {{0x4a51, 0x4a50}, 2, 20, NO_CACHE},         // tst.w (a1); tst.w (a0)
+        {{0x0811, 0x0003}, 2, 20, NO_CACHE},         // btst #3,(a1)
+        {{0xd291, 0xb291}, 2, 20, NO_CACHE},         // add.l (a1),d1; cmp.l (a1),d1
+        {{0x2280, 0x2401}, 2, 20, NO_CACHE},         // move.l d0,(a1); move.l d1,d2
+        {{0x2290, 0x2091}, 2, 20, NO_CACHE},         // move.l (a0),(a1); move.l (a1),(a0)
+        {{0xd191, 0x50d1}, 2, 20, NO_CACHE},         // add.l d0,(a1); st (a1)
+        {{0x2612, 0x2483}, 2, 20, COPYBACK},         // move.l (a2),d3; move.l d3,(a2): at 4n + 2
+        {{0x6702, 0x4e71}, 2, 20, COPYBACK},         // beq.b over the next; nop
+        {{0x6002, 0x4e71}, 2, 20, COPYBACK},         // bra.b over the next; nop
+        {{0x6100, 0x0002, 0x588f}, 3, 20, COPYBACK}, // bsr.w to the next; addq.l #4,sp
+        {{0x487a, 0x0004, 0x4e75}, 3, 20, COPYBACK}, // pea *+6; rts
+        {{0x487a, 0x0004, 0x4e75}, 3, 20, NO_CACHE}, // the same with the stack in no cache
+        {{0x5381, 0x66fc}, 2, 1, COPYBACK},          // subq.l #1,d1; bne.b to it: a loop in one block
+        {{0x51c9, 0xfffe}, 2, 1, COPYBACK},          // dbf d1 to itself
+        {{0x5381, 0x6702, 0x60fa}, 3, 1, COPYBACK},  // subq.l #1,d1; beq.b behind the next; bra.b to the subq.l
+        // move.l d0,(a0); lea 4(a4),a3; movea.l d1,a4; move.l d0,(a1): the writes wait for each other, and the LEA has
+        // another time then. So another block is found for it, and none is gone through to its end
+        {{0x2080, 0x47ec, 0x0004, 0x2841, 0x2280}, 5, 200, WRITE_THROUGH},
+        // An instruction with a large frame, move.l (a1),(a1), at the start of a block that a full stack leads to:
+        // addq.l #1,d0 and tst.l (a0) behind it; and with addq.l #4,sp before them and jsr (a4) to the start at the end
+        {{0x2291, 0x5280, 0x5280, 0x4a90, 0x4a90}, 5, 1, NO_CACHE},
+        {{0x2291, 0x4a90, 0x4a90}, 3, 2, NO_CACHE},
+        {{0x2291, 0x588f, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x4a90, 0x4a90, 0x4a90, 0x4e94},
+         15, 1, NO_CACHE},
+    };
+    static unsigned char memory[m68k::M68060Unit::MIN_BLOCK_MEMORY];
+    static m68k::M68060Unit units[2];
+    static m68k::Cpu with(&board), without(&board);
+    static m68k::Cache060State empty;
+    bool ok = with.set68060(&units[0], nullptr) && without.set68060(&units[1], nullptr);
+    ok = with.setModel(m68k::Model::M68LC060) && with.saveCache060State(empty) && ok;
+    uint32_t most = 0;
+    for (const Loop060& loop : kLoops) {
+        ok = units[0].setBlockMemory(memory, sizeof memory) && ok;
+        uint32_t stack[2] = {0, 0};
+        for (int i = 0; i < 2; i++) {
+            m68k::Cpu& cpu = i ? without : with;
+            board.cpu = &cpu;
+            load();
+            uint32_t at = 0x1000;
+            const auto w = [&at](uint32_t v) {
+                board.ram[at] = (uint8_t)(v >> 8);
+                board.ram[at + 1] = (uint8_t)v;
+                at += 2;
+            };
+            for (int n = 0; n < loop.times; n++)
+                for (int k = 0; k < loop.count; k++) w(loop.words[k]);
+            w(0x6000);
+            w(0x1000 - at);
+            ok = cpu.setModel(m68k::Model::M68LC060) && ok;
+            cpu.setFastPage(false, 0, board.ram, board.ram);
+            cpu.setFastPage(true, 0, board.ram, board.ram);
+            cpu.reset();
+            ok = cpu.loadCache060State(empty) && ok; // a reset leaves the code of the loop before in the caches
+            m68k::Mmu060Registers m = m68k::Mmu060Registers();
+            m.itt0 = 0x00ffc000;
+            m.dtt0 = 0x00ffc000 | loop.mode;
+            m68k::ControlRegisters c;
+            cpu.getControlRegisters(c);
+            c.cacr = 0xa0808000;
+            m68k::Control060Registers p;
+            cpu.getControl060Registers(p);
+            p.pcr |= 1;
+            ok = cpu.setMmu060Registers(m) && cpu.setControlRegisters(c) && cpu.setControl060Registers(p) && ok;
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            r.a[0] = 0x4000;
+            r.a[1] = 0x104000;
+            r.a[2] = 0x5002;
+            r.a[4] = 0x1000;
+            cpu.setRegisters(r);
+            stack[i] = runDeep(cpu, 200000);
+        }
+        m68k::Registers a;
+        with.getRegisters(a);
+        ok = ok && !with.halted() && sameEnd(with, without) && a.pc >= 0x1000 && a.pc < 0x3000 && ownCode(with);
+        ok = ok && stack[1] != ~0u;
+        if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
+        putBlocks("68060", ok, stack, most);
+    }
+    // Less than the README allows, and little more than it takes (4.6 KB with GCC 16 and -O1): so a check of the stack that
+    // is missing in the blocks shows
+    return ok && most <= 4800;
+}
 #else
 bool runLc060() { return true; }
+bool checkBlocks060() { return true; }
 #endif
 
 } // namespace
@@ -464,6 +600,7 @@ int testMain() {
     ok = checkBlocks030() && ok;
     ok = runLc040() && ok;
     ok = runLc060() && ok;
+    ok = checkBlocks060() && ok;
     ok = checkFpu() && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;

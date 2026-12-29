@@ -15,6 +15,11 @@ the changes listed under "Unreleased".
   bytes in such a page runs 35 to 54% faster. Built with GCC, a DBcc loop in fast pages runs
   26% faster in long runs with the caches off and 31% with both on: branches inside a block no longer use more and more of
   the stack (#345).
+- 68060 with `M68060Unit::setBlockMemory()`: the stack that `run()` takes has a limit, about 64 KB more than without that
+  memory in 64-bit builds and 8 KB in 32-bit ones, with any optimization. Before, it depended on the compiler and its
+  options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Optimized builds with GCC can take
+  more than before, about 44 KB on 64-bit ARM. Builds with Clang on x86-64 and 64-bit ARM are the same as before
+  ([README](README.md#speed-of-the-68060), #341).
 
 ## 1.4.0 (2026-12-29)
 
