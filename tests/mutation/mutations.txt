@@ -10520,3 +10520,27 @@
 - if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr;
 + if (blocks_) blocks_->slow = nullptr;
 @ m68030/blocks_test
+
+[68030: a misaligned operand in the data cache takes no clock for the second look-up]
+- if ((uint8_t)(t020_.hits030 - hits) == 2) cycles_ += 1;
+@ m68030/measured_clocks_test
+
+[68030: a misaligned operand takes that clock also if one of its two long words misses]
+- if ((uint8_t)(t020_.hits030 - hits) == 2) cycles_ += 1;
++ if ((uint8_t)(t020_.hits030 - hits) >= 1) cycles_ += 1;
+@ m68030/blocks_test
+
+[68030 blocks: a misaligned operand in the data cache takes no clock for the second look-up]
+- t.more = t.w2 + (t.bus == 1 ? 0 : t.bus ? 2 : 1);
++ t.more = t.w2 + (t.bus == 1 ? 0 : t.bus ? 2 : 0);
+@ m68030/measured_clocks_test
+
+[68030 blocks: MOVEM.L from a misaligned address in the data cache takes no clock for the second look-ups]
+- + !t.bus; bus += t.bus;
++ ; bus += t.bus;
+@ m68030/measured_clocks_test
+
+[68030 blocks: RTE with a misaligned stack in the data cache takes no clock for the second look-ups]
+- return t.w + t.w2 + !t.bus;
++ return t.w + t.w2;
+@ m68030/blocks_test

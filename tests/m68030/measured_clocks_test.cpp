@@ -205,15 +205,20 @@ int main() {
         // The rows are maxima (11-41), and the core takes them
         {"MULU.W D1,D2", {0xc4c1}, 26, 28, 28},
         {"MULU.L D1,D2", {0x4c01, 0x2002}, 44, 46, 2 + 44},
-        // A misaligned operand in the data cache: two entries (6-6), no bus cycle, no time in the manual. The core is
-        // one clock too fast (#353), in one line and over the end of one
-        {"MOVE.L (2,A0),D1, a hit", {0x2228, 2}, 6, 5, 0},
-        {"MOVE.L (14,A0),D1, two lines, a hit", {0x2228, 14}, 6, 5, 0},
-        // (An) was not measured with such an address
-        {"MOVE.L (A0),D1, address + 1, a hit", {0x2210}, 0, 4, 0, 1},
-        {"MOVE.L (A0),D1, address + 2, a hit", {0x2210}, 0, 4, 0, 2},
-        {"MOVE.L (A0),D1, address + 3, a hit", {0x2210}, 0, 4, 0, 3},
-        {"MOVE.L (A0),D1, two lines, a hit", {0x2210}, 0, 4, 0, 14},
+        // A misaligned operand in the data cache: two entries (6-6), no bus cycle, no time in the manual, in one line and
+        // over the end of one
+        {"MOVE.L (2,A0),D1, a hit", {0x2228, 2}, 6, 6, 0},
+        {"MOVE.L (14,A0),D1, two lines, a hit", {0x2228, 14}, 6, 6, 0},
+        // Not measured with such an address: the same clock more, an inference
+        {"MOVE.L (A0),D1, address + 1, a hit", {0x2210}, 0, 5, 0, 1},
+        {"MOVE.L (A0),D1, address + 2, a hit", {0x2210}, 0, 5, 0, 2},
+        {"MOVE.L (A0),D1, address + 3, a hit", {0x2210}, 0, 5, 0, 3},
+        {"MOVE.L (A0),D1, two lines, a hit", {0x2210}, 0, 5, 0, 14},
+        {"MOVE.W (A0),D1, in one long word, a hit", {0x3210}, 0, 4, 0, 1},
+        {"MOVE.W (A0),D1, in two long words, a hit", {0x3210}, 0, 5, 0, 3},
+        {"ADD.L (A0),D1, address + 2, a hit", {0xd290}, 0, 5, 0, 2},
+        {"MOVEM.L (A0),D1-D3, hits", {0x4cd0, 0x000e}, 0, 22, 2 + 8 + 4 * 3},
+        {"MOVEM.L (A0),D1-D3, address + 2, hits", {0x4cd0, 0x000e}, 0, 25, 0, 2},
         // The write of BSR is a bus cycle: its wait states count, but the head of RTS overlaps one of them. RTS reads
         // from the data cache, which the rules of 11-16 leave out
         {"BSR.B, RTS, BRA.B", {0x6102, 0x6002, 0x4e75}, 20.1, 21, 6 + 9 + 6, 0, 1},

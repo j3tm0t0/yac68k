@@ -27,7 +27,8 @@
 //      the wait states of its operand read (rules 1a, 1c), the operation's by those of its last write (3a, 3b).
 //      MOVEM: the formulas of 11-39.
 //   4. A data cycle beyond the reads and writes of the rows (a misaligned operand, a narrow port, the rest of a long
-//      word that the data cache fills) adds 2 clocks; a data cache hit makes no cycle.
+//      word that the data cache fills) adds 2 clocks; a data cache hit makes no cycle. If both parts of a misaligned
+//      operand hit, the second look-up takes 1 clock, at once: not in the manual (measured, README).
 //   5. A unit takes 0 clocks or more.
 // The bus. An asynchronous cycle (BusClass::termination 0, DSACKx) takes 3 clocks at least (UM30 7-28): 1 wait state
 // for the rules above. A synchronous one (1 or 2) takes the 2 clocks of the tables; each further cycle of a burst 1

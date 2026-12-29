@@ -1063,7 +1063,8 @@ instruction (or the processing of an interrupt or a trace) when it ends, by the 
    effective address grows by those of its operand read, the operation's tail by those of its last write. MOVEM: the
    formulas of UM30 11-39 (up to 2 wait states of each register's cycle are in the row).
 5. 2 clocks for each data bus cycle beyond the rows' reads and writes: a misaligned operand, a narrow port, the rest
-   of a long word that the data cache fills.
+   of a long word that the data cache fills. If both parts of a misaligned operand hit, 1 clock for the second look-up (not
+   in the manual, see [below](#the-68030-beside-a-real-one)).
 6. An instruction takes 0 clocks or more; `cycles()` never goes back.
 
 The bus: an asynchronous cycle (a bus class with `termination` 0, the default, DSACKx) takes at least 3 clocks (UM30
@@ -1132,17 +1133,21 @@ the instruction cache:
 | MOVE.L (d16,An),Dn, a hit | 5 | 5 | 5 |
 | MULU.W Dn,Dn | 26 | 28 | 28 at most |
 | MULU.L Dn,Dn | 44 | 46 | 46 at most |
-| MOVE.L (d16,An),Dn from a misaligned address, a hit | 6 | 5 | not given |
+| MOVE.L (d16,An),Dn from a misaligned address, a hit | 6 | 6 | not given |
 | BSR, RTS and BRA together | 20.1 | 21, and what a bus cycle has beyond 3 clocks | 21 without wait states |
 
 That a taken Bcc agrees rests on an assumption: that it skips the ADDA.L, which the measurement does not say. BRA has no
-row in section 11; its 6 is that of a taken Bcc (11-48). Where they differ, the core stays as it is:
+row in section 11; its 6 is that of a taken Bcc (11-48).
+
+The clock of a misaligned operand comes from the measurement alone, as the tables are for aligned ones (11-24). The data
+cache is asked for one of the two long words after the other (6-6), and the second time takes a clock, whether both are in
+one line or in two. Only MOVE.L (d16,An),Dn was measured. That each operand which hits twice takes that clock, a word over
+the end of a long word, every other instruction and each register of MOVEM too, is an inference from the two look-ups. If
+one of the two misses, its bus cycle counts as before, and nothing for the look-up (a choice).
+
+Where they differ, the core stays as it is:
 
 - MULU: the manual gives the longest time, which depends on the data (11-41), but not how. yac68k always takes the longest.
-- A misaligned operand: the core is one clock too fast (#353). The tables are for aligned ones (11-24). The data cache is
-  asked for one of the two long words after the other (6-6), and the second time takes a clock, whether both are in one
-  line or in two. yac68k adds none if both hit. Only MOVE.L (d16,An),Dn was measured, not (An), words, or other
-  instructions.
 - BSR writes to the memory, so the sum depends on its wait states. But 20.1 is less than the core gives with any. The
   manual leaves out what RTS gains when it reads from the data cache (11-17: "ignored for computational purposes"), which
   may be the reason.

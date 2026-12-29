@@ -21,6 +21,12 @@ the changes listed under "Unreleased".
   more than before, about 44 KB on 64-bit ARM. Builds with Clang on x86-64 and 64-bit ARM are the same as before
   ([README](README.md#speed-of-the-68060), #341).
 
+### Emulated behaviour
+
+- 68030: an operand on two long words that are both in the data cache takes 1 clock more, for the second look-up, as measured on
+  a real MC68030 with MOVE.L (d16,An),Dn. The manual gives no time for it. The same clock for other instructions, for words and
+  for each register of MOVEM is an inference ([README](README.md#the-68030-beside-a-real-one), #353).
+
 ## 1.4.0 (2026-12-29)
 
 The 68030 gets faster, most of all with memory that the program gives it, and some
