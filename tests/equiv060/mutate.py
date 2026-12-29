@@ -3,7 +3,7 @@
 
     tests/equiv060/mutate.py [--seeds 1000] [--jobs N] [--only TEXT] [TREE]
 
-TREE (this one) has to be the same as 1.2.1 for the harness, which is checked first. A table: how many seeds of 1000
+TREE (this one) has to be the same as 1.4.0 for the harness, which is checked first. A table: how many seeds of 1000
 differ, the first one, and what differed first. Exit status 1 if an error is not found or not tested (it does not fit
 the source or compile, or the base fails). BUILD=DIR as for run.sh. By hand; some seconds for each error.
 """

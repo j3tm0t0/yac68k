@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares the 68060 of a source tree with that of yac68k 1.2.1: see equiv060.cpp.
+# Compares the 68060 of a source tree with that of yac68k 1.4.0: see equiv060.cpp.
 #
 #   tests/equiv060/run.sh TREE [SEEDS] [JOBS]
 #
@@ -8,7 +8,7 @@
 # difference is shown: seed, slice, and what is not the same. 2 if something else failed, such as a build.
 #
 #   FIRST=N       the first seed (0): other seeds are other programs
-#   BASE=REV      compare with this tag or commit of the repository of this script instead of v1.2.1
+#   BASE=REV      compare with this tag or commit of the repository of this script instead of v1.4.0
 #   BUILD=DIR     where to build (build-equiv060 in the repository of this script). Not for two runs at a time
 #   CXX=...       the compiler of both; CMAKE_ARGS: more options for both, such as -DCMAKE_CXX_FLAGS=-mcpu=cortex-a76
 #   PC=1          Cpu::pc() inside the Bus calls too
@@ -42,7 +42,7 @@ for n in "$seeds" "$jobs" "$first" "$limit"; do
 done
 [ "$seeds" -ge 1 ] && [ "$jobs" -ge 1 ] && [ "$limit" -ge 1 ] && [ "$limit" -le 1000000 ] || {
     echo "SEEDS, JOBS and LIMIT (at most 1000000) have to be at least 1"; exit 2; }
-base=${BASE:-v1.2.1}
+base=${BASE:-v1.4.0}
 build=${BUILD:-$repo/build-equiv060}
 mkdir -p "$build"
 build=$(cd "$build" && pwd)

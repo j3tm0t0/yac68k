@@ -642,7 +642,7 @@ It also stops if the unchanged core does not pass the tests, if two copies of it
 
 ## Two versions of the 68060
 
-`tests/equiv060/run.sh` shows whether the 68060 of a source tree does exactly what that of 1.2.1 does, or of another
+`tests/equiv060/run.sh` shows whether the 68060 of a source tree does exactly what that of 1.4.0 does, or of another
 version (`BASE=...`): for a change that has to leave the behaviour as it is, such as one for speed. It builds the same
 program with each library and runs random programs in both: with the caches, the MMU and the FPU in many settings,
 exceptions, bus errors, interrupts, code that changes, `run()` with slices of all lengths, and saved states that go on in
@@ -669,8 +669,8 @@ of a block (any optimization), after each instruction and after one in the core 
 that is not near (`-O2`). It does not notice if `again()` or `onward()` do not look at the stack, as in 32-bit builds the
 other checks come often enough. `m68060_blocks_test` does, built with GCC and `-O1` for a 64-bit processor (not with `-O0`
 or `-O2`, and CI has no such build). `m68060_blocks_stack` is the same test with a limit of one byte, where `run()` must
-still go on. The programs of `equiv060` have the memory too, in three of four seeds, and there it is
-compared with 1.2.1, which has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
+still go on. The programs of `equiv060` have the memory too, in three of four seeds, in both libraries if they have it;
+`BASE=v1.2.1` compares with a version that has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
 
 `m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 1200 of the programs and compares one hash of everything with that of
 1.3.0, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
