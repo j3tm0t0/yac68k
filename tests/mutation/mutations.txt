@@ -10623,6 +10623,20 @@
 + copDialog_ = false;
 @ leave_callback_test
 
+[Leaving a callback: step() does not count what its first busLock(false) adds]
+- uint64_t start = c->cycles_;
+- c->enter();
++ c->enter();
++ uint64_t start = c->cycles_;
+@ leave_callback_test
+
+[Leaving a callback: endRun() in the first busLock(false) of run() is ignored]
+- running_ = true;
+- enter();
++ enter();
++ running_ = true;
+@ leave_callback_test
+
 [Leaving a callback: the bus stays locked]
 - if (busLocked_ | walkLocked_) endBusLock();
 

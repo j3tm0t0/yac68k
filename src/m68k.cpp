@@ -487,8 +487,8 @@ void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 namespace {
 // step() of the other models (not inlined: it calls setjmp)
 template <int MODEL> int stepCore(Core<MODEL>* c) {
+    uint64_t start = c->cycles_; // (before enter(), which can call the Bus)
     c->enter();
-    uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
         c->aborted();
         return (int)(c->cycles_ - start);

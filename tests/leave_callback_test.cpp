@@ -258,10 +258,16 @@ public:
         if (after == IACK && !failed) error(0xffffffff, false, 7);
         return -1;
     }
-    bool locked = false, twice = false;
+    bool locked = false, twice = false, ending = false, leaveLocked = false; // the last two: lockEnds()
     void busLock(bool on) override {
         twice |= on == locked;
         locked = on;
+        if (!on && ending) {
+            ending = false;
+            cpu->addCycles(1000);
+            cpu->endRun();
+        }
+        if (on && leaveLocked) longjmp(out, 1);
         call();
     }
     int portWidth(uint32_t a, int) override {
@@ -797,6 +803,33 @@ void searchLeft(Model model) {
     }
 }
 
+// The busLock(false) at the start of the next step() or run() is a callback like any other: addCycles() counts in what
+// the call returns, and endRun() ends run()
+void lockEnds(Model model) {
+    const Program tas = {"TAS, addCycles(), endRun()", M2UP, 0, {0x4ad0}};
+    for (int way = STEP; way <= RUN; way += RUN - STEP) {
+        const Case c = {model, &tas, way, OPERAND, false, 1};
+        std::unique_ptr<Rig> rig(new Rig);
+        if (!rig->start(c, nullptr)) return failure(c, "the program cannot start");
+        if (!setjmp(rig->mem.out)) {
+            for (int i = 0; i < 40 && !rig->mem.locked; i++) {
+                rig->mem.leaveLocked = true;
+                (void)rig->cpu.step();
+            }
+        }
+        rig->mem.leaveLocked = false;
+        if (!rig->mem.locked) return failure(c, "TAS has not locked the bus");
+        if (!goOn(*rig, {0x60fe, 0x60fe})) return failure(c, "it cannot go on"); // BRA to itself
+        rig->mem.ending = true;
+        const uint64_t before = rig->cpu.cycles();
+        const int64_t clocks = way == STEP ? rig->cpu.step() : rig->cpu.run(100000);
+        if (rig->mem.ending) failure(c, "no busLock(false)");
+        if ((uint64_t)clocks != rig->cpu.cycles() - before) failure(c, "other clocks", (unsigned long)clocks);
+        if (clocks < 1000 || clocks > 2000) failure(c, "endRun() is ignored", (unsigned long)clocks);
+        runs++;
+    }
+}
+
 // LOCK of the 68060. With LE in the BUSCR the next write ends it, whatever was left in it. Without, it stays until L is
 // cleared, and TAS changes nothing; after L is cleared, TAS has its own lock
 void lockLeft(Model model, bool le) {
@@ -859,6 +892,7 @@ int main(int argc, char** argv) {
         if (!m68k::Cpu::modelAvailable(model) || !arg(1, modelName(model))) continue;
         const int g = group(model);
         if (g >= 1 && g <= 3 && argc == 1) repeated(model);
+        if (g >= 2 && argc == 1) lockEnds(model);
         if ((g == 2 || g == 3) && argc == 1) traceLeft(model);
         if (g >= 4 && argc == 1 && paged(model)) searchLeft(model);
         if (g == 6 && argc == 1) lockLeft(model, true), lockLeft(model, false);

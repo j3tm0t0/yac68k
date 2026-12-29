@@ -1014,10 +1014,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 
 template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     if (cycles <= 0) return 0;
-    enter();
     const uint64_t start = cycles_;
     const uint64_t n = (uint64_t)cycles;
     running_ = true; // endRun() works from here on
+    enter();         // (it can call the Bus)
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) aborted();
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
