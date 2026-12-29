@@ -976,17 +976,18 @@ int main(int argc, char** argv) {
         all ^= all >> 32;
     }
     if (counting) printStats();
-    if (fflush(stdout) || ferror(stdout)) {
-        fprintf(stderr, "equiv060: the output cannot be written\n");
-        return 2;
-    }
+    int status = 0;
     if (expected) {
         char text[17];
         snprintf(text, sizeof text, "%016llx", (unsigned long long)all);
         const bool same = !strcmp(text, expected);
         printf("all: %s, %s\n", text,
                same ? "PASS" : "FAIL: the 68060 does not do what it did (tests/equiv060/run.sh shows where)");
-        return same ? 0 : 1;
+        status = same ? 0 : 1;
     }
-    return 0;
+    if (fflush(stdout) || ferror(stdout)) {
+        fprintf(stderr, "equiv060: the output cannot be written\n");
+        return 2;
+    }
+    return status;
 }

@@ -32,9 +32,10 @@ slice=$(sed -n 's/^[<>] [0-9]* \([0-9]*\) [0-9a-f]*$/\1/p' "$tmp/diff" | sort -n
 from=$(( slice > 16 ? slice - 16 : 0 ))
 limited "$a" "$@" -t "$from" "$slice" "$seed" > "$tmp/a" || { echo "seed $seed: exit status $? with the base"; exit 2; }
 limited "$b" "$@" -t "$from" "$slice" "$seed" > "$tmp/b" || { failed=$?; echo "exit status $failed with the tree under test"; }
-line=$(cmp "$tmp/a" "$tmp/b" 2> /dev/null | sed 's/.*line //')
+line=$({ cmp "$tmp/a" "$tmp/b" 2> /dev/null || [ $? = 1 ]; } | sed 's/.*line //') || { echo "cmp failed"; exit 2; }
 [ -n "$line" ] || { echo "seed $seed, slice $slice: the hash differs, but the traces are the same, or one ends early"; exit 2; }
-echo "seed $seed, $(head -n "$line" "$tmp/a" | grep '^slice' | tail -1), line $line of equiv060 -t $from $slice $seed"
+at=$(head -n "$line" "$tmp/a" | { grep '^slice' || [ $? = 1 ]; } | tail -1) || exit 2
+echo "seed $seed, $at, line $line of equiv060 -t $from $slice $seed"
 echo "before it, in both:"
 head -n $(( line - 1 )) "$tmp/a" | { grep -v '^    ' || [ $? = 1 ]; } | tail -12 || exit 2
 echo "< the base, > the tree under test:"

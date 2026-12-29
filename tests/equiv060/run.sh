@@ -110,8 +110,8 @@ one() {
     limited "$B" $OPTIONS "$s" "$n" > "$b" 2>&1 || {
         local status=$?
         case $status in
-        2 | 126 | 127) # equiv060 has 2 when it cannot begin, so it compared nothing
-            failed "the program of the tree did not run: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" ;;
+        2 | 126 | 127) # equiv060 has 2 when it cannot begin or write its output
+            failed "the program of the tree did not run or could not write its output: seeds $s, $n: exit status $status: $(tail -n 1 "$b")" ;;
         *) differs "seeds $s, $n: exit status $status of the tree" ;;
         esac
     }
