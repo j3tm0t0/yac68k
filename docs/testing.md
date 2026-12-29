@@ -679,6 +679,9 @@ or `-O2`, and CI has no such build). `m68060_blocks_stack` is the same test with
 still go on. The programs of `equiv060` have the memory too, in three of four seeds, in both libraries if they have it;
 `BASE=v1.2.1` compares with a version that has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
 
+`make -C tests/baremetal check-without-blocks MODELS=-DYAC68K_WITH_68060` (or `_68030`) links a small program with and
+without the call of `setBlockMemory()`, with `--gc-sections`, and fails if the one without has code of the blocks.
+
 `m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 1200 of the programs and compares one hash of everything with that of
 1.3.0, which is in `CMakeLists.txt`. A change that is meant to change the 68060 changes the hash too: put the new one
 there, after `run.sh` has shown that only what was meant is different.

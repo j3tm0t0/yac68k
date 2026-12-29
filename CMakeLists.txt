@@ -322,6 +322,8 @@ if(YAC68K_BUILD_TESTS)
       target_compile_options(yac68k_m68060_blocks_stack PRIVATE -fno-exceptions -fno-rtti)
     endif()
     add_test(NAME m68060_blocks_stack COMMAND yac68k_m68060_blocks_stack)
+    # (without the way on it does not end. With the sanitizers it takes some minutes)
+    set_tests_properties(m68060_blocks_stack PROPERTIES TIMEOUT 900)
     # Random programs: the hash of everything that can be seen is that of the last change that was meant to change the
     # 68060 (#320; tests/equiv060/run.sh compares more programs with another version, and shows the first difference)
     add_executable(yac68k_m68060_equiv_test tests/equiv060/equiv060.cpp)

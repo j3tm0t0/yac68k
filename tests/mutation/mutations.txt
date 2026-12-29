@@ -10256,6 +10256,11 @@
 + if (busy(c) || c->cycles_ < 256) {
 @ m68030/blocks_test
 
+[68060 blocks: memory that is taken back is still used]
+- goBlocks_ = nullptr;
++
+@ m68060/blocks_test
+
 [68030 blocks: a bus error in a direct call finds the state of the instruction before]
 - if (MODEL == 3) endCall();
 - group0(2, addr, write, fc);

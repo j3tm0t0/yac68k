@@ -1108,7 +1108,8 @@ public:
     // src/m68030_blocks.inc
     struct BlockHead {
         // run() to the clock end: called only through this, so that a program without setBlockMemory() can be linked
-        // without the code (--gc-sections)
+        // without the code (--gc-sections). Set in m68k_state.cpp, as faultPc is: a function that m68k.cpp itself sets can
+        // be called there directly too (GCC 16, -fspeculatively-call-stored-functions), and is linked then
         void (*run)(CpuCore* c, uint64_t end);
         size_t size;
         bool cacheChanged; // entries of the instruction cache were cleared or set since the last look, not by a fetch
@@ -1152,6 +1153,8 @@ public:
     }
     bool setBlockMemory(void* memory, size_t size, size_t least);
     static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()
+    static uint32_t faultPc030(const CpuCore* c);      // Core<3>::Blocks030::faultPcOf()
+    static void goBlocks060(CpuCore* c, uint64_t end); // Core<6>::runBlocks(): M68060Unit::goBlocks_
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out

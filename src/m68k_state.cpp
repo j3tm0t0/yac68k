@@ -1212,6 +1212,7 @@ bool CpuCore::setBlockMemory(void* memory, size_t size, size_t least) {
     blocks_ = reinterpret_cast<BlockHead*>(start);
 #ifdef YAC68K_WITH_68030
     blocks_->run = &goBlocks030;
+    blocks_->faultPc = &faultPc030;
 #endif
     const size_t most = (size_t)1 << 31; // the blocks have offsets of 32 bits
     blocks_->size = (size < most ? size : most) - (size_t)(start - at);
@@ -1267,6 +1268,18 @@ constexpr size_t Cpu::MIN_BLOCK_MEMORY;
 constexpr uint8_t BusClass::SAME_WAITS;
 constexpr size_t M68060Unit::MIN_BLOCK_MEMORY;
 #endif
+
+bool M68060Unit::setBlockMemory(void* memory, size_t size) {
+    const bool enough = memory && size >= MIN_BLOCK_MEMORY;
+    blocks_ = enough ? memory : nullptr;
+    blockSize_ = enough ? size : 0;
+    near_ = nullptr;
+    goBlocks_ = nullptr;
+#ifdef YAC68K_WITH_68060
+    if (enough) goBlocks_ = &detail::CpuCore::goBlocks060;
+#endif
+    return enough || !memory;
+}
 
 void detail::CpuCore::clearTiming060() {
 #ifdef YAC68K_WITH_68060

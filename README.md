@@ -2169,6 +2169,8 @@ What the program and the Bus see stays the same, to the clock, with two differen
   long it runs. Keep that free on the stack of a thread. Optimized builds with Clang on x86-64 and 64-bit ARM take about
   1 KB more. (Options that make every frame larger add to it, and the stack has to grow to lower addresses, as for the
   [68030](#speed-of-the-68030).)
+- Code size: it adds about 1 MB on an ARM Cortex-M3. A program that does not call `setBlockMemory()` is linked without it
+  if the linker removes unused sections ([Memory](docs/platforms.md#memory)).
 
 #### Choices of the 68060
 
