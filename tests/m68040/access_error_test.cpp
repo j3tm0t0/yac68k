@@ -2474,8 +2474,6 @@ void testDoubleFaults() {
     mem.undo();
 }
 
-} // namespace
-
 // A write fails, and then the frame: nothing of the write is left. After setRegisters() the CPU runs on, without an access
 // error of it
 void testAfterDoubleFault() {
@@ -2524,6 +2522,8 @@ void testAfterDoubleFault() {
     sr0 = 0x2700;
     nWords = 1;
 }
+
+} // namespace
 
 int main() {
     if (!m68k::Cpu::modelAvailable(m68k::Model::M68040)) {
