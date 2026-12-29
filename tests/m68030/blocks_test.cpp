@@ -1117,7 +1117,7 @@ void operands() {
 // of its own access then
 void leaveCall() {
     static const uint16_t kCode[] = {0x1018, 0x3100, 0x10d9, 0x12d8, 0x4210}; // reads, writes, both
-    for (uint32_t n = 0; n < 5 * 6; n++) {
+    for (uint32_t n = 0; n < 5 * 30; n++) {
         twoMachines(0);
         for (Machine& m : machines) {
             Words v = {m, 8}, h = {m, 0x3000}, c = {m, CODE};
@@ -1144,13 +1144,14 @@ void leaveCall() {
                 for (int i = 0; i < 3; i++) m.mix((uint64_t)m.cpu->step());
                 need("setModel()", m.cpu->setModel(m68k::Model::M68030));
             }
+            for (uint32_t i = 6; i <= n / 5; i++) m.mix((uint64_t)m.cpu->run(1)); // more and more is done after it
             if (n / 5 == 2) {
                 m.badPage = 0;
                 m.map(0, false, false);
                 m.cpu->reset();
             }
             m.badPage = 0x50100;
-            if (n / 5 == 3 || n / 5 == 4) m.map(0, false, false), m.badPage = CODE; // the next prefetch
+            if (n / 5 == 3 || n / 5 == 4 || n / 5 >= 6) m.map(0, false, false), m.badPage = CODE; // the next prefetch
             for (int i = 0; i < 9; i++) m.mix(n / 5 % 3 == 0 ? (uint64_t)m.cpu->step() : (uint64_t)m.cpu->run(40));
             m.seen();
         }

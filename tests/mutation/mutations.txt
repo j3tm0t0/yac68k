@@ -10419,6 +10419,10 @@
 - core()->endCall();
 @ m68030/blocks_test
 
+[68030 blocks: used while an operand is not done that a callback has left with longjmp()]
+- c->opActive_ ||
+@ m68030/blocks_test
+
 [68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
 - if (blocks_) blocks_->fault = nullptr;
 @ m68030/blocks_test
