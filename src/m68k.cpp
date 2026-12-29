@@ -104,7 +104,7 @@ void clearMissing(detail::CpuCore* c) {
     }
     if (detail::CpuCore::is040(c->model_)) c->caar_ = 0;
     if (c->oneSsp()) c->t0flag_ = false, c->otherSsp_ = c->caar_ = 0; // the 68060: the SSP that M selected stays
-    c->inIack_ = false; // this and writeFaults_: as in Core::reset()
+    c->inIack_ = false; // this and writeFaults_: as in Core::enter()
     c->writeFaults_ = 0;
     c->interruptHeld_ = false; // a handler's first instruction belongs to the old model
     c->updateAttention();
@@ -491,12 +491,12 @@ void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 namespace {
 // step() of the other models (not inlined: it calls setjmp)
 template <int MODEL> int stepCore(Core<MODEL>* c) {
-    uint64_t start = c->cycles_;
+    uint64_t start = c->cycles_; // (before enter(), which can call the Bus)
+    c->enter();
     if (YAC68K_SETJMP(c->abort_)) {
         c->aborted();
         return (int)(c->cycles_ - start);
     }
-    if (MODEL == 3) c->endCall();
     c->execOne();
     return (int)(c->cycles_ - start);
 }
@@ -513,6 +513,7 @@ int Cpu::step() {
     if (core()->model_ != Model::M68000) return stepOther();
 #endif
     // The 68000 here, not through stepCore(): compilers do not inline a function that calls setjmp
+    // (without enter(): execOne() does its work on this model)
     Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {

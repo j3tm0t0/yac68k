@@ -72,7 +72,7 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
-    inIack_ = false; // this and writeFaults_: as in Core::reset()
+    inIack_ = false; // this and writeFaults_: as in Core::enter()
     if (writeFaults_) {
         writeFaults_ = 0;
         updateSlow040();
@@ -530,7 +530,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = v6 && !marks ? s.failedFetch : 0;
     failedFetchAtc_ = v6 && !marks && s.failedFetchAtc;
-    writeFaults_ = 0; // as in Core::reset()
+    writeFaults_ = 0; // as in Core::leftUnit()
     if (unit060_) unit060_->fetchFault_ = 0; // not in the state: loadMmu060State() has it. Without: faultStatus060()
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()
@@ -984,9 +984,9 @@ void CpuCore::setLock060(uint8_t state) {
     M68060Unit& u = *unit060_;
     const bool before = u.lock_ == LOCK_ON, after = state == LOCK_ON;
     u.lock_ = state;
-    if (before != after && !busLocked_) bus_->busLock(after);
     lock060_ = state == LOCK_ARMED || state == LOCK_ON;
     updateSlow040();
+    if (before != after && !busLocked_) bus_->busLock(after); // (last: the callback can leave step() for good)
 }
 
 // A write of BUSCR (MOVEC, setControl060Registers()). L = 1 arms LOCK for the next operand access unless it is
@@ -1008,12 +1008,12 @@ void CpuCore::exceptionBuscr060() {
 }
 
 // The bus lock that a callback has left by leaving step() (longjmp, a C++ exception) inside TAS, CAS, CAS2 or a table
-// search, and LOCK of BUSCR, end with one busLock(false): reset(), loadState(), a change of model. With L set, LOCK of
-// BUSCR that was waiting or asserted waits for the next operand again; one that the write with LE has ended stays so
+// search, and LOCK of BUSCR, end with one busLock(false): Core::leftUnit(), loadState(), a change of model. With L set,
+// LOCK of BUSCR that was waiting or asserted waits for the next operand again; one that the write with LE has ended
+// stays so
 void CpuCore::endBusLock() {
     bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
     busLocked_ = walkLocked_ = false;
-    inWalk_ = inFill_ = false; // the search or line fill left with it, whose iackAbort_ is gone (as assignState())
     if (is060(model_) && lock060_) {
         M68060Unit& u = *unit060_;
         on |= u.lock_ == LOCK_ON;
