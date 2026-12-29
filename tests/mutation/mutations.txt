@@ -6170,7 +6170,7 @@
 @ m68060/saved_state_fields_test
 
 [Bus lock: reset() leaves the lock of a callback that left step()]
-- endBusLock();
+- if (MODEL == 6) endBusLock();
 - vbr_ = 0;
 + vbr_ = 0;
 @ m68060/lock_test
@@ -6220,10 +6220,6 @@
 - for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
 + const bool held = lockHeld060_;
 + for (int i = 0; i < fpu::Fpu060::kFrameLength; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
-@ m68060/lock_test
-
-[Bus lock: a table search left by a callback stays in progress]
-- inWalk_ = inFill_ = false;
 @ m68060/lock_test
 
 [MC68060 BUSCR: FMOVEM of control registers holds the lock over all of them]
@@ -6923,12 +6919,6 @@
 - if (hasFp060()) fpu060_->undo_ = false;
 + if (unit060_->buscr_) exceptionBuscr060();
 + if (hasFp060()) fpu060_->undo_ = false;
-@ m68060/access_error_test
-
-[MC68060 access error: a lost write stays pending after reset()]
-- failedFetchAtc_ = false;
-- writeFaults_ = 0;
-+ failedFetchAtc_ = false;
 @ m68060/access_error_test
 
 [MC68060 access error: after setRegisters() a bus error goes back to a write that has ended]
@@ -10409,10 +10399,6 @@
 
 [68030 blocks: a change of model leaves a direct call pending that a callback has left with longjmp()]
 - core()->endCall();
-@ m68030/blocks_test
-
-[68030 blocks: used while an operand is not done that a callback has left with longjmp()]
-- c->opActive_ ||
 @ m68030/blocks_test
 
 [68030 blocks: setBlockMemory() forgets a direct call that a callback has left with longjmp()]

@@ -318,9 +318,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         return (changes | (uint8_t)cacheChanged | (cacr_ ^ c->cacr_) | (uint32_t)(s_ ^ (uint8_t)c->sflag_) |
                 (uint32_t)(disabled_ ^ (uint8_t)c->cacheDisabled_)) == 0;
     }
-    // (opActive_: a callback has left an operand with longjmp(). The core's next one ends that)
     static YAC68K_ALWAYS_INLINE bool busy(const Core* c) {
-        return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->opActive_ || c->atcBad_ ||
+        return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->atcBad_ ||
                (c->tc_ & TC_E) || ((c->tt0_ | c->tt1_) & TT_E);
     }
     // The page of an access that is not done here: true if that was only because nobody had asked for it yet

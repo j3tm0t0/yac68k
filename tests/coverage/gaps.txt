@@ -56,10 +56,9 @@ all src/m68060_blocks.inc line 1 static void run(Core<MODEL>* c, uint64_t end) {
 # The other models do not have these blocks: goBlocks030() does not call this for them.
 all src/m68030_blocks.inc line 1 static void run(Core<MODEL>*, uint64_t) {}
 
-# Blocks030::busy() and clean(): a fetch with a mark (fetchHook_) comes with pipeFault_, which is in attention_, and the
+# Blocks030::clean(): a fetch with a mark (fetchHook_) comes with pipeFault_, which is in attention_, and the
 # images of an RTE are only there while the instruction with the bus error runs again. An instruction of a block fetches
 # from its own page, and that this page is not fast any more ends same() first.
-all src/m68030_blocks.inc never-true@060 1 return c->attention_ || c->tflag_ || c->t0flag_ || c->fetchHook_ || c->opActive_ || c->atcBad_ ||
 all src/m68030_blocks.inc never-false@078 1 YAC68K_ALWAYS_INLINE bool clean(const Core* c) const { return same(c) && !c->fetchHook_ && rest(cur_); }
 
 # Blocks030::lastOf(): only line 0 has instructions with `bits`, and of line 8 DIVU.W and DIVS.W, for which line & 7 is 0,

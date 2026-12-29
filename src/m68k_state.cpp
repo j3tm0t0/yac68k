@@ -72,7 +72,7 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
-    inIack_ = false; // this and writeFaults_: as in Core::reset()
+    inIack_ = false; // this and writeFaults_: as in Core::enter()
     if (writeFaults_) {
         writeFaults_ = 0;
         updateSlow040();
@@ -530,7 +530,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = v6 && !marks ? s.failedFetch : 0;
     failedFetchAtc_ = v6 && !marks && s.failedFetchAtc;
-    writeFaults_ = 0; // as in Core::reset()
+    writeFaults_ = 0; // as in Core::leftUnit()
     if (unit060_) unit060_->fetchFault_ = 0; // not in the state: loadMmu060State() has it. Without: faultStatus060()
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()
@@ -1013,7 +1013,6 @@ void CpuCore::exceptionBuscr060() {
 void CpuCore::endBusLock() {
     bool on = busLocked_ | walkLocked_; // (| for no branches that the tests cannot reach: walkLocked_ is the 68030's)
     busLocked_ = walkLocked_ = false;
-    inWalk_ = inFill_ = false; // the search or line fill left with it, whose iackAbort_ is gone (as assignState())
     if (is060(model_) && lock060_) {
         M68060Unit& u = *unit060_;
         on |= u.lock_ == LOCK_ON;

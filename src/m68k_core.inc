@@ -799,13 +799,13 @@ template <int MODEL> void Core<MODEL>::leftUnit() {
 
 template <int MODEL> void Core<MODEL>::reset() {
     enter();
-    endBusLock(); // of a callback that has left step() inside TAS, CAS or a table search (src/m68k_state.cpp)
+    if (MODEL >= 2) leftUnit(); // also of a CPU that has halted, whose unit has ended
+    if (MODEL == 6) endBusLock(); // LOCK of BUSCR (src/m68k_state.cpp)
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
-    writeFaults_ = 0; // of an instruction that a C++ exception out of a Bus callback has ended
     if (MODEL >= 1) endContinuation();
     if (MODEL >= 2) {
         clearFaults020();
