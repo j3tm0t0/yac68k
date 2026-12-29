@@ -302,7 +302,8 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68060_equiv_test tests/equiv060/equiv060.cpp)
     target_link_libraries(yac68k_m68060_equiv_test PRIVATE yac68k::yac68k yac68k::fpu_060)
     add_test(NAME m68060_equiv_test COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:yac68k_m68060_equiv_test>
-      -DHASH=375bda46316006de -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
+      "-DEMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}" -DHASH=375bda46316006de
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv060/check.cmake)
     if(YAC68K_WITH_68020)
       # Programs on the MC68060 with a small floating-point support package (tests/m68060/fp_software.h), against the
       # MC68020 with the MC68881
