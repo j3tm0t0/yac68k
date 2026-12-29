@@ -28,7 +28,7 @@ Versions are `MAJOR.MINOR.PATCH`.
   where the old behaviour contradicted the README or the header, and the changelog lists it under "Emulated
   behaviour" too.
 
-`find_package(yac68k 1.3)` accepts 1.3.0 and every later 1.x, not 2.0. If your program needs identical results from
+`find_package(yac68k 1.4)` accepts 1.4.0 and every later 1.x, not 2.0. If your program needs identical results from
 one build to the next, for example to replay recorded input, pin a tag (`GIT_TAG v1.2.3` with `FetchContent`) or ask
 for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 
@@ -74,7 +74,7 @@ change or remove them, and change their emulated behaviour, also where that woul
 are off by default (a CMake option) or used only by a model that is, so a program that does not use them is not
 affected.
 
-Nothing is in progress in 1.3. 1.1 had the 68020 and 68EC020 in progress; 1.2 declares them complete, and with them
+Nothing is in progress in 1.4. 1.1 had the 68020 and 68EC020 in progress; 1.2 declares them complete, and with them
 the 68030, 68040 and 68060 and the API that only these models use:
 
 - The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
