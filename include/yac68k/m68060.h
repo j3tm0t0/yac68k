@@ -192,7 +192,9 @@ public:
     // (README, "Speed of the 68060"); what it does is the same with them, to the clock (two exceptions for what a Bus
     // callback does are there). size: at least MIN_BLOCK_MEMORY
     // bytes, better 1 Mbyte or more; any address. The memory is the unit's until this is called again, with nullptr to
-    // go on without. Not from a Bus callback. False if size is too small: then it has none
+    // go on without. Not from a Bus callback. False if size is too small: then it has none.
+    // run() can take more stack with it, at most about 64 KB in 64-bit builds and 8 KB in 32-bit ones; about 1 KB in
+    // optimized builds with Clang on x86-64 and 64-bit ARM
     static constexpr size_t MIN_BLOCK_MEMORY = 256 * 1024;
     bool setBlockMemory(void* memory, size_t size) {
         blockMemory_ = size >= MIN_BLOCK_MEMORY ? memory : nullptr;

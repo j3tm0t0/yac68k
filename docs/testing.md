@@ -657,7 +657,13 @@ tests/equiv060/mutate.py                   # does it find errors? Makes those of
 `m68060_blocks_test` (with `YAC68K_WITH_68060`) compares the 68060 with memory for decoded instructions
 (`M68060Unit::setBlockMemory()`) with that without it, both of this library: every opcode in a loop, random loops with
 wait states, bus errors, `endRun()` and snoops in the Bus calls, memory of 256 KB to 34 MB that gets full, code in two
-pages, a CPU that halts. The programs of `equiv060` have the memory too, in three of four seeds, and there it is
+pages, a CPU that halts. It also looks at the stack that a long `run()` needs, in its calls of the Bus; the bare metal
+test (`tests/baremetal`) sees all of it, each loop with empty caches. It fails without the checks of the stack at the end
+of a block (any optimization), after each instruction and after one in the core (`-O0`), and after one with an operand
+that is not near (`-O2`). It does not notice if `again()` or `onward()` do not look at the stack, as in 32-bit builds the
+other checks come often enough. `m68060_blocks_test` does, built with GCC and `-O1` for a 64-bit processor (not with `-O0`
+or `-O2`, and CI has no such build). `m68060_blocks_stack` is the same test with a limit of one byte, where `run()` must
+still go on. The programs of `equiv060` have the memory too, in three of four seeds, and there it is
 compared with 1.2.1, which has none. `m68060_blocks_test COUNT FIRST` runs other random loops.
 
 `m68060_equiv_test` (with `YAC68K_WITH_68060`) runs 1200 of the programs and compares one hash of everything with that of
