@@ -447,6 +447,20 @@ struct Loop060 {
     uint8_t times;
     uint8_t mode; // of the data: NO_CACHE: each access is one to memory, in a fast page or at $104000 through the Bus
 };
+// The code in the instruction cache is that of the memory, not that of the loop before
+bool ownCode(const m68k::Cpu& cpu) {
+    static m68k::Cache060State s;
+    if (!cpu.saveCache060State(s)) return false;
+    int lines = 0;
+    for (uint32_t i = 0; i < 512; i++) {
+        const uint32_t a = (s.inst.tag[i] & ~0x3ffu) | (i / 4 % 128) << 4;
+        if (!(s.inst.tag[i] & 1) || a < 0x1000 || a >= 0x3000) continue;
+        for (uint32_t k = 0; k < 4; k++)
+            if (s.inst.data[i][k] != peek32(a + 4 * k)) return false;
+        lines++;
+    }
+    return lines > 0;
+}
 bool checkBlocks060() {
     // A0: $4000. A1: $104000, which calls the Bus. A2: $5002
     static const Loop060 kLoops[] = {
@@ -490,9 +504,7 @@ bool checkBlocks060() {
     bool ok = with.set68060(&units[0], nullptr) && without.set68060(&units[1], nullptr);
     ok = with.setModel(m68k::Model::M68LC060) && with.saveCache060State(empty) && ok;
     uint32_t most = 0;
-    uint8_t number = 0;
     for (const Loop060& loop : kLoops) {
-        number++;
         ok = units[0].setBlockMemory(memory, sizeof memory) && ok;
         uint32_t stack[2] = {0, 0};
         for (int i = 0; i < 2; i++) {
@@ -507,14 +519,6 @@ bool checkBlocks060() {
             };
             for (int n = 0; n < loop.times; n++)
                 for (int k = 0; k < loop.count; k++) w(loop.words[k]);
-            w(0x6000);
-            w(0x1000 - at);
-            // It is entered through moveq #number,d7, so that the end shows whether the code of this loop has run
-            at = 4;
-            w(0);
-            w(0x0f80);
-            at = 0x0f80;
-            w(0x7e00 | number);
             w(0x6000);
             w(0x1000 - at);
             ok = cpu.setModel(m68k::Model::M68LC060) && ok;
@@ -543,14 +547,14 @@ bool checkBlocks060() {
         }
         m68k::Registers a;
         with.getRegisters(a);
-        ok = ok && !with.halted() && sameEnd(with, without) && a.d[7] == number && a.pc >= 0x1000 && a.pc < 0x3000;
+        ok = ok && !with.halted() && sameEnd(with, without) && a.pc >= 0x1000 && a.pc < 0x3000 && ownCode(with);
         ok = ok && stack[1] != ~0u;
         if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         putBlocks("68060", ok, stack, most);
     }
     // Less than the README allows, and little more than it takes (4.6 KB with GCC 16 and -O1): so a check of the stack that
     // is missing in the blocks shows
-    return ok && most <= 4900;
+    return ok && most <= 4800;
 }
 #else
 bool runLc060() { return true; }
