@@ -442,7 +442,7 @@ bool runLc060() {
 // stack is seen, also in loops that never call the Bus
 enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 0x20, NO_CACHE = 0x60 };
 struct Loop060 {
-    uint16_t words[5]; // repeated `times` times, then BRA back to the start
+    uint16_t words[15]; // repeated `times` times, then BRA back to the start
     uint8_t count;
     uint8_t times;
     uint8_t mode; // of the data: NO_CACHE: each access is one to memory, in a fast page or at $104000 through the Bus
@@ -467,7 +467,7 @@ bool checkBlocks060() {
         {{0x2612, 0x2483}, 2, 20, COPYBACK},         // move.l (a2),d3; move.l d3,(a2): at 4n + 2
         {{0x6702, 0x4e71}, 2, 20, COPYBACK},         // beq.b over the next; nop
         {{0x6002, 0x4e71}, 2, 20, COPYBACK},         // bra.b over the next; nop
-        {{0x6100, 0x0002}, 2, 20, COPYBACK},         // bsr.w to the next, further and further down
+        {{0x6100, 0x0002, 0x588f}, 3, 20, COPYBACK}, // bsr.w to the next; addq.l #4,sp
         {{0x487a, 0x0004, 0x4e75}, 3, 20, COPYBACK}, // pea *+6; rts
         {{0x487a, 0x0004, 0x4e75}, 3, 20, NO_CACHE}, // the same with the stack in no cache
         {{0x5381, 0x66fc}, 2, 1, COPYBACK},          // subq.l #1,d1; bne.b to it: a loop in one block
@@ -476,13 +476,23 @@ bool checkBlocks060() {
         // move.l d0,(a0); lea 4(a4),a3; movea.l d1,a4; move.l d0,(a1): the writes wait for each other, and the LEA has
         // another time then. So another block is found for it, and none is gone through to its end
         {{0x2080, 0x47ec, 0x0004, 0x2841, 0x2280}, 5, 200, WRITE_THROUGH},
+        // An instruction with a large frame, move.l (a1),(a1), at the start of a block that a full stack leads to:
+        // addq.l #1,d0 and tst.l (a0) behind it; and with addq.l #4,sp before them and jsr (a4) to the start at the end
+        {{0x2291, 0x5280, 0x5280, 0x4a90, 0x4a90}, 5, 1, NO_CACHE},
+        {{0x2291, 0x4a90, 0x4a90}, 3, 2, NO_CACHE},
+        {{0x2291, 0x588f, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x5280, 0x4a90, 0x4a90, 0x4a90, 0x4e94},
+         15, 1, NO_CACHE},
     };
     static unsigned char memory[m68k::M68060Unit::MIN_BLOCK_MEMORY];
     static m68k::M68060Unit units[2];
     static m68k::Cpu with(&board), without(&board);
+    static m68k::Cache060State empty;
     bool ok = with.set68060(&units[0], nullptr) && without.set68060(&units[1], nullptr);
+    ok = with.setModel(m68k::Model::M68LC060) && with.saveCache060State(empty) && ok;
     uint32_t most = 0;
+    uint8_t number = 0;
     for (const Loop060& loop : kLoops) {
+        number++;
         ok = units[0].setBlockMemory(memory, sizeof memory) && ok;
         uint32_t stack[2] = {0, 0};
         for (int i = 0; i < 2; i++) {
@@ -499,10 +509,19 @@ bool checkBlocks060() {
                 for (int k = 0; k < loop.count; k++) w(loop.words[k]);
             w(0x6000);
             w(0x1000 - at);
+            // It is entered through moveq #number,d7, so that the end shows whether the code of this loop has run
+            at = 4;
+            w(0);
+            w(0x0f80);
+            at = 0x0f80;
+            w(0x7e00 | number);
+            w(0x6000);
+            w(0x1000 - at);
             ok = cpu.setModel(m68k::Model::M68LC060) && ok;
             cpu.setFastPage(false, 0, board.ram, board.ram);
             cpu.setFastPage(true, 0, board.ram, board.ram);
             cpu.reset();
+            ok = cpu.loadCache060State(empty) && ok; // a reset leaves the code of the loop before in the caches
             m68k::Mmu060Registers m = m68k::Mmu060Registers();
             m.itt0 = 0x00ffc000;
             m.dtt0 = 0x00ffc000 | loop.mode;
@@ -518,15 +537,20 @@ bool checkBlocks060() {
             r.a[0] = 0x4000;
             r.a[1] = 0x104000;
             r.a[2] = 0x5002;
+            r.a[4] = 0x1000;
             cpu.setRegisters(r);
             stack[i] = runDeep(cpu, 200000);
         }
-        ok = ok && !with.halted() && sameEnd(with, without);
+        m68k::Registers a;
+        with.getRegisters(a);
+        ok = ok && !with.halted() && sameEnd(with, without) && a.d[7] == number && a.pc >= 0x1000 && a.pc < 0x3000;
         ok = ok && stack[1] != ~0u;
         if (stack[0] > stack[1] && stack[0] - stack[1] > most) most = stack[0] - stack[1];
         putBlocks("68060", ok, stack, most);
     }
-    return ok && most <= kBlockStack;
+    // Less than the README allows, and little more than it takes (4.6 KB with GCC 16 and -O1): so a check of the stack that
+    // is missing in the blocks shows
+    return ok && most <= 4900;
 }
 #else
 bool runLc060() { return true; }
