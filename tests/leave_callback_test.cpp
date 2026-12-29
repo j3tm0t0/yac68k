@@ -419,6 +419,11 @@ struct Rig {
             k.termination = 2;
             if (!cpu.setExtension(ext, sizeof ext) || !cpu.setBusClass(1, k)) return false;
             if (!cpu.setPageClass(0, 1, 1)) return false;
+        } else if (g == 3 && (c.way == RUN_1_BLOCKS || c.way == RUN_BLOCKS_STEP)) { // blocks call the Bus themselves
+            m68k::BusClass k;
+            k.portWidth = 32;
+            if (!cpu.setExtension(ext, sizeof ext) || !cpu.setBusClass(1, k)) return false;
+            if (!cpu.setPageClass(0, 1, 1)) return false;
         }
         if (flags & TABLES_ON) {
             // Every address is valid, as the memory comes again every 64 KB: an instruction that is made of what is

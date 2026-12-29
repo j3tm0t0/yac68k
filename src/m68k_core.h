@@ -361,6 +361,7 @@ public:
     // RTE is in progress any more, and above all the jmp_buf of a function that was left is not used again: iackAbort_
     // (inIack_, inWalk_, inFill_), snoopAbort_ (inSnoop_). step() of the 68000 has no enter(): execOne() does the same
     YAC68K_ALWAYS_INLINE void enter() {
+        if (MODEL == 3) endCall(); // (first: it makes the state of an operand that was left in a block)
         inGroup0_ = inIack_ = false;
         if (MODEL >= 2) inWalk_ = inSnoop_ = false;
         if (MODEL == 3) inFill_ = false;

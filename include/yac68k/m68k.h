@@ -893,6 +893,7 @@ public:
         opLock_ = 0xffff;
         rerunDepth_ = 0;
         copDialog_ = false;
+        if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr; // (loadState() can change the model)
     }
     // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
     // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
@@ -1116,6 +1117,12 @@ public:
         enum : uint8_t { MOST = 8, ALL = 9 };
         uint8_t changes;
         uint16_t changed[MOST];
+        // Set while the Bus is called for an operand with only the state that a callback may see (Blocks030::Call):
+        // Core<3>::busError() needs the rest
+        void (*fault)(CpuCore* c);
+        // The last instruction whose operand went through the core from a block, if the core has done none since
+        const void* slow;
+        uint32_t (*faultPc)(const CpuCore* c); // CpuState::faultPc while leftOperand()
     };
     void mapChanged(int page = -1) {
         if (!blocks_) return;
@@ -1127,6 +1134,22 @@ public:
         if (blocks_) blocks_->cacheChanged = true;
     }
     BlockHead* blocks_ = nullptr;
+    void noteFaultPc(uint32_t pc) {
+        faultPc_ = pc;
+        faultPcSet_ = pc != NO_FAULT_PC;
+    }
+    // A callback has left the last run() in an operand of a block
+    bool leftOperand() const { return blocks_ && (blocks_->fault || (blocks_->slow && opActive_)); }
+    // Then the state is made as read() and write() leave it
+    void endCall() {
+        if (!blocks_) return;
+        if (leftOperand()) {
+            const uint32_t pc = blocks_->faultPc(this);
+            if (blocks_->fault) blocks_->fault(this);
+            noteFaultPc(pc);
+        }
+        blocks_->slow = nullptr;
+    }
     bool setBlockMemory(void* memory, size_t size, size_t least);
     static void goBlocks030(CpuCore* c, uint64_t end); // Core<3>::runBlocks030()
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
@@ -1343,7 +1366,8 @@ public:
     // Memory for decoded instructions, which make the 68030 and 68EC030 several times as fast (README, "Speed of the
     // 68030"); what they do is the same with it, to the clock. size: at least MIN_BLOCK_MEMORY bytes, better 1 Mbyte
     // for a small program and 4 Mbytes for a large one (7 to 15 times the size of the code that runs often); any
-    // address. The memory is this CPU's until this is called again, with nullptr to go on without. In any build and on
+    // address. The memory is this CPU's until this is called again, with nullptr to go on without. That call still reads
+    // and writes the old memory: free it after the call, not before. In any build and on
     // any model, but only the two use it (the 68060 has its own: M68060Unit::setBlockMemory()); it stays set across
     // setModel(), loadState() and reset(). Not from a Bus callback. False if size is too small: then it has none.
     // run() can take more stack with it, at most about 64 KB in 64-bit builds and 8 KB in 32-bit ones; about 1 KB in

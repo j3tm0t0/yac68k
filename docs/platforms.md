@@ -284,7 +284,7 @@ The blocks of decoded instructions are a large part of the code. On ARM Cortex-M
 
 | | code of the blocks | the core with that model, all code | most of it |
 | --- | ---: | ---: | --- |
-| 68030 | 428 KB | 716 KB | `rd()`, instructions with an operand in memory and a register: 201 KB; `mm()`, MOVE from memory to memory: 69 KB |
+| 68030 | 446 KB | 734 KB | `rd()`, instructions with an operand in memory and a register: 201 KB; `mm()`, MOVE from memory to memory: 69 KB |
 | 68060 | 1,042 KB | 1,260 KB | `moveToM()`, `toMem()`, `toD()` and `toA()`: 728 KB |
 
 These are templates, with a function for each operation, size and addressing mode.
