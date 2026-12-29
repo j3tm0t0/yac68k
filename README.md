@@ -822,7 +822,8 @@ is in the [list of choices](#choices-of-the-68030).
 Approximate or missing:
 
 - The clocks: those of UM30 section 11, with the choices where it leaves something open ([Time of the
-  68030](#time-of-the-68030)). They are a model of the chip's overlap, not a measurement of it.
+  68030](#time-of-the-68030)). They are a model of the chip's overlap, not a measurement of it
+  ([some measured ones](#the-68030-beside-a-real-one)).
 - Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm, so a program with many
   pages can make other table searches than on the chip.
 - The internal words of the bus error frames, which the manual leaves open, are yac68k's own ([Details of the
@@ -1114,6 +1115,62 @@ values):
   PTEST that of level 0.
 - UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is
   SUBA.W): the table's row.
+
+#### The 68030 beside a real one
+
+Some sequences were measured on an X68030, a computer with an MC68030 of 25 MHz and an MC68882: both caches on with write
+allocation, no burst, no translation. The wait states of that computer are not known, nor the operands, nor how exactly
+some of the sequences were written. It is one computer. The core gives, with the sequence many times in a loop that is in
+the instruction cache:
+
+| Clocks of | Measured | Core | UM30 section 11 |
+| --- | --- | --- | --- |
+| ADD.L Dn,Dn; NOP | 2 each | 2 | 2 |
+| BRA; DBRA, taken | 6 each | 6 | 6 |
+| Bcc.B taken; Bcc.B not taken and the ADDA.L after it | 6 each | 6 | 6; 4 + 2 |
+| MOVE.L (An),Dn, a hit in the data cache | 4 | 4 | 4 |
+| MOVE.L (d16,An),Dn, a hit | 5 | 5 | 5 |
+| MULU.W Dn,Dn | 26 | 28 | 28 at most |
+| MULU.L Dn,Dn | 44 | 46 | 46 at most |
+| MOVE.L (d16,An),Dn from a misaligned address, a hit | 6 | 5 | not given |
+| BSR, RTS and BRA together | 20.1 | 21, and what a bus cycle has beyond 3 clocks | 21 without wait states |
+
+That a taken Bcc agrees rests on an assumption: that it skips the ADDA.L, which the measurement does not say. BRA has no
+row in section 11; its 6 is that of a taken Bcc (11-48). Where they differ, the core stays as it is:
+
+- MULU: the manual gives the longest time, which depends on the data (11-41), but not how. yac68k always takes the longest.
+- A misaligned operand: the core is one clock too fast (#353). The tables are for aligned ones (11-24). The data cache is
+  asked for one of the two long words after the other (6-6), and the second time takes a clock, whether both are in one
+  line or in two. yac68k adds none if both hit. Only MOVE.L (d16,An),Dn was measured, not (An), words, or other
+  instructions.
+- BSR writes to the memory, so the sum depends on its wait states. But 20.1 is less than the core gives with any. The
+  manual leaves out what RTS gains when it reads from the data cache (11-17: "ignored for computational purposes"), which
+  may be the reason.
+
+With an `Mc68881` as an MC68882 with the clock of the CPU, `setTiming(true)` and the operands in FP registers (assumed, as
+the form that was measured is not known):
+
+| Clocks of | Measured | Core | MC68881/MC68882 User's Manual, Table 8-3 |
+| --- | --- | --- | --- |
+| FCMP | 23 | 21 | 38 - 17 |
+| FADD, FSUB | 41 each | 39 | 56 - 17 |
+| FMUL | 61 | 59 | 76 - 17 |
+| FDIV | 91 | 91 | 108 - 17 |
+| FSQRT | 93 | 93 | 110 - 17 |
+| FMOVE.X | 18 | 10 | 21 (our reading, see below) |
+
+The table of that manual is for an MC68020 with the same clock as the FPU, memory cycles of 3 clocks and reads of the
+response register of 5 clocks. It says that a 68030 is always faster than that, but not by how much. The 17 clocks are the
+head, in which the instruction overlaps the one before. The clock of the FPU and the length of the bus cycles to it are not
+known, so the 2 clocks between some of these say nothing sure.
+
+FMOVE from register to register has a head of 21, all of its time, but no tail (footnote * of the table). We read this, and
+the example in Table 8-5, so that a run of them has no overlap: 21 each. The core gives less than the manual and less than
+what was measured. 11 of the 21 clocks are the start of the instruction by the CPU (8.4), the other 10 the work of the FPU
+([docs/fpu.md](docs/fpu.md#timing)). On the CPU side the core takes only 2 clocks for each bus cycle of a coprocessor
+instruction, as there is no row for one ([Time of the 68030](#time-of-the-68030)). So the start of each FMOVE is over while
+the FPU still does the one before, and only the 10 clocks are left. Which form was measured is not known. FMOVE.X to memory
+takes longer in the core than the 18 clocks, so the comparison depends on that.
 
 #### Speed of the 68030
 
