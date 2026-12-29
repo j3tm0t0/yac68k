@@ -883,8 +883,8 @@ void resetLeft(Model model) {
     runs++;
 }
 
-// setRegisters(), loadState() and setModel() end what was left at once, not only the next step(): saveState() shows none
-// of it (CpuState::inIack and faultPc)
+// setRegisters(), loadState() and setModel() end an acknowledge cycle that was left at once, not only the next step():
+// saveState() does not show it (CpuState::inIack). Nor the PC for a fault frame (faultPc), but setModel() keeps that
 void stateLeft(Model model) {
     static std::unique_ptr<unsigned char[]> blocks(new unsigned char[BLOCK_SIZE]);
     const int g = group(model);
