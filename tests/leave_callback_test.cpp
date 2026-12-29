@@ -71,7 +71,7 @@ enum : unsigned {
     REFUSED = 4096,   // nothing answers in CPU space
     SPACE7 = 8192,    // SFC and DFC: CPU space
     STORE_BUFFER = 16384, // 68060: ESB
-    FIFTH = 1 << 15,      // ERRORS: only the fifth access to them
+    FIFTH = 1 << 15,      // more passes; ERRORS: only the fifth access to them
     SURE = 1 << 16,       // no bus error of the program can come after the leave
     COP_DONE = 1 << 17,   // the handler of COP_ERROR has made the access: it clears DF
     COP_POST = 1 << 18,   // the coprocessor asks for a post-instruction exception
@@ -98,6 +98,7 @@ const std::vector<Program>& programs() {
         {"bus error in the second word", ANY, ERRORS, {0x2039, 0, 0x23fe}},
         {"bus error in the fifth pass", ANY, ERRORS | FIFTH | SURE, {0x23d0, 0, 0x241c, 0x4e71}},
         {"bus error in a block", M6, ERRORS | FIFTH | SURE, {0x23c0, 0, 0x241c, 0x4e71}},
+        {"reads and writes in a block", M3 | M6, FIFTH, {0x3010, 0x3080, 0x2028, 0x0004, 0x2140, 0x0008, 0x5251}},
         // MOVEM.L D0-D3,$2404
         {"bus errors of MOVEM", ANY, ERRORS | SURE, {0x48f9, 0x000f, 0, 0x2404}},
         // MOVEQ #3,D4; MOVE.W (A0)+,(A1)+; DBF D4
@@ -384,7 +385,7 @@ struct Rig {
             mem.put(DATA + 4, 4, MODULE);
         }
         std::vector<uint16_t> w = c.program->words;
-        w.insert(w.begin(), (uint16_t)(flags & FIFTH ? 0x7e05 : 0x7e01)); // MOVEQ #1,D7
+        w.insert(w.begin(), (uint16_t)(!(flags & FIFTH) ? 0x7e01 : flags & ERRORS ? 0x7e05 : 0x7e0a)); // MOVEQ #1,D7
         w.push_back(0x5347);         // SUBQ.W #1,D7; BPL to the word after MOVEQ
         w.push_back((uint16_t)(0x6a00 | ((2 - 2 * (int)w.size() - 2) & 0xff)));
         words(CODE, w);
@@ -474,6 +475,10 @@ struct Rig {
         r.usp = SSP - 0x1000;
         r.sr = (uint16_t)(0x2000 | (flags & TRACE ? 0x8000 : 0));
         r.pc = CODE;
+        if (g == 3 && c.way >= RUN_1_BLOCKS) { // its blocks are for code in fast pages: the same memory at $10000
+            cpu.setFastPage(true, 1, mem.m, nullptr);
+            r.pc += 0x10000;
+        }
         r.prefetch[0] = (uint16_t)mem.get(CODE, 2);
         r.prefetch[1] = (uint16_t)mem.get(CODE + 2, 2);
         cpu.setRegisters(r);
@@ -580,6 +585,8 @@ struct Rig {
     void coprocessor(const Case& c) {
         m68k::Registers r;
         for (int i = 0; i < 600 && !cpu.halted(); i++) {
+            // The program or its handler can go on in the instruction cache
+            if (i == 300) (void)cpu.setCacheDisabled(true);
             cpu.getRegisters(r);
             if (r.prefetch[0] == 0xf210 && r.prefetch[1] == 0x4400) {
                 mem.dialog[0] = 0;
@@ -597,6 +604,7 @@ struct Rig {
     }
 
     void second(const Case& c) {
+        if (c.after == FETCH || c.after == COPROCESSOR) cpu.setFastPage(true, 1, nullptr, nullptr);
         fill(c, CODE, DATA); // the program has ended: no loop, and no handler that returns to it
         fill(c, handler(0), handler(256));
         mem.put(8, 4, SAFE);
