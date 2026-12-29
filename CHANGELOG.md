@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- Fixed: when a Bus callback had left `step()`, `run()`, `reset()` or a snoop function for good (`longjmp()` or a C++
+  exception of the program), a later bus error could crash the host program, halt the CPU, or be taken for another access,
+  and on the 68060 later accesses could go to wrong addresses. The next `step()`, `run()` or `reset()` now begins with
+  nothing in progress. The README says what a program can expect after that
+  ([Leaving a callback](README.md#leaving-a-callback)). `sizeof(Cpu)` is 8 bytes smaller on a 64-bit host: compile a program
+  that uses this library again (#352).
 - 68060 with `M68060Unit::setBlockMemory()`: the stack that `run()` takes has a limit, about 64 KB more than without that
   memory in 64-bit builds and 8 KB in 32-bit ones, with any optimization. Before, it depended on the compiler and its
   options: with GCC on 64-bit ARM 22 KB with `-O2`, 94 KB with `-O1`, 1 MB with `-O0`. Optimized builds with GCC can take

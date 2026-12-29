@@ -5570,7 +5570,9 @@
 
 [MC68040 snooping: a bus error leaves the jmp_buf of the snoop behind]
 - unit().snoopAbort_ = outer;
+- inSnoop_ = inside;
 - return false;
++ unit().snoopAbort_ = outer;
 + return false;
 @ m68040/snoop_test
 
@@ -5644,8 +5646,8 @@
 @ m68040/snoop_test
 
 [MC68040 snooping: a bus error in a snoop ends the table search]
-- if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
-+ if (MODEL >= 4 && unit().snoopAbort_ && !inWalk_)
+- if (MODEL >= 4 && inSnoop_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
++ if (MODEL >= 4 && inSnoop_ && !inWalk_)
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
 + if (MODEL >= 4) unit().snoopAbort_ = nullptr;
 @ m68040/snoop_test
@@ -6924,15 +6926,9 @@
 @ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after reset()]
+- failedFetchAtc_ = false;
 - writeFaults_ = 0;
-- inIack_ = false;
-+ inIack_ = false;
-@ m68060/access_error_test
-
-[MC68060 access error: after reset() a bus error goes back to a write that has ended]
-- writeFaults_ = 0;
-- inIack_ = false;
-+ writeFaults_ = 0;
++ failedFetchAtc_ = false;
 @ m68060/access_error_test
 
 [MC68060 access error: after setRegisters() a bus error goes back to a write that has ended]
@@ -10275,3 +10271,110 @@
 - if (busy(c) || (c->pc_ & 1) || c->cycles_ < 256) {
 + if (busy(c) || c->cycles_ < 256) {
 @ m68030/blocks_test
+
+[Leaving a callback: the next bus error halts the CPU]
+- inGroup0_ = inIack_ = false;
+- if (MODEL >= 2) inWalk_
++ inIack_ = false;
++ if (MODEL >= 2) inWalk_
+@ leave_callback_test
+
+[Leaving a callback: the next bus error goes back to an acknowledge cycle]
+- inGroup0_ = inIack_ = false;
+- if (MODEL >= 2) inWalk_
++ inGroup0_ = false;
++ if (MODEL >= 2) inWalk_
+@ leave_callback_test
+
+[Leaving a callback: 68000: the next bus error in step() halts the CPU]
+- if (MODEL == 0) inGroup0_ = inIack_ = false;
++ if (MODEL == 0) inIack_ = false;
+@ leave_callback_test
+
+[Leaving a callback: 68000: the next bus error in step() goes back to an acknowledge cycle]
+- if (MODEL == 0) inGroup0_ = inIack_ = false;
++ if (MODEL == 0) inGroup0_ = false;
+@ leave_callback_test
+
+[Leaving a callback: the next bus error goes back to a snoop]
+- inWalk_ = inSnoop_ = false;
++ inWalk_ = false;
+@ leave_callback_test
+
+[Leaving a callback: the next bus error goes back to a table search]
+- inWalk_ = inSnoop_ = false;
++ inSnoop_ = false;
+= equivalent: a search has the bus lock from its first access on, so leftUnit() calls endBusLock(), which clears inWalk_ too
+
+[Leaving a callback: the next bus error goes back to a cache fill]
+- if (MODEL == 3) inFill_ = false;
+
+@ leave_callback_test
+
+[Leaving a callback: 68010: RTE goes on running an instruction again]
+- if (MODEL == 1) clearRerun();
+- if (MODEL >= 2 && t020_.counting) leftUnit();
++ if (MODEL >= 2 && t020_.counting) leftUnit();
+@ leave_callback_test
+
+[Leaving a callback: the unit goes on]
+- if (MODEL >= 2 && t020_.counting) leftUnit();
+
+@ leave_callback_test
+
+[Leaving a callback: 68020: RTE goes on running an instruction again]
+- t020_.counting = false;
+- if (FAULT020) {
+- clearRerun();
++ t020_.counting = false;
++ if (FAULT020) {
+@ leave_callback_test
+
+[Leaving a callback: the operand is still being accessed]
+- opActive_ = mmuDone_ = false;
+- opLock_ = 0xffff;
++ mmuDone_ = false;
++ opLock_ = 0xffff;
+@ leave_callback_test
+
+[Leaving a callback: the MMU instruction is still done]
+- opActive_ = mmuDone_ = false;
+- opLock_ = 0xffff;
++ opActive_ = false;
++ opLock_ = 0xffff;
+@ leave_callback_test
+
+[Leaving a callback: the operand still has its lock]
+- opActive_ = mmuDone_ = false;
+- opLock_ = 0xffff;
++ opActive_ = mmuDone_ = false;
+@ leave_callback_test
+
+[Leaving a callback: a write whose bus error is pending stays]
+- if (MODEL >= 4 && writeFaults_) {
+- writeFaults_ = 0;
+- updateSlow040();
+- }
+
+@ leave_callback_test
+
+[Leaving a callback: the bus stays locked]
+- if (busLocked_ | walkLocked_) endBusLock();
+
+@ leave_callback_test
+
+[Leaving a callback: step() begins with what the last call left]
+- c->enter();
+
+@ leave_callback_test
+
+[Leaving a callback: 68000: run() begins with what the last call left]
+- if (MODEL == 0) enter();
+
+@ leave_callback_test
+
+[Leaving a callback: a coprocessor's trace is still to come]
+- if (HAS_COP) copTraceTake_ = false;
+- if (MODEL >= 4 && writeFaults_) {
++ if (MODEL >= 4 && writeFaults_) {
+@ leave_callback_test

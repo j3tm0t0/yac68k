@@ -356,6 +356,18 @@ public:
     YAC68K_ALWAYS_INLINE bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
     Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
     Parts030 rowTime030(uint16_t op);
+    // The start of step(), run() and reset(). A Bus callback may have left the last call for good, with longjmp() or a
+    // C++ exception of the program (README, "Leaving a callback"). Then no access, exception processing or run again by
+    // RTE is in progress any more, and above all the jmp_buf of a function that was left is not used again: iackAbort_
+    // (inIack_, inWalk_, inFill_), snoopAbort_ (inSnoop_). step() of the 68000 has no enter(): execOne() does the same
+    YAC68K_ALWAYS_INLINE void enter() {
+        inGroup0_ = inIack_ = false;
+        if (MODEL >= 2) inWalk_ = inSnoop_ = false;
+        if (MODEL == 3) inFill_ = false;
+        if (MODEL == 1) clearRerun();
+        if (MODEL >= 2 && t020_.counting) leftUnit(); // (no unit runs between two calls)
+    }
+    YAC68K_NOINLINE void leftUnit();
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {

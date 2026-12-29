@@ -484,6 +484,7 @@ void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 namespace {
 // step() of the other models (not inlined: it calls setjmp)
 template <int MODEL> int stepCore(Core<MODEL>* c) {
+    c->enter();
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
         c->aborted();
@@ -505,6 +506,7 @@ int Cpu::step() {
     if (core()->model_ != Model::M68000) return stepOther();
 #endif
     // The 68000 here, not through stepCore(): compilers do not inline a function that calls setjmp
+    // (without enter(): execOne() does its work on this model)
     Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {

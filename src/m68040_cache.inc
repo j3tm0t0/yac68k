@@ -477,14 +477,18 @@ template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
 // this may run has its own jmp_buf, abort_ or iackAbort_, and goes on either way
 template <int MODEL> bool Core<MODEL>::snoopPush040(int i) {
     jmp_buf here;
-    void* const outer = unit().snoopAbort_; // of a snoop in whose write the Bus calls this one
+    void* const outer = unit().snoopAbort_; // of a snoop in whose write the Bus calls this one, if inside
+    const bool inside = inSnoop_;
     if (YAC68K_SETJMP(here)) {
         unit().snoopAbort_ = outer;
+        inSnoop_ = inside;
         return false;
     }
     unit().snoopAbort_ = &here;
+    inSnoop_ = true;
     writeDirty040(i);
     unit().snoopAbort_ = outer;
+    inSnoop_ = inside;
     unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
     unit().dropNear(i);
     return true;
