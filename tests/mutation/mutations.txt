@@ -10517,5 +10517,6 @@
 = equivalent: only slower: no later instruction looks at these bits, and the words would go into the cache once more
 
 [68030 blocks: reset() takes a bus error for that of a direct call that a callback has left with longjmp()]
-- if (blocks_) blocks_->fault = nullptr;
+- if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr;
++ if (blocks_) blocks_->slow = nullptr;
 @ m68030/blocks_test
