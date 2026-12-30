@@ -582,7 +582,7 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
 - The counters are not atomic, which would make the tests 5 to 28 times slower on the machines of CI. Only
   `table_thread_test`, the one test with threads, has a core with atomic counters (`yac68k_atomic_counters` in
   CMakeLists.txt). Another test with threads has to use it too, or its counts come out wrong at random; `run.sh` stops
-  if another program can start a thread.
+  if another program refers to one of the usual functions that start a thread.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### Combinations of instruction and addressing mode

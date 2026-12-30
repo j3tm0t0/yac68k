@@ -51,8 +51,12 @@ cmake --build "$build" --parallel 4
 
 # Only table_thread_test has atomic counters (CMakeLists.txt). Another program that can start threads would lose counts
 threads=
-for program in "$build"/yac68k_*_test "$build"/yac68k_sst_runner; do
-    if nm -u "$program" | grep -Eq 'pthread_create|thrd_create|_M_start_thread'; then threads="$threads ${program##*/}"; fi
+for program in "$build"/yac68k_*; do
+    if [ ! -f "$program" ] || [ ! -x "$program" ]; then continue; fi
+    symbols=$(nm -u "$program") # a failure of nm ends the script
+    case $symbols in
+    *pthread_create* | *thrd_create* | *_M_start_thread*) threads="$threads ${program##*/}" ;;
+    esac
 done
 if [ "$threads" != " yac68k_table_thread_test" ]; then
     echo "programs that can start threads:$threads, expected: yac68k_table_thread_test" >&2
