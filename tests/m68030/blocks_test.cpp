@@ -1864,7 +1864,8 @@ void fieldOperands() {
         twoMachines(n & 1);
         for (Machine& m : machines) {
             Words c = {m, CODE};
-            const uint32_t ext = (by & 1 ? 0x800 | 4 << 6 : 7 << 6) | (by & 2 ? 0x20 | 5 : 13);
+            const uint32_t ext = (by & 1 ? 0x800 | 4 << 6 : 7 << 6) | (by & 2 ? 0x20 | 5 : 13) |
+                                 (kind & 1 ? (by & 1 ? 0x600 : 0) | (by & 2 ? 0x18 : 0) : 0); // bits that do not count
             c.w(0x44fc).w(kind & 1 ? 0 : 0x1f);
             if (!shared) c.w(0xe8c2 | kind << 8).w(0x3000 | ext); // bf... d2{d4 or 7:d5 or 13}, with d3
             else c.w((0xe8c1 + shared) | kind << 8).w(0x3000 | 0x820 | 3 << 6 | 3);
@@ -1895,19 +1896,109 @@ void fieldOperands() {
         return;
     }
 }
+// MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L with operands at the edges: overflow, division by 0, results of 64 bits.
+// The operand is a register, one of the registers of the result, a constant or in memory
+void longOperands() {
+    static const uint32_t kEdge[] = {0,          1,          2,          3,          7,          0x7fff,     0x8000,
+                                     0xffff,     0x10000,    0x10001,    0x12345678, 0x40000000, 0x7fffffff, 0x80000000,
+                                     0x80000001, 0xc0000000, 0xffff0000, 0xfffffffd, 0xfffffffe, 0xffffffff};
+    const uint32_t edges = sizeof kEdge / sizeof *kEdge;
+    static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
+    // The registers of the extension word: Dl or Dq, Dh or Dr; the operand is d2
+    static const uint32_t kPair[][2] = {{0, 1}, {0, 0}, {2, 1}, {0, 2}, {2, 2}};
+    for (uint32_t n = 0; n < 2 * 4 * 5 * 6; n++) {
+        const uint32_t divide = n % 2, type = n / 2 % 4, pair = n / 8 % 5, from = n / 40;
+        twoMachines(kOn[n % 7 % 4]);
+        for (Machine& m : machines) {
+            // d2, (a2), (a2)+, -(a2), 4(a2), a constant: a program for each one
+            static const uint32_t kMode[] = {2, 0x12, 0x1a, 0x22, 0x2a, 0x3c};
+            const uint32_t handler = CODE + 0x3000;
+            m.store(4 * 5, 4, handler); // division by 0
+            Words h = {m, handler};
+            h.w(0x5287).w(0x4e73); // addq.l #1,d7; rte
+            for (uint32_t i = 0; i < edges; i++) {
+                Words c = {m, CODE + 0x40 * i};
+                c.w(0x44fc).w(i & 1 ? 0x1f : 0); // move #,ccr
+                const uint32_t unused = i % 3 == 1 ? 0x83f8 : 0; // bits that do not count
+                c.w(0x4c00 | divide << 6 | kMode[from]).w(kPair[pair][0] << 12 | type << 10 | kPair[pair][1] | unused);
+                if (from == 4) c.w(4);
+                if (from == 5) c.w(kEdge[i] >> 16).w(kEdge[i] & 0xffff);
+                c.w(0x42c6).w(0x60fe); // move ccr,d6; bra to itself
+                m.store(DATA + 0x100 + 4 * i, 4, kEdge[i]);
+            }
+            for (uint32_t i = 0; i < edges * edges * edges; i++) {
+                const uint32_t by = i % edges, low = i / edges % edges, high = i / edges / edges;
+                if (type < 2 && high % 5) continue; // (it counts only for 64 bits)
+                enter(m, CODE + 0x40 * by);
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.d[0] = kEdge[low];
+                g.d[1] = kEdge[high];
+                g.d[2] = kEdge[by];
+                g.a[2] = DATA + 0x100 + 4 * by + (from == 3 ? 4 : 0) - (from == 4 ? 4 : 0);
+                m.cpu->setRegisters(g);
+                m.mix((uint64_t)m.cpu->run(200 + (by == 0 ? 100 : 0)));
+                m.cpu->getRegisters(g);
+                m.mixAll(g.d, sizeof g.d);
+                m.mixAll(g.a, sizeof g.a);
+                if (i % 31 == 0) m.seen();
+            }
+            m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("multiplication and division of long words: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// MULx.L of an operand in a page that is not fast, then in one that is, and back: rows of them, in one block all the time
+void longsFromTheBus() {
+    static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
+    for (uint32_t n = 0; n < 4 * 6 * 2; n++) {
+        const uint32_t row = 1 + n / 4 % 6;
+        twoMachines(kOn[n % 4]);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t i = 0; i < row; i++) c.w(0x4c10 | (n / 24 ? 8 : 0)).w(0x1c02); // muls.l (a0) or (a0)+,d2:d1
+            c.w(0xd681).w(0x4c03).w(0x1802);                                            // add.l d1,d3; muls.l d3,d1
+            c.w(0x60fe);
+            const uint32_t end = c.p - 2;
+            for (uint32_t i = 0; i < 40; i++) {
+                enter(m, CODE);
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.a[0] = (i / 10 % 2 ? 0x50000 : DATA) + 0x100 + (i % 10 == 7 ? 2 : 0);
+                g.d[1] = 0x12345 + i;
+                m.cpu->setRegisters(g);
+                for (int k = 0; k < 3; k++) m.mix((uint64_t)m.cpu->run(100 + 61 * k + i)), m.seen();
+                m.mix((uint64_t)m.cpu->run(2000));
+                m.cpu->getRegisters(g);
+                need("all multiplications have run", g.pc == end);
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("MULx.L from the Bus: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // ADDX and SUBX between other instructions, at each place in the long words, left after each clock: with the tail of a write
-// before them, an access of the Bus with an interrupt or a bus error behind them. The same with bit fields of a register
+// before them, an access of the Bus with an interrupt or a bus error behind them. The same with bit fields of a register,
+// MULx.L and DIVx.L
 void extendedTimes() {
     static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
     static const uint32_t kBefore[] = {0x4e71, 0x2481, 0x2612, 0xe58b, 0x2281}; // nop; move.l d1,(a2); (a2),d3; lsl; d1,(a1)
-    for (uint32_t n = 0; n < 4 * 2 * 5 * 14 * 3; n++) {
-        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 14, what = n / 560;
+    for (uint32_t n = 0; n < 4 * 2 * 5 * 22 * 3; n++) {
+        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 22, what = n / 880;
         twoMachines(kOn[n & 3]);
         for (Machine& m : machines) {
             const uint32_t at = CODE + 2 * place;
             Words c = {m, at};
             c.w(before);
             if (op < 6) c.w((op & 1 ? 0x9500 : 0xd500) | (op / 2) << 6);              // addx, subx d0,d2
+            else if (op >= 18) c.w(0x4c3c | (op & 1) << 6).w(op & 2 ? 0x2c04 : 0x2004).w(0).w(77); // mul, div #77,d2 or d4:d2
+            else if (op >= 14) c.w(0x4c00 | (op & 1) << 6 | (op & 2 ? 0x12 : 0)).w(0x2800);        // d0 or (a2),d2
             else c.w(0xe8c2 | (op - 6) << 8).w(0x0000 | (op & 1 ? 0x800 : 5 << 6) | 9); // bf... d2{d0 or 5:9}, with d0
             c.w(0xd980 | (op & 1)).w(0x4a51);                          // addx.l d0 or d1,d4; tst.w (a1): from the Bus
             c.w(0x9581).w(0x51cf).w(0xfff4 & 0xffff);                  // subx.l d1,d2; dbf d7
@@ -2356,7 +2447,7 @@ int main(int argc, char** argv) {
             controlRegisters(), floatingLoop(), floatingException(), floatingBetween(), haltedByInterrupt(),
             leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(),
             coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes(),
-            fieldOperands(), oneBlock();
+            fieldOperands(), longOperands(), longsFromTheBus(), oneBlock();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

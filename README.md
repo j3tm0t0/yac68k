@@ -1279,18 +1279,18 @@ the Bus see is the same with it and without it, to the clock, and so is the save
 - Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
   TST, CMPI and BTST also do with operands that call the Bus, only not as fast; best are bytes and aligned words in
   pages whose bus class has a port width.
-  The rarer ones (ADDX and SUBX of memory, ABCD and SBCD, the FPU, bit fields in memory, multiplication and division of
-  long words, memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an
+  The rarer ones (ADDX and SUBX of memory, ABCD and SBCD, the FPU, bit fields in memory, DIVU.L and DIVS.L by an operand in
+  memory, MULU.L and MULS.L by one outside fast pages, memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an
   instruction and back takes the host longer than the instruction itself; for several in a row, up to 16, it does that once
   (not for the FPU and memory indirect modes: once for each).
 - So some programs are slower than without the memory: loops of little else than those rarer instructions, or than
   arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions (64-bit ARM, Clang), a loop of one
-  ABCD or MULS.L and a branch takes up to 1.4 times as many as without, one of two to four up to 1.8
+  ABCD and a branch takes up to 1.4 times as many as without, one of two to four up to 1.8
   times, one of 16 up to 1.6 times. How many depends also on where the loop is in the long words.
   With 16 or more moves between fast pages for each 16 such instructions it is faster than without.
 - Give `run()` at least 128 clocks with block memory: from there on every loop measured of instructions that blocks execute
-  took fewer host instructions than without the memory. With 64 all did but rows of MULU.W, which took up to 1.2 times as
-  many: a `run()` has to execute more than one or two instructions. If it executes one at a time, it takes up to 2.7 times
+  took fewer host instructions than without the memory. With 64 all did but some of MULU.W, MULS.L and DIVx.L, which took up
+  to 1.4 times as many: a `run()` has to execute more than one or two instructions. If it executes one at a time, it takes up to 2.7 times
   as many: leave the memory off then.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
