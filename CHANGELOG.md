@@ -9,7 +9,7 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- 68030 with `Cpu::setBlockMemory()`: blocks execute ADDX and SUBX of registers. A loop of them, or with one of them,
+- 68030 with `Cpu::setBlockMemory()`: blocks execute ADDX and SUBX of registers. A loop of nothing else
   takes 60 to 90 % fewer host instructions and is no longer slower than without the memory. The form with memory,
   -(An),-(An), goes through the core as before. Nothing that the program or the Bus sees changes
   ([README](README.md#speed-of-the-68030), #356).

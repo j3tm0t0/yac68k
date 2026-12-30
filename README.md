@@ -1278,10 +1278,11 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   `step()` does not use it.
 - Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
   TST, CMPI and BTST also do with operands that call the Bus, only not as fast; best are bytes and aligned words in
-  pages whose bus class has a port width. The rarer ones (ADDX and SUBX of memory, ABCD and SBCD, the FPU, bit fields, multiplication and division of
-  long words, memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an
-  instruction and back takes the host longer than the instruction itself; for several in
-  a row, up to 16, it does that once (not for the FPU and memory indirect modes: once for each).
+  pages whose bus class has a port width.
+  The rarer ones (ADDX and SUBX of memory, ABCD and SBCD, the FPU, bit fields, multiplication and division of long words,
+  memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an instruction and
+  back takes the host longer than the instruction itself; for several in a row, up to 16, it does that once (not for the FPU
+  and memory indirect modes: once for each).
 - So some programs are slower than without the memory: loops of little else than those rarer instructions, or than
   arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions (64-bit ARM, Clang), a loop of one
   such instruction and a branch takes up to twice as many as without, one of four ABCD 2.2 times, one of 16 ABCD 1.6 times.
