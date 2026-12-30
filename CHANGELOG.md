@@ -11,10 +11,12 @@ the changes listed under "Unreleased".
 
 ## 1.6.0 (2026-12-31)
 
-The 68030 with block memory gets faster in programs that use ADDX, SUBX, bit fields on registers, or multiplication and
-division of long words: loops of these were slower with the memory than without, and are much faster now. With the memory, give `run()`
-at least 128 clocks. On the 68020 and the 68030, the instructions of a coprocessor take the clocks of the MC68881's manual, so
-programs with an FPU mostly take longer. `Cpu` has a new member: compile a program that uses this library again.
+The 68030 with block memory gets faster in programs that use ADDX and SUBX on registers, bit fields on registers, or
+multiplication and division of long words: with 1.5.0, loops of these could be slower with the memory than without. The
+gain is for a `run()` of about 128 clocks or more. A shorter one works as before, but some loops then take more host
+instructions than with 1.5.0: up to 36 % for one instruction. On the 68020 and the 68030 the clocks of coprocessor
+instructions are now based on the MC68881's manual, so programs with an FPU mostly take longer. The layout of `Cpu` has
+changed: compile all code that uses this library again.
 
 - 68030 with `Cpu::setBlockMemory()`: a loop that fits into one block (16 instructions) is one now if BRA or JMP to a
   fixed address closes it too, not only Bcc or DBcc. It could be two before, depending on where in the loop
@@ -50,12 +52,13 @@ programs with an FPU mostly take longer. `Cpu` has a new member: compile a progr
 
 ### Emulated behaviour
 
-- 68020 and 68030: a coprocessor instruction takes the clocks that the MC68881/MC68882 User's Manual gives for the CPU's
-  part (start, dialog, operands, effective address, conditions, FSAVE and FRESTORE, exceptions, interrupts inside it), and
-  they pass during the dialog. Before, it took 3 clocks (68020) or 2 (68030) for each bus cycle, all at its end. Programs
-  with an FPU mostly take longer: FMOVE.X FP0,FP1 one after the other 18 clocks, not 10; 18 is also what was measured for
-  FMOVE.X on a real MC68030. With `Mc68881::setTiming(true)` the number of reads of the response register while the FPU is
-  busy changes too. For the 68030 the numbers are an inference
+- 68020 and 68030: a coprocessor instruction takes the clocks that the MC68881/MC68882 User's Manual gives for the
+  CPU's part (start, dialog, operands, effective address, conditions, FSAVE and FRESTORE, exceptions, interrupts
+  inside it), and they pass during the dialog. Before, it took 3 clocks (68020) or 2 (68030) for each bus cycle, all
+  at its end. Programs with an FPU mostly take longer: on a 68030 with an MC68882 and `setTiming(true)`, FMOVE.X
+  FP0,FP1 one after the other takes 18 clocks, not 10; 18 is also what was measured for FMOVE.X (its form is not
+  known) on a real MC68030. With `Mc68881::setTiming(true)` the number of reads of the response register while the FPU
+  is busy changes too. For the 68030 the numbers are an inference
   ([README](README.md#time-of-a-coprocessor-instruction), #354).
 
 ## 1.5.0 (2026-12-30)
