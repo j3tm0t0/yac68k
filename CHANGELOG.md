@@ -9,6 +9,13 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+## 1.6.0 (2026-12-31)
+
+The 68030 with block memory gets faster in programs that use ADDX, SUBX, bit fields on registers, or multiplication and
+division of long words: loops of these were slower with the memory than without, and are much faster now. With the memory, give `run()`
+at least 128 clocks. On the 68020 and the 68030, the instructions of a coprocessor take the clocks of the MC68881's manual, so
+programs with an FPU mostly take longer. `Cpu` has a new member: compile a program that uses this library again.
+
 - 68030 with `Cpu::setBlockMemory()`: a loop that fits into one block (16 instructions) is one now if BRA or JMP to a
   fixed address closes it too, not only Bcc or DBcc. It could be two before, depending on where in the loop
   the program was when the first blocks were made. A short loop took more than four times as many host instructions then.
@@ -40,7 +47,6 @@ the changes listed under "Unreleased".
   ([README](README.md#saving-and-restoring-state), #362).
 - Documentation: `setRegisters()` and `setModel()` are not for a Bus callback either
   ([README](README.md#callbacks)).
-- `Cpu` has a new member: compile a program that uses this library again (#354).
 
 ### Emulated behaviour
 
