@@ -107,6 +107,7 @@ struct Machine : public m68k::Bus {
         if (now == 6) longjmp(out, 1);
         if (now == 8) cpu->endRun();
         if (now == 9) cpu->setIPL(7);
+        if (now == 10) map(9, false, false);
         if (now == 4) cpu->addCycles(9), cpu->endRun();
         if (now == 5) map(0, false, false), badPage = CODE & ~0xffu; // a bus error in the next prefetch
         if (!eventEvery || ++calls % eventEvery) return;
@@ -1553,15 +1554,16 @@ void coreJumpsAway() {
         return;
     }
 }
-// In a warm row for the core, whose instructions call the Bus: endRun(), an interrupt or longjmp() in each of the calls.
-// What follows are instructions that blocks do
+// In a warm row for the core, whose instructions call the Bus: endRun(), an interrupt, longjmp(), or a fast page less, in
+// each of the calls. What follows are instructions that blocks do, the first one with an operand in that page
 void coreEnds() {
-    for (uint32_t n = 0; n < 2 * 3 * 5 * 12; n++) {
-        const uint32_t what = n / 2 % 3, row = 2 + n / 6 % 5, call = n / 30;
+    for (uint32_t n = 0; n < 2 * 4 * 5 * 12; n++) {
+        const uint32_t what = n / 2 % 4, row = 2 + n / 8 % 5, call = n / 40;
         twoMachines(n & 1);
         for (Machine& m : machines) {
             Words c = {m, CODE};
             for (uint32_t i = 0; i < row; i++) c.w(0xead2).w(0x0381); // bfchg (a2){14:1}
+            c.w(0x2813);                                              // move.l (a3),d4
             for (uint32_t i = 0; i < 6; i++) c.w(0x5280 | (i & 3)); // addq.l #1,d0 to d3
             c.w(0x6000);
             c.w((CODE - c.p) & 0xffff);
@@ -1569,15 +1571,17 @@ void coreEnds() {
             m68k::Registers g;
             m.cpu->getRegisters(g);
             g.a[2] = 0x50000;
+            g.a[3] = 0x90000;
             m.cpu->setRegisters(g);
             m.onceAt = CODE;
             m.onceTo = c.p;
             for (volatile uint32_t i = 0; i < 6; i = i + 1) {
                 m.mix((uint64_t)m.cpu->run(3000)); // the block is made, and in the instruction cache
-                m.once = what == 0 ? 8 : what == 1 ? 9 : 6;
+                m.once = what == 0 ? 8 : what == 1 ? 9 : what == 2 ? 6 : 10;
                 m.skip = call + i;
                 if (setjmp(m.out) == 0) m.mix((uint64_t)m.cpu->run(3000));
                 m.once = 0;
+                m.map(9, true, true);
                 m.seen();
                 if (what == 1) m.cpu->setIPL(0), enter(m, CODE), m.cpu->setRegisters(g); // (from the handler)
             }
