@@ -11274,3 +11274,8 @@
 - const unsigned first = movem || longs ? 1
 + const unsigned first = movem ? 1
 @ m68030/blocks_test
+
+[68030 blocks: the PC of a fault after MULx.L from -(An)]
+- line == 2 || longs ||
++ line == 2 ||
+@ m68030/blocks_test

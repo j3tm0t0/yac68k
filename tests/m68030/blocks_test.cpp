@@ -1928,7 +1928,7 @@ void longOperands() {
             }
             for (uint32_t i = 0; i < edges * edges * edges; i++) {
                 const uint32_t by = i % edges, low = i / edges % edges, high = i / edges / edges;
-                if (type < 2 && high % 5) continue; // (it counts only for 64 bits)
+                if (!(type & 1) && high % 5) continue; // (it counts only for 64 bits)
                 enter(m, CODE + 0x40 * by);
                 m68k::Registers g;
                 m.cpu->getRegisters(g);
@@ -1989,20 +1989,22 @@ void longsFromTheBus() {
 void extendedTimes() {
     static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
     static const uint32_t kBefore[] = {0x4e71, 0x2481, 0x2612, 0xe58b, 0x2281}; // nop; move.l d1,(a2); (a2),d3; lsl; d1,(a1)
-    for (uint32_t n = 0; n < 4 * 2 * 5 * 22 * 3; n++) {
-        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 22, what = n / 880;
+    for (uint32_t n = 0; n < 4 * 2 * 5 * 24 * 3; n++) {
+        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 24, what = n / 960;
         twoMachines(kOn[n & 3]);
         for (Machine& m : machines) {
             const uint32_t at = CODE + 2 * place;
             Words c = {m, at};
             c.w(before);
             if (op < 6) c.w((op & 1 ? 0x9500 : 0xd500) | (op / 2) << 6);              // addx, subx d0,d2
+            else if (op == 23) c.w(0x4c2a).w(0x2800).w(4); // muls.l 4(a2),d2
+            else if (op == 22) c.w(0x4c22).w(0x2800);      // muls.l -(a2),d2
             else if (op >= 18) c.w(0x4c3c | (op & 1) << 6).w(op & 2 ? 0x2c04 : 0x2004).w(0).w(77); // mul, div #77,d2 or d4:d2
             else if (op >= 14) c.w(0x4c00 | (op & 1) << 6 | (op & 2 ? 0x12 : 0)).w(0x2800);        // d0 or (a2),d2
             else c.w(0xe8c2 | (op - 6) << 8).w(0x0000 | (op & 1 ? 0x800 : 5 << 6) | 9); // bf... d2{d0 or 5:9}, with d0
             c.w(0xd980 | (op & 1)).w(0x4a51);                          // addx.l d0 or d1,d4; tst.w (a1): from the Bus
-            c.w(0x9581).w(0x51cf).w(0xfff4 & 0xffff);                  // subx.l d1,d2; dbf d7
-            c.w(0x6000);
+            c.w(0x9581).w(0x51cf);                                   // subx.l d1,d2; dbf d7
+            c.w((at - c.p) & 0xffff).w(0x6000);
             c.w((at - c.p) & 0xffff);
             for (uint32_t v = 2; v < 32; v++) m.store(4 * v, 4, CODE + 0x400);
             Words h = {m, CODE + 0x400};
