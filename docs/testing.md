@@ -623,19 +623,26 @@ says only that):
 
 1. those that are new or changed;
 2. those in a function with changed code. Comments and spaces do not count;
-3. those whose old text names a member (`name_`), or a function that ends or clears state (`clear...`, `reset...`,
-   `left...`, `leave...`, `end...`), that is in a changed line: another function may do now what the entry's line does,
-   and then no test notices the entry any more (#365). Names that `src/` and `include/` have more than 60 times are left
-   out and listed;
-4. those in a function that uses a macro, a member, a constant, a type or a table whose declaration has changed.
+3. those whose old text names a member (`name_`, or `name_.field`), or a function that ends or clears state
+   (`clear...`, `reset...`, `left...`, `leave...`, `end...`, `flush...`, `forget...`, `drop...`, `finish...`), that is in
+   a changed line: another function may do now what the entry's line does, and then no test notices the entry any more
+   (#365);
+4. those in a function that a changed line calls: the call may be gone, or be made only in some cases;
+5. those in a function that uses a macro, a member, a constant, a type or a table whose declaration has changed.
+
+For 3 and 4 names that `src/` and `include/` have more than 60 times are left out; the members among them are listed.
 
 Where it cannot tell what a change belongs to, it takes the whole file. An entry runs only until a test has noticed it,
-and the test that the entry names comes first, so that an entry takes much less time than in the full run; the result is
-the same, but that a change of a header which does not compile in another test may not be reported. After 25 minutes a machine starts no more entries. The job then gives a warning with their names, and does not
-fail for them: start the workflow "Mutations" for such a pull request. The selection is a heuristic, and a change of a
-test alone selects nothing. So it does not replace the full run before a release, which is best started as soon as the
-last change of `src/` is in `main` ([release.md](release.md#checklist)). `tests/mutation/changed_selftest.py` checks the
-selection.
+and the test that the entry names comes first; an error in a header that keeps another test from compiling may not be
+reported. After 25 minutes a machine starts no more
+entries. The job then gives a warning with their names, and does not fail for them: start the workflow "Mutations" for
+such a pull request. A machine that could not run any of its entries fails.
+
+The selection is a heuristic. A change of a test alone selects nothing, nor does a new function or constant that hides
+another one, or a condition on another line than the call that it guards. A change of `run.py` or `changed.py` alone runs
+only their self-test and `--check`. So the selection does not replace the full run before a release, which is best
+started as soon as the last change of `src/` is in `main` ([release.md](release.md#checklist)).
+`tests/mutation/changed_selftest.py` checks the selection.
 
 An entry looks like this:
 

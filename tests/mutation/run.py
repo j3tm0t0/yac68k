@@ -475,6 +475,9 @@ def main():
                     print(f"noticed         {what}: {tests}")
                     noticed += 1
                 sys.stdout.flush()
+    if late and late == len(selected):
+        print(f"FAIL: --minutes {args.minutes:g} were over before the first mutation")
+        return 1
     left_out = len(mutations) - len(selected) - sum(not p for p in places.values()) + late
     print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "
           f"{bad} with a problem" + (f", {left_out} not run" if left_out else "") +

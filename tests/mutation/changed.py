@@ -3,9 +3,10 @@
 An entry is selected if
 1. it is new or changed itself;
 2. its place is in a function with changed code (not only a comment);
-3. its old text names a member (name_) or a function that ends or clears state (CLEARING) that is in a changed line,
-   as another function may do now what the line of the entry does. Without names that src/ and include/ have more than
-   COMMON times: they would select a large part of all entries;
+3. its old text names a member (name_, or name_.field) or a function that ends or clears state (CLEARING) that is in a
+   changed line, as another function may do now what the line of the entry does; or its place is in a function that a
+   changed line calls, as that call may be gone, or be made in other cases. Without names that src/ and include/ have
+   more than COMMON times: they would select a large part of all entries;
 4. its place is in a function that uses something which has changed outside functions: a macro, a member, a type, a
    constant or a table, also through other macros, constants and tables.
 Where the structure of a file cannot be found, the whole file counts as changed. A file that is a part of a table or a
@@ -19,7 +20,7 @@ import tempfile
 
 COMMON = 60
 MEMBER = re.compile(r"[A-Za-z]\w*_")
-CLEARING = re.compile(r"(clear|left|leave|reset)[A-Z0-9]\w*|end[A-Z]\w*")
+CLEARING = re.compile(r"(clear|left|leave|reset|flush|forget|drop|finish)[A-Z0-9]\w*|end[A-Z]\w*")
 NAME = re.compile(r"[A-Za-z_]\w*")
 # Names in a declaration that say nothing about what is declared
 WORDS = set("""alignas alignof auto bool break case char class const constexpr continue default defined define delete do
@@ -34,6 +35,26 @@ def names(tokens):
     return {t for t in tokens if NAME.fullmatch(t)} - WORDS
 
 
+def pairs(tokens):
+    """The fields of members in these tokens, name_.field, also for name_->field"""
+    return {f"{a}.{b}" for a, dot, b in zip(tokens, tokens[1:], tokens[2:])
+            if dot in (".", "->") and MEMBER.fullmatch(a) and NAME.fullmatch(b)}
+
+
+def calls(tokens):
+    """The names before a "(", also with template arguments between: name<4>("""
+    found = set()
+    for i, t in enumerate(tokens):
+        if t != "(":
+            continue
+        at = i - 1
+        if at > 0 and tokens[at] == ">":
+            at = next((k - 1 for k in range(at, max(at - 16, 0), -1) if tokens[k] == "<"), at)
+        if at >= 0 and NAME.fullmatch(tokens[at]) and tokens[at] not in WORDS:
+            found.add(tokens[at])
+    return found
+
+
 class Region:
     """A function, or a declaration outside functions (a macro, a member, a type's head, a table), with its lines"""
 
@@ -41,6 +62,7 @@ class Region:
         self.first, self.last, self.function, self.words = first, last, function, words
         self.defines = set()  # of a declaration: the names that it declares
         self.code = ()  # its tokens
+        self.name = ""  # of a function
         self.conditions = ()  # the #if, #elif and #else lines around it
 
 
@@ -134,6 +156,8 @@ class File:
                         block = head + code[i:end + 1]
                         region = Region(line(block[0][1]), line(block[-1][1]), True, names(b[0] for b in block))
                         region.code = tuple(b[0] for b in block)
+                        region.name = next((a for a, b in zip(region.code, region.code[1:])
+                                            if b == "(" and NAME.fullmatch(a) and a not in WORDS), "")
                         self.regions.append(region)
                         head = []
                     else:  # an initializer or an enum: a part of the declaration
@@ -249,7 +273,7 @@ class Change:
         old_names = [p for p in git(root, "ls-tree", "-r", "--name-only", self.commit, "src", "include").splitlines()]
         self.texts = {p.relative_to(root).as_posix(): t for p, t in texts.items()}
         self.files = {p: File(t, tokens) for p, t in self.texts.items()}
-        self.functions, self.members, self.declared, self.whole = {}, {}, {}, {}
+        self.functions, self.members, self.declared, self.whole, self.called = {}, {}, {}, {}, {}
         declared = {}, {}  # before and after, in the files that differ: {name: {its declarations: place}}
         for path in sorted(set(old_names) | set(self.texts)):
             if pathlib.PurePosixPath(path).suffix not in (".cpp", ".h", ".hpp", ".inc"):
@@ -276,11 +300,13 @@ class Change:
         self.spread()
         count = {}
         for t in self.texts.values():
-            for word, _, _ in tokens(t):
+            words = [word for word, _, _ in tokens(t)]
+            for word in words + [f"{a}.{b}" for a, dot, b in zip(words, words[1:], words[2:]) if dot in (".", "->")]:
                 count[word] = count.get(word, 0) + 1
         self.common = sorted(m for m in self.members if count.get(m, 0) > COMMON)
         for m in self.common:
             del self.members[m]
+        self.called = {word: path for word, path in self.called.items() if count.get(word, 0) <= COMMON}
 
     def compare(self, path, before, after):
         """Notes the functions with changed code, and the members and functions of CLEARING that the changed lines name"""
@@ -293,6 +319,14 @@ class Change:
             for word in was + now:
                 if MEMBER.fullmatch(word) or CLEARING.fullmatch(word):
                     self.members.setdefault(word, path)
+            for word in pairs(was) | pairs(now):
+                self.members.setdefault(word, path)
+            # In a function or a macro; a declaration calls nothing
+            for words, file, (first, count) in zip((was, now), (before, after), places):
+                if any((r.function or r.code[:2] == ("#", "define")) and r.first < first + count and first <= r.last
+                       for r in file.regions):
+                    for word in calls(words):
+                        self.called.setdefault(word, path)
             first, count = places[1]
             for r in after.regions:  # without a line: in the function that has the lines before and after it
                 if r.function and (r.first < first + count and first <= r.last if count else r.first <= first < r.last):
@@ -353,10 +387,12 @@ class Change:
         for first, last in self.functions.get(path, {}):
             if first <= line <= last:
                 return 1, f"in changed code, {path}:{first}-{last}"
-        named = sorted(set(old_words) & set(self.members))
+        named = sorted((set(old_words) | pairs(old_words)) & set(self.members))
         if named:
             return 2, f"names {named[0]}, changed in {self.members[named[0]]}"
         for r in self.files[path].at(line):
+            if r.function and r.name in self.called:
+                return 3, f"in {r.name}(), which a changed line of {self.called[r.name]} calls"
             used = sorted(r.words & set(self.declared))
             if used:
                 return 3, f"uses {used[0]}, declared in changed code at {self.declared[used[0]]}"
