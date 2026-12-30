@@ -106,19 +106,29 @@ endif()
 # Source-based coverage with Clang and a record of the executed opcodes (tests/coverage/run.sh)
 option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
 if(YAC68K_COVERAGE)
-  # -fprofile-update=atomic: table_thread_test runs the core in several threads. Plain counter updates from them get
-  # lost, and a count that llvm-cov derives by subtraction (the false or true side of a condition) can then come out
-  # one too low or too high, so that a covered condition shows as never true or never false at random.
-  target_compile_options(yac68k PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
+  # Plain counters: the atomic ones (-fprofile-update=atomic) make the tests 5 to 28 times slower on the machines of CI
+  # (#370). Without -do-counter-promotion=false a loop could keep its counters in registers, and would lose them when a
+  # bus error leaves it with longjmp().
+  set(coverage_options -fprofile-instr-generate -fcoverage-mapping "SHELL:-mllvm -do-counter-promotion=false")
+  foreach(library yac68k yac68k_mc68881 yac68k_fpu_040 yac68k_fpu_060)
+    target_compile_options(${library} PUBLIC ${coverage_options})
+    target_link_options(${library} PUBLIC -fprofile-instr-generate)
+  endforeach()
   # Instantiate every non-template member of the core, so that one that nothing calls shows as not covered
   target_compile_definitions(yac68k PRIVATE YAC68K_INSTANTIATE_ALL)
-  target_link_options(yac68k PUBLIC -fprofile-instr-generate)
-  target_compile_options(yac68k_mc68881 PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
-  target_link_options(yac68k_mc68881 PUBLIC -fprofile-instr-generate)
-  target_compile_options(yac68k_fpu_040 PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
-  target_link_options(yac68k_fpu_040 PUBLIC -fprofile-instr-generate)
-  target_compile_options(yac68k_fpu_060 PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
-  target_link_options(yac68k_fpu_060 PUBLIC -fprofile-instr-generate)
+  # The same core with atomic counters, for table_thread_test, which runs it in several threads. Plain counter updates
+  # from them get lost, and a count that llvm-cov derives by subtraction (the false or true side of a condition) can then
+  # come out one too low or too high, so that a covered condition shows as never true or never false at random.
+  add_library(yac68k_atomic_counters STATIC EXCLUDE_FROM_ALL ${YAC68K_SOURCES})
+  foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_FEATURES COMPILE_OPTIONS LINK_OPTIONS)
+    foreach(prefix "" INTERFACE_)
+      get_target_property(value yac68k ${prefix}${property})
+      if(value)
+        set_property(TARGET yac68k_atomic_counters PROPERTY ${prefix}${property} "${value}")
+      endif()
+    endforeach()
+  endforeach()
+  target_compile_options(yac68k_atomic_counters PUBLIC -fprofile-update=atomic)
 endif()
 
 if(YAC68K_INSTALL)
@@ -205,7 +215,11 @@ if(YAC68K_BUILD_TESTS)
   # Several threads construct the first Cpu at the same time (its own executable: no Cpu may exist before)
   find_package(Threads REQUIRED)
   add_executable(yac68k_table_thread_test tests/table_thread_test.cpp)
-  target_link_libraries(yac68k_table_thread_test PRIVATE yac68k::yac68k Threads::Threads)
+  if(YAC68K_COVERAGE)
+    target_link_libraries(yac68k_table_thread_test PRIVATE yac68k_atomic_counters Threads::Threads)
+  else()
+    target_link_libraries(yac68k_table_thread_test PRIVATE yac68k::yac68k Threads::Threads)
+  endif()
   target_include_directories(yac68k_table_thread_test PRIVATE src) # the opcode table (src/m68k_core.h)
   add_test(NAME table_thread_test COMMAND yac68k_table_thread_test)
   add_executable(yac68k_instruction_test tests/instruction_test.cpp)
