@@ -10592,11 +10592,6 @@
 + } while (i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
 @ m68030/blocks_test
 
-[68030 blocks: a row for the core goes on after endRun()]
-- } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
-+ } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other);
-@ m68030/blocks_test
-
 [Leaving a callback: the next bus error halts the CPU]
 - inGroup0_ = inIack_ = false;
 - if (MODEL >= 2) inWalk_
