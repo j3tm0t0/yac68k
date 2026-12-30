@@ -1382,7 +1382,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         BCHG,
         BCLR,
         BSET,
-        CMPI
+        CMPI,
+        MULL
     };
     template <int S> static YAC68K_ALWAYS_INLINE void flagsOf(Core* c, uint32_t v) {
         c->template setNZ<S>(v);
@@ -1415,6 +1416,21 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             flagsOf<4>(c, d);
             break;
         case CMPI: c->template cmp<S>(u->imm2, v); break;
+        case MULL: { // MULU.L, MULS.L: see ofLongs()
+            const bool isSigned = (u->xd & 0x40) != 0;
+            const uint64_t p = isSigned ? (uint64_t)((int64_t)(int32_t)v * (int32_t)d) : (uint64_t)v * d;
+            const uint32_t top = (uint32_t)(p >> 32), rest = (uint32_t)p;
+            d = rest;
+            if (u->xd & 0x80) {
+                flagsOf<4>(c, top);
+                R(c, u->xd & 7) = top; // (last: Dh can be Dl)
+                c->flagZ_ = p == 0;
+            } else {
+                flagsOf<4>(c, rest);
+                c->flagV_ = top != (isSigned ? 0u - (rest >> 31) : 0);
+            }
+            break;
+        }
         case BTST: c->flagZ_ = !(v >> ((u->xd ? u->imm2 : d) & 7) & 1); break;
         }
     }
@@ -1655,9 +1671,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         B3_NEXT((time<false>(u, f)));
     }
     // MULU.L, MULS.L, DIVU.L, DIVS.L (and DIVUL.L, DIVSL.L). imm2: the mode, all in one function: they take so many clocks
-    // that it hardly counts. xd: Dh or Dr, 0x40 signed, 0x80 64 bits. The core has an operand that is not in a fast page or
-    // the data cache, division by 0, and so all divisions by an operand in memory: load() may fill the cache, and then it is
-    // too late to leave a 0 to the core
+    // that it hardly counts. xd: Dh or Dr, 0x40 signed, 0x80 64 bits. The core has division by 0, and so all divisions by an
+    // operand in memory: load() may fill the cache, and then it is too late to leave a 0 to the core
     template <bool DIVIDE> static void ofLongs(B3_ARGS) {
         B3_ENTER;
         const unsigned mode = u->imm2;
@@ -1671,14 +1686,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if (YAC68K_UNLIKELY(!load<4>(c, b, f, a, u->m, v, w, hit))) {
                 undoOf(c, mode, u->rs);
                 B3_LEARN(a, READ);
-                // Not in a fast page: from now on as an instruction for the core, so that several in a row stay there
-                if ((a >> 24) || !b->rp_[a >> 16].host) const_cast<Uop*>(u)->fn = &other;
-                B3_SLOW;
+                b->mode_ = (uint8_t)mode;
+                b->a_ = a;
+                B3_TAIL rdBus<MULL, 4>(B3_PASS);
             }
         }
-        uint32_t &low = R(c, u->rd), &high = R(c, u->xd & 7);
-        const bool isSigned = (u->xd & 0x40) != 0, wide = (u->xd & 0x80) != 0;
         if (DIVIDE) {
+            uint32_t &low = R(c, u->rd), &high = R(c, u->xd & 7);
+            const bool isSigned = (u->xd & 0x40) != 0, wide = (u->xd & 0x80) != 0;
             if (YAC68K_UNLIKELY(!v)) {
                 B3_SLOW;
             }
@@ -1697,16 +1712,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 c->template setNZ<4>(to);
             }
         } else {
-            const uint64_t p = isSigned ? (uint64_t)((int64_t)(int32_t)v * (int32_t)low) : (uint64_t)v * low;
-            const uint32_t top = (uint32_t)(p >> 32), rest = (uint32_t)p;
-            low = rest;
-            flagsOf<4>(c, wide ? top : rest);
-            if (wide) {
-                high = top; // (last: Dh can be Dl)
-                c->flagZ_ = p == 0;
-            } else {
-                c->flagV_ = top != (isSigned ? 0u - (rest >> 31) : 0);
-            }
+            operate<MULL, 4>(c, u, v);
         }
         if (DIVIDE || mode == REG || mode == IMM) B3_NEXT((time<true>(u, f)));
         B3_NEXT((timeRead<true>(u, f, w, hit)));

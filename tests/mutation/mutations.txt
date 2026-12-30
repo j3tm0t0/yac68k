@@ -11226,9 +11226,9 @@
 + source(d, e, op & 0x40
 @ m68030/blocks_test
 
-[68030 blocks: MULx.L and DIVx.L: a reserved bit counts for Dh]
-- &high = R(c, u->xd & 7);
-+ &high = R(c, u->xd & 15);
+[68030 blocks: MULx.L and DIVx.L: the reserved bits are not left out]
+- u.xd = (uint8_t)((ext & 7) | (ext & 0x800
++ u.xd = (uint8_t)((ext & 0xff) | (ext & 0x800
 @ m68030/blocks_test
 
 [68030 blocks: DIVS.L: the remainder has no sign]
@@ -11265,9 +11265,9 @@
 [68030 blocks: MULx.L from the Bus: An changes twice]
 - undoOf(c, mode, u->rs);
 - B3_LEARN(a, READ);
-- // Not in
+- b->mode_ = (uint8_t)mode;
 + B3_LEARN(a, READ);
-+ // Not in
++ b->mode_ = (uint8_t)mode;
 @ m68030/blocks_test
 
 [68030 blocks: the PC of a fault after MULx.L or DIVx.L]
