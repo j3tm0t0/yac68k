@@ -1919,7 +1919,7 @@ void oneBlock() {
         g.d[7] = 0xffff;
         m.cpu->setRegisters(g);
         m.cpu->run(3000);
-        if (inOneBlock(m, loop, loop + 28)) continue;
+        if (inOneBlock(m, loop, loop + (end == 1 ? 32 : 28))) continue;
         printf("a loop in more than one block (case %u)\n", n);
         failures++;
         return;
