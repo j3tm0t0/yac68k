@@ -1381,6 +1381,132 @@ void sharedWord() {
         return;
     }
 }
+// Rows of instructions that go through the core, with nothing in between. Meanwhile it takes lines of the instruction cache
+// from a routine whose block was right before, or writes into that routine
+void coreAlone() {
+    for (uint32_t n = 0; n < 4 * 3 * 2 * 16; n++) {
+        static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
+        const uint32_t what = (n >> 2) % 3, place = n / 24;
+        const uint32_t row = 24 + 6 * place,
+                       routine = CODE + 0x800 + (row & ~3u); // in the lines of the middle of the row
+        const bool writes = (n / 12) % 2 != 0;
+        twoMachines(kOn[n & 3]);
+        for (Machine& m : machines) {
+            Words c = {m, CODE}, r = {m, routine};
+            for (uint32_t i = 0; i < row; i++) {
+                if (writes && i == row / 2) c.w(0xb950); // eor.w d4,(a0)
+                if (what == 0) c.w(0xd541);              // addx.w d1,d2
+                else if (what == 1)
+                    c.w(0xd78a); // addx.l -(a2),-(a3)
+                else
+                    c.w(i % 6 ? 0xd592 : 0x5285); // add.l d2,(a2), and here and there addq.l #1,d5
+            }
+            c.w(0x4e90).w(0x4e90);                        // jsr (a0), twice: then it is all in the cache
+            c.w(0x45f9).w(5).w(0x8000).w(0x4ef8).w(CODE); // lea $58000,a2; jmp
+            for (uint32_t i = 0; i < 1 + place % 4; i++) r.w(0x5280 | (i & 1)); // addq.l #1,d0 or d1
+            r.w(0x4e75);
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.d[4] = 6; // d0 and d6
+            g.a[0] = routine;
+            g.a[2] = 0x58000;
+            g.a[3] = DATA + 0x8000;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(i % 3 ? 90 * i : 3 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("the core goes on alone: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// The same in loops with other instructions, which end after some turns; behind each the routine is called. run() ends
+// anywhere in them, also by endRun(), and a callback leaves it
+void coreLoops() {
+    static const uint32_t kOn[] = {0, 1, 0x101, 0x3111}, kTurns[] = {2, 9, 300};
+    static const uint32_t kRow[] = {1, 2, 3, 5, 9, 15, 16, 17, 24, 33}, kOthers[] = {0, 1, 2, 7};
+    for (uint32_t n = 0; n < 4 * 6 * 10 * 4 * 3; n++) {
+        const uint32_t cacr = kOn[n & 3], what = (n >> 2) % 6, row = kRow[n / 24 % 10], others = kOthers[n / 240 % 4];
+        twoMachines(cacr);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            c.w(0x3e3c).w(kTurns[n / 960]); // move.w #,d7
+            const uint32_t top = c.p;
+            for (uint32_t i = 0; i < row; i++) {
+                if (what == 1 && i % 2 == 0) c.w(0xd592); // add.l d2,(a2)
+                else if (what == 2)
+                    c.w(0xd592);
+                else if (what == 3 && i % 3 == 0)
+                    c.w(0x5285); // addq.l #1,d5
+                else
+                    c.w(0xd581); // addx.l d1,d2
+            }
+            if (what == 4) c.w(0x0846).w(3).w(0x4e7b).w(0x6002); // bchg #3,d6; movec d6,cacr
+            const uint32_t behind = c.p + 4;
+            if (what == 5) c.w(0xead4).w(0x0381).w(0x5280); // bfchg (a4){14:1}: addq.l #1,d0 or d2
+            for (uint32_t i = 0; i < others; i++) c.w(i == 6 ? 0x2012 : i & 1 ? 0xd680 : 0x5280); // move.l (a2),d0; ...
+            if (n % 7) {
+                c.w(0x51cf); // dbf d7
+                c.w((top - c.p) & 0xffff);
+            } else { // dbf d7 over a bra behind the loop; addx.l d1,d2; bra
+                c.w(0x51cf).w(4).w(0x6006).w(0xd581).w(0x6000);
+                c.w((top - c.p) & 0xffff);
+            }
+            // in the line of the words that DBF reads at its end, or anywhere
+            const uint32_t routine = CODE + 0x800 + ((n & 4 ? c.p + 2 : n * 14) & 0xfc);
+            Words r = {m, routine};
+            c.w(0x4e90).w(0x4e90).w(0xb950).w(0xc54b); // jsr (a0), twice; eor.w d4,(a0); exg a2,a3
+            c.w(0x4ef8).w(CODE & 0xffff);
+            r.w(0x5280).w(0x4e75); // addq.l #1,d0 (or d6); rts
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.d[4] = 6;
+            g.d[6] = cacr;
+            g.a[0] = routine;
+            g.a[2] = 0x58000;
+            g.a[3] = DATA + 0x8000;
+            g.a[4] = behind;
+            m.cpu->setRegisters(g);
+            m.onceAt = CODE;
+            m.onceTo = routine;
+            for (volatile uint32_t i = 0; i < 40; i = i + 1) {
+                m.once = i % 8 == 6 ? 6 : i % 8 == 3 ? 4 : 0; // longjmp(); endRun()
+                m.skip = i / 8;
+                if (setjmp(m.out) == 0) m.mix((uint64_t)m.cpu->run(i % 5 ? 40 + 9 * i : i % 10 ? 4000 : 14000));
+                m.once = 0;
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("loops for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// A row for the core ends in JMP (A0), which goes to the row a few times, then to the last word that there is
+void coreJumpsAway() {
+    for (uint32_t n = 0; n < 16; n++) {
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t i = 0; i < 1 + n / 4; i++) c.w(0xd581);       // addx.l d1,d2
+            c.w(0x2059).w(n & 2 ? 0x4e71 : 0xd581).w(0xd581).w(0x4ed0); // movea.l (a1)+,a0; ...; jmp (a0)
+            for (uint32_t i = 0; i < 64; i++) m.store(DATA + 4 * i, 4, i < 40 ? CODE : 0xfffffffe);
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[1] = DATA;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 20; i++) m.mix((uint64_t)m.cpu->run(n & 2 ? 3000 : 100 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a jump from a row for the core to the end of the memory: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // TRAP to a handler in a page that nothing else reads, from supervisor and user mode
 void trapFar() {
     for (uint32_t n = 0; n < 16; n++) {
@@ -1583,7 +1709,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall();
+            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
