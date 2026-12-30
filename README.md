@@ -2407,7 +2407,8 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 functions that only read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory
 callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`,
 `cpuSpaceWrite`, and on the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or
-`resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`,
+`resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setRegisters()` or
+`setModel()`: the instruction goes on after the callback. Nor call `setCacheDisabled()`,
 `setControlRegisters()`, `setMmuRegisters()`, `setBusClass()`, `setPageClass()` or `setBlockMemory()`: a change in the
 middle of an operand, a line fill or a burst would take one part of it from the cache and the other from memory, or
 translate or end its cycles in two ways. Do not snoop a line in a `read32()` or `write32()` of its own line fill or
@@ -2533,9 +2534,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
-- How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler. The save functions of
-  `Cpu` and of the FPUs do not write the bytes between the fields of a struct: a program that writes structs as raw memory, or
-  compares two of them by bytes, has to clear them (`memset()`) before it saves into them.
+- How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler. The unused
+  bytes of a struct, between its fields and after the last one, have no defined value: C++ does not promise that they keep
+  the one that they had. So compare two states field by field, and write each field to the file if nothing else from your
+  memory may get into it. With the compilers in CI the save functions of `Cpu` and of the FPUs leave these bytes as they
+  were (`saved_state_bytes_test`): with them it is enough to clear the structs (`memset()`) before each save, to compare
+  them by bytes or to write them as raw memory.
 - A `Cpu` cannot be copied or moved. To snapshot a CPU, or to start a second one from the same point, save the state
   and load it into the same or another `Cpu`. A newly constructed `Cpu` can take the state without `reset()`. Map its
   fast pages before or after `loadState()`, and restore your memory and devices with it. From

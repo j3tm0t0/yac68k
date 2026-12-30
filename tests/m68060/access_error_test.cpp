@@ -843,6 +843,14 @@ void testStoreBuffer() {
     t.start();
     t.step();
     check("halted", t.cpu.halted(), 1);
+    // Nothing of the lost write is left: after setRegisters() the CPU runs on, without an access error
+    t.clear();
+    t.start();
+    t.step();
+    now = t.step();
+    check("PC after setRegisters()", now.pc, kCode + 4);
+    check("SSP after setRegisters()", now.ssp, kStack);
+    check("no longer halted", t.cpu.halted(), 0);
     t.cpu.reset();
 }
 

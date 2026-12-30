@@ -9,12 +9,14 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes between the fields of their
-  structs, on the 68040 with what was on the stack, so that two saved states of the same FPU could differ by bytes. No save
-  function writes these bytes now. A program that compares states by bytes has to clear the structs first
+- Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes of their structs, on the
+  68040 with what was on the stack, so that two saved states of the same FPU could differ by bytes, and what was on the
+  stack could get into a file. With the compilers in CI no save function writes these bytes now. C++ does not promise it
   ([README](README.md#saving-and-restoring-state), #362).
+- Documentation: `setRegisters()` and `setModel()` are not for a Bus callback either
+  ([README](README.md#callbacks)).
 
-## 1.5.0 (date open)
+## 1.5.0 (2026-12-30)
 
 The 68030 with block memory gets faster in loops that poll a device and, built with GCC, in loops with branches. A Bus
 callback can leave the CPU for good, with `longjmp()`, and the CPU can be used again after that. The blocks of the 68060

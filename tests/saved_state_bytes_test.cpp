@@ -1,9 +1,12 @@
-// The bytes that the save functions write: every field of the struct, and nothing between the fields or behind the last
-// one (README, "Saving and restoring state"). So a program that clears a struct before each save can compare two of them
-// by bytes, and nothing from the stack gets into a file (issue #362).
+// The bytes that the save functions write: every field of the struct, and nothing between the fields or after the last
+// one (README, "Saving and restoring state"). C++ does not promise the second: this is what the compilers do that build
+// the test. With them two structs that were cleared before each save can be compared by bytes, and nothing from the stack
+// gets into a file (issue #362).
 //
 // Each state is saved into memory full of 0x00 and into memory full of 0xFF. A byte that differs after that was not
-// written. The lists of the fields are below: a new field that is not in its list fails here.
+// written. The lists of the fields are below. A field that is in no list fails here, even if no save function writes it:
+// it leaves a gap that the alignment of what follows does not explain. Only one that is small enough to be in the gap that
+// would be there without it is not seen.
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,20 +32,61 @@ namespace {
 
 int failures = 0, structs = 0;
 
+// The alignment of a T in a struct: on some 32-bit targets alignof(uint64_t) is 8, but this is 4
+template <class T> struct Aligned {
+    struct Pair {
+        char first;
+        T second;
+    };
+    static const size_t value = offsetof(Pair, second);
+};
+
 // The bytes of a struct S that are in one of its fields
 template <class S> struct Fields {
     std::vector<bool> used;
+    std::vector<size_t> starts; // the alignment of a field or struct that starts, or of a struct that ends, here; or 0
     S s;
-    Fields() : used(sizeof(S)), s() { list(); }
+    Fields() : used(sizeof(S)), starts(sizeof(S) + 1), s() {
+        align(s, Aligned<S>::value);
+        list();
+    }
     void list(); // below, for each struct
+    template <class T> size_t offset(const T& f) const {
+        return (size_t)(reinterpret_cast<uintptr_t>(&f) - reinterpret_cast<uintptr_t>(&s));
+    }
+    void start(size_t at, size_t alignment) {
+        if (starts[at] < alignment) starts[at] = alignment;
+    }
+    // A struct in S, or S: its fields are listed one by one
+    template <class T> void align(const T& f, size_t alignment) {
+        start(offset(f), alignment);
+        start(offset(f) + sizeof f, alignment);
+    }
     // An array of numbers and a number have no padding. For numbers of type bool, uint8_t, ... and enums
     template <class T> void field(const T& f) {
-        const size_t at = (size_t)(reinterpret_cast<uintptr_t>(&f) - reinterpret_cast<uintptr_t>(&s));
-        for (size_t i = 0; i < sizeof f; i++) used[at + i] = true;
+        static_assert(!std::is_class<typename std::remove_all_extents<T>::type>::value, "list the fields of a struct");
+        start(offset(f), Aligned<typename std::remove_all_extents<T>::type>::value);
+        for (size_t i = 0; i < sizeof f; i++) used[offset(f) + i] = true;
     }
-    void field(const m68k::FpuExtended& x) { field(x.signExp), field(x.mant); }
+    void field(const m68k::FpuExtended& x) {
+        align(x, Aligned<m68k::FpuExtended>::value);
+        field(x.signExp), field(x.mant);
+    }
+    // The first byte in no field that the alignment of the next field or struct does not explain, or -1
+    long missing() const {
+        size_t gap = 0; // bytes in no field before i
+        for (size_t i = 0; i <= sizeof(S); i++) {
+            if (starts[i]) { // (a used byte that starts no field follows one)
+                if (gap >= starts[i]) return (long)(i - gap);
+                gap = 0;
+            }
+            if (i < sizeof(S) && !used[i]) gap++;
+        }
+        return -1;
+    }
 };
 #define F(name) this->field(s.name)
+#define STRUCT(name) this->align(s.name, Aligned<decltype(s.name)>::value) // before its fields
 
 template <> void Fields<m68k::CpuState>::list() {
     F(version); F(model); F(d); F(a); F(inactiveSp); F(pc); F(ird); F(irc);
@@ -59,7 +103,7 @@ template <> void Fields<m68k::Mc68881State>::list() {
     F(version); F(model); F(phase); F(longs); F(registers); F(vector); F(address);
     F(word); F(primitive); F(restore); F(dn); F(data); F(fpsr); F(frameLongs); F(frame);
     F(clocks); F(waitClocks); F(written); F(moved);
-    F(fpu.version); F(fpu.fpcr); F(fpu.fpsr); F(fpu.fpiar); F(fpu.exceptional); F(fpu.pending); F(fpu.used);
+    STRUCT(fpu); F(fpu.version); F(fpu.fpcr); F(fpu.fpsr); F(fpu.fpiar); F(fpu.exceptional); F(fpu.pending); F(fpu.used);
     for (int i = 0; i < 8; i++) F(fpu.fp[i]);
 }
 
@@ -72,25 +116,25 @@ template <> void Fields<m68k::CacheState>::list() {
 #ifdef YAC68K_WITH_68030
 template <> void Fields<m68k::MmuState>::list() {
     F(version); F(model); F(atcTag); F(atcData); F(atcUsed); F(atcNext);
-    F(registers.tc); F(registers.crp); F(registers.srp); F(registers.tt0); F(registers.tt1); F(registers.mmusr);
+    STRUCT(registers); F(registers.tc); F(registers.crp); F(registers.srp); F(registers.tt0); F(registers.tt1); F(registers.mmusr);
 }
 
 template <> void Fields<m68k::Cache030State>::list() {
     F(version); F(model);
-    F(inst.tag); F(inst.data); F(inst.valid); F(data.tag); F(data.data); F(data.valid);
+    STRUCT(inst); F(inst.tag); F(inst.data); F(inst.valid); STRUCT(data); F(data.tag); F(data.data); F(data.valid);
 }
 #endif
 
 #ifdef YAC68K_WITH_68040
 template <> void Fields<m68k::Mmu040State>::list() {
     F(version); F(model);
-    F(registers.tc); F(registers.urp); F(registers.srp); F(registers.itt0); F(registers.itt1); F(registers.dtt0); F(registers.dtt1); F(registers.mmusr);
-    F(inst.tag); F(inst.data); F(inst.counter); F(data.tag); F(data.data); F(data.counter);
+    STRUCT(registers); F(registers.tc); F(registers.urp); F(registers.srp); F(registers.itt0); F(registers.itt1); F(registers.dtt0); F(registers.dtt1); F(registers.mmusr);
+    STRUCT(inst); F(inst.tag); F(inst.data); F(inst.counter); STRUCT(data); F(data.tag); F(data.data); F(data.counter);
 }
 
 template <> void Fields<m68k::Cache040State>::list() {
     F(version); F(model); F(busBusy); F(fpuBusy);
-    F(inst.tag); F(inst.data); F(inst.counter); F(data.tag); F(data.data); F(data.counter);
+    STRUCT(inst); F(inst.tag); F(inst.data); F(inst.counter); STRUCT(data); F(data.tag); F(data.data); F(data.counter);
 }
 
 template <> void Fields<m68k::Fpu040State>::list() {
@@ -101,15 +145,15 @@ template <> void Fields<m68k::Fpu040State>::list() {
 
 #ifdef YAC68K_WITH_68060
 template <> void Fields<m68k::Mmu060State>::list() {
-    F(version); F(model); F(fetchFault); F(lock); F(control.buscr); F(control.pcr);
-    F(registers.tc); F(registers.urp); F(registers.srp); F(registers.itt0); F(registers.itt1); F(registers.dtt0); F(registers.dtt1);
-    F(inst.tag); F(inst.data); F(inst.counter); F(data.tag); F(data.data); F(data.counter);
+    F(version); F(model); F(fetchFault); F(lock); STRUCT(control); F(control.buscr); F(control.pcr);
+    STRUCT(registers); F(registers.tc); F(registers.urp); F(registers.srp); F(registers.itt0); F(registers.itt1); F(registers.dtt0); F(registers.dtt1);
+    STRUCT(inst); F(inst.tag); F(inst.data); F(inst.counter); STRUCT(data); F(data.tag); F(data.data); F(data.counter);
 }
 
 template <> void Fields<m68k::Cache060State>::list() {
-    F(version); F(model); F(branches.entry); F(branches.counter);
-    F(inst.tag); F(inst.data); F(inst.counter); F(data.tag); F(data.data); F(data.counter);
-    F(timing.busBusy); F(timing.lineBusy); F(timing.fpuBusy); F(timing.changed); F(timing.quick); F(timing.loaded); F(timing.pairable);
+    F(version); F(model); STRUCT(branches); F(branches.entry); F(branches.counter);
+    STRUCT(inst); F(inst.tag); F(inst.data); F(inst.counter); STRUCT(data); F(data.tag); F(data.data); F(data.counter);
+    STRUCT(timing); F(timing.busBusy); F(timing.lineBusy); F(timing.fpuBusy); F(timing.changed); F(timing.quick); F(timing.loaded); F(timing.pairable);
     F(timing.prevChanged); F(timing.prevQuick); F(timing.prevLoaded); F(timing.lastExec); F(timing.lastAddr);
     F(timing.lastStall); F(timing.lastMem); F(timing.lastMoveL); F(timing.lastOpL);
 }
@@ -123,6 +167,11 @@ template <> void Fields<m68k::Fpu060State>::list() {
 // save(S&) into both
 template <class S, class SAVE> void check(const char* name, SAVE save) {
     static const Fields<S> fields;
+    if (fields.missing() >= 0) {
+        failures++;
+        printf("  %s: byte %ld is in no field of the list, and not between two\n", name, fields.missing());
+        return;
+    }
     static_assert(std::is_trivially_copyable<S>::value, "a program can copy the bytes of a saved state");
     static S states[2];
     static unsigned char bytes[2][sizeof(S)];

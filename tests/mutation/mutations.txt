@@ -10742,3 +10742,14 @@
 + writeFaults_ = 0;
 + updateSlow040();
 @ m68040/access_error_test
+
+[MC68060 access error: after a double fault the lost write is still pending]
+- writeFaults_ = 0;
+- updateSlow040();
+- undo040_ = 0;
+- accessError060(pc_, unit060_->lostAddr_, unit060_->lostStatus_);
++ undo040_ = 0;
++ accessError060(pc_, unit060_->lostAddr_, unit060_->lostStatus_);
++ writeFaults_ = 0;
++ updateSlow040();
+@ m68060/access_error_test
