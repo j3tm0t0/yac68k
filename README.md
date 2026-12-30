@@ -338,7 +338,8 @@ an interrupt or a trace) when it ends:
    write (the fetches of code after it do not count). The next instruction is never below its best case.
 
 Wait states are added to `cycles()` when their bus cycle happens. In a Bus call during an instruction, `cycles()` is
-the time at the start of the instruction plus the wait states so far. The overlap is part of the CPU state
+the time at the start of the instruction plus the wait states so far (but in a [coprocessor
+instruction](#time-of-a-coprocessor-instruction)). The overlap is part of the CPU state
 (`CpuState::overlap`). `setRegisters()` and a change of model clear it, as they start a new instruction stream in which
 no write of the old one can be pending; `loadState()` takes the state's value.
 
@@ -376,10 +377,9 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   other BKPT runs as the next instruction, in the next step, with a breakpoint cycle of its own.
 - RTE takes the row of the frame that ends it, plus RTE (Throwaway) for each throwaway frame before it (the footnote
   of UM 8-40).
-- Without a row, an instruction takes 3 clocks for each of its bus cycles: a coprocessor instruction (UM section 8
-  has none), with the exceptions that the coprocessor asks for, a protocol violation, and the trap of cpTRAPcc; and
-  RTE that takes the format error for a format without a row (3 to 8, $C to $F, or a ninth throwaway frame), with the
-  format error itself, without the trap time or BKPT's row. Line F (without an answer, or as the vector that the coprocessor asks
+- A coprocessor instruction has [times of its own](#time-of-a-coprocessor-instruction).
+- Without a row, an instruction takes 3 clocks for each of its bus cycles: RTE that takes the format error for
+  a format without a row (3 to 8, $C to $F, or a ninth throwaway frame), with the format error itself, without the trap time or BKPT's row. Line F (without an answer, or as the vector that the coprocessor asks
   for), a privilege violation and a bus error keep their rows.
 - Exception processing that ends in a double fault takes 3 clocks for each of its bus cycles, the last one included (a
   choice: the tables have no row for it), at least 1 clock.
@@ -395,6 +395,66 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   `tools/timing020/gen.py` names them) and are not used. For those cells, and for the kinds the immediate tables do
   not list (An, and -(An) in the calculate tables), the time is the table without immediate plus the immediate's row
   with Dn.
+
+#### Time of a coprocessor instruction
+
+Section 8 of the 68020's manual and section 11 of the 68030's have no row for a coprocessor instruction. The
+MC68881/MC68882 User's Manual ("UM81") has the CPU's part of it in 8.4 and 8.5, for an MC68020 with memory cycles of 3
+clocks. yac68k takes the cache case of these tables, and lets the clocks pass while the dialog goes on, so `cycles()` in
+`cpuSpaceRead()` and `cpuSpaceWrite()` shows the coprocessor how much time went by between two accesses:
+
+| Part | Clocks | UM81 |
+| --- | --- | --- |
+| Start of a general instruction, FBcc and FScc, to the end of the first read of the response register and 4 more | 14 | Table 8-9, Figure 8-4 |
+| End after a null primitive | 4 | Table 8-10 |
+| From one read of the response register to the next while the coprocessor is busy | 10 | 8.4 |
+| Operand of 1 to 3 long words from memory, or to it | 19, 25, 31 | Tables 8-11, 8-21 |
+| Operand from Dn; to Dn | 14; 17 | Tables 8-11, 8-21 |
+| Immediate operand of a byte or word, or of 1 to 3 long words | 14, 18, 22, 26 | Table 8-12 |
+| Immediate operand for 1 to 3 control registers of the FPU | 16, 18, 21 | Table 8-21 |
+| Effective address of the operand, more | 2 to 21 | Table 8-1 |
+| FMOVEM, for each FP register to memory; from memory | 25; 31 | Tables 8-21, 8-6 |
+| End of FBcc, taken or not; of the other conditional instructions | 6 or 4; 4 to 29 | Table 8-20 |
+| FSAVE; FRESTORE, without the frame | 16; 21 | Tables 8-9, 8-22, 8-23 |
+| Each long word of the frame | 6 | Tables 8-22, 8-23 |
+| Exception before an instruction; inside one | 22; 32 | Table 8-24 |
+| Interrupt inside an instruction (frame $9); with M set | 36; 47 | Table 8-24 |
+
+So FMOVE.X FP0,FP1 takes the CPU 14 + 4 = 18 clocks. The FPU works beside that, if it has a time
+([docs/fpu.md](docs/fpu.md#timing)).
+
+FMOVE.L FP0,D0 takes 14 + 10 + 17 + 4 = 45, and to (A0) with its 2 for the address 49; FMOVE.D takes 55 and FMOVE.X 61. The 10
+are a second read of the response register: the MC68881 answers the first one with "come again", because it has to convert
+the number (8.5.2.2). The 17 to 31 of the transfer do not have them. In the manual that time is in the conversion, a table
+of its own (8-16, never less than 16 clocks), so it does not count twice. With `Mc68881::setTiming(true)` the CPU reads on
+until the number is ready: FMOVE.S, .D and .X of an ordinary number to (A0) take 79, 85 and 71 clocks, 3 less than Table 8-2
+with those 2. The MC68882 lets the CPU go with the request for the transfer in FMOVE.S, .D and .X: 38, 44 and 50.
+
+- The tables include their bus cycles of 3 clocks. yac68k counts those that happen instead (rule 3 above; 3 clocks each on
+  the 68020, on the 68030 2 and the wait states of the bus class), so none counts twice. Accesses to the coprocessor are 3
+  clocks, and 5 for reads of the response and restore registers. What your Bus adds with `addCycles()` comes on top.
+- Code from the Bus costs its bus cycles, and at the end of the instruction a share of the worst case (Tables 8-10, 8-20
+  and 8-23).
+
+What of this is not in the manual:
+
+- The 68030 (an inference): UM81 says that it is always faster than the tables, but not by how much. The same numbers fit the
+  one instruction that was measured on a 68030 ([below](#the-68030-beside-a-real-one)).
+- An operand to the CPU takes the time of one to three control registers, as Table 8-21 gives it (an inference; the rows for
+  operands of data count one bus cycle more).
+- FMOVEM from memory: Table 8-21 has 23 clocks for a register, both rows of Table 8-6 31. yac68k takes 31 (a choice).
+- Table 8-6 (control registers and FMOVEM) adds two clocks if the coprocessor is an MC68882. The CPU does not know which
+  one it has: not done (a choice). The tables of the other instructions say nothing like that.
+- Primitives that only other coprocessors use take their accesses, and 2 clocks before the next read of the response
+  register, as after an operand; a transfer from the instruction stream as an immediate operand (inferences).
+- An interrupt before an instruction of the coprocessor, or when it begins again after a busy primitive, is like any other. Table 8-24 has 26
+  clocks and 41 with M set, as the 68020's manual; the 68030's has 23 and 33, which yac68k takes there.
+- RTE of a frame $9: Table 8-24 has the next read of the response register in its row. Here that read takes its own time, in
+  the next `step()`, and the row 5 clocks less.
+- A bus error in the dialog adds its row to the clocks that have passed, and the RTE that goes on in the dialog its own
+  before the next access: the access that failed counts, nothing else twice. A bus error before the first access to the
+  coprocessor (code, the format word of FRESTORE) is as in other instructions.
+- Nothing of a coprocessor instruction overlaps with its neighbours, also not with a write before it (a choice).
 
 #### Details of the 68020
 
@@ -630,8 +690,7 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     address registers. The operand register ($10) gets long words, then one call of 1 or 2 bytes for the rest; 3
     bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
     `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
-    is a bus cycle; UM section 8 has no rows for these instructions, so one takes 3 clocks for each of its bus cycles
-    ([Time](#time-of-the-68020)).
+    is a bus cycle, whose clocks pass as in [Time of a coprocessor instruction](#time-of-a-coprocessor-instruction).
   - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
     (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
     $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
@@ -713,8 +772,8 @@ struct Board : m68k::Bus {
 - Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it. A board that is wired in
   another way can call `fpu.reset()` from `resetDevices()`.
 - The state of the FPU is not in `CpuState`: save it with `Mc68881::saveState()` beside that of the `Cpu`.
-- An instruction takes only the clocks of its bus cycles, unless you call `fpu.setTiming(true)` and pass the time that
-  goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
+- An instruction takes only the [clocks of the CPU's part](#time-of-a-coprocessor-instruction), as if the FPU were ready at
+  once, unless you call `fpu.setTiming(true)` and pass the time that goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
 
 [examples/m68020_fpu.cpp](examples/m68020_fpu.cpp) is a complete program, with the execution times and without an FPU.
 
@@ -767,6 +826,7 @@ The sections above give the details.
 | Coprocessor | cpRESTORE moves the frame of the format word from memory | UM Figure 7-18, step M6 (7-24) |
 | Time | The cache case, a share of (worst - cache) per long word of code, 3 clocks per extra bus cycle, an overlap of 1 clock plus the waits after a write | UM 8-1, 8-9: no exact times; the examples of UM 8-4 to 8-11 |
 | Time | The rows for cases without one: see [Time](#time-of-the-68020) | UM section 8 |
+| Time | Coprocessor instructions: FMOVEM from memory 31 clocks for a register, an operand to the CPU as control registers, no 2 clocks more for an MC68882, RTE of $9 without the read of the response ([list](#time-of-a-coprocessor-instruction)) | UM81 Tables 8-6, 8-21, 8-24 |
 
 ### MC68030
 
@@ -1109,8 +1169,9 @@ values):
   includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock cycles, this
   gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when
   E = 0, "valid" or "invalid" (with the MMU configuration exception) when E = 1.
-- Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
-  RTE that takes the format error.
+- A coprocessor instruction takes the times of the 68020's ([Time of a coprocessor
+  instruction](#time-of-a-coprocessor-instruction)).
+- Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: RTE that takes the format error.
 - Exception processing that ends in a double fault takes 2 clocks for each of its bus cycles, the last one included,
   and their wait states; at least 1 clock.
 - The 68EC030 takes the rows of the 68030: PMOVE of AC0 and AC1 those of TT0 and TT1, of ACUSR those of MMUSR,
@@ -1148,8 +1209,7 @@ one line or in two. Only MOVE.L (d16,An),Dn was measured. The rest is an inferen
   instructions, the stack in RTS, RTR, UNLK and (SP)+, and each register of MOVEM.
 - Operands of the FPU take it for each of their long words: FMOVE.S 1 clock, FMOVE.D 2, FMOVE.X 3, FMOVEM 3 for each FP
   register and 1 for each control register. Where the CPU then waits for the FPU, the clock is part of that wait and does
-  not show: one FMOVE.L (A0),FP1 after the other, or FMOVE.W or FADD.D, take the same time from any address.
-  With enough integer instructions after each of them it shows.
+  not show.
 - RTE takes none. Its row counts the reads of the whole frame, and yac68k reads a frame in other parts than the chip. (An
   instruction that RTE runs again after a bus error takes it.)
 - The vector of an exception or interrupt on two long words (VBR not a multiple of 4) takes none. The rows count one
@@ -1177,7 +1237,7 @@ the form that was measured is not known):
 | FMUL | 61 | 59 | 76 - 17 |
 | FDIV | 91 | 91 | 108 - 17 |
 | FSQRT | 93 | 93 | 110 - 17 |
-| FMOVE.X | 18 | 10 | 21 (our reading, see below) |
+| FMOVE.X | 18 | 18 | 21 (our reading, see below) |
 
 The table of that manual is for an MC68020 with the same clock as the FPU, memory cycles of 3 clocks and reads of the
 response register of 5 clocks. It says that a 68030 is always faster than that, but not by how much. The 17 clocks are the
@@ -1185,12 +1245,11 @@ head, in which the instruction overlaps the one before. The clock of the FPU and
 known, so the 2 clocks between some of these say nothing sure.
 
 FMOVE from register to register has a head of 21, all of its time, but no tail (footnote * of the table). We read this, and
-the example in Table 8-5, so that a run of them has no overlap: 21 each. The core gives less than the manual and less than
-what was measured. 11 of the 21 clocks are the start of the instruction by the CPU (8.4), the other 10 the work of the FPU
-([docs/fpu.md](docs/fpu.md#timing)). On the CPU side the core takes only 2 clocks for each bus cycle of a coprocessor
-instruction, as there is no row for one ([Time of the 68030](#time-of-the-68030)). So the start of each FMOVE is over while
-the FPU still does the one before, and only the 10 clocks are left. Which form was measured is not known. FMOVE.X to memory
-takes longer in the core than the 18 clocks, so the comparison depends on that.
+the example in Table 8-5, so that a run of them has no overlap: 21 each. In the core the CPU sets the pace here: 14 clocks
+for the start and 4 for the end of the dialog ([Time of a coprocessor instruction](#time-of-a-coprocessor-instruction)),
+while the FPU needs 10 after its first response. The 18 follow from the manual; no number was fitted to the measurement.
+But it is one value, and which form was measured is not known: FMOVE.X to memory takes longer in the core, so the
+comparison depends on that. In the other rows the FPU sets the pace.
 
 #### Speed of the 68030
 

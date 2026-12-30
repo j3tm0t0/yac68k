@@ -34,7 +34,25 @@
 // - Frame $9 (UM20 Figure 7-43), 10 words, written as 5 long words in ascending order: SR, scanPC, $9 and the vector
 //   offset, the instruction's address, the internal word (copInternal_), the operation word, the effective address.
 //   RTE takes all of it from the frame and reads the response CIR again in the next step.
-// - Clocks: 4 per CIR access, as for any bus cycle, until the 68020 timing (M10.10).
+// - Clocks: the CPU's part of the tables in section 8.5 of the MC68881/MC68882 User's Manual (UM81), cache case, which are
+//   for an MC68020; the 68030 takes them too (an inference: README, "Time of a coprocessor instruction"). They pass
+//   while the dialog goes on (copPass()), so that the coprocessor sees them between the accesses:
+//   - Start (Table 8-9: 14): the command or condition CIR is written in clocks 2 to 5, and the response CIR read from 5
+//     (Figure 8-4).
+//   - Each read of the response CIR: a bus cycle of 5 clocks, then 4 (Figure 8-4). The coprocessor sees it after 3, where
+//     the figures let it begin with the instruction. 1 more before the CPU reads it again after a null primitive (10
+//     from one to the next, 8.4, Figure 8-3), 2 after a transfer (Figure 8-5).
+//   - Any other access: 3, and the coprocessor sees it at the end, from where UM81 8-24 counts. But the first access of
+//     an instruction it sees at the start, before any clock of the instruction.
+//   - The end: 4 (Table 8-10), or Table 8-20 for a conditional instruction; 8-23 for FSAVE and FRESTORE. Code fetched
+//     there costs its share of the worst case, elsewhere its bus cycles.
+//   - A transfer of an operand: what Tables 8-11, 8-12, 8-21 and 8-22 have beyond these, and the time of Table 8-1 for
+//     the effective address. FMOVEM from memory: 31 clocks for a register, as in both rows of Table 8-6 (8-21 has 23).
+//   - Exceptions, and interrupts with frame $9 (src/m68020_exc.inc): Table 8-24. Its RTE of frame $9 has the read of
+//     the response CIR that follows. Here that read has its own time, and the row of RTE is 5 clocks less
+//     (rowTime020(), rowTime030()).
+//   The tables have 3 clocks for a bus cycle of the memory. The cycles that happen count instead, by the rules of the
+//   model. What only other coprocessors ask for is not in the manual: its accesses, and 2 before the next response.
 
 namespace m68k {
 namespace detail {
@@ -107,6 +125,7 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
         inIack_ = false;
     }
     if (!answered) return false;
+    t020_.data--; // (the row of line F, without an answer, counts it as before)
     copDialog_ = true;
     if (!w) *out = value & 0xffff;
     return true;
@@ -124,15 +143,19 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
     if (copHandlerDid_ || copResend_) {
         const bool did = copHandlerDid_ && copPending(cir, size, false);
         copHandlerDid_ = copResend_ = false;
-        if (did) return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+        if (did) {
+            if (cir <= 0x06) copPass(2 + 4); // (as below)
+            return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+        }
     }
-    plainCycle(false);
+    copPass(3); // to where the coprocessor sees the access: the end, or of a cycle of 5 clocks 3
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
     opSize_ = (uint8_t)size;
     opPart_ = 0;
     opWrite_ = false;
     uint32_t v = 0;
     if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
+    if (cir <= 0x06) copPass(2 + 4); // the response or restore CIR
     return size == 4 ? v : v & ((1u << (8 * size)) - 1);
 }
 
@@ -145,7 +168,7 @@ template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
         if (did) return;
         if (resend) v = copResendValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
     }
-    plainCycle(true);
+    copPass(3);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc): also the data, for its DOB
     opSize_ = (uint8_t)size;
     opValue_ = v; // the data output buffer
@@ -194,11 +217,23 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     // and its fault comes when the word is used, after the trace handler (as for a trap, src/m68020_exc.inc)
     const bool general = ((copOp_ >> 6) & 7) == 0;
     copTraceTake_ = format == 2 && (copInternal_ & (COP_T1 | COP_T0)) && (!traceFlow_ || !general || statusIn);
+    // UM81 Table 8-24: 22 clocks with 5 bus cycles, mid-instruction 32 with 8, the format error 24 with 5; the write of
+    // the control CIR before it, 3 clocks, is part of that (none for a protocol violation, which is no answer that asks
+    // for vector 13). Format $2 is not in the table: as pre-instruction. Before the jump, whose fetch may end the step;
+    // the vector's cycle comes after it
+    if (vector != 11) {
+        const bool formatError = ((copOp_ >> 6) & 7) >= 4; // cpSAVE, cpRESTORE
+        const bool violation = vector == 13 && format == 9 && ((copResp_ >> 8) & 0x3f) != 0x1d;
+        t020_.data--;
+        copRow((formatError ? 9 : format == 9 ? 8 : 7) - (violation ? 0 : 3), format == 9 ? 7 : 4);
+        t020_.data++;
+    }
     copDialog_ = false;
     setInInstr(0);
     jumpVector(handler);
     copTraceTake_ = false;
     if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
+    if (vector != 11) copPass(0); // the read of the vector
 }
 
 // Frame $9 at a_[7] (already lowered by 20)
@@ -286,6 +321,7 @@ template <int MODEL> void Core<MODEL>::opCpGen(uint16_t op) {
     copBegin(op);
     uint32_t cmd = readExt();
     if (!copFirstAccess(0x0a, true, cmd)) return copTake(11, 0);
+    copPass(5);
     copDialog();
 }
 
@@ -294,6 +330,7 @@ template <int MODEL> void Core<MODEL>::opCpBcc(uint16_t op) {
     copBegin(op);
     uint32_t w = op;
     if (!copFirstAccess(0x0e, true, w)) return copTake(11, 0);
+    copPass(5);
     copDialog();
 }
 
@@ -302,6 +339,7 @@ template <int MODEL> void Core<MODEL>::opCpScc(uint16_t op) {
     copBegin(op);
     uint32_t w = readExt();
     if (!copFirstAccess(0x0e, true, w)) return copTake(11, 0);
+    copPass(5);
     copDialog();
 }
 template <int MODEL> void Core<MODEL>::opCpDbcc(uint16_t op) { opCpScc(op); }
@@ -326,7 +364,10 @@ template <int MODEL> void Core<MODEL>::copDialog(bool resume) {
         if (next == COP_AGAIN) continue;
         // CA = 0 ends the dialog of a general instruction, unless a trace is pending: then the response CIR is read
         // until a null primitive with PF = 1 (UM20 7.5.2.5). A conditional instruction gets here only with CA = 1
-        if ((w & 0x8000) || (copInternal_ & COP_T1)) continue;
+        if ((w & 0x8000) || (copInternal_ & COP_T1)) {
+            copPass(2);
+            continue;
+        }
         return copEndGeneral();
     }
 }
@@ -343,10 +384,10 @@ template <int MODEL> int Core<MODEL>::copPrimitive(uint16_t w) {
     const int function = (w >> 8) & 0x3f; // bits 13-8 select the primitive (UM20 7.6)
     if ((function & 0x3e) == 0x08) { // null (Figure 7-24)
         const bool ia = (function & 1) != 0;
-        if (ca) return copSuspend(COP_RESPONSE, ia), COP_ENDED;
+        if (ca) return copPass(1), copSuspend(COP_RESPONSE, ia), COP_ENDED;
         if (conditional) return copEndConditional((w & 1) != 0), COP_ENDED;
         // General: with a trace pending, wait for PF = 1 (UM20 7.5.2.5, Table 7-3)
-        if ((copInternal_ & COP_T1) && !(w & 2)) return copSuspend(COP_RESPONSE, ia), COP_ENDED;
+        if ((copInternal_ & COP_T1) && !(w & 2)) return copPass(1), copSuspend(COP_RESPONSE, ia), COP_ENDED;
         return copEndGeneral(), COP_ENDED;
     }
     // Primitives that a conditional instruction may use only with CA = 1, or not at all: a protocol violation
@@ -366,6 +407,7 @@ template <int MODEL> int Core<MODEL>::copPrimitive(uint16_t w) {
             }
             return copTake(8, 0), COP_ENDED;
         }
+        copPass(2);
         return COP_AGAIN; // the response CIR again, whatever CA is
     } else if (function == 0x07) { // transfer operation word (UM20 7.4.6)
         if (conditional && !ca) return copTake(13, 9), COP_ENDED;
@@ -579,6 +621,7 @@ template <int MODEL> void Core<MODEL>::copEndGeneral() {
     copEnter(COPP_END, 0);
     if (copStep()) {
         prefetch();
+        copEnd(4, 1, 1);
         copDone();
     }
 }
@@ -599,6 +642,10 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
                 jump(base + (type == 3 ? copHeld_ : sext16(copHeld_)));
             else
                 prefetch();
+            if (tf || type == 3)
+                copEnd(tf ? 6 : 4, 3, 2);
+            else
+                copEnd(4, 1, 1);
             copDone();
         }
         return;
@@ -621,6 +668,12 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
                 jump(base + sext16(copHeld_));
             else
                 prefetch();
+            if (tf)
+                copEnd(6, 1, 1);
+            else if (taken)
+                copEnd(6, 3, 2);
+            else
+                copEnd(10, 5, 3);
             copDone();
         }
         return;
@@ -632,9 +685,14 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
             const int words = reg == 2 ? 1 : reg == 3 ? 2 : 0;
             for (int i = 0; i < words; i++) readExt();
             prefetch();
+            copEnd((tf ? 0 : 4) + 2 * words, words == 1 ? 0 : 1, 1);
             copDone();
         }
-        if (tf) exception(7, pc_, 0); // frame $2: the next instruction, and the cpTRAPcc's address (UM20 7.5.2.4)
+        if (tf) {
+            copPass(10); // UM81 Table 8-20: 25 clocks with 5 bus cycles
+            exception(7, pc_, 0); // frame $2: the next instruction, and the cpTRAPcc's address (UM20 7.5.2.4)
+            copRow(0, 5);
+        }
         return;
     }
     // cpScc: only now the effective address, so that an exception in the dialog leaves An unchanged (UM20 7.2.2.2.2)
@@ -643,12 +701,16 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
         if (copStep()) {
             setD<1>(reg, v);
             prefetch();
+            copEnd(4, 0, 1);
             copDone();
         }
         return;
     }
     if (copStep()) {
         copEa_ = ea<1>(mode, reg);
+        // Table 8-20: 8 for (An)+ and -(An), 6 for the others and their time in Table 8-1; 1 less if the condition is false.
+        // With the write
+        copPass(mode == 3 || mode == 4 ? 5 - !tf : 3 + copEaTime());
         copDone();
     }
     if (copStep()) {
@@ -657,6 +719,7 @@ template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
     }
     if (copStep()) {
         prefetch();
+        copEnd(0, 0, 1);
         copDone();
     }
 }
@@ -685,6 +748,7 @@ template <int MODEL> bool Core<MODEL>::copEaTransfer(uint16_t w) {
                 copWrite(0x10, len, r & mask);
             } else {
                 const uint32_t v = copRead(0x10, len);
+                copPass(3); // (17 clocks, UM81 Table 8-21; after the read, where a fault does not count it twice)
                 if (mode == 1)
                     r = len == 1 ? sext8(v) : len == 2 ? sext16(v) : v;
                 else
@@ -697,7 +761,7 @@ template <int MODEL> bool Core<MODEL>::copEaTransfer(uint16_t w) {
     if (imm) { // from the instruction stream: one byte in the low half of a word, else whole words (UM20 7.4.9)
         if (len == 1) {
             if (copStep()) {
-                copHeld_ = readExt() & 0xff;
+                copHeld_ = readExt() & 0xff; // (14 clocks, UM81 Table 8-12: nothing for the word)
                 copDone();
             }
             if (copStep()) {
@@ -721,6 +785,7 @@ template <int MODEL> bool Core<MODEL>::copEaTransfer(uint16_t w) {
             addr = ea<4>(mode, reg);
         }
         copEa_ = addr;
+        copPass(2 + copEaTime());
         copInternal_ |= COP_EA;
         copDone();
     }
@@ -805,10 +870,14 @@ template <int MODEL> void Core<MODEL>::copBusy() {
 // Transfer from instruction stream (UM20 7.4.7): len bytes (even) from the scanPC to the operand CIR, long words and
 // a last word
 template <int MODEL> void Core<MODEL>::copFromStream(int len) {
+    const bool control = (copOp_ & 0x01c0) == 0 && (copIrc_ & 0xe000) == 0x8000; // cpGEN; (cpBcc: a displacement)
     for (int i = 0; i < len; i += 4) {
         const int n = len - i >= 4 ? 4 : 2;
         if (copStep()) {
             copHeld_ = n == 4 ? readExtLong() : readExt();
+            // 18, 22 and 26 clocks for 1 to 3 long words (UM81 Table 8-12), but 16, 18 and 21 to control registers (8-21,
+            // cache case)
+            if (i == 0 && len > 2) copPass(control ? (len == 4 ? 2 : 1) : 3 + len / 4);
             copDone();
         }
         if (copStep()) {
@@ -827,6 +896,7 @@ template <int MODEL> bool Core<MODEL>::copEaAddress() {
     }
     if (copStep()) {
         copEa_ = ea<4>((copOp_ >> 3) & 7, copOp_ & 7);
+        copPass(copEaTime());
         copInternal_ |= COP_EA;
         copDone();
     }
@@ -978,6 +1048,7 @@ template <int MODEL> bool Core<MODEL>::copMultiple(uint16_t w) {
     const bool pcRel = (bit & (CEA_PCD | CEA_PCX)) != 0;
     if (copStep()) {
         copEa_ = mode == 3 || mode == 4 ? a_[reg] : ea<4>(mode, reg);
+        copPass((toMem ? 9 : 7) + copEaTime()); // UM81 Table 8-21: 23 and 21 clocks, with the select CIR and the response
         copDone();
     }
     const uint32_t addr = copEa_;
@@ -991,17 +1062,21 @@ template <int MODEL> bool Core<MODEL>::copMultiple(uint16_t w) {
         if (mode == 4) { // the operands go down, the bytes of each one up (UM20 Figure 7-38)
             if (copStep()) {
                 a_[reg] -= (uint32_t)len;
+                copPass(7);
                 copDone();
             }
             copMove(a_[reg], len, true, false);
         } else if (mode == 3) {
             copMove(a_[reg], len, false, false);
             if (copStep()) {
+                copPass(13); // 31 clocks for a register, with its 6 bus cycles
                 a_[reg] += (uint32_t)len;
                 copDone();
             }
         } else {
+            const int skipped = copSkip_, steps = 2 * ((len + 3) / 4); // (len is even)
             copMove(addr + (uint32_t)(k * len), len, toMem, pcRel);
+            if (skipped < steps) copPass(toMem ? 7 : 13);
         }
     }
     copEa_ = mode == 3 || mode == 4 ? a_[reg] : addr;
@@ -1019,10 +1094,12 @@ template <int MODEL> void Core<MODEL>::opCpSave(uint16_t op) {
     uint32_t f = 0;
     if (!copFirstAccess(0x04, false, f)) return copTake(11, 0);
     if ((f >> 8) == 0x01) {
+        copPass(10); // UM81 8.4: as after a null primitive
         noTrace_ = true; // pc_, IRD and IRC are still those of this instruction: the next step runs it again
         return;
     }
     copFormat_ = (uint16_t)f;
+    copPass(12); // UM81 Table 8-9: 15 with the write of the format word
     copSaveRest();
 }
 
@@ -1040,6 +1117,7 @@ template <int MODEL> void Core<MODEL>::copSaveRest() {
         } else {
             copEa_ = ea<4>(mode, reg);
         }
+        copPass(copEaTime());
         copDone();
     }
     if (copStep()) {
@@ -1058,6 +1136,7 @@ template <int MODEL> void Core<MODEL>::copSaveRest() {
     }
     if (copStep()) {
         prefetch();
+        copEnd(1, 2, 1); // UM81 Table 8-23
         copDone();
     }
 }
@@ -1072,6 +1151,7 @@ template <int MODEL> void Core<MODEL>::opCpRestore(uint16_t op) {
     if (!copFirstAccess(0x06, true, f)) return copTake(11, 0);
     copFormat_ = (uint16_t)f;
     copEa_ = addr;
+    copPass(6 + copEaTime()); // UM81 Table 8-9: 18 with the read of the format word and that of the restore CIR
     copRestoreWait();
 }
 
@@ -1086,7 +1166,7 @@ template <int MODEL> void Core<MODEL>::copRestoreWait() {
         copDone();
     }
     const uint32_t r = copSel_;
-    if (r == 0x01) return copSuspend(COP_RESTORE, false);
+    if (r == 0x01) return copPass(1), copSuspend(COP_RESTORE, false);
     if (r >= 0x02 && r <= 0x0f) return copFormatError();
     const uint32_t format = copFormat_ >> 8u;
     const uint32_t size = format >= 0x10 ? copFormat_ & 0xffu : 0;
@@ -1109,6 +1189,7 @@ template <int MODEL> void Core<MODEL>::copRestoreWait() {
     }
     if (copStep()) {
         prefetch();
+        copEnd(3, 1, 1); // UM81 Table 8-23
         copDone();
     }
 }

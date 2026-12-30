@@ -94,6 +94,7 @@ template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::fetchLong020(uint32_t addr
 template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     fetchLa_ = addr;       // for a bus error: the fault marks the logical address (src/m68020_fault.inc)
+    if (MODEL == 3) t020_.busLongs030++;
     const uint32_t v = readCycles020<4, true, true, false>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;

@@ -637,6 +637,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // Taken now in copTake() (the fetch of the handler, two long words marked already): its RTE goes back to the
     // instruction, which is traced when it ends then, so aborted() does not stack the trace on this frame
     if (HAS_COP) copTraceTake_ = false;
+    if (HAS_COP && dialog && t020_.row < 0) copPass(0); // the memory cycles of the dialog so far, the failed one too
     faultTiming020(vector, true); // the unit becomes the exception processing: Bus Cycle Fault (Long), UM 8-40
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
@@ -1053,13 +1054,21 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const uint16_t op = ird_;
     bool traced;
     if (kind == 7) {
+        // RTE's time passes before the dialog goes on, whose clocks are a unit of their own (src/m68020_cop.inc)
         saveRteTiming020(rerunDepth_ - 1);
+        endRteUnit020();
+        beginTiming020();
         t020_.op = copOp_;
         traced = copContinue();
         copHandlerDid_ = copResend_ = false;
     } else {
         beginInstr020(op);
         saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
+        // A coprocessor instruction (a fault before its first access to the coprocessor) counts its own cycles
+        if (HAS_COP && op >= 0xf000 && (MODEL == 2 || (op & 0x0e00))) {
+            endRteUnit020();
+            beginTiming020();
+        }
         t020_.op = op; // (twoHits030())
         handlers_[index_[op]](this, op);
         traced = (startSr & 0xc000) && !noTrace_ && traced020(); // traced as it was at its start

@@ -15,6 +15,17 @@ the changes listed under "Unreleased".
   ([README](README.md#saving-and-restoring-state), #362).
 - Documentation: `setRegisters()` and `setModel()` are not for a Bus callback either
   ([README](README.md#callbacks)).
+- `Cpu` has a new member: compile a program that uses this library again (#354).
+
+### Emulated behaviour
+
+- 68020 and 68030: a coprocessor instruction takes the clocks that the MC68881/MC68882 User's Manual gives for the CPU's
+  part (start, dialog, operands, effective address, conditions, FSAVE and FRESTORE, exceptions, interrupts inside it), and
+  they pass during the dialog. Before, it took 3 clocks (68020) or 2 (68030) for each bus cycle, all at its end. Programs
+  with an FPU mostly take longer: FMOVE.X FP0,FP1 one after the other 18 clocks, not 10; 18 is also what was measured for
+  FMOVE.X on a real MC68030. With `Mc68881::setTiming(true)` the number of reads of the response register while the FPU is
+  busy changes too. For the 68030 the numbers are an inference
+  ([README](README.md#time-of-a-coprocessor-instruction), #354).
 
 ## 1.5.0 (2026-12-30)
 
