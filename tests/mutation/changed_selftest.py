@@ -61,6 +61,12 @@ static void hooks(Core& c) {
 static int extra() { return 77; }
 #endif
 static int plain() { return 88; }
+static int inside() {
+#ifdef CHECKED
+    check();
+#endif
+    return 55;
+}
 struct Made {
     int e, g;
     Made() : e{1}, g(2) {
@@ -76,7 +82,7 @@ TABLE = "1, 2, 3,\n4, 5, SIX\n"
 ENTRIES = {"first": "c.d_ = PLACE(c.d_);", "second": "return TABLE[a];", "step": "clearWait();\n- held_ = false;",
            "kind": "return ONE;", "wait": "c.wait_ = true;", "hooks": "c.hook_(c, 1);", "size": "return d_ * 2;",
            "table": "4, 5, SIX", "extra": "return 77;", "plain": "return 88;", "made": "g = 99;",
-           "inlined": "return 66;"}
+           "inlined": "return 66;", "inside": "return 55;"}
 MUTATIONS = "".join(f"[{name}]\n- {old}\n+ 0; // changed\n\n" for name, old in ENTRIES.items())
 
 # (what is changed, file, old text, new text, the entries that have to be selected)
@@ -103,7 +109,9 @@ CASES = [
     ("an #if around a function", "src/core.cpp", "static void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n",
      "#ifdef HOOKS\nstatic void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n#endif\n", "hooks"),
     ("braces that do not match", "src/core.cpp", "static const int LIMIT = 5;", "}\nstatic const int LIMIT = 5;",
-     "first second step kind wait hooks extra plain made inlined"),
+     "first second step kind wait hooks extra plain made inlined inside"),
+    ("a macro in an #ifdef inside a function", "src/core.cpp", "#define SIX 6\n", "#define SIX 6\n#define CHECKED\n",
+     "inside"),
     ("a macro in a part of a table", "src/core.cpp", "SIX 6", "SIX 7", "second table"),
     ("a macro that hides a constant", "src/core.cpp", "template <int N>", "#define LIMIT 6\ntemplate <int N>", "second"),
     ("an #endif at another place", "src/core.cpp", "#endif\nstatic int plain() { return 88; }",

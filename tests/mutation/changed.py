@@ -73,7 +73,12 @@ class File:
         self.condition()
 
     def condition(self):
-        """Notes the #if ... around each region. Their names count as used in it"""
+        """Notes the #if ... around each region. Their names count as used in it, and so do those of the preprocessor
+        lines inside it"""
+        lines = [r for r in self.regions if r.code[:1] == ("#",)]
+        for r in self.regions:
+            if r.code[:1] != ("#",):
+                r.words = r.words.union(*(d.words for d in lines if r.first < d.first < r.last))
         around = []
         for r in sorted(self.regions, key=lambda r: r.first):
             what = r.code[1] if r.code[:1] == ("#",) and len(r.code) > 1 else ""
