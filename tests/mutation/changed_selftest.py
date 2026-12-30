@@ -87,9 +87,11 @@ template <int M> static int push(int a) { return a + M; }
 static void flushAll(Core& c) {
     c.f = 44;
 }
+template <int S> static int sized(int a) { return a - S; }
 static int opcode(int a) { return a - 11; }
 static void table() {
     enter(1, thunk<&C::opcode>);
+    enter(3, &C::template sized<4>);
 }
 static int tryPush(Core& c) {
     if (c.f) return 33;
@@ -105,7 +107,7 @@ ENTRIES = {"first": "c.d_ = PLACE(c.d_);", "second": "return TABLE[a];", "step":
            "kind": "return ONE;", "wait": "c.wait_ = true;", "hooks": "c.hook_(c, 1);", "size": "return d_ * 2;",
            "table": "4, 5, SIX", "extra": "return 77;", "plain": "return 88;", "made": "g = 99;",
            "inlined": "return 66;", "inside": "return 55;",
-           "late": "c.unit_.last = 0;", "push": "return a + M;", "flush": "c.f = 44;", "opcode": "return a - 11;",
+           "late": "c.unit_.last = 0;", "push": "return a + M;", "flush": "c.f = 44;", "opcode": "return a - 11;", "sized": "return a - S;",
            "try": "return 22;"}
 CODE = CODE.replace("BUSY\n}", "c.unit_.other++; " * (changed.COMMON + 1) + "\n}")
 MUTATIONS = "".join(f"[{name}]\n- {old}\n+ 0; // changed\n\n" for name, old in ENTRIES.items())
@@ -134,7 +136,7 @@ CASES = [
     ("an #if around a function", "src/core.cpp", "static void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n",
      "#ifdef HOOKS\nstatic void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n#endif\n", "hooks"),
     ("braces that do not match", "src/core.cpp", "static const int LIMIT = 5;", "}\nstatic const int LIMIT = 5;",
-     "first second step kind wait hooks extra plain made inlined inside late push flush try opcode"),
+     "first second step kind wait hooks extra plain made inlined inside late push flush try opcode sized"),
     ("a macro in an #ifdef inside a function", "src/core.cpp", "#define SIX 6\n", "#define SIX 6\n#define CHECKED\n",
      "inside"),
     ("a macro in a part of a table", "src/core.cpp", "SIX 6", "SIX 7", "second table"),
@@ -152,6 +154,7 @@ CASES = [
     ("a call is gone", "src/core.cpp", "    push<4>(c.f);\n", "", "try push"),
     ("a call only in some cases", "src/core.cpp", "    flushAll(c);\n", "    if (c.f) flushAll(c);\n", "try flush"),
     ("a function whose address is taken", "src/core.cpp", "enter(1,", "enter(2,", "opcode"),
+    ("a template whose address is taken", "src/core.cpp", "enter(3,", "enter(4,", "sized"),
     ("a new entry", "tests/mutation/mutations.txt", "[kind]", "[kind of another name]", "kind of another name"),
     ("another test in an entry", "tests/mutation/mutations.txt", "- return ONE;\n+ 0; // changed\n",
      "- return ONE;\n+ 0; // changed\n@ some_test\n", "kind"),
