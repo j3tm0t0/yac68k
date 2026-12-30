@@ -106,7 +106,7 @@ endif()
 # Source-based coverage with Clang and a record of the executed opcodes (tests/coverage/run.sh)
 option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
 if(YAC68K_COVERAGE)
-  # Plain counters: the atomic ones (-fprofile-update=atomic) make the tests 8 to 28 times slower on the machines of CI
+  # Plain counters: the atomic ones (-fprofile-update=atomic) make the tests 5 to 28 times slower on the machines of CI
   # (#370). Without -do-counter-promotion=false a loop could keep its counters in registers, and would lose them when a
   # bus error leaves it with longjmp().
   set(coverage_options -fprofile-instr-generate -fcoverage-mapping "SHELL:-mllvm -do-counter-promotion=false")

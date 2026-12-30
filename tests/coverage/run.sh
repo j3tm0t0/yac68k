@@ -49,6 +49,17 @@ cmake -S "$root" -B "$build" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Debu
     -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
 cmake --build "$build" --parallel 4
 
+# Only table_thread_test has atomic counters (CMakeLists.txt). Another program that can start threads would lose counts
+threads=
+for program in "$build"/yac68k_*_test "$build"/yac68k_sst_runner; do
+    if nm -u "$program" | grep -Eq 'pthread_create|thrd_create|_M_start_thread'; then threads="$threads ${program##*/}"; fi
+done
+if [ "$threads" != " yac68k_table_thread_test" ]; then
+    echo "programs that can start threads:$threads, expected: yac68k_table_thread_test" >&2
+    echo "link a new one with yac68k_atomic_counters instead of yac68k, and add it here (docs/testing.md, Coverage)" >&2
+    exit 1
+fi
+
 # $1: name of the set, rest: ctest arguments
 run() {
     dir=$build/data/$1
