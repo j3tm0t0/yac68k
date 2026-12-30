@@ -278,9 +278,9 @@ bool checkBlocks030() {
         0x23c2, 0x0010, 0x4000,         // move.l d2,$104000: calls the Bus
         0x5341, 0x66ea, 0x60de,         // subq.w #1,d1; bne to the addq.l; bra to the start
     };
-    // ADDX goes through the core. The loop has the same length
-    static const uint16_t kCore[] = {0x41f8, 0x4000, 0x43f8, 0x5000, 0x72ff, 0x5280, 0xd541, 0xd541, 0xd541,
-                                     0xd541, 0xd541, 0xd541, 0xd541, 0xd541, 0xd541, 0xd541, 0x60e8};
+    // ABCD goes through the core. The loop has the same length
+    static const uint16_t kCore[] = {0x41f8, 0x4000, 0x43f8, 0x5000, 0x72ff, 0x5280, 0xc501, 0xc501, 0xc501,
+                                     0xc501, 0xc501, 0xc501, 0xc501, 0xc501, 0xc501, 0xc501, 0x60e8};
     static_assert(sizeof kCore == sizeof kLoop, "the same length");
     static unsigned char memory[m68k::Cpu::MIN_BLOCK_MEMORY];
     static m68k::Cpu with(&board), without(&board);

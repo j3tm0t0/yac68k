@@ -10551,6 +10551,33 @@
 + return t.w + t.w2 + !t.bus;
 @ m68030/measured_clocks_test
 
+[68030 blocks: ADDX sets Z]
+- c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
++ c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, false));
+@ m68030/blocks_test
+
+[68030 blocks: SUBX sets Z]
+- c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
++ c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, false) : c->template add<S>(v, to, x, true));
+@ m68030/blocks_test
+
+[68030 blocks: ADDX and SUBX without X]
+- to = R(c, u->rd), x = c->flagX_;
++ to = R(c, u->rd), x = 0;
+@ m68030/blocks_test
+
+[68030 blocks: ADDX and SUBX change the other register]
+- d.kind = PLAIN, u.fn = kFn[line == 13][sz];
+- u.rs = (uint8_t)r, u.rd = (uint8_t)r9;
++ d.kind = PLAIN, u.fn = kFn[line == 13][sz];
++ u.rs = (uint8_t)r9, u.rd = (uint8_t)r;
+@ m68030/blocks_test
+
+[68030 blocks: ADDX -(An),-(An) is taken for that of registers]
+- if ((line == 9 || line == 13) && mode == 0) {
++ if (line == 9 || line == 13) {
+@ m68030/blocks_test
+
 [68030 blocks: after a row for the core, the block goes on in spite of an interrupt or endRun()]
 - if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
 + if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
