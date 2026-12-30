@@ -29,6 +29,8 @@ enum Kind { NONE, ONE = 1 };
 """
 CODE = """#include "core.h"
 #define LOW(x) ((x) & 7)
+#define SIX 6
+#define INLINE inline
 #define PLACE(x) (LOW(x) + 1)
 namespace m68k {
 static const int LIMIT = 5;
@@ -55,13 +57,26 @@ static int kind(Core& c) {
 static void hooks(Core& c) {
     c.hook_(c, 1);
 }
+#ifdef EXTRA
+static int extra() { return 77; }
+#endif
+static int plain() { return 88; }
+struct Made {
+    int e, g;
+    Made() : e{1}, g(2) {
+        e = 3;
+        g = 99;
+    }
+};
+INLINE int inlined() { return 66; }
 } // namespace m68k
 """
-TABLE = "1, 2, 3,\n4, 5, 6\n"
+TABLE = "1, 2, 3,\n4, 5, SIX\n"
 # An entry in each function, and one in the table
 ENTRIES = {"first": "c.d_ = PLACE(c.d_);", "second": "return TABLE[a];", "step": "clearWait();\n- held_ = false;",
            "kind": "return ONE;", "wait": "c.wait_ = true;", "hooks": "c.hook_(c, 1);", "size": "return d_ * 2;",
-           "table": "4, 5, 6"}
+           "table": "4, 5, SIX", "extra": "return 77;", "plain": "return 88;", "made": "g = 99;",
+           "inlined": "return 66;"}
 MUTATIONS = "".join(f"[{name}]\n- {old}\n+ 0; // changed\n\n" for name, old in ENTRIES.items())
 
 # (what is changed, file, old text, new text, the entries that have to be selected)
@@ -88,7 +103,17 @@ CASES = [
     ("an #if around a function", "src/core.cpp", "static void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n",
      "#ifdef HOOKS\nstatic void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n#endif\n", "hooks"),
     ("braces that do not match", "src/core.cpp", "static const int LIMIT = 5;", "}\nstatic const int LIMIT = 5;",
-     "first second step kind wait hooks"),
+     "first second step kind wait hooks extra plain made inlined"),
+    ("a macro in a part of a table", "src/core.cpp", "SIX 6", "SIX 7", "second table"),
+    ("a macro that hides a constant", "src/core.cpp", "template <int N>", "#define LIMIT 6\ntemplate <int N>", "second"),
+    ("an #endif at another place", "src/core.cpp", "#endif\nstatic int plain() { return 88; }",
+     "static int plain() { return 88; }\n#endif", "plain"),
+    ("another #ifdef that is there already", "src/core.cpp", "static int plain() { return 88; }\n",
+     "#ifdef EXTRA\nstatic int plain() { return 88; }\n#endif\n", "plain"),
+    ("a constructor with braces for a member", "src/core.cpp", "e = 3;", "e = 4;", "made"),
+    ("a macro before a function", "src/core.cpp", "INLINE inline", "INLINE static", "inlined"),
+    ("a macro in the #ifdef around a function", "src/core.cpp", "#define SIX 6\n", "#define SIX 6\n#define EXTRA\n",
+     "extra"),
     ("a new entry", "tests/mutation/mutations.txt", "[kind]", "[kind of another name]", "kind of another name"),
     ("another test in an entry", "tests/mutation/mutations.txt", "- return ONE;\n+ 0; // changed\n",
      "- return ONE;\n+ 0; // changed\n@ some_test\n", "kind"),

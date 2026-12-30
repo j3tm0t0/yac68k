@@ -27,7 +27,7 @@ WORDS = set("""alignas alignof auto bool break case char class const constexpr c
     mutable namespace new noexcept nullptr operator override private protected public register return short signed sizeof
     static static_assert struct switch template this true typedef typename undef union unsigned using virtual void
     volatile while std int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t uintptr_t size_t MODEL m68k
-    detail YAC68K_ALWAYS_INLINE YAC68K_NOINLINE""".split())
+    detail""".split())
 
 
 def names(tokens):
@@ -40,7 +40,8 @@ class Region:
     def __init__(self, first, last, function, words):
         self.first, self.last, self.function, self.words = first, last, function, words
         self.defines = set()  # of a declaration: the names that it declares
-        self.code = ()  # of a declaration: its tokens
+        self.code = ()  # its tokens
+        self.conditions = ()  # the #if, #elif and #else lines around it
 
 
 class File:
@@ -61,7 +62,7 @@ class File:
             words = [t for t, _, _ in tokens(code[start:end])]
             region = Region(line(start), line(end), False, names(words))
             region.code = tuple(words)
-            if words[1:2] == ["define"]:
+            if words[1:2] in (["define"], ["undef"]):
                 region.defines = set(words[2:3])
             elif words[1:2] == ["include"]:
                 path = re.search(r'"([^"]+)"', text[start:end])
@@ -69,6 +70,22 @@ class File:
                     self.includes.append((pathlib.PurePosixPath(path[1]).name, region.first))
             self.regions.append(region)
         self.parse(tokens("".join(blank)), line)
+        self.condition()
+
+    def condition(self):
+        """Notes the #if ... around each region. Their names count as used in it"""
+        around = []
+        for r in sorted(self.regions, key=lambda r: r.first):
+            what = r.code[1] if r.code[:1] == ("#",) and len(r.code) > 1 else ""
+            if what in ("if", "ifdef", "ifndef"):
+                around.append((r.code,))
+            elif what in ("elif", "else") and around:
+                around[-1] += (r.code,)
+            elif what == "endif" and around:
+                around.pop()
+            else:
+                r.conditions = tuple(around)
+                r.words = r.words | names(t for branch in around for code in branch for t in code)
 
     @staticmethod
     def without_comments(text, tokens):
@@ -110,8 +127,9 @@ class File:
                         return
                     if kind == "function":
                         block = head + code[i:end + 1]
-                        words = names(b[0] for b in block)
-                        self.regions.append(Region(line(block[0][1]), line(block[-1][1]), True, words))
+                        region = Region(line(block[0][1]), line(block[-1][1]), True, names(b[0] for b in block))
+                        region.code = tuple(b[0] for b in block)
+                        self.regions.append(region)
                         head = []
                     else:  # an initializer or an enum: a part of the declaration
                         head = head + code[i:end + 1]
@@ -142,16 +160,18 @@ class File:
                     break
             words, depth = words[j + 1:], 0
         for t in words:
-            depth -= t in (")", "]")
+            depth -= t in (")", "]", "}")
             if depth == 0:
                 plain.append(t)
-            depth += t in ("(", "[")
+            depth += t in ("(", "[", "{")
         if "namespace" in plain or words[:1] == ["extern"] and len(words) == 2:
             return "scope"
         if "=" in plain and "operator" not in plain or "enum" in plain:
             return "data"
         if ")" in plain:
-            return "function"
+            # Core() : d_{0} { ... }: the first brace belongs to the member before it
+            member = ":" in plain[plain.index(")"):] and (NAME.fullmatch(words[-1]) or words[-1] == ">")
+            return "data" if member else "function"
         return "scope" if {"class", "struct", "union"} & set(plain) else "data"
 
     def declaration(self, head, line):
@@ -238,13 +258,16 @@ class Change:
             for file, names_of in zip((before, after), declared):
                 for r in file.regions:
                     for word in () if r.function else r.defines:
-                        names_of.setdefault(word, {}).setdefault(r.code, f"{path}:{r.first}")
+                        names_of.setdefault(word, {}).setdefault((r.code, r.conditions), f"{path}:{r.first}")
         # A name whose declaration is not there any more, but another one is. A declaration that only has another place is
-        # no change; what uses a name that is new or gone has changed itself
-        for word, codes in declared[0].items():
-            if word in declared[1] and set(codes) - set(declared[1][word]):
-                new = [place for code, place in declared[1][word].items() if code not in codes]
-                self.declared[word] = (new or list(declared[1][word].values()))[0]
+        # no change. What uses a name that is new or gone has changed itself, but for a macro, which can hide another name.
+        # (Not seen: a new function or constant that hides one, or an overload that fits better)
+        for word in sorted(set(declared[0]) | set(declared[1])):
+            old, new = (names_of.get(word, {}) for names_of in declared)
+            other = [code for code in list(old) + list(new) if (code in old) != (code in new)]
+            if (old and new and set(old) - set(new)) or any(code[0][:1] == ("#",) for code in other):
+                self.declared[word] = ([place for code, place in new.items() if code not in old] or
+                                       list(new.values()) or list(old.values()))[0]
         self.spread()
         count = {}
         for t in self.texts.values():
@@ -270,31 +293,14 @@ class Change:
                 if r.function and (r.first < first + count and first <= r.last if count else r.first <= first < r.last):
                     self.functions.setdefault(path, set()).add((r.first, r.last))
             self.touch_file(path)
-        # A changed #if, #else, ... outside functions: all functions up to its #endif. One that is gone: the whole file
-        old, new = (self.conditions(file) for file in (before, after))
-        if {c for c, _, _ in old} - {c for c, _, _ in new}:
-            self.whole.setdefault(path, "an #if has changed")
-        for code, first, last in new:
-            if code not in {c for c, _, _ in old}:
-                for r in after.regions:
-                    if r.function and first < r.first <= last:
-                        self.functions.setdefault(path, set()).add((r.first, r.last))
-
-    @staticmethod
-    def conditions(file):
-        """The #if ... #endif outside functions: [(the tokens of its #if, #elif and #else lines, first line, last line)]"""
-        result, opened = [], []
-        for r in file.regions:
-            what = r.code[1:2]
-            if r.code[:1] != ("#",) or any(f.function and f.first < r.first < f.last for f in file.regions):
-                continue
-            if what in (("if",), ("ifdef",), ("ifndef",)):
-                opened.append([r.code, r.first])
-            elif what in (("elif",), ("else",)) and opened:
-                opened[-1][0] += r.code
-            elif what == ("endif",) and opened:
-                result.append((*opened.pop(), r.first))
-        return result
+        # A function that has other #if ... around it than before
+        old = {}
+        for r in before.regions:
+            if r.function:
+                old.setdefault(r.code, set()).add(r.conditions)
+        for r in after.regions:
+            if r.function and r.conditions not in old.get(r.code, {r.conditions}):
+                self.functions.setdefault(path, set()).add((r.first, r.last))
 
     def touch_file(self, path, seen=()):
         """A changed file whose lines do not say what they belong to: the regions that include it have changed"""
@@ -316,21 +322,24 @@ class Change:
             self.touch_file(p, (*seen, path)) if self.files[p].whole else None
 
     def spread(self):
-        """Macros, constants and tables that use a changed one. Not types and members: with them nearly every function
-        would count"""
-        todo = set(self.declared)
-        while todo:
-            more = set()
+        """Macros, constants and tables that use a changed one, also in a file that is a part of a table. Not types and
+        members: with them nearly every function would count"""
+        parts = {pathlib.PurePosixPath(n).name for f in self.files.values() for n, line in f.includes
+                 if any(r.first < line <= r.last for r in f.regions)}
+        while True:
+            done = set(self.declared)
             for path, file in self.files.items():
+                part = pathlib.PurePosixPath(path).name in parts
                 for r in file.regions:
-                    if r.function or not r.words & todo:
+                    if r.function or not r.words & done:
                         continue
-                    text = "\n".join(file.text.split("\n")[r.first - 1:r.last])
-                    if re.match(r"\s*#\s*define", text) or re.search(r"\b(const|constexpr)\b[^()]*=", text):
+                    if part:
+                        self.touch_file(path)
+                    if r.code[:2] == ("#", "define") or {"const", "constexpr"} & set(r.code) and "=" in r.code:
                         for word in r.defines - set(self.declared):
                             self.declared[word] = f"{path}:{r.first}"
-                            more.add(word)
-            todo = more
+            if done == set(self.declared):
+                return
 
     def reason(self, path, line, old_words):
         """Why an entry with this place and these words in its old text is selected: (order, text), or None"""

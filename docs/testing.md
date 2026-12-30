@@ -631,7 +631,7 @@ says only that):
 
 Where it cannot tell what a change belongs to, it takes the whole file. An entry runs only until a test has noticed it,
 and the test that the entry names comes first, so that an entry takes much less time than in the full run; the result is
-the same. After 25 minutes a machine starts no more entries. The job then gives a warning with their number, and does not
+the same, but that a change of a header which does not compile in another test may not be reported. After 25 minutes a machine starts no more entries. The job then gives a warning with their number, and does not
 fail for them: start the workflow "Mutations" for such a pull request. The selection is a heuristic, and a change of a
 test alone selects nothing. So it does not replace the full run before a release, which is best started as soon as the
 last change of `src/` is in `main` ([release.md](release.md#checklist)). `tests/mutation/changed_selftest.py` checks the
