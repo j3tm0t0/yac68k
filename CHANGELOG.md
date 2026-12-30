@@ -12,9 +12,9 @@ the changes listed under "Unreleased".
 ## 1.6.0 (2026-12-31)
 
 The 68030 with block memory gets faster in programs that use ADDX and SUBX on registers, bit fields on registers, or
-multiplication and division of long words: with 1.5.0, loops of these could be slower with the memory than without. The
-gain is for a `run()` of about 128 clocks or more. A shorter one works as before, but some loops then take more host
-instructions than with 1.5.0: up to 36 % for one instruction. On the 68020 and the 68030 the clocks of coprocessor
+multiplication and division of long words: with 1.5.0, loops of these could be slower with the memory than without. For
+a gain in every such loop, give `run()` at least 128 clocks. A shorter one works as before, but some loops then take more
+host instructions than with 1.5.0: up to 36 % for one instruction. On the 68020 and the 68030 the clocks of coprocessor
 instructions are now based on the MC68881's manual, so programs with an FPU mostly take longer. The layout of `Cpu` has
 changed: compile all code that uses this library again.
 
