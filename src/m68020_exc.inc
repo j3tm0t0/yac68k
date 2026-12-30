@@ -148,11 +148,11 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     const uint16_t old = getSR();
     saveSys();
     if (MODEL == 6) mflag_ = false; // the 68060: M cleared, no throwaway frame (UM60 11-1)
+    const bool master = mflag_;
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     imask_ = level;
     updateAttention();
-    const bool master = mflag_;
     idle(4);
     plainCycle(false); // the acknowledge cycle
     int vec;

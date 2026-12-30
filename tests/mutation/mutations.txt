@@ -10981,8 +10981,14 @@
 @ m68020/coprocessor_clocks_test
 
 [Clocks of a coprocessor instruction: an interrupt inside it with the row of any other]
-- if (cop) { // UM81 Table 8-24
-+ if (false) { // UM81 Table 8-24
+- t020_.row = -1;
+- t020_.op = copOp_;
+- t020_.data--;
+- copRow(master ? 14 : 12, master ? 10 : 7);
+- t020_.data++;
+- jumpVector(handler);
+- copPass(0);
++ jumpVector(handler);
 @ m68020/coprocessor_clocks_test
 
 [68030 blocks: the code that an instruction of the FPU fetched from the Bus before its last access is forgotten]

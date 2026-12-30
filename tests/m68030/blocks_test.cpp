@@ -1666,6 +1666,36 @@ void floatingException() {
         }
     }
 }
+// A loop of blocks jumps to a place of its own for an FMOVE.X, the first time there, so that no block has it. Its long word
+// is in the instruction cache, from a jump to its command word, which is MOVE.B D0,D0. The long word behind it takes the
+// place of the first one of the loop, the only one in its line. So only the count of the long words tells of the change
+void floatingBetween() {
+    twoMachines(1);
+    for (Machine& m : machines) {
+        Words a = {m, CODE}, c = {m, CODE + 16};
+        a.w(0x600e);                               // bra.b
+        c.w(0x5285).w(0x5286);                     // addq.l #1,d5; d6
+        c.w(0x5281).w(0x51c8).w(0xffe8);           // (from the FMOVE) addq.l #1,d1; dbf d0 to the start
+        c.w(0x7003).w(0xd3c2).w(0xc543).w(0x4ed1); // moveq #3,d0; adda.l d2,a1; exg d2,d3; jmp (a1)
+        for (uint32_t i = 1; i <= 100; i++) {
+            Words f = {m, CODE + 256 * i + 252};
+            f.w(0xf200).w(0x1000).w(0x4ed2).w(0x4e71); // fmove.x fp4,fp0; jmp (a2)
+        }
+        enter(m, CODE);
+        m68k::Registers g;
+        m.cpu->getRegisters(g);
+        g.d[0] = 40;
+        g.d[2] = 258;
+        g.d[3] = 0u - 2;
+        g.a[1] = CODE + 252;
+        g.a[2] = CODE + 20;
+        m.cpu->setRegisters(g);
+        for (uint32_t i = 0; i < 100; i++) m.mix((uint64_t)m.cpu->run(80 + i % 50)), m.seen();
+        m.cpu->getRegisters(g);
+        need("many places with an FMOVE.X", g.a[1] > CODE + 256 * 20 && g.a[1] < CODE + 256 * 100);
+    }
+    need("FMOVE.X between the blocks of a loop: the same with the memory", machines[0].hash == machines[1].hash);
+}
 void interface() {
     Machine& m = machines[0];
     m.fresh(nullptr, 0);
@@ -1711,7 +1741,8 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            controlRegisters(), floatingLoop(), floatingException(), leaveCall();
+            controlRegisters(), floatingLoop(), floatingException(), floatingBetween(),
+            leaveCall();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

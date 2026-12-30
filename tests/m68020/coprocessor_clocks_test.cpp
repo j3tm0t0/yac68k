@@ -39,6 +39,7 @@ public:
     uint64_t marked = 0;   // the clock at the last write to MARK
     bool repeat = false;   // the answers again and again
     bool failAck = false;  // a bus error in the interrupt acknowledge cycle
+    uint32_t failVector = 1; // at the read of this vector
 
     Computer() : cpu(this) { memset(ram, 0, sizeof ram); }
     int interruptAck(int) override {
@@ -56,6 +57,7 @@ public:
     }
     uint32_t read32(uint32_t a, int fc) override {
         if (a >= CODE && a < DATA) fetches++;
+        if (a == failVector) cpu.busError(a, false, fc);
         operand(a, false, fc);
         return (uint32_t)word(a) << 16 | word(a + 2);
     }
@@ -163,6 +165,7 @@ const std::vector<Case>& cases() {
         {"3 FPcr, immediate", {0xf23c, 0x9c00, 0, 1, 0, 1, 0, 1}, {0x960c, DONE}, START + 21 + END, {}, -1},
         {"FPcr from (A0)", {0xf210, 0x9000}, {0x9504, DONE}, START + 19 + 2 + END, {}, 3},
         {"FScc D0, words from the code", {0xf240, 0x9000, 0, 1}, {0x8f04, TRUE_}, START + 18 + END, {}, -1}, // no command
+        {"FBcc.W, words from the code", {0xf280, 0x9000, 0, 1}, {0x8f04, FALSE_}, START + 18 + END, {}, -1}, // a displacement
         // To the CPU: Table 8-21, as for one control register
         {"long word to Dn", {0xf200, 0}, {0xb104, DONE}, START + 17 + END, {0, 8, 17, 25}, 3},
         {"long word to (A0)", {0xf210, 0}, {0xb204, DONE}, START + 19 + 2 + END, {0, 8, 21, 29}, 3},
@@ -349,6 +352,23 @@ void checkInterrupt(m68k::Model model, bool master) {
             if (clocks != want + (pass ? 0 : 3)) fail(c, model, "clocks", clocks, want + (pass ? 0 : 3));
         }
         m.failAck = false;
+        // A bus error at the vector: its row (UM20 8-40, UM30 11-51) alone, nothing of that of the interrupt. On the 68030 the
+        // wait states of the cycles that happen: 5 of the frame (7), 2 at the vector, 23 of the frame $B
+        m.failVector = 4 * 27;
+        start(m, c);
+        m.cpu.getRegisters(r);
+        r.sr = master ? 0x3000 : 0x2000;
+        m.cpu.setRegisters(r);
+        m.cpu.step();
+        m.cpu.setIPL(3);
+        const uint64_t begin = m.cpu.cycles();
+        if (way == STEP) m.cpu.step();
+        else m.cpu.run(1);
+        const int clocks = (int)(m.cpu.cycles() - begin);
+        m.cpu.setIPL(0);
+        m.failVector = 1;
+        const int fault = model == m68k::Model::M68020 ? 79 : 62 + 30 + (master ? 2 : 0);
+        if (clocks != fault) fail(c, model, "clocks with a bus error at the vector", clocks, fault);
     }
 }
 
