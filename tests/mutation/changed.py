@@ -55,7 +55,7 @@ def pairs(tokens, refs):
     name_ (references())"""
     return [f"{name}.{b}" for a, dot, b in zip(tokens, tokens[1:], tokens[2:])
             if dot in (".", "->") and NAME.fullmatch(b)
-            for name in sorted(refs.get(a, ())) or [a] if MEMBER.fullmatch(name)]
+            for name in [a, *sorted(refs.get(a, ()))] if MEMBER.fullmatch(name)]
 
 
 def calls(tokens):
