@@ -10551,6 +10551,21 @@
 + return t.w + t.w2 + !t.bus;
 @ m68030/measured_clocks_test
 
+[68030 blocks: a loop closed by BRA or JMP is two blocks when its middle was run first]
+- if (cut && (d.kind == BRANCH || d.kind == LOOP || u.fn == &jump<ABS, false>) && u.imm >= pc &&
++ if (cut && (d.kind == BRANCH || d.kind == LOOP) && u.imm >= pc &&
+@ m68030/blocks_test
+
+[68030 blocks: a loop closed by DBcc is two blocks when its middle was run first]
+- if (cut && (d.kind == BRANCH || d.kind == LOOP || u.fn == &jump<ABS, false>) && u.imm >= pc &&
++ if (cut && (d.kind == BRANCH || u.fn == &jump<ABS, false>) && u.imm >= pc &&
+@ m68030/blocks_test
+
+[68030 blocks: a BRA back to other code makes a block longer]
+- if (cut && (d.kind == BRANCH || d.kind == LOOP || u.fn == &jump<ABS, false>) && u.imm >= pc &&
++ if (cut && (d.kind == BRANCH || d.kind == LOOP || u.fn == &jump<ABS, false>) &&
+@ m68030/blocks_test
+
 [68030 blocks: ADDX sets Z]
 - c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
 + c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, false));

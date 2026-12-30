@@ -1888,6 +1888,57 @@ void trapFar() {
         return;
     }
 }
+// Whether one block has all the long words from `from` to `to`: it keeps them in a row in the memory, as numbers
+bool inOneBlock(const Machine& m, uint32_t from, uint32_t to) {
+    uint32_t want[16];
+    size_t k = 0;
+    for (uint32_t a = from; a < to; a += 4, k++)
+        want[k] = (uint32_t)m.ram[a] << 24 | (uint32_t)m.ram[a + 1] << 16 | (uint32_t)m.ram[a + 2] << 8 | m.ram[a + 3];
+    for (size_t i = 0; i + 4 * k <= sizeof memory; i += 4)
+        if (!memcmp(memory + i, want, 4 * k)) return true;
+    return false;
+}
+// A loop is one block, wherever run() was when it made the first blocks: a program begins without them, and the first ones
+// are for the instructions that come after some time, in the middle of a loop for example. Only the speed depends on it
+void oneBlock() {
+    for (uint32_t n = 0; n < 2 * 4 * 40; n++) {
+        const uint32_t end = n / 2 % 4, loop = CODE + 0x100;
+        twoMachines(n & 1);
+        Machine& m = machines[0];
+        m.cpu->reset(); // the clock begins again
+        Words c = {m, loop - 2 * (n / 8)}, l = {m, loop};
+        for (uint32_t i = 0; i < n / 8; i++) c.w(0x4e71);                                 // nop
+        for (uint32_t i = 0; i < 12; i++) l.w(0x5080 | (i % 6) | (1 + i / 6) << 9);       // addq.l #1 or #2,d0 to d5
+        if (end == 0) l.w(0x6000).w(0xffe6);                                              // bra
+        if (end == 1) l.w(0x4ef9).w(0).w(loop);                                           // jmp
+        if (end == 2) l.w(0x4ef8).w(loop);                                                // jmp with a short address
+        if (end == 3) l.w(0x51cf).w(0xffe6).w(0x4e72).w(0x2700);                          // dbf d7; stop
+        enter(m, loop - 2 * (n / 8));
+        m68k::Registers g;
+        m.cpu->getRegisters(g);
+        g.d[7] = 0xffff;
+        m.cpu->setRegisters(g);
+        m.cpu->run(3000);
+        if (inOneBlock(m, loop, loop + (end == 1 ? 32 : 28))) continue;
+        printf("a loop in more than one block (case %u)\n", n);
+        failures++;
+        return;
+    }
+    // But a BRA to other code before it does not make a block longer: what is behind the place where another one begins is
+    // not in both
+    twoMachines(1);
+    Machine& m = machines[0];
+    const uint32_t from = CODE + 0x100;
+    Words before = {m, CODE + 0xf0}, c = {m, from};
+    before.w(0x60fe); // bra to itself
+    for (uint32_t i = 0; i < 12; i++) c.w(0x5280 | i % 6);
+    c.w(0x6000);
+    c.w((CODE + 0xf0 - c.p) & 0xffff);
+    for (uint32_t i = 0; i < 8; i++) enter(m, i < 4 ? from + 8 : from), m.cpu->run(300);
+    need("the block from the start", inOneBlock(m, from, from + 8));
+    need("the block from the middle", inOneBlock(m, from + 8, from + 28));
+    need("a BRA back makes no block longer", !inOneBlock(m, from, from + 28));
+}
 // MOVEM writes over the instructions behind it, and between two calls of run() the PC goes to another place or S changes
 void movemOverItself() {
     static const uint16_t kMovem[][2] = {{0x48d0, 0x00ff}, {0x4890, 0x00ff}, {0x48e0, 0xff00}, {0x48a0, 0xff00}};
@@ -2224,7 +2275,7 @@ int main(int argc, char** argv) {
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
             controlRegisters(), floatingLoop(), floatingException(), floatingBetween(), haltedByInterrupt(),
             leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(),
-            coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes();
+            coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes(), oneBlock();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
