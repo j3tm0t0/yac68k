@@ -603,7 +603,7 @@ public:
         uint16_t data = 0;                        // data cycles (reads and writes)
         uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
         int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
-        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
+        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1, or COP_PASSED
         uint8_t ixCount = 0;   // the indexed modes used (ixKind)
         uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
         bool special = false;  // exc, row or bkpt is set: whoever sets one sets this too, or endInstr020() takes

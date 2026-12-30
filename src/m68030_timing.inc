@@ -382,7 +382,8 @@ template <int MODEL> YAC68K_HOT int64_t Core<MODEL>::prefetchTime030(int extra, 
 template <int MODEL> void Core<MODEL>::chargeUnknown030() {
     Timing020& t = t020_;
     int64_t total = 2 * (int64_t)(t.data + t.fetchCycles);
-    if (total == 0 && t.op < 0xf000) total = 1; // (the clocks of a coprocessor instruction have passed: copPass())
+    // Not by t.op, which is that of an earlier instruction in a unit that is none (an interrupt that halts the CPU)
+    if (total == 0 && t.row != COP_PASSED) total = 1;
     cycles_ += (uint64_t)total;
     t.carry = 0;
     t.counting = false;
@@ -837,6 +838,7 @@ template <int MODEL> void Core<MODEL>::copPass(int clocks) {
     t.data = t.fetchLongs = t.fetchCycles = 0;
     if (MODEL == 3) begin030(); // the reads and writes too, for a row after the dialog (line F)
     t.carryNext = 0;
+    t.row = COP_PASSED;
 }
 
 // After an exception of a coprocessor instruction: the time of a row with `cycles` bus cycles and `internal` clocks

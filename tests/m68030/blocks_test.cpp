@@ -1696,6 +1696,49 @@ void floatingBetween() {
     }
     need("FMOVE.X between the blocks of a loop: the same with the memory", machines[0].hash == machines[1].hash);
 }
+// An interrupt whose frame cannot be written, as the tables of the MMU have no page: the CPU halts, in a unit that is no
+// instruction and has no bus cycle that counts. Its time does not depend on the instructions before it: a loop without an
+// instruction of the FPU, or with one, left at each of its places
+void haltedByInterrupt() {
+    int first = -1;
+    for (int n = 0; n < 60; n++) {
+        uint64_t end[3];
+        for (int k = 0; k < 3; k++) { // with the memory, without it, and with step()
+            Machine& m = machines[k != 0];
+            m.fresh(k ? nullptr : memory, k ? 0 : sizeof memory);
+            plainMap(m);
+            Words c = {m, CODE};
+            c.w(0x5281).w(0x5282);                                         // addq.l #1,d1; d2
+            c.w(n & 1 ? 0xf200 : 0x5283).w(n & 1 ? 0x0080 : 0x5284);       // fmove.x fp0,fp1, or two addq
+            c.w(0x5285).w(0x5286).w(0x5287).w(0x6000);
+            c.w((CODE - c.p) & 0xffff); // three addq; bra
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.sr = 0x2000;
+            m.cpu->setRegisters(g);
+            const uint64_t until = m.cpu->cycles() + 3000 + (uint64_t)n;
+            if (k < 2) (void)m.cpu->run(3000 + n);
+            while (k == 2 && m.cpu->cycles() < until) (void)m.cpu->step();
+            m68k::MmuRegisters u;
+            m.cpu->getMmuRegisters(u);
+            u.crp = (uint64_t)0x7fff0002 << 32 | 0xff000; // 256 descriptors that are 0
+            u.tc = 0x80f08900;
+            need("setMmuRegisters()", m.cpu->setMmuRegisters(u));
+            m.cpu->setIPL(3);
+            const uint64_t before = m.cpu->cycles();
+            (void)(k == 2 ? m.cpu->step() : (int)m.cpu->run(1));
+            end[k] = m.cpu->cycles();
+            need("the interrupt halts the CPU", m.cpu->halted());
+            const int clocks = (int)(end[k] - before);
+            if (first < 0) first = clocks;
+            if (clocks == first && end[k] == end[0]) continue;
+            printf("an interrupt that halts the CPU: %d clocks, not %d (case %d, way %d)\n", clocks, first, n, k);
+            failures++;
+            return;
+        }
+    }
+}
 void interface() {
     Machine& m = machines[0];
     m.fresh(nullptr, 0);
@@ -1742,7 +1785,7 @@ int main(int argc, char** argv) {
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
             controlRegisters(), floatingLoop(), floatingException(), floatingBetween(),
-            leaveCall();
+            haltedByInterrupt(), leaveCall();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

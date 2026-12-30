@@ -168,6 +168,8 @@ template <int MODEL> void Core<MODEL>::faultTiming020(int vector, bool frameB) {
     if (MODEL == 3) begin030();
 }
 
+// Timing020::row: no row, and clocks of a dialog with a coprocessor have passed in this unit (copPass())
+static constexpr int16_t COP_PASSED = -2;
 static constexpr uint64_t UNKNOWN_T = ~(uint64_t)0; // the time of a unit without a row
 
 // The end of a unit: its time, less the wait states already in cycles_. v: the sum of its cells, or UNKNOWN_T
