@@ -380,7 +380,7 @@ struct Program {
         case 5: w(0xf200 | memory), w(0x6000 | format | d << 7); break;                   // and to memory
         case 6: w(0xf200 | e), w(0x6000 | d << 7); break;                                 // FMOVE.L FPn,Dn
         case 7: w(0xf23c), w(0x9000), w(0), w(r.below(3) ? 0 : r.next() & 0xfff0); break; // FMOVE.L #,FPCR: exceptions
-        case 8: w(0xf310 | r.below(2) << 4 | an()); break;                                // FSAVE (An) or -(An)
+        case 8: w((r.below(2) ? 0xf320 : 0xf310) | an()); break;                          // FSAVE (An) or -(An)
         case 9: w(0xf350 | r.below(2) << 3 | an()); break;                                // FRESTORE (An) or (An)+
         case 10: w(0xf280 | r.below(32)), w(2); break;                                    // FBcc to the next instruction
         default:
