@@ -477,20 +477,86 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: tests/mutation/changed_selftest.py
       - run: tests/mutation/run.py --check
+
+  # Which entries of the mutation check a pull request concerns (docs/testing.md, "Mutation check"), and on how many
+  # machines they run. None for a push, and for a pull request that changes neither the core nor an entry
+  mutation-select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.select.outputs.shards }}
+      parts: ${{ steps.select.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # GitHub's merge of the pull request, and its first parent: the branch that it goes into
+      - id: select
+        run: |
+          count=0
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+              ! git diff --quiet HEAD^1 HEAD -- src include tests/mutation/mutations.txt; then
+            rc=0
+            tests/mutation/run.py --changed HEAD^1 --list > selected.txt || rc=$?
+            token=$(uuidgen) # what the names of entries contain is no command for GitHub
+            echo "::stop-commands::$token"
+            cat selected.txt
+            echo "::$token::"
+            if [ $rc -ne 0 ]; then exit $rc; fi
+            count=$(grep -c '^selected ' selected.txt || true)
+          fi
+          parts=$(( (count + 24) / 25 )) # at least 25 entries for a machine, as each one builds the unchanged core first
+          if [ $parts -gt 8 ]; then parts=8; fi
+          echo "$count mutations on $parts machines" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+          echo "shards=$(seq 1 $parts | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  # Fails if no test notices one of them
+  mutation-changed:
+    needs: mutation-select
+    if: needs.mutation-select.outputs.shards != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutation-select.outputs.shards) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Run
+        env:
+          CXX: clang++
+        run: |
+          set -o pipefail
+          rc=0
+          token=$(uuidgen) # what the names of entries contain is no command for GitHub
+          echo "::stop-commands::$token"
+          python3 -u tests/mutation/run.py --changed HEAD^1 --shard ${{ matrix.shard }}/${{ needs.mutation-select.outputs.parts }} \
+            --jobs 4 --minutes 25 2>&1 | tee mutation.log || rc=$?
+          echo "::$token::"
+          { grep -E '^(SURVIVED|NOT |DOES NOT )' mutation.log || true; tail -1 mutation.log; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^NOT RUN' mutation.log; then # (they are in the summary too)
+            left_out=$(sed -n 's/^NOT RUN *\(\[.*\]\) (mutations.*/\1/p' mutation.log | sed 's/%/%25/g' | paste -sd ' ' -)
+            echo "::warning::These mutations that the pull request concerns have not run, run the workflow Mutations: $left_out"
+          fi
+          exit $rc
 
   # Required check for branch protection, together with "coverage": fails unless every job above succeeded.
   ci-ok:
-    needs: [build, mutation-check, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
+    needs: [build, mutation-check, mutation-select, mutation-changed, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: All jobs succeeded
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        # mutation-changed is skipped if there is nothing to run, and only then
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo 'results: ${{ join(needs.*.result, ', ') }}'
-          exit 1
-      - name: Results
-        run: |
-          echo 'results: ${{ join(needs.*.result, ', ') }}'
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '(.["mutation-select"].outputs.shards == "[]") as $none
+                 | to_entries | length > 0 and all(.value.result == "success"
+                     or ($none and .key == "mutation-changed" and .value.result == "skipped"))' <<< "$NEEDS"
