@@ -148,6 +148,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     const uint16_t old = getSR();
     saveSys();
     if (MODEL == 6) mflag_ = false; // the 68060: M cleared, no throwaway frame (UM60 11-1)
+    const bool master = mflag_;
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     imask_ = level;
@@ -187,6 +188,16 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     }
     const uint32_t handler = readVector(vec);
     copDialog_ = false; // frame $9 is written: the dialog is in it
+    if (cop) { // UM81 Table 8-24, mid-instruction: 36 clocks with 8 bus cycles, on the M stack 47 with 11, as in copTake()
+        t020_.row = -1;
+        t020_.op = copOp_;
+        t020_.data--;
+        copRow(master ? 14 : 12, master ? 10 : 7);
+        t020_.data++;
+        jumpVector(handler);
+        copPass(0); // the read of the vector
+        return;
+    }
     jumpVector(handler);
 }
 

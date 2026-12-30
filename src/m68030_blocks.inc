@@ -588,6 +588,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     }
     static YAC68K_NOINLINE void stepCore(Core* c) {
         c->blocks_->slow = nullptr;
+        c->t020_.busLongs030 = 0;
         c->execOne();
     }
     // The instruction of u through execOne(), then on in the block if that is possible
@@ -596,7 +597,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         stepCore(c);
         Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()) + 1;
-        const unsigned longs = c->t020_.fetchLongs;
+        const unsigned longs = c->t020_.busLongs030;
         if (longs) b->newGen();
         if (c->t020_.special) {
             b->newGen();
@@ -632,7 +633,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         unsigned i = (unsigned)(u - n->uops()), longs = 0;
         do {
             stepCore(c);
-            longs |= c->t020_.fetchLongs;
+            longs |= c->t020_.busLongs030;
             if (c->t020_.special) {
                 b->newGen();
                 return;
@@ -2939,8 +2940,9 @@ template <int MODEL, bool HAS> struct RunBlocks030 {
 template <int MODEL> struct RunBlocks030<MODEL, true> {
     static bool one(Core<MODEL>* c, typename Core<MODEL>::Blocks030* b) {
         const uint64_t valid = c->cache_.c030.inst.valid;
+        c->t020_.busLongs030 = 0;
         const bool on = c->execOne();
-        if (c->t020_.special || c->t020_.fetchLongs || valid != c->cache_.c030.inst.valid || c->attention_) b->newGen();
+        if (c->t020_.special || c->t020_.busLongs030 || valid != c->cache_.c030.inst.valid || c->attention_) b->newGen();
         return on;
     }
     static void run(Core<MODEL>* c, uint64_t end) {

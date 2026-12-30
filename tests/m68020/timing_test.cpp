@@ -18,8 +18,8 @@
 //   the immediate and that of the immediate with Dn.
 // - The format error of RTE with a format that the MC68020 does not have: 3 clocks for each bus cycle, and nothing for
 //   a BKPT that gave the RTE. The same for one behind a throwaway frame, whose cycles count in the same way.
-// - A coprocessor instruction: 3 clocks for each of its bus cycles, those in CPU space, those that continue it after a
-//   null primitive or an RTE, and those of an exception that it takes, included.
+// - A coprocessor instruction: the tables of the MC68881/MC68882 User's Manual (coprocessor_clocks_test.cpp); an RTE of
+//   frame $9 and the read of the response register after it share a row.
 // - The row RTE (Throwaway) has a worst case of 23 clocks more, but no prefetches: they are part of what the prefetches
 //   of the second frame's row share, so that the worst case of both is the manual's.
 //
@@ -64,7 +64,7 @@ public:
     uint64_t last = 0;         // the clock at the last call
     bool backwards = false;
     // During an instruction: cycles() is the time at its start plus the wait states so far (README). Whether those of
-    // the present cycle are in it is left open
+    // the present cycle are in it is left open. Not in the dialog with a coprocessor, whose clocks pass meanwhile
     bool timed = false, wrong = false;
     uint64_t start = 0;
     int waits = 0, done = 0; // wait states of one bus cycle, and the cycles before this one
@@ -135,7 +135,7 @@ public:
         last = now;
         const uint64_t before = start + (uint64_t)(waits * done);
         const uint64_t w = (uint64_t)waits;
-        if (timed && now != before && now != before + w && !(failed && now + w == before)) wrong = true;
+        if (timed && !script && now != before && now != before + w && !(failed && now + w == before)) wrong = true;
     }
     uint32_t in(uint32_t a, int size, int fc) {
         clock();
@@ -1281,9 +1281,10 @@ void testRte() {
     bus.stackPort = 32;
 }
 
-// 3 clocks for each bus cycle, `space` of them in CPU space, for one step(). `pc`: where it goes on
+// One step() of a coprocessor instruction: `clocks` from the cache (the sums of the manual are in
+// coprocessor_clocks_test.cpp), `space` bus cycles in CPU space. `pc`: where it goes on
 void testCoprocessorStep(const char* name, const Code& code, const State& s, std::initializer_list<uint16_t> script,
-                         int space, uint32_t pc) {
+                         int space, uint32_t pc, int clocks) {
     static uint16_t words[8];
     int n = 0;
     for (uint16_t w : script) words[n++] = w;
@@ -1291,9 +1292,9 @@ void testCoprocessorStep(const char* name, const Code& code, const State& s, std
     bus.scriptLength = n;
     for (int k = 0; k < 4; k++) { // from the cache; with 5 waits; without the cache, at an even and an odd word
         const Result r = measure(name, code, s, k < 2, k == 3, NOTHING, k == 1 ? 5 : 0);
-        const int cycles = r.data + r.program + bus.spaceCycles();
-        const int want = 3 * cycles + (k == 1 ? 5 * (r.data + r.program) : 0);
-        expect(r.clocks == want, name, k == 1 ? "clocks with 5 waits" : k ? "clocks without the cache" : "clocks",
+        // Without the cache: the fetches between accesses 3 clocks each, those at the end at most 3
+        const int want = clocks + (k == 1 ? 5 * r.data : 0), most = want + (k > 1 ? 3 * r.program : 0);
+        expect(k > 1 ? r.clocks >= want && r.clocks <= most : r.clocks == want, name, k == 1 ? "clocks with 5 waits" : k ? "clocks without the cache" : "clocks",
                r.clocks, want);
         if (k < 2) expect(r.program == 0, name, "program cycles from the cache", r.program);
         expect(bus.spaceCycles() == space, name, "cycles in CPU space", bus.spaceCycles(), space);
@@ -1306,33 +1307,33 @@ void testCoprocessorStep(const char* name, const Code& code, const State& s, std
     runs++;
 }
 
-// The coprocessor interface has no rows in section 8 (README). The primitives: UM 7.4
+// The coprocessor interface has no rows in section 8 (README). The primitives: UM 7.4. The clocks: the start is 14
 void testCoprocessor() {
     const State s = usual();
     const uint32_t at = CODE + 4, there = TARGET - (at + 2);
-    testCoprocessorStep("cpGEN", Code().add(0xf200).add(0), s, {0x0802}, 2, at + 4);
-    testCoprocessorStep("cpGEN, (A0) to the coprocessor", Code().add(0xf210).add(0), s, {0x9504, 0x0802}, 4, at + 4);
+    testCoprocessorStep("cpGEN", Code().add(0xf200).add(0), s, {0x0802}, 2, at + 4, 14 + 4);
+    testCoprocessorStep("cpGEN, (A0) to the coprocessor", Code().add(0xf210).add(0), s, {0x9504, 0x0802}, 4, at + 4, 14 + 21 + 4);
     testCoprocessorStep("cpGEN, 12 bytes from the coprocessor", Code().add(0xf210).add(0), s, {0xb20c, 0x0802}, 6,
-                        at + 4);
-    testCoprocessorStep("cpGEN, null with CA: the step ends", Code().add(0xf200).add(0), s, {0x8900}, 2, at);
-    testCoprocessorStep("cpBcc, not taken", Code().add(0xf280).add(there), s, {0x0800}, 2, at + 4);
-    testCoprocessorStep("cpBcc, taken", Code().add(0xf280).add(there), s, {0x0801}, 2, TARGET);
-    testCoprocessorStep("cpBcc.L, taken", Code().add(0xf2c0).addLong(there), s, {0x0801}, 2, TARGET);
-    testCoprocessorStep("cpScc (A0)", Code().add(0xf250).add(0), s, {0x0801}, 2, at + 4);
-    testCoprocessorStep("cpDBcc, branches", Code().add(0xf249).add(0).add(there - 2), s, {0x0800}, 2, TARGET);
-    testCoprocessorStep("cpTRAPcc, no trap", Code().add(0xf27c).add(0), s, {0x0800}, 2, at + 4);
-    testCoprocessorStep("cpTRAPcc, trap", Code().add(0xf27c).add(0), s, {0x0801}, 2, HANDLER);
-    testCoprocessorStep("cpSAVE (A0)", Code().add(0xf310), s, {}, 2, at + 2);
+                        at + 4, 14 + 33 + 4);
+    testCoprocessorStep("cpGEN, null with CA: the step ends", Code().add(0xf200).add(0), s, {0x8900}, 2, at, 14 + 1);
+    testCoprocessorStep("cpBcc, not taken", Code().add(0xf280).add(there), s, {0x0800}, 2, at + 4, 18);
+    testCoprocessorStep("cpBcc, taken", Code().add(0xf280).add(there), s, {0x0801}, 2, TARGET, 20);
+    testCoprocessorStep("cpBcc.L, taken", Code().add(0xf2c0).addLong(there), s, {0x0801}, 2, TARGET, 20);
+    testCoprocessorStep("cpScc (A0)", Code().add(0xf250).add(0), s, {0x0801}, 2, at + 4, 22);
+    testCoprocessorStep("cpDBcc, branches", Code().add(0xf249).add(0).add(there - 2), s, {0x0800}, 2, TARGET, 20);
+    testCoprocessorStep("cpTRAPcc, no trap", Code().add(0xf27c).add(0), s, {0x0800}, 2, at + 4, 18);
+    testCoprocessorStep("cpTRAPcc, trap", Code().add(0xf27c).add(0), s, {0x0801}, 2, HANDLER, 39);
+    testCoprocessorStep("cpSAVE (A0)", Code().add(0xf310), s, {}, 2, at + 2, 15 + 2 + 6 + 1);
     // FILL has no valid format word: one of 4 bytes. The word is written and read back, then the operand is written
     State t = s;
     t.data = 0x18041804;
-    testCoprocessorStep("cpRESTORE (A0)", Code().add(0xf350), t, {}, 3, at + 2);
+    testCoprocessorStep("cpRESTORE (A0)", Code().add(0xf350), t, {}, 3, at + 2, 18 + 2 + 6 + 3);
     // Exceptions: pre-instruction, with an acknowledge in the control register, and a primitive that does not exist
     // (protocol violation), without (UM 7-53)
-    testCoprocessorStep("cpGEN, pre-instruction exception", Code().add(0xf200).add(0), s, {0x1c30}, 3, HANDLER);
-    testCoprocessorStep("cpGEN, protocol violation", Code().add(0xf200).add(0), s, {0x0000}, 2, HANDLER);
-    testCoprocessorStep("cpGEN, mid-instruction exception", Code().add(0xf200).add(0), s, {0x1d30}, 3, HANDLER);
-    testCoprocessorStep("cpGEN, post-instruction exception", Code().add(0xf200).add(0), s, {0x1e30}, 3, HANDLER);
+    testCoprocessorStep("cpGEN, pre-instruction exception", Code().add(0xf200).add(0), s, {0x1c30}, 3, HANDLER, 14 + 22);
+    testCoprocessorStep("cpGEN, protocol violation", Code().add(0xf200).add(0), s, {0x0000}, 2, HANDLER, 14 + 32);
+    testCoprocessorStep("cpGEN, mid-instruction exception", Code().add(0xf200).add(0), s, {0x1d30}, 3, HANDLER, 14 + 32);
+    testCoprocessorStep("cpGEN, post-instruction exception", Code().add(0xf200).add(0), s, {0x1e30}, 3, HANDLER, 14 + 22);
     // Not asked for by the coprocessor: a privilege violation has its row, and a bus error in a later access has the
     // row of the short bus fault
     for (uint16_t w : {0xf310, 0xf350}) {
@@ -1352,10 +1353,10 @@ void testCoprocessor() {
         m68k::Registers now;
         cpu.getRegisters(now);
         expect(now.pc == HANDLER && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER);
-        // The cycle that failed is not one of the exception's, nor are the accesses to the coprocessor before it (the
-        // fault ends the instruction's unit); the long row ($B) has 25, more than there are
+        // The cycle that failed is not one of the exception's; the long row ($B) has 25, more than there are. The start of
+        // the instruction, its operand's address and the cycle that failed (3) have passed before
         const int fault = find("Bus Cycle Fault (Long)")->cache.clocks;
-        const int most = fault + 3 * larger(0, f.data - 1 - 25);
+        const int most = 14 + 4 + 3 + fault + 3 * larger(0, f.data - 1 - 25);
         expect(f.clocks == most, name, "clocks", f.clocks, most);
         bus.failAt = 1;
         runs++;
@@ -1363,11 +1364,13 @@ void testCoprocessor() {
     const int stackPorts[] = {16, 8};
     for (int port : stackPorts) {
         bus.stackPort = port;
+        // Table 8-24 has 5 bus cycles; here are 5 on the port of 16 bits, 9 on that of 8
         testCoprocessorStep("cpGEN, pre-instruction exception, narrow stack", Code().add(0xf200).add(0), s, {0x1c30}, 3,
-                            HANDLER);
+                            HANDLER, 14 + 22 + (port == 8 ? 3 * 4 : 0));
     }
 
-    // The steps after the first one. An instruction that waits reads the response register again: 3 clocks
+    // The steps after the first one. An instruction that waits reads the response register again: 9
+    // clocks, and 1 more if it waits again, or the 4 of the end (and at most 3 for code from the Bus)
     static const uint16_t waiting[] = {0x8900, 0x8900, 0x0802};
     bus.script = waiting;
     bus.scriptLength = 3;
@@ -1379,9 +1382,9 @@ void testCoprocessor() {
             m68k::Registers now;
             for (int i = 0; i < 2; i++) {
                 bus.data = bus.program = bus.spaceCalls = 0;
-                const int clocks = cpu.step(), cycles = bus.data + bus.program + bus.spaceCalls;
+                const int clocks = cpu.step(), want = 9 + (i ? 4 : 1);
                 expect(bus.spaceCalls == 1, name, "cycles in CPU space", bus.spaceCalls, 1);
-                expect(clocks == 3 * cycles, name, "clocks", clocks, 3 * cycles);
+                expect(clocks >= want && clocks <= want + 3 * bus.program, name, "clocks", clocks, want);
                 cpu.getRegisters(now);
                 expect(now.pc == (i ? at + 4 : at), name, "PC", (long)now.pc, (long)(i ? at + 4 : at));
             }
@@ -1393,14 +1396,14 @@ void testCoprocessor() {
         static const uint16_t twice[] = {0x8900, 0x0802};
         bus.script = twice;
         bus.scriptLength = 2;
-        testTraced("cpGEN that waits, T1", general, 0xa700, 1, 3, HANDLER);
+        testTraced("cpGEN that waits, T1", general, 0xa700, 1, 9 + 4, HANDLER);
         bus.scriptLength = 0;
-        testTraced("cpGEN, T1", general, 0xa700, 0, 6, HANDLER);
+        testTraced("cpGEN, T1", general, 0xa700, 0, 14 + 4, HANDLER);
         bus.script = waiting;
         bus.scriptLength = 3;
     }
-    // An interrupt in between, with frame $9: the row of an interrupt and the cycles beyond it. Then the RTE, with its
-    // row, and the instruction that goes on with 3 clocks for the response, in the same step or in the next
+    // An interrupt in between, with frame $9: UM81 Table 8-24, 36 clocks with 8 bus cycles. Then the RTE, with its
+    // row, which has the 5 clocks of the read of the response, and what follows it: 4 and the 4 of the end
     for (int port = 32; port >= 8; port /= 2)
         for (int throwaway = 0; throwaway < 2; throwaway++) {
             char name[80];
@@ -1432,7 +1435,7 @@ void testCoprocessor() {
                 expect(now.pc == HANDLER, name, "no interrupt", (long)now.pc, HANDLER);
                 expect(bus.mem[now.ssp + 6] == 0x90, name, "not a frame $9", bus.mem[now.ssp + 6], 0x90);
                 cycles = bus.data + bus.spaceCycles();
-                least = find("Interrupt (I-Stack)")->cache.clocks + 3 * larger(0, cycles - 6);
+                least = 36 + 3 * larger(0, cycles - 8);
                 if (pass) expect(clocks == least, name, "clocks of the interrupt", clocks, least);
                 if (throwaway) { // below the frame $9
                     now.ssp -= 8;
@@ -1457,7 +1460,7 @@ void testCoprocessor() {
             const int reads = 7 + (throwaway ? 4 : 0);
             const int want = find("RTE (Coprocessor)")->cache.clocks +
                              (throwaway ? find("RTE (Throwaway)*")->cache.clocks : 0) +
-                             3 * larger(0, bus.data - reads) + 3 * space;
+                             3 * larger(0, bus.data - reads) + 4 + 4;
             expect(clocks == want, name, "clocks of the RTE and the response", clocks, want);
             runs++;
         }

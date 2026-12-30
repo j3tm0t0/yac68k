@@ -2075,12 +2075,14 @@
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
 - if (copStep()) {
 -     a_[reg] -= (uint32_t)len;
+-     copPass(7);
 -     copDone();
 - }
 - copMove(a_[reg], len, true, false);
 + copMove(a_[reg], len, true, false);
 + if (copStep()) {
 +     a_[reg] -= (uint32_t)len;
++     copPass(7);
 +     copDone();
 + }
 @ m68020/fpu_test
@@ -10575,15 +10577,20 @@
 @ m68030/blocks_test
 
 [68030 blocks: what a row for the core has fetched is not noticed]
-- longs |= c->t020_.fetchLongs;
-+ longs = c->t020_.fetchLongs;
+- longs |= c->t020_.busLongs030;
++ longs = c->t020_.busLongs030;
+@ m68030/blocks_test
+
+[68030 blocks: what an instruction of the FPU in a row for the core has fetched before its last access is forgotten]
+- longs |= c->t020_.busLongs030;
++ longs |= c->t020_.fetchLongs;
 @ m68030/blocks_test
 
 [68030 blocks: what an exception at the end of a row for the core has fetched is not noticed]
-- longs |= c->t020_.fetchLongs;
+- longs |= c->t020_.busLongs030;
 - if (c->t020_.special) {
 - b->newGen();
-+ longs |= c->t020_.fetchLongs;
++ longs |= c->t020_.busLongs030;
 + if (c->t020_.special) {
 @ m68030/blocks_test
 
@@ -10747,6 +10754,291 @@
 + if (MODEL == 6) lockHeld060_ = false;
 @ leave_callback_test
 
+[Clocks of a coprocessor instruction: the response register is seen at the end of its cycle]
+- copPass(3);
+- opAddr_ = a;
+- opSize_ = (uint8_t)size;
+- opPart_ = 0;
++ copPass(cir <= 6 ? 5 : 3);
++ opAddr_ = a;
++ opSize_ = (uint8_t)size;
++ opPart_ = 0;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the read of the response register has 3 clocks]
+- if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
+- if (cir <= 0x06) copPass(2 + 4);
++ if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
++ if (cir <= 0x06) copPass(4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a busy response has no clock of its own]
+- if (ca) return copPass(1), copSuspend(COP_RESPONSE, ia), COP_ENDED;
++ if (ca) return copSuspend(COP_RESPONSE, ia), COP_ENDED;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no clocks between a transfer and the next response]
+- copPass(2);
+- continue;
++ continue;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no clocks after the supervisor check]
+- copPass(2);
+- return COP_AGAIN;
++ return COP_AGAIN;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: code at the end of a general instruction costs a bus cycle]
+- copEnter(COPP_END, 0);
+- if (copStep()) {
+- prefetch();
+- copEnd(4, 1, 1);
++ copEnter(COPP_END, 0);
++ if (copStep()) {
++ prefetch();
++ copPass(4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a taken branch as one not taken]
+- copEnd(tf ? 6 : 4, 3, 2);
++ copEnd(4, 3, 2);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the count of cpDBcc at its end]
+- copEnd(10, 5, 3);
++ copEnd(6, 5, 3);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpScc: a false condition takes as long]
+- 5 - !tf
++ 5
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpTRAPcc: only its bus cycles]
+- copPass(10);
+- exception(7, pc_, 0);
++ exception(7, pc_, 0);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an operand to Dn takes no longer than from it]
+- copPass(3);
+- if (mode == 1)
++ if (mode == 1)
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no time for the effective address of an operand]
+- copPass(2 + copEaTime());
++ copPass(2);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: no time for the length of an immediate operand]
+- (len == 4 ? 2 : 1) : 3 + len / 4);
++ (len == 4 ? 2 : 1) : 4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: FMOVEM from memory: 23 clocks for a register]
+- copPass(13);
++ copPass(5);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpSAVE begins at once]
+- copPass(12);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpRESTORE: no time for the effective address]
+- copPass(6 + copEaTime());
++ copPass(6);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the frame of an exception without its missing cycles]
+- (less > 0 ? (MODEL == 3 ? 2 : 3) * less : 0)
++ 0
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a mid-instruction exception as a pre-instruction one]
+- formatError ? 9 : format == 9 ? 8 : 7
++ formatError ? 9 : 7
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: memory indirect as (d32,B)]
+- if (k >= K30_MI) return memoryIndirect[(k - K30_MI) / 6][(k - K30_MI) % 6 / 2];
++ if (k >= K30_MI) return 14;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: 68020: memory indirect as (d32,B)]
+- if (k >= EK_MI) return memoryIndirect[(k - EK_MI) / 3][(k - EK_MI) % 3];
++ if (k >= EK_MI) return 14;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the bus cycles of the 68030 take 3 clocks]
+- cycles_ += (uint64_t)(clocks + (MODEL == 3 ? 2 : 3) * cycles);
++ cycles_ += (uint64_t)(clocks + 3 * cycles);
+@ m68020/coprocessor_clocks_test
+
+[68020: RTE of frame $9 counts the read of the response twice]
+- if (t.var == 9 && t.exc < 0) s.t -= response020;
+@ m68020/timing_test
+
+[68030: RTE of frame $9 counts the read of the response twice]
+- if (t.var == 9 && t.exc < 0) s.op -= response030;
+@ m68030/timing_test
+
+[Clocks of a coprocessor instruction: cpSAVE has no time for the effective address]
+- copEa_ = ea<4>(mode, reg);
+- }
+- copPass(copEaTime());
++ copEa_ = ea<4>(mode, reg);
++ }
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: FMOVEM to memory begins as from memory]
+- copPass((toMem ? 9 : 7) + copEaTime());
++ copPass(7 + copEaTime());
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: FMOVEM to -(An): no clocks for a register]
+- a_[reg] -= (uint32_t)len;
+- copPass(7);
++ a_[reg] -= (uint32_t)len;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a register of FMOVEM counts again after RTE]
+- if (skipped < steps) copPass(toMem ? 7 : 13);
++ (void)skipped;
++ (void)steps;
++ copPass(toMem ? 7 : 13);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpSAVE, not ready: at once]
+- copPass(10);
+- noTrace_ = true;
++ noTrace_ = true;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpRESTORE, not ready: at once]
+- if (r == 0x01) return copPass(1), copSuspend(COP_RESTORE, false);
++ if (r == 0x01) return copSuspend(COP_RESTORE, false);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the end of cpSAVE]
+- copEnd(1, 2, 1);
++ copEnd(1, 1, 1);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the end of cpRESTORE]
+- copEnd(3, 1, 1);
++ copEnd(2, 1, 1);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: RTE of $B: its time with the dialog's]
+- endRteUnit020();
+- beginTiming020();
+- t020_.op = copOp_;
++ t020_.op = copOp_;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpGEN: the start takes only its accesses]
+- if (!copFirstAccess(0x0a, true, cmd)) return copTake(11, 0);
+- copPass(5);
++ if (!copFirstAccess(0x0a, true, cmd)) return copTake(11, 0);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpBcc: the start takes only its accesses]
+- uint32_t w = op;
+- if (!copFirstAccess(0x0e, true, w)) return copTake(11, 0);
+- copPass(5);
++ uint32_t w = op;
++ if (!copFirstAccess(0x0e, true, w)) return copTake(11, 0);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: cpScc: the start takes only its accesses]
+- uint32_t w = readExt();
+- if (!copFirstAccess(0x0e, true, w)) return copTake(11, 0);
+- copPass(5);
++ uint32_t w = readExt();
++ if (!copFirstAccess(0x0e, true, w)) return copTake(11, 0);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the first access counts beside the start]
+- t020_.data--;
+- copDialog_ = true;
++ copDialog_ = true;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an answer that asks for vector 13 as a protocol violation]
+- const bool violation = vector == 13 && format == 9 && ((copResp_ >> 8) & 0x3f) != 0x1d;
++ const bool violation = vector == 13 && format == 9;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a memory cycle that fails takes no time]
+- if (HAS_COP && dialog && t020_.row < 0) copPass(0);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an instruction that RTE of $B begins again counts RTE's cycles]
+- if (HAS_COP && op >= 0xf000 && (MODEL == 2 || (op & 0x0e00))) {
+- endRteUnit020();
+- beginTiming020();
+- }
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a response that the handler read takes no time]
+- if (cir <= 0x06) copPass(2 + 4);
+- return copHandlerValue_
++ return copHandlerValue_
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: line F after the dialog counts its operands again]
+- if (MODEL == 3) begin030();
+- t.carryNext = 0;
++ t.carryNext = 0;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: a second indexed address has the time of the first]
+- t020_.ixCount = 0;
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an immediate operand for control registers as any other]
+- copPass(control ? (len == 4 ? 2 : 1) : 3 + len / 4);
++ copPass(3 + len / 4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: the condition of cpScc as a command for control registers]
+- const bool control = (copOp_ & 0x01c0) == 0 &&
++ const bool control =
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: two immediate operands for control registers as one]
+- (len == 4 ? 2 : 1) : 3 + len / 4);
++ 2 : 3 + len / 4);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an interrupt inside it on the M stack as on the I stack]
+- copRow(master ? 14 : 12, master ? 10 : 7);
++ copRow(12, 7);
+@ m68020/coprocessor_clocks_test
+
+[Clocks of a coprocessor instruction: an interrupt inside it with the row of any other]
+- t020_.row = -1;
+- t020_.op = copOp_;
+- t020_.data--;
+- copRow(master ? 14 : 12, master ? 10 : 7);
+- t020_.data++;
+- jumpVector(handler);
+- copPass(0);
++ jumpVector(handler);
+@ m68020/coprocessor_clocks_test
+
+[68030 blocks: the code that an instruction of the FPU fetched from the Bus before its last access is forgotten]
+- const unsigned longs = c->t020_.busLongs030;
++ const unsigned longs = c->t020_.fetchLongs;
+@ m68030/blocks_test
+
+[68030 blocks: the same outside a block]
+- if (c->t020_.special || c->t020_.busLongs030 ||
++ if (c->t020_.special || c->t020_.fetchLongs ||
+@ m68030/blocks_test
+
 [Saved states: the padding of the 68040's FP registers comes from the stack]
 - s.fp[i].signExp = r.fp[i].signExp;
 - s.fp[i].mant = r.fp[i].mant;
@@ -10796,3 +11088,13 @@
 + writeFaults_ = 0;
 + updateSlow040();
 @ m68060/access_error_test
+
+[68030 timing: the time of a unit without a row depends on the last instruction of the core]
+- if (total == 0 && t.row != COP_PASSED) total = 1;
++ if (total == 0 && t.op < 0xf000) total = 1;
+@ m68030/blocks_test
+
+[68030 timing: a dialog with a coprocessor takes a clock more at its end]
+- if (total == 0 && t.row != COP_PASSED) total = 1;
++ if (total == 0) total = 1;
+@ m68020/coprocessor_clocks_test

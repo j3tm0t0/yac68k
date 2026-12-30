@@ -370,8 +370,8 @@ int main() {
             printf("  RTE runs %s again: aligned %d, misaligned %d\n", fpu ? "FMOVEM" : "MOVEM", (int)one, (int)two);
         }
     }
-    // Operands of the FPU. In a run of the same instruction the CPU waits for the FPU, and the clock is in that wait;
-    // with integer instructions after each it shows
+    // Operands of the FPU. These take the CPU longer than the FPU, so the clock shows, with integer instructions after each
+    // and without
     struct FromMemory {
         const char* name;
         uint16_t command;
@@ -395,7 +395,7 @@ int main() {
                 };
                 const int64_t aligned = clocks(0);
                 for (int i = 0; i < 4; i++) {
-                    const int64_t got = clocks(offsets[i]) - aligned, want = mulu * f.more[i] * COPIES * PASSES;
+                    const int64_t got = clocks(offsets[i]) - aligned, want = f.more[i] * COPIES * PASSES;
                     runs++;
                     if (got == want) continue;
                     failures++;
@@ -418,20 +418,19 @@ int main() {
         {"FDIV.X FP0,FP1", {0xf200, 0x00a0}, 91, 91, 108 - 17},
         {"FSQRT.X FP0,FP1", {0xf200, 0x0084}, 93, 93, 110 - 17},
     };
-    const auto checkFpu = [](const Sequence& s, bool measured) {
+    const auto checkFpu = [](const Sequence& s, bool measured, int loop) {
         if (s.core != s.manual || (measured && s.measured != s.core)) {
             failures++;
             printf("  %s: not the same\n", s.name);
         }
-        for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, {0, 0}, (Way)way, 0);
+        for (int way = STEP; way <= WITH_BLOCKS; way++) check(s, {0, 0}, (Way)way, loop);
     };
-    for (const Sequence& s : floating) checkFpu(s, false);
-    for (const Sequence& s : floatingSame) checkFpu(s, true);
-    // UM81: head 21, no tail (footnote * of the table), so nothing overlaps in a run of them (our reading; Table 8-5).
-    // The core: the 10 clocks of the FPU after its first response (docs/fpu.md). The start by the CPU, 11 of the 21
-    // clocks (UM81 8.4), takes only its bus cycles and is over before that. The FPU hides 4 of the 6 clocks of the DBRA
-    const Sequence move = {"FMOVE.X FP0,FP1", {0xf200, 0x0080}, 18, 10, 21};
-    for (int way = STEP; way <= WITH_BLOCKS; way++) check(move, {0, 0}, (Way)way, 2);
+    for (const Sequence& s : floating) checkFpu(s, false, 0);
+    for (const Sequence& s : floatingSame) checkFpu(s, true, 0);
+    // The FPU needs only 10 clocks after its first response, so the CPU sets the pace: 14 for the start and 4 for the end
+    // of the dialog (UM81 Tables 8-9 and 8-10, cache case, for an MC68020). Nothing of the DBRA is hidden
+    const Sequence move = {"FMOVE.X FP0,FP1", {0xf200, 0x0080}, 18, 18, 14 + 4};
+    checkFpu(move, true, 6);
     printf("%s: m68030 measured_clocks_test (%d runs, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);
     return failures ? 1 : 0;
 }
