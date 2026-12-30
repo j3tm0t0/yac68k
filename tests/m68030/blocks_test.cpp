@@ -1466,8 +1466,9 @@ void coreLoops() {
             if (what == 5) c.w(0xead4).w(0x0381).w(0x5280); // bfchg (a4){14:1}: addq.l #1,d0 or d2
             for (uint32_t i = 0; i < others; i++) c.w(i == 6 ? 0x2012 : i & 1 ? 0xd680 : 0x5280); // move.l (a2),d0; ...
             if (n % 7) {
-                c.w(0x51cf).w((top - c.p - 2) & 0xffff); // dbf d7
-            } else {                                     // dbf d7 over a bra behind the loop; addx.l d1,d2; bra
+                c.w(0x51cf); // dbf d7
+                c.w((top - c.p) & 0xffff);
+            } else { // dbf d7 over a bra behind the loop; addx.l d1,d2; bra
                 c.w(0x51cf).w(4).w(0x6006).w(0xd581).w(0x6000);
                 c.w((top - c.p) & 0xffff);
             }
@@ -1499,6 +1500,28 @@ void coreLoops() {
         }
         if (machines[0].hash == machines[1].hash) continue;
         printf("loops for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// A row for the core ends in JMP (A0), which goes to the row a few times, then to the last word that there is
+void coreJumpsAway() {
+    for (uint32_t n = 0; n < 16; n++) {
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t i = 0; i < 1 + n / 4; i++) c.w(0xd581);       // addx.l d1,d2
+            c.w(0x2059).w(n & 2 ? 0x4e71 : 0xd581).w(0xd581).w(0x4ed0); // movea.l (a1)+,a0; ...; jmp (a0)
+            for (uint32_t i = 0; i < 64; i++) m.store(DATA + 4 * i, 4, i < 40 ? CODE : 0xfffffffe);
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[1] = DATA;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 20; i++) m.mix((uint64_t)m.cpu->run(n & 2 ? 3000 : 100 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a jump from a row for the core to the end of the memory: differs (case %u)\n", n);
         failures++;
         return;
     }
@@ -1705,7 +1728,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall(), coreAlone(), coreLoops(), controlRegisters();
+            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), controlRegisters();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

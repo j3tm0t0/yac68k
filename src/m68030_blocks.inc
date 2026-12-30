@@ -261,7 +261,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->turn_ = 0;
         b->need_ = LONG;
         b->loopAt_ = 1; // (no instruction is there)
-        b->loopLength_ = b->left_ = 0;
+        b->loopLength_ = b->left_ = b->count_ = 0;
+        b->start_ = 1;
         b->s_ = 2;
         b->nowhere_ = Block();
         b->nowhere_.key = ~0u;
@@ -783,7 +784,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 if ((o->core | o->back) & 1) leads(n, us + i), to = us[i].imm2;
             }
             if (to) n = b->block(to), i = 0;
-            there = to ? pc == n->key : i <= n->n && pc == n->key + 2 * n->at(i);
+            there = to ? n != &b->nowhere_ && pc == n->key : i <= n->n && pc == n->key + 2 * n->at(i);
             if (!there) break;
             b->fresh(n);
         }
