@@ -10588,6 +10588,11 @@
 + if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
 @ m68030/blocks_test
 
+[68030 blocks: after a row for the core, the block goes on in spite of a trace bit]
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || c->attention_ || !b->same(c) || !b->piped(c, n, n->at(i)) ||
+@ m68030/blocks_test
+
 [68030 blocks: a row for the core that ends its block goes on behind its end]
 - if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
 + if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||

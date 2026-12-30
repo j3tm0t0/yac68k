@@ -1651,6 +1651,43 @@ void coreTraps() {
         return;
     }
 }
+// A row for the core ends with a MOVE to SR that sets a trace bit: the instructions behind it, which the block executes
+// itself, are traced from the next one on. T0 traces only the changes of the flow
+void coreSetsTrace() {
+    for (uint32_t n = 0; n < 2 * 2 * 4 * 3; n++) {
+        const uint32_t row = n / 4 % 4;
+        static const int kSlice[] = {1000, 100, 7};
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE}, h = {m, CODE + 0x800};
+            auto some = [&c] { c.w(0x2490).w(0xd680).w(0x2010).w(0x5283); }; // move.l (a0),(a2); add; move.l (a0),d0; addq
+            some();
+            for (uint32_t i = 0; i < row; i++) c.w(0xc501); // abcd d1,d2
+            c.w(0x46fc).w(n & 2 ? 0x6700 : 0xa700);         // move #,sr: T0 or T1
+            some();
+            c.w(0x46fc).w(0x2700).w(0xc501);
+            some();
+            c.w(0x6000);
+            c.w((CODE - c.p) & 0xffff);
+            m.store(4 * 9, 4, h.p);
+            h.w(0x5287).w(0xdc83).w(0x4e73); // addq.l #1,d7; add.l d3,d6; rte
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[0] = DATA;
+            g.a[2] = DATA + 0x100;
+            g.d[7] = 0;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(kSlice[n / 16] + (int)(i % 5))), m.seen();
+            m.cpu->getRegisters(g);
+            need("the trace bit traces", n >= 32 || g.d[7] != 0);
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a row for the core that sets a trace bit: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // A row for the core that ends its block, with a jump: behind the last instruction the block has nothing. What is there is
 // memory that was never written, 0xa5 (fresh()): the jump goes to the place that this would mean, and finds there the words
 // that the block would seem to have
@@ -2187,7 +2224,7 @@ int main(int argc, char** argv) {
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
             controlRegisters(), floatingLoop(), floatingException(), floatingBetween(), haltedByInterrupt(),
             leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(),
-            coreTraps(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes();
+            coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
