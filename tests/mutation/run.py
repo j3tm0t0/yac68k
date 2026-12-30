@@ -383,7 +383,7 @@ def main():
         selected = select_changed(args.changed, selected, places, texts)
         print(f"{len(selected)} of {len(mutations)} mutations selected", flush=True)
         if args.list:
-            return 0
+            return 1 if bad else 0  # (an entry that does not apply)
     selected = selected[int(shard[1]) - 1::int(shard[2])]
     if args.changed and not selected:
         print(f"{'FAIL' if bad else 'PASS'}: nothing to run, {bad} with a problem")
