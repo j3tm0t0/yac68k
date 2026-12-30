@@ -16,9 +16,14 @@ the changes listed under "Unreleased".
   of ADDX and a BRA takes 81 to 93 % fewer host instructions than in 1.5.0, and 66 to 85 % fewer than without the memory; a
   `run()` of one instruction gains nothing. The form with memory, -(An),-(An), goes through the core as before. Nothing that
   the program or the Bus sees changes ([README](README.md#speed-of-the-68030), #356).
-- 68030 with `Cpu::setBlockMemory()`: several instructions in a row that blocks do not execute (ABCD, bit fields,
+- 68030 with `Cpu::setBlockMemory()`: blocks execute the bit field instructions on a data register (BFTST, BFEXTU,
+  BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS), with the offset and the width in the instruction or in registers. With a long
+  `run()`, a loop of them and a BRA takes 80 to 92 % fewer host instructions than in 1.5.0, and 66 to 88 % fewer than
+  without the memory. Bit fields in memory go through the core as before. Nothing that the program or the Bus sees changes
+  ([README](README.md#speed-of-the-68030), #356).
+- 68030 with `Cpu::setBlockMemory()`: several instructions in a row that blocks do not execute (ABCD, bit fields in memory,
   multiplication of long words ...) go through the core together, not one at a time. A loop of 32 ABCD takes 41 to 45 % fewer
-  host instructions, one of 32 BFEXTU 32 to 37 % fewer; a single such instruction between others takes what it did. Nothing
+  host instructions, one of 32 MULS.L 27 to 34 % fewer; a single such instruction between others takes what it did. Nothing
   that the program or the Bus sees changes. The README says which programs are still slower with the memory than without
   ([README](README.md#speed-of-the-68030), #356).
 - Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes of their structs, on the
