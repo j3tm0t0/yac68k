@@ -2474,6 +2474,57 @@ void testDoubleFaults() {
     mem.undo();
 }
 
+// A write fails, and then the frame: nothing of the write is left. After setRegisters() the CPU runs on, without an access
+// error of it
+void testAfterDoubleFault() {
+    fill();
+    title = "after a double fault: a write, then the frame";
+    // MOVE.L D1,(A0); MOVE.L (A1),(A0); MOVEM.L D0-D3,(A0); MOVE16 (A1)+,(A0)+; BFINS D1,(A0){4:32};
+    // UNPK -(A1),-(A0),#0; TAS (A0)
+    const uint16_t kWrites[][3] = {{0x2081, NOP, NOP}, {0x2091, NOP, NOP}, {0x48d0, 0x000f, NOP}, {0xf621, 0x8000, NOP},
+                                   {0xefd0, 0x1100, NOP}, {0x8189, 0, NOP}, {0x4ad0, NOP, NOP}};
+    for (const uint16_t(&w)[3] : kWrites)
+        for (int user = 0; user < 2; user++) {
+            int halted = 0;
+            for (int at = 0; at < 6; at++) {
+                sr0 = user ? 0 : 0x2700;
+                nWords = 3;
+                for (int i = 0; i < 3; i++) words[i] = w[i];
+                start();
+                mem.failAt = at;
+                mem.badData = SSP - FRAME;
+                mem.badSize = FRAME;
+                cpu.step();
+                if (!cpu.halted()) { // not so many data calls
+                    mem.undo();
+                    continue;
+                }
+                halted++;
+                mem.undo();
+                mem.failAt = -1;
+                mem.badSize = 0;
+                for (uint32_t i = 0; i < 8; i += 2) mem.put(CODE + i, 2, NOP);
+                Registers r;
+                cpu.getRegisters(r);
+                r.sr = 0x2700;
+                r.ssp = SSP;
+                r.pc = CODE;
+                r.prefetch[0] = r.prefetch[1] = NOP;
+                cpu.setRegisters(r);
+                const int count = mem.count;
+                for (int i = 0; i < 2; i++) cpu.step();
+                cpu.getRegisters(r);
+                check("PC", r.pc, CODE + 4);
+                check("SSP", r.ssp, SSP);
+                check("data calls", (unsigned)(mem.count - count), 0);
+                mem.undo();
+            }
+            expect("no double fault", halted > 0);
+        }
+    sr0 = 0x2700;
+    nWords = 1;
+}
+
 } // namespace
 
 int main() {
@@ -2514,7 +2565,8 @@ int main() {
                   {"MOVEM to the stack", testMovemStack},
                   {"MOVEM twice", testMovemTwice},
                   {"fast pages", testFastPages},
-                  {"double faults", testDoubleFaults}};
+                  {"double faults", testDoubleFaults},
+                  {"after a double fault", testAfterDoubleFault}};
     for (const auto& t : kTests) {
         const int f0 = failures;
         const long r0 = runs, l0 = leftOut, i0 = fetchRuns;

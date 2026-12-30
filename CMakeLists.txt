@@ -220,6 +220,16 @@ if(YAC68K_BUILD_TESTS)
                                                       YAC68K_TEST_HAS_68030=$<BOOL:${YAC68K_WITH_68030}>
                                                       YAC68K_TEST_HAS_68040=$<BOOL:${YAC68K_WITH_68040}>
                                                       YAC68K_TEST_HAS_68060=$<BOOL:${YAC68K_WITH_68060}>)
+  # No save function writes the padding of a struct. The test includes the FPUs
+  add_executable(yac68k_saved_state_bytes_test tests/saved_state_bytes_test.cpp)
+  target_link_libraries(yac68k_saved_state_bytes_test PRIVATE yac68k::yac68k yac68k::mc68881)
+  if(YAC68K_WITH_68040)
+    target_link_libraries(yac68k_saved_state_bytes_test PRIVATE yac68k::fpu_040)
+  endif()
+  if(YAC68K_WITH_68060)
+    target_link_libraries(yac68k_saved_state_bytes_test PRIVATE yac68k::fpu_060)
+  endif()
+  add_test(NAME saved_state_bytes_test COMMAND yac68k_saved_state_bytes_test)
   # Leaving a Bus callback by longjmp() or a C++ exception. The test includes the FPUs
   add_executable(yac68k_leave_callback_test tests/leave_callback_test.cpp)
   target_link_libraries(yac68k_leave_callback_test PRIVATE yac68k::yac68k yac68k::mc68881)

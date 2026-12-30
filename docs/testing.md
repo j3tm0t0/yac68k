@@ -386,6 +386,8 @@ cd build && ctest
   ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks, `pc()`.
+- `saved_state_bytes_test`: every save function writes all fields of its struct, and no byte between them or
+  after the last one. Every field has to be in the lists of the test.
 - `leave_callback_test`: programs of which each call to the Bus once leaves `step()`, `run()`, `reset()` or a snoop
   function for good, by `longjmp()` or a C++ exception; then a bus error in an operand, a fetch, an acknowledge cycle or the
   frame of an interrupt, which has to be taken as usual. On every model, with caches, table searches, a coprocessor, the
@@ -594,30 +596,66 @@ SingleStepTests do not have. That test has no other check that the list is still
 ## Mutation check
 
 `tests/mutation/run.py` checks the tests: it makes one deliberate error at a time in a copy of the core, builds it, and
-runs all unit tests with it, except those that need MPFR. An error that no test notices is a gap in the tests. Coverage
+runs the unit tests with it, except those that need MPFR, until one notices the error. An error that no test notices is a gap in the tests. Coverage
 does not show such gaps, because it only counts what was executed, not what was compared. SingleStepTests are not used.
 
 ```sh
 tests/mutation/run.py                 # all; some hours on one machine
 tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
+tests/mutation/run.py --changed main  # those that the changes since the branch left main concern
+tests/mutation/run.py --all-tests     # the same with every test: lists all those that notice an entry
 tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part of a run on 16 machines
 ```
 
 The workflow "Mutations" (`.github/workflows/mutation.yml`) runs all entries on 16 machines, each with `--shard I/16`,
-in about two hours. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
+in 15 to 30 minutes a machine. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
 `gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
 it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
 `NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
+
+The test that an entry names runs first, and the others only if it does not notice the error. For an entry without one
+all tests run, the shortest first, until one notices it, and for an entry marked as equivalent all of them. So the check
+has the same result as with `--all-tests`, with one exception: an error in a header can keep one test from compiling and
+be noticed by another one, and only `--all-tests` surely reports the first (`DOES NOT BUILD`). With `--all-tests` it takes
+about eight times as long (some three hours on the 16 machines); run it before moving a test or taking one out, as its output says which entries have no other.
+In the workflow it is an option of "Run workflow".
 
 With a change, a test that runs longer than 5 minutes, or 5 times as long as with the unchanged core if that is more,
 counts as noticing it, with `(timeout)` in the output. With the unchanged core the limit is 30 minutes.
 
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
-structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so
+structure of the core or of the tests, and for a new CPU model. CI runs `--check`: the unchanged core must pass, so
 that the script keeps working. Entries that no longer fit the source, or name a test that does not run, fail it too, so
 that a change of the core that moves an entry's text corrects the entry in the same pull request. The entries are in
-`tests/mutation/mutations.txt`:
+`tests/mutation/mutations.txt`.
+
+For a pull request CI also runs `--changed`, on at most 8 machines (`mutation-select` and `mutation-changed`; nothing if
+neither `src/`, `include/` nor `mutations.txt` changes). It selects these entries, and says why for each one (`--list`
+says only that):
+
+1. those that are new or changed;
+2. those in a function with changed code. Comments and spaces do not count;
+3. those whose old text names a member (`name_`, or `name_.field`), or a function that ends or clears state
+   (`clear...`, `reset...`, `left...`, `leave...`, `end...`, `flush...`, `forget...`, `drop...`, `finish...`), that is in
+   a changed line: another function may do now what the entry's line does, and then no test notices the entry any more
+   (#365);
+4. those in a function that a changed line calls: the call may be gone, or be made only in some cases;
+5. those in a function that uses a macro, a member, a constant, a type or a table whose declaration has changed.
+
+For 3 and 4 names that `src/` and `include/` have more than 60 times are left out; the members among them are listed.
+
+Where it cannot tell what a change belongs to, it takes the whole file. After 25 minutes a machine starts no more
+entries. The job then gives a warning with their names, and does not fail for them: start the workflow "Mutations" for
+such a pull request. A machine that could not run any of its entries fails.
+
+The selection is a heuristic. A change of a test alone selects nothing, nor does a new function or constant that hides
+another one, or a condition on another line than the call that it guards. A change of `run.py` or `changed.py` alone runs
+only their self-test and `--check`. So the selection does not replace the full run before a release, which is best
+started as soon as the last change of `src/` is in `main` ([release.md](release.md#checklist)).
+`tests/mutation/changed_selftest.py` checks the selection.
+
+An entry looks like this:
 
 ```
 [CHK: exception for a value equal to the bound]
