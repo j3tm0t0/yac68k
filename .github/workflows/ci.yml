@@ -539,8 +539,7 @@ jobs:
           echo "::$token::"
           { grep -E '^(SURVIVED|NOT |DOES NOT )' mutation.log || true; tail -1 mutation.log; } >> "$GITHUB_STEP_SUMMARY"
           if grep -q '^NOT RUN' mutation.log; then # (they are in the summary too)
-            left_out=$(sed -n 's/^NOT RUN *\(\[.*\]\) (mutations.*/\1/p' mutation.log | sed 's/%/%25/g' | paste -sd ' ' -)
-            echo "::warning::These mutations that the pull request concerns have not run, run the workflow Mutations: $left_out"
+            echo "::warning::$(grep -c '^NOT RUN' mutation.log) mutations that the pull request concerns have not run (their names are in the summary): run the workflow Mutations"
           fi
           exit $rc
 
