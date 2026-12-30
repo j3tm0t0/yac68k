@@ -1223,10 +1223,10 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   long words, memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an
   instruction and back takes the host longer than the instruction itself; several in a row go there and back once.
 - So some programs are slower than without the memory: loops of little else than those rarer instructions, or than
-  arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions a loop of one ADDX and a branch takes
-  up to 1.7 times as many as without, one of four ADDX 2.3 times, one of 16 ADDX 1.7 times. With 16 or more other instructions
-  for each four such ones it is faster than without. `run()` for one instruction at a time does not gain either: it takes
-  up to 2.5 times as many.
+  arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions (64-bit ARM, Clang), a loop of one
+  such instruction and a branch takes up to twice as many as without, one of four ADDX 2.3 times, one of 16 ADDX 1.7 times.
+  With 16 or more moves between fast pages for each 16 such instructions it is faster than without. A `run()` that executes only
+  one instruction does not gain either: up to 2.5 times as many.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and
