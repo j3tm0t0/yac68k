@@ -1817,18 +1817,98 @@ void extendedOperands() {
         return;
     }
 }
+// The bit field instructions on a data register: all offsets and widths, in the instruction and in registers (there also
+// offsets that are negative or above 31, and widths above 32). Each result goes to memory, with the flags
+void fieldOperands() {
+    static const uint32_t kValue[][2] = {{0, 0xffffffff},          {0xffffffff, 0},          {0x80000001, 0x7ffffffe},
+                                         {0x00010000, 0x55555555}, {0x9c3a5f07, 0xe1d2c3b4}, {0x00ffff00, 0x00000001}};
+    // The offset and the width in the instruction. One program has all widths
+    for (uint32_t n = 0; n < 8 * 32; n++) {
+        const uint32_t kind = n / 32, offset = n % 32;
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            c.w(0x2448); // movea.l a0,a2
+            for (uint32_t width = 0; width < 32; width++) {
+                c.w(0x2400).w(0x2601).w(0x44fc).w(width & 1 ? 0x1f : 0); // move.l d0,d2; d1,d3; move #,ccr
+                c.w(0xe8c2 | kind << 8).w(0x3000 | offset << 6 | width); // bf... d2{offset:width}, with d3
+                c.w(0x42da).w(0x24c2).w(0x24c3);                         // move ccr,(a2)+; move.l d2,(a2)+; d3,(a2)+
+            }
+            const uint32_t end = c.p;
+            c.w(0x60fe); // bra to itself
+            for (uint32_t i = 0; i < 2 * 6; i++) {
+                enter(m, CODE);
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.d[0] = kValue[i % 6][0];
+                g.d[1] = kValue[i % 6][1];
+                g.a[0] = DATA;
+                m.cpu->setRegisters(g);
+                m.mix((uint64_t)m.cpu->run(4000));
+                m.cpu->getRegisters(g);
+                need("all bit fields have run", g.pc == end);
+                m.mixAll(m.ram + DATA, 32 * 10);
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("bit fields of Dn: differs (kind %u, offset %u)\n", kind, offset);
+        failures++;
+        return;
+    }
+    // In registers: the offset (1), the width (2) or both. d2 and d3 are the operands. Then one register for several of them:
+    // BFFFO d2{d3:d3},d3 and each instruction as d3{d3:d3},d3
+    static const uint32_t kMore[] = {32, 33, 63, 0xffffffff, 0xfffffff9, 0xffffffe0, 0x7fffffff, 0x80000000, 0x80000005};
+    for (uint32_t n = 0; n < 8 * 3 + 1 + 8; n++) {
+        const uint32_t shared = n < 24 ? 0 : n == 24 ? 1 : 2, kind = !shared ? n / 3 : shared == 1 ? 5 : n - 25, by = 1 + n % 3;
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            const uint32_t ext = (by & 1 ? 0x800 | 4 << 6 : 7 << 6) | (by & 2 ? 0x20 | 5 : 13);
+            c.w(0x44fc).w(kind & 1 ? 0 : 0x1f);
+            if (!shared) c.w(0xe8c2 | kind << 8).w(0x3000 | ext); // bf... d2{d4 or 7:d5 or 13}, with d3
+            else c.w((0xe8c1 + shared) | kind << 8).w(0x3000 | 0x820 | 3 << 6 | 3);
+            c.w(0x42c6); // move ccr,d6
+            const uint32_t end = c.p;
+            c.w(0x60fe);
+            for (uint32_t i = 0; i < 41 * 41 * 2; i++) {
+                const uint32_t offset = i % 41, width = i / 41 % 41;
+                enter(m, CODE);
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.d[2] = kValue[(i + i / 41) % 6][0];
+                g.d[3] = !shared ? kValue[(i + i / 41) % 6][1] : offset < 32 ? offset : kMore[offset - 32];
+                if (shared == 2) g.d[3] ^= kValue[width % 6][1] & 0xffffff00;
+                g.d[4] = offset < 32 ? offset : kMore[offset - 32];
+                g.d[5] = width < 32 ? width : kMore[width - 32];
+                m.cpu->setRegisters(g);
+                m.mix((uint64_t)m.cpu->run(60));
+                m.cpu->getRegisters(g);
+                if (i % 97 == 0) need("the bit field with registers has run", g.pc == end);
+                m.mixAll(g.d, sizeof g.d);
+            }
+            m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("bit fields of Dn with registers: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // ADDX and SUBX between other instructions, at each place in the long words, left after each clock: with the tail of a write
-// before them, an access of the Bus with an interrupt or a bus error behind them
+// before them, an access of the Bus with an interrupt or a bus error behind them. The same with bit fields of a register
 void extendedTimes() {
     static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
     static const uint32_t kBefore[] = {0x4e71, 0x2481, 0x2612, 0xe58b, 0x2281}; // nop; move.l d1,(a2); (a2),d3; lsl; d1,(a1)
-    for (uint32_t n = 0; n < 4 * 2 * 5 * 6 * 3; n++) {
-        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 6, what = n / 240;
+    for (uint32_t n = 0; n < 4 * 2 * 5 * 14 * 3; n++) {
+        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 14, what = n / 560;
         twoMachines(kOn[n & 3]);
         for (Machine& m : machines) {
             const uint32_t at = CODE + 2 * place;
             Words c = {m, at};
-            c.w(before).w((op & 1 ? 0x9500 : 0xd500) | (op / 2) << 6); // addx, subx d0,d2
+            c.w(before);
+            if (op < 6) c.w((op & 1 ? 0x9500 : 0xd500) | (op / 2) << 6);              // addx, subx d0,d2
+            else c.w(0xe8c2 | (op - 6) << 8).w(0x0000 | (op & 1 ? 0x800 : 5 << 6) | 9); // bf... d2{d0 or 5:9}, with d0
             c.w(0xd980 | (op & 1)).w(0x4a51);                          // addx.l d0 or d1,d4; tst.w (a1): from the Bus
             c.w(0x9581).w(0x51cf).w(0xfff4 & 0xffff);                  // subx.l d1,d2; dbf d7
             c.w(0x6000);
@@ -2275,7 +2355,8 @@ int main(int argc, char** argv) {
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
             controlRegisters(), floatingLoop(), floatingException(), floatingBetween(), haltedByInterrupt(),
             leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(),
-            coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes(), oneBlock();
+            coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes(),
+            fieldOperands(), oneBlock();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

@@ -10551,6 +10551,69 @@
 + return t.w + t.w2 + !t.bus;
 @ m68030/measured_clocks_test
 
+[68030 blocks: BFFFO: an offset in a register is taken modulo 32]
+- const uint32_t offset = u->xd & 1 ? R(c, u->imm) : u->imm;
++ const uint32_t offset = u->xd & 1 ? R(c, u->imm) & 31 : u->imm;
+@ m68030/blocks_test
+
+[68030 blocks: bit fields: a width of 0 in a register is not 32]
+- rest = u->xd & 2 ? (0u - R(c, u->xs)) & 31 : u->xs;
++ rest = u->xd & 2 ? (R(c, u->xs) & 31 ? (0u - R(c, u->xs)) & 31 : 31) : u->xs;
+@ m68030/blocks_test
+
+[68030 blocks: bit fields: BFINS takes N from the old field]
+- const uint32_t from = kind == 7 ? n << rest : rot & all;
+- c->flagN_ = from >> 31;
++ const uint32_t from = kind == 7 ? n << rest : rot & all;
++ c->flagN_ = rot >> 31;
+@ m68030/blocks_test
+
+[68030 blocks: bit fields: Z of the whole register]
+- c->flagN_ = from >> 31;
+- c->flagZ_ = from == 0;
++ c->flagN_ = from >> 31;
++ c->flagZ_ = rot == 0;
+@ m68030/blocks_test
+
+[68030 blocks: BFEXTS without the sign]
+- n = (uint32_t)((int32_t)from >> rest);
++ n = from >> rest;
+@ m68030/blocks_test
+
+[68030 blocks: BFFFO without a bit set gives the offset]
+- uint32_t at = from ? 0 : 32 - rest;
++ uint32_t at = 0;
+@ m68030/blocks_test
+
+[68030 blocks: BFFFO: the last step is missing]
+- for (unsigned step = 16; step; step >>= 1)
++ for (unsigned step = 16; step > 1; step >>= 1)
+@ m68030/blocks_test
+
+[68030 blocks: BFFFO reads the offset again when the result is in its register]
+- n = offset + at;
++ n = at, n += u->xd & 1 ? R(c, u->imm) : u->imm;
+@ m68030/blocks_test
+
+[68030 blocks: BFCLR changes the bits outside of the field]
+- (rot & ~all) | (kind == 7 ? from : 0);
++ (kind == 7 ? (rot & ~all) | from : 0);
+@ m68030/blocks_test
+
+[68030 blocks: BFCHG, BFCLR, BFSET, BFINS: the register is not turned back]
+- d = to >> off | to << back;
++ d = to;
+@ m68030/blocks_test
+
+[68030 blocks: the flags of a bit field: V stays]
+- c->flagZ_ = from == 0;
+- c->flagV_ = c->flagC_ = 0;
+- if (kind == 1) {
++ c->flagZ_ = from == 0;
++ c->flagC_ = 0;
++ if (kind == 1) {
+@ m68030/blocks_test
+
 [68030 blocks: a loop closed by BRA or JMP is two blocks when its middle was run first]
 - if (cut && (d.kind == BRANCH || d.kind == LOOP || u.fn == &jump<ABS, false>) && u.imm >= pc &&
 + if (cut && (d.kind == BRANCH || d.kind == LOOP) && u.imm >= pc &&
