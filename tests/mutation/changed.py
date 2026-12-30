@@ -6,7 +6,8 @@ An entry is selected if
 3. its old text names a member (name_, or name_.field) or a function that ends or clears state (CLEARING) that is in a
    changed line, as another function may do now what the line of the entry does; or its place is in a function that a
    changed line calls, as that call may be gone, or be made in other cases. Without names that src/ and include/ have
-   more than COMMON times: they would select a large part of all entries;
+   more than COMMON times: they would select a large part of all entries. In a function with T& x = member_;
+   (references()), x.field counts as member_.field, in the entry and in the changed line;
 4. its place is in a function that uses something which has changed outside functions: a macro, a member, a type, a
    constant or a table, also through other macros, constants and tables.
 Where the structure of a file cannot be found, the whole file counts as changed. A file that is a part of a table or a
@@ -35,10 +36,26 @@ def names(tokens):
     return {t for t in tokens if NAME.fullmatch(t)} - WORDS
 
 
-def pairs(tokens):
-    """The fields of members in these tokens, name_.field, also for name_->field"""
-    return {f"{a}.{b}" for a, dot, b in zip(tokens, tokens[1:], tokens[2:])
-            if dot in (".", "->") and MEMBER.fullmatch(a) and NAME.fullmatch(b)}
+def references(tokens):
+    """The local references to members in the code of a function: {x: {member_}} for T& x = member_; and also for
+    a->member_, a.member_ and *member_"""
+    found = {}
+    for i, t in enumerate(tokens):
+        if t == "&" and tokens[i + 2:i + 3] == ("=",):
+            end = i + 3
+            while end < len(tokens) and (tokens[end] in (".", "->", "*") or NAME.fullmatch(tokens[end])):
+                end += 1
+            if tokens[end:end + 1] == (";",) and MEMBER.fullmatch(tokens[end - 1]):
+                found.setdefault(tokens[i + 1], set()).add(tokens[end - 1])
+    return found
+
+
+def pairs(tokens, refs):
+    """The fields of members in these tokens, name_.field, also for name_->field, and for x.field with a reference x to
+    name_ (references())"""
+    return [f"{name}.{b}" for a, dot, b in zip(tokens, tokens[1:], tokens[2:])
+            if dot in (".", "->") and NAME.fullmatch(b)
+            for name in sorted(refs.get(a, ())) or [a] if MEMBER.fullmatch(name)]
 
 
 def calls(tokens):
@@ -69,6 +86,7 @@ class Region:
         self.defines = set()  # of a declaration: the names that it declares
         self.code = ()  # its tokens
         self.name = ""  # of a function
+        self.refs = {}  # of a function: its references()
         self.conditions = ()  # the #if, #elif and #else lines around it
 
 
@@ -162,6 +180,7 @@ class File:
                         block = head + code[i:end + 1]
                         region = Region(line(block[0][1]), line(block[-1][1]), True, names(b[0] for b in block))
                         region.code = tuple(b[0] for b in block)
+                        region.refs = references(region.code)
                         region.name = next((a for a, b in zip(region.code, region.code[1:])
                                             if b == "(" and NAME.fullmatch(a) and a not in WORDS), "")
                         self.regions.append(region)
@@ -245,8 +264,16 @@ class File:
             found = {t for i, t in enumerate(code) if i and code[i - 1] in ("class", "struct", "union") and NAME.match(t)}
         return found
 
-    def at(self, number):
-        return [r for r in self.regions if r.first <= number <= r.last]
+    def at(self, first, last=None):
+        return [r for r in self.regions if r.first <= (last or first) and first <= r.last]
+
+    def refs(self, first, last=None):
+        """The references() of the functions that have these lines"""
+        found = {}
+        for r in self.at(first, last):
+            for x, members in r.refs.items():
+                found[x] = found.get(x, set()) | members
+        return found
 
 
 def git(root, *args):
@@ -305,9 +332,9 @@ class Change:
                                        list(new.values()) or list(old.values()))[0]
         self.spread()
         count = {}
-        for t in self.texts.values():
-            words = [word for word, _, _ in tokens(t)]
-            for word in words + [f"{a}.{b}" for a, dot, b in zip(words, words[1:], words[2:]) if dot in (".", "->")]:
+        for path, text in self.texts.items():
+            words = [word for word, _, _ in tokens(text)]
+            for word in words + pairs(words, {}):
                 count[word] = count.get(word, 0) + 1
         self.common = sorted(m for m in self.members if count.get(m, 0) > COMMON)
         for m in self.common:
@@ -325,8 +352,9 @@ class Change:
             for word in was + now:
                 if MEMBER.fullmatch(word) or CLEARING.fullmatch(word):
                     self.members.setdefault(word, path)
-            for word in pairs(was) | pairs(now):
-                self.members.setdefault(word, path)
+            for words, file, (first, count) in zip((was, now), (before, after), places):
+                for word in pairs(words, file.refs(first, first + count - 1)) if count else ():
+                    self.members.setdefault(word, path)
             # In a function or a macro; a declaration calls nothing
             for words, file, (first, count) in zip((was, now), (before, after), places):
                 if any((r.function or r.code[:2] == ("#", "define")) and r.first < first + count and first <= r.last
@@ -393,7 +421,7 @@ class Change:
         for first, last in self.functions.get(path, {}):
             if first <= line <= last:
                 return 1, f"in changed code, {path}:{first}-{last}"
-        named = sorted((set(old_words) | pairs(old_words)) & set(self.members))
+        named = sorted(set(old_words).union(pairs(old_words, self.files[path].refs(line))) & set(self.members))
         if named:
             return 2, f"names {named[0]}, changed in {self.members[named[0]]}"
         for r in self.files[path].at(line):

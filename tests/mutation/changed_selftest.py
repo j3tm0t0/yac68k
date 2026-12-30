@@ -99,6 +99,24 @@ static int tryPush(Core& c) {
     flushAll(c);
     return 22;
 }
+static void refer(Core& c) {
+    Part& t = c.part_;
+    t.count = 7;
+}
+static void direct(Core& c) {
+    c.part_.count = 8;
+}
+static void unlike(Unit<1>& t) {
+    t.count = 9;
+}
+static void ending(Core& c) {
+    c.part_.end = 6;
+}
+static void several(Core& c) {
+    auto& p = *c.unit_->part_;
+    p.used = 1;
+    p.end = 2;
+}
 } // namespace m68k
 """
 TABLE = "1, 2, 3,\n4, 5, SIX\n"
@@ -108,7 +126,8 @@ ENTRIES = {"first": "c.d_ = PLACE(c.d_);", "second": "return TABLE[a];", "step":
            "table": "4, 5, SIX", "extra": "return 77;", "plain": "return 88;", "made": "g = 99;",
            "inlined": "return 66;", "inside": "return 55;",
            "late": "c.unit_.last = 0;", "push": "return a + M;", "flush": "c.f = 44;", "opcode": "return a - 11;", "sized": "return a - S;",
-           "try": "return 22;"}
+           "try": "return 22;", "refer": "t.count = 7;", "direct": "c.part_.count = 8;", "unlike": "t.count = 9;",
+           "ending": "c.part_.end = 6;"}
 CODE = CODE.replace("BUSY\n}", "c.unit_.other++; " * (changed.COMMON + 1) + "\n}")
 MUTATIONS = "".join(f"[{name}]\n- {old}\n+ 0; // changed\n\n" for name, old in ENTRIES.items())
 
@@ -136,7 +155,8 @@ CASES = [
     ("an #if around a function", "src/core.cpp", "static void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n",
      "#ifdef HOOKS\nstatic void hooks(Core& c) {\n    c.hook_(c, 1);\n}\n#endif\n", "hooks"),
     ("braces that do not match", "src/core.cpp", "static const int LIMIT = 5;", "}\nstatic const int LIMIT = 5;",
-     "first second step kind wait hooks extra plain made inlined inside late push flush try opcode sized"),
+     "first second step kind wait hooks extra plain made inlined inside late push flush try opcode sized "
+     "refer direct unlike ending"),
     ("a macro in an #ifdef inside a function", "src/core.cpp", "#define SIX 6\n", "#define SIX 6\n#define CHECKED\n",
      "inside"),
     ("a macro in a part of a table", "src/core.cpp", "SIX 6", "SIX 7", "second table"),
@@ -155,6 +175,12 @@ CASES = [
     ("a call only in some cases", "src/core.cpp", "    flushAll(c);\n", "    if (c.f) flushAll(c);\n", "try flush"),
     ("a function whose address is taken", "src/core.cpp", "enter(1,", "enter(2,", "opcode"),
     ("a template whose address is taken", "src/core.cpp", "enter(3,", "enter(4,", "sized"),
+    ("a member through a reference", "src/core.cpp", "p.used = 1;", "p.count = 1;", "direct refer"),
+    ("no member through a reference any more", "src/core.cpp", "    p.end = 2;\n", "", "ending"),
+    ("a member that an entry names through a reference", "src/core.cpp", "    c.hook_(c, 1);",
+     "    c.part_.count = 5;\n    c.hook_(c, 1);", "hooks direct refer ending"),
+    ("the same name, but no reference to a member", "src/core.cpp", "    c.hook_(c, 1);",
+     "    t.count = 5;\n    c.hook_(c, 1);", "hooks"),
     ("a new entry", "tests/mutation/mutations.txt", "[kind]", "[kind of another name]", "kind of another name"),
     ("another test in an entry", "tests/mutation/mutations.txt", "- return ONE;\n+ 0; // changed\n",
      "- return ONE;\n+ 0; // changed\n@ some_test\n", "kind"),
