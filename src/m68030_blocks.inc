@@ -2939,7 +2939,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             carry = u.top;
             last = a + 1;
             count++;
-            if (cut && d.kind >= BRANCH && d.kind != JUMP && u.imm >= pc && u.imm < pc + 2 * at[cut]) cut = 0;
+            // (of the jumps only BRA and JMP to a fixed address: the others come back, or it is not known where they go)
+            if (cut && (d.kind == BRANCH || d.kind == LOOP || u.fn == &jump<ABS, false>) && u.imm >= pc &&
+                u.imm < pc + 2 * at[cut])
+                cut = 0;
             if (d.kind == JUMP) {
                 last = a + (unsigned)d.words;
                 ended = true;

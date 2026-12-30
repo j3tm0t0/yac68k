@@ -1285,7 +1285,8 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   and memory indirect modes: once for each).
 - So some programs are slower than without the memory: loops of little else than those rarer instructions, or than
   arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions (64-bit ARM, Clang), a loop of one
-  such instruction and a branch takes up to twice as many as without, one of four ABCD 2.2 times, one of 16 ABCD 1.6 times.
+  ABCD, bit field instruction or MULS.L and a branch takes up to 1.4 times as many as without, one of two to four up to 1.8
+  times, one of 16 up to 1.6 times. How many depends also on where the loop is in the long words.
   With 16 or more moves between fast pages for each 16 such instructions it is faster than without.
 - Give `run()` more than a few clocks with block memory. If it executes one instruction at a time, it takes up to 2.7 times
   as many host instructions as without: leave the memory off then.
