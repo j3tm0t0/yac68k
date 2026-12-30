@@ -530,8 +530,9 @@ jobs:
           python3 -u tests/mutation/run.py --changed HEAD^1 --shard ${{ matrix.shard }}/${{ needs.mutation-select.outputs.parts }} \
             --jobs 4 --minutes 25 2>&1 | tee mutation.log || rc=$?
           { grep -E '^(SURVIVED|NOT |DOES NOT )' mutation.log || true; tail -1 mutation.log; } >> "$GITHUB_STEP_SUMMARY"
-          if grep '^NOT RUN' mutation.log; then
-            echo "::warning::Not all mutations that this pull request concerns have run: run the workflow Mutations"
+          if grep -q '^NOT RUN' mutation.log; then # (they are in the summary too)
+            left_out=$(sed -n 's/^NOT RUN *\(\[.*\]\) (mutations.*/\1/p' mutation.log | paste -sd ' ' -)
+            echo "::warning::These mutations that the pull request concerns have not run, run the workflow Mutations: $left_out"
           fi
           exit $rc
 

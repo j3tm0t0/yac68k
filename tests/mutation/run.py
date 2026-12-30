@@ -343,7 +343,7 @@ def main():
                         help="only part I of N of the mutations, for a run on N machines")
     parser.add_argument("--list", action="store_true", help="with --changed: only say which, and why")
     parser.add_argument("--minutes", type=float, metavar="N",
-                        help="start no mutation after N minutes; those left out are counted, but are no failure")
+                        help="start no mutation after N minutes; those left out are listed (NOT RUN), but are no failure")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
     args = parser.parse_args()
@@ -451,6 +451,7 @@ def main():
                 what = f"[{m.name}] (mutations.txt:{m.line}, {position(*places[m.name][:2])})"
                 tests = ", ".join(name + end for name, end in failed.items()) if failed else "no test"
                 if unused is None:
+                    print(f"NOT RUN         {what}: --minutes {args.minutes:g} are over")
                     late += 1
                 elif error:
                     print(f"DOES NOT BUILD  {what}:\n{error[:2000]}")
@@ -474,11 +475,10 @@ def main():
                     print(f"noticed         {what}: {tests}")
                     noticed += 1
                 sys.stdout.flush()
-    if late:
-        print(f"NOT RUN         {late} of {len(selected)} mutations: --minutes {args.minutes:g} are over")
     left_out = len(mutations) - len(selected) - sum(not p for p in places.values()) + late
     print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "
-          f"{bad} with a problem" + (f", {left_out} not run" if left_out else ""))
+          f"{bad} with a problem" + (f", {left_out} not run" if left_out else "") +
+          (f" ({late} of them as the time was over)" if late else ""))
     return 1 if bad else 0
 
 
