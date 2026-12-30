@@ -10561,6 +10561,11 @@
 + c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, false) : c->template add<S>(v, to, x, true));
 @ m68030/blocks_test
 
+[68030 blocks: ADDX and SUBX of bytes and words change the rest of the register]
+- c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
++ c->template setD<4>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
+@ m68030/blocks_test
+
 [68030 blocks: ADDX and SUBX without X]
 - to = R(c, u->rd), x = c->flagX_;
 + to = R(c, u->rd), x = 0;

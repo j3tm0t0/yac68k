@@ -1755,8 +1755,7 @@ void extendedOperands() {
                 c.w(0x2401).w(0x44fc).w((x & 1) << 4 | (x & 2) << 1);     // move.l d1,d2; move #,ccr
                 c.w(base | 0x500 | size << 6 | (same ? 2 : 0));           // addx or subx d0,d2, or d2,d2
                 c.w(0x42c3 + x);                                          // move ccr,d3 to d6
-                c.w(0xbf82);                                              // eor.l d7,d2
-                c.w(0x2e02);                                              // move.l d2,d7: the results so far
+                c.w(0x2042 + (x << 9));                                   // movea.l d2,a0 to a3
             }
             c.w(0x60fe); // bra to itself
             for (uint32_t i = 0; i < count; i++) {
@@ -1770,6 +1769,7 @@ void extendedOperands() {
                 m.cpu->getRegisters(g);
                 if (i % 97 == 0) need("all ADDX and SUBX have run", g.pc == c.p - 2);
                 m.mixAll(g.d, sizeof g.d);
+                m.mixAll(g.a, sizeof g.a);
                 m.mix(g.pc);
             }
             m.seen();
