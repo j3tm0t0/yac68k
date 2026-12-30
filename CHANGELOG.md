@@ -16,7 +16,7 @@ the changes listed under "Unreleased".
 - Documentation: `setRegisters()` and `setModel()` are not for a Bus callback either
   ([README](README.md#callbacks)).
 
-## 1.5.0 (date open)
+## 1.5.0 (2026-12-30)
 
 The 68030 with block memory gets faster in loops that poll a device and, built with GCC, in loops with branches. A Bus
 callback can leave the CPU for good, with `longjmp()`, and the CPU can be used again after that. The blocks of the 68060
