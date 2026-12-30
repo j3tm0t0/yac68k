@@ -11,8 +11,8 @@ the changes listed under "Unreleased".
 
 - Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes of their structs, on the
   68040 with what was on the stack, so that two saved states of the same FPU could differ by bytes, and what was on the
-  stack could get into a file. With the compilers in CI no save function writes these bytes now. C++ does not promise it:
-  clear the structs before saving, or compare the fields ([README](README.md#saving-and-restoring-state), #362).
+  stack could get into a file. With the compilers in CI no save function writes these bytes now. C++ does not promise it
+  ([README](README.md#saving-and-restoring-state), #362).
 - Documentation: `setRegisters()` and `setModel()` are not for a Bus callback either
   ([README](README.md#callbacks)).
 

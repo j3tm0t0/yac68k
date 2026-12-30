@@ -32,13 +32,22 @@ namespace {
 
 int failures = 0, structs = 0;
 
+// The alignment of a T in a struct: on some 32-bit targets alignof(uint64_t) is 8, but this is 4
+template <class T> struct Aligned {
+    struct Pair {
+        char first;
+        T second;
+    };
+    static const size_t value = offsetof(Pair, second);
+};
+
 // The bytes of a struct S that are in one of its fields
 template <class S> struct Fields {
     std::vector<bool> used;
     std::vector<size_t> starts; // the alignment of a field or struct that starts, or of a struct that ends, here; or 0
     S s;
     Fields() : used(sizeof(S)), starts(sizeof(S) + 1), s() {
-        align(s, alignof(S));
+        align(s, Aligned<S>::value);
         list();
     }
     void list(); // below, for each struct
@@ -56,11 +65,11 @@ template <class S> struct Fields {
     // An array of numbers and a number have no padding. For numbers of type bool, uint8_t, ... and enums
     template <class T> void field(const T& f) {
         static_assert(!std::is_class<typename std::remove_all_extents<T>::type>::value, "list the fields of a struct");
-        start(offset(f), alignof(T));
+        start(offset(f), Aligned<typename std::remove_all_extents<T>::type>::value);
         for (size_t i = 0; i < sizeof f; i++) used[offset(f) + i] = true;
     }
     void field(const m68k::FpuExtended& x) {
-        align(x, alignof(m68k::FpuExtended));
+        align(x, Aligned<m68k::FpuExtended>::value);
         field(x.signExp), field(x.mant);
     }
     // The first byte in no field that the alignment of the next field or struct does not explain, or -1
@@ -77,7 +86,7 @@ template <class S> struct Fields {
     }
 };
 #define F(name) this->field(s.name)
-#define STRUCT(name) this->align(s.name, alignof(decltype(s.name))) // before its fields
+#define STRUCT(name) this->align(s.name, Aligned<decltype(s.name)>::value) // before its fields
 
 template <> void Fields<m68k::CpuState>::list() {
     F(version); F(model); F(d); F(a); F(inactiveSp); F(pc); F(ird); F(irc);

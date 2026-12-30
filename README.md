@@ -2536,10 +2536,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler. The unused
   bytes of a struct, between its fields and after the last one, have no defined value: C++ does not promise that they keep
-  the one that they had. To compare two states, compare their fields. To write structs as raw memory, clear them
-  (`memset()`) before each save, so that nothing else from your memory gets into the file. With the compilers in CI the save
-  functions of `Cpu` and of the FPUs leave these bytes as they were (`saved_state_bytes_test`), so two structs that were
-  cleared before can be compared by bytes there too.
+  the one that they had. So compare two states field by field, and write each field to the file if nothing else from your
+  memory may get into it. With the compilers in CI the save functions of `Cpu` and of the FPUs leave these bytes as they
+  were (`saved_state_bytes_test`): with them it is enough to clear the structs (`memset()`) before each save, to compare
+  them by bytes or to write them as raw memory.
 - A `Cpu` cannot be copied or moved. To snapshot a CPU, or to start a second one from the same point, save the state
   and load it into the same or another `Cpu`. A newly constructed `Cpu` can take the state without `reset()`. Map its
   fast pages before or after `loadState()`, and restore your memory and devices with it. From
