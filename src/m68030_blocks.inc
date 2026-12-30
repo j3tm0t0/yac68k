@@ -604,9 +604,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             return;
         }
         cyc = c->cycles_;
-        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at(i) || busy(c) || !b->same(c) ||
-            !b->piped(c, n, n->at(i)))
-            return;
+        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at(i) || busy(c) || !b->same(c)) return;
+        if (n->uops()[i].fn == &other) {
+            u = n->uops() + i;
+            B3_TAIL others(B3_PASS);
+        }
+        if (!b->piped(c, n, n->at(i))) return;
         const unsigned reach = longOf(n, n->at(i) + 1u);
         const uint32_t done = (2u << reach) - 1;
         if (b->icache_ && longs &&
@@ -617,6 +620,34 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             return;
         }
         f &= ~(uint64_t)done; // (what it has fetched is in the cache)
+        b->start(c, n, i, cyc);
+        u = n->uops() + i;
+        if (deep(b)) B3_TAIL atEnd(B3_PASS);
+        B3_TAIL u->fn(B3_PASS);
+    }
+    // On through the core from u, which is an instruction for other() too, to one that is done here: between them the state
+    // would only be taken over and put back. The core executes what is there, whatever the block has
+    static YAC68K_NOINLINE void others(B3_ARGS) {
+        Block* const n = b->cur_;
+        const uint32_t pc = n->key & ~1u;
+        unsigned i = (unsigned)(u - n->uops()), longs = 0;
+        do {
+            stepCore(c);
+            longs |= c->t020_.busLongs030;
+            if (c->t020_.special) {
+                b->newGen();
+                return;
+            }
+            i++;
+            // (the last one of the block can be for other() too, a jump for example)
+        } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other &&
+                 !c->attention_);
+        if (longs) b->newGen();
+        cyc = c->cycles_;
+        if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) ||
+            !b->piped(c, n, n->at(i)) || !b->verify(c, n, f))
+            return;
+        f &= ~(uint64_t)((2u << longOf(n, n->at(i) + 1u)) - 1);
         b->start(c, n, i, cyc);
         u = n->uops() + i;
         if (deep(b)) B3_TAIL atEnd(B3_PASS);

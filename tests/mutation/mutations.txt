@@ -10551,6 +10551,54 @@
 + return t.w + t.w2 + !t.bus;
 @ m68030/measured_clocks_test
 
+[68030 blocks: after a row for the core, the block goes on in spite of an interrupt or endRun()]
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
+@ m68030/blocks_test
+
+[68030 blocks: a row for the core that ends its block goes on behind its end]
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
+@ m68030/blocks_test
+
+[68030 blocks: a change of the CPU's state in a row for the core is not noticed]
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->piped(c, n, n->at(i)) ||
+@ m68030/blocks_test
+
+[68030 blocks: after a row for the core, the pipeline is not compared with the block]
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) ||
+@ m68030/blocks_test
+
+[68030 blocks: after a row for the core, a long word that the pipeline holds goes into the cache again]
+- f &= ~(uint64_t)((2u << longOf(n, n->at(i) + 1u)) - 1);
++
+@ m68030/blocks_test
+
+[68030 blocks: what a row for the core has fetched is not noticed]
+- longs |= c->t020_.busLongs030;
++ longs = c->t020_.busLongs030;
+@ m68030/blocks_test
+
+[68030 blocks: what an instruction of the FPU in a row for the core has fetched before its last access is forgotten]
+- longs |= c->t020_.busLongs030;
++ longs |= c->t020_.fetchLongs;
+@ m68030/blocks_test
+
+[68030 blocks: what an exception at the end of a row for the core has fetched is not noticed]
+- longs |= c->t020_.busLongs030;
+- if (c->t020_.special) {
+- b->newGen();
++ longs |= c->t020_.busLongs030;
++ if (c->t020_.special) {
+@ m68030/blocks_test
+
+[68030 blocks: a row for the core goes on after the end of run()]
+- } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
++ } while (i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
+@ m68030/blocks_test
+
 [Leaving a callback: the next bus error halts the CPU]
 - inGroup0_ = inIack_ = false;
 - if (MODEL >= 2) inWalk_

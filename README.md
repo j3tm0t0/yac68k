@@ -1278,8 +1278,15 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   `step()` does not use it.
 - Most instructions of a program go this way if their operands are in fast pages or in the data cache. MOVE, the arithmetic to a register,
   TST, CMPI and BTST also do with operands that call the Bus, only not as fast; best are bytes and aligned words in
-  pages whose bus class has a port width. The rarer ones (the FPU, bit fields, multiplication and division of long words,
-  memory indirect modes) are executed one at a time, as without the memory.
+  pages whose bus class has a port width. The rarer ones (ADDX and SUBX, the FPU, bit fields, multiplication and division of
+  long words, memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an
+  instruction and back takes the host longer than the instruction itself; for several in
+  a row, up to 16, it does that once (not for the FPU and memory indirect modes: once for each).
+- So some programs are slower than without the memory: loops of little else than those rarer instructions, or than
+  arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions (64-bit ARM, Clang), a loop of one
+  such instruction and a branch takes up to twice as many as without, one of four ADDX 2.3 times, one of 16 ADDX 1.7 times.
+  With 16 or more moves between fast pages for each 16 such instructions it is faster than without. A `run()` that executes only
+  one instruction does not gain either: up to 2.5 times as many.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and

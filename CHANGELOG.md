@@ -9,6 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68030 with `Cpu::setBlockMemory()`: several instructions in a row that blocks do not execute (ADDX, bit fields,
+  multiplication of long words ...) go through the core together, not one at a time. A loop of 32 ADDX takes 43 %
+  fewer host instructions, one of three ADDX 26 % fewer; a single such instruction between others takes what it did. Nothing
+  that the program or the Bus sees changes. The README says which programs are still slower with the memory than without
+  ([README](README.md#speed-of-the-68030), #356).
 - Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes of their structs, on the
   68040 with what was on the stack, so that two saved states of the same FPU could differ by bytes, and what was on the
   stack could get into a file. With the compilers in CI no save function writes these bytes now. C++ does not promise it
