@@ -1221,9 +1221,11 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   TST, CMPI and BTST also do with operands that call the Bus, only not as fast; best are bytes and aligned words in
   pages whose bus class has a port width. The rarer ones (the FPU, bit fields, multiplication and division of long words,
   memory indirect modes) are executed one at a time, as without the memory. So are ADDX, SUBX, and instructions that change an
-  operand in a page that calls the Bus, such as ADD to memory. After a number of them with few others between, `run()` does
-  the next 16 to 512 instructions without a look for decoded ones: a loop of them takes 1 to 3% more host instructions than
-  without the memory.
+  operand in a page that calls the Bus, such as ADD to memory. `run()` remembers where such instructions come in a
+  row or make up a loop, and does them there without a look for decoded ones between them. A loop of nothing else takes up to about
+  7% more host instructions than without the memory in long runs, about 10% (at worst 17%) with `run(256)`, and more in
+  shorter ones: up to 36% with `run(16)`, 60% with `run(1)`. A loop of one such instruction that ends after 15 to 60 turns, again
+  and again, takes up to about 30% more.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and

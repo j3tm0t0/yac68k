@@ -10169,7 +10169,7 @@
 @ m68030/blocks_test
 
 [68030 blocks: what step() has fetched since the last run() is not noticed]
-- if (c->cycles_ != b->leftAt_) b->newGen();
+- if (!goesOn) b->newGen();
 +
 @ m68030/blocks_test
 
@@ -10440,10 +10440,14 @@
 
 [68030 blocks: faultPc of an old operand of a block after one of an instruction that the core does in it]
 - c->blocks_->slow = nullptr;
+- c->execOne();
++ c->execOne();
 @ m68030/blocks_test
 
 [68030 blocks: faultPc of an old operand of a block after one of an instruction without a block]
 - b->slow = nullptr;
+- bool on;
++ bool on;
 @ m68030/blocks_test
 
 [68030 blocks: faultPc of an old operand of a block after loadState() with another model]
@@ -10714,8 +10718,61 @@
 + if (MODEL == 6) lockHeld060_ = false;
 @ leave_callback_test
 
-[68030 blocks: the core has gone on alone, and what is in the instruction cache is taken to be as before]
-- b->away_ = false;
-- b->newGen();
-+ b->away_ = false;
+[68030 blocks: after a row of instructions for the core, what is in the instruction cache is taken to be as before]
+- if (changed) b->newGen();
+- if (!on || !there) return;
++ if (!on || !there) return;
+@ m68030/blocks_test
+
+[68030 blocks: no new look at the instruction cache after a row for the core that has fetched]
+- x |= c->t020_.fetchLongs | c->t020_.special;
++ x |= c->t020_.special;
+@ m68030/blocks_test
+
+[68030 blocks: back into the block after a row for the core with an interrupt or a trace to come]
+- if (busy(c) || !b->same(c) || !b->piped(c, n, a) || !b->verify(c, n, f)) return;
++ if (!b->same(c) || !b->piped(c, n, a) || !b->verify(c, n, f)) return;
+@ m68030/blocks_test
+
+[68030 blocks: back into the block after a row for the core that has changed CACR, S or the memory map]
+- if (busy(c) || !b->same(c) || !b->piped(c, n, a) || !b->verify(c, n, f)) return;
++ if (busy(c) || !b->piped(c, n, a) || !b->verify(c, n, f)) return;
+@ m68030/blocks_test
+
+[68030 blocks: back into the block after a row for the core whose pipeline still has other words]
+- if (busy(c) || !b->same(c) || !b->piped(c, n, a) || !b->verify(c, n, f)) return;
++ if (busy(c) || !b->same(c) || !b->verify(c, n, f)) return;
+@ m68030/blocks_test
+
+[68030 blocks: a row for the core goes on over the end of run()]
+- } while (--left && go && c->cycles_ < end);
++ } while (--left && go);
+@ m68030/blocks_test
+
+[68030 blocks: a loop for the core goes on over the end of run()]
+- end - c->cycles_ < time ? end : c->cycles_ + time
++ c->cycles_ + time
+@ m68030/blocks_test
+
+[68030 blocks: the time of a row for the core is lost]
+- if (!on || !there) return;
+- cyc = c->cycles_;
++ if (!on || !there) return;
+@ m68030/blocks_test
+
+[68030 blocks: faultPc of an old operand of a block after one of a row for the core]
+- c->blocks_->slow = nullptr;
+- unsigned x = 0, left = k;
++ unsigned x = 0, left = k;
+@ m68030/blocks_test
+
+[68030 blocks: run() goes on in a row for the core where the last one ended, also after a bus error at its end]
+- goesOn && b->loopAt_ == c->pc_
++ b->loopAt_ == c->pc_
+@ m68030/blocks_test
+
+[68030 blocks: the rest of a row for the core in the next run(): what is in the instruction cache is taken to be as before]
+- b->loopAt_ = c->pc_;
+- if (changed) b->newGen();
++ b->loopAt_ = c->pc_;
 @ m68030/blocks_test

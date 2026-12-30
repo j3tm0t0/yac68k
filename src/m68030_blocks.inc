@@ -165,6 +165,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         uint8_t h0;    // the head of the first instruction
         uint8_t fails;
         uint8_t ops; // where the Uops are, in 8 bytes
+        // For step() and rows(). Bit i: instruction i goes through the core, or did so the last time (core); it is a jump,
+        // or `fall`, and leads to one that does (back); it is for the core when it comes in a row (row); it goes through the
+        // core and so does the next one (run); that is all that is known of what comes after it, and that a jump leads there
+        // (once). age: fresh()
+        uint16_t core, run, once, age;
+        uint32_t back, row;
         const uint32_t* code() const { return reinterpret_cast<const uint32_t*>(this + 1); }
         const Uop* uops() const {
             return reinterpret_cast<const Uop*>(reinterpret_cast<const char*>(this) + 8 * (size_t)ops);
@@ -230,10 +236,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
     uint64_t emptyAt_; // the clock at the last time
     bool full_;        // no blocks are made
     bool away_;        // the last look found that there can be no block for this page, or with this state of the CPU
-    uint32_t loss_;    // coreHeavy()
-    uint32_t stay_;    // the next number for alone_
-    uint32_t alone_;   // so many instructions are for the core before the next look for a block
-    uint32_t coreAt_;  // the clock after the last instruction that the core did
+    uint32_t alone_;   // the instructions that rows() has left to the core
+    uint32_t turn_, need_; // many()
+    // Where the last run() ended among instructions for the core. loopLength_: in a loop of so many; or left_: before so many
+    // of a row. start_: where the last jump back has led to, count_ of them ago
+    uint32_t loopAt_, loopLength_, left_, start_, count_;
     uint32_t table_[TABLE];
     uint8_t seen_[SEEN];
     Page pages_[2][3][FAST_PAGES]; // S; read, write, instruction fetch
@@ -250,10 +257,11 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         b->emptyAt_ = 0;
         b->full_ = false;
         b->away_ = false;
-        b->loss_ = 0;
-        b->stay_ = STAY;
         b->alone_ = 0;
-        b->coreAt_ = 0;
+        b->turn_ = 0;
+        b->need_ = LONG;
+        b->loopAt_ = 1; // (no instruction is there)
+        b->loopLength_ = b->left_ = 0;
         b->s_ = 2;
         b->nowhere_ = Block();
         b->nowhere_.key = ~0u;
@@ -598,34 +606,209 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         c->blocks_->slow = nullptr;
         c->execOne();
     }
-    // To leave a block for one instruction of the core, and to come back, takes the host longer than the core does without
-    // blocks: about as much as two or three instructions in the block save. loss_ is the sum of both. At LOSS the core
-    // goes on alone, for about as many instructions as have led to that, then for twice as many each time that nothing has
-    // changed: a program that does something else after them has lost no more than it had before. true: it does, after u
-    enum { LOSS = 48, STAY = 16, MOST = 512 };
-    YAC68K_ALWAYS_INLINE bool coreHeavy(const Uop* u, uint64_t cyc) {
-        // The instructions since the last one of the core. After a jump there are more, about as many as the time allows
-        const int32_t t =
-            (int32_t)((uint32_t)cyc - coreAt_); // (start() has taken off what overlaps: it can be below 0)
-        const uint32_t won = 2 * ((uint32_t)(u - resumed_) + (t < 0 ? 0 : (uint32_t)t >> 3)), lost = loss_ + 3;
-        if (lost <= won) {
-            loss_ = 0;
-            stay_ = STAY;
-            return false;
+    // To leave a block for the core and to come back takes the host about as long as it wins with two or three instructions
+    // in the block. So rows() leaves the next instructions to the core too while they are its own, or a single other one
+    // stands between two of them. Only that is taken from the marks: the core executes what is there, as without blocks
+    enum { FORGET = 4096 };
+    // The marks of n as they are to be used now. From time to time only those stay that always hold: the operand of an
+    // instruction can be somewhere else by then
+    YAC68K_ALWAYS_INLINE void fresh(Block* n) {
+        if (YAC68K_UNLIKELY(n->age != (uint16_t)(alone_ / FORGET))) forget(n);
+    }
+    YAC68K_NOINLINE void forget(Block* n) {
+        n->age = (uint16_t)(alone_ / FORGET);
+        n->core = 0;
+        n->back = 0;
+        const Uop* const us = n->uops();
+        for (unsigned i = 0; i <= n->n; i++) {
+            if (us[i].fn == &other) {
+                n->core = (uint16_t)(n->core | 1u << i);
+            } else if (us[i].fn == &fall || isJump(word(n, n->at(i)))) {
+                const Block* const o = us[i].imm2 <= MAXI ? n : block(us[i].imm2);
+                if (o != &nowhere_ && o->uops()[us[i].imm2 <= MAXI ? us[i].imm2 : 0].fn == &other) n->back |= 1u << i;
+            }
         }
-        loss_ = lost - won;
-        if (loss_ < LOSS) return false;
-        loss_ = LOSS - 3;
-        alone_ = stay_;
-        if (stay_ < MOST) stay_ *= 2;
-        return true;
+        marked(n);
+    }
+    // Whether imm2 is where it goes
+    static bool isJump(unsigned op) {
+        return (op & 0xf0f8) == 0x50c8 || (op >> 12 == 6 && (op >> 8 & 15) != 1) || (op & 0xffc0) == 0x4ec0;
+    }
+    static void marked(Block* n) {
+        const uint32_t to = n->core | n->back, falls = n->uops()[n->n].fn == &fall ? 1u << n->n : 0;
+        n->run = (uint16_t)((n->core | (n->back & falls)) >> 1 | n->core >> 2);
+        n->once = (uint16_t)(to >> 1 & ~(uint32_t)n->run);
+        n->row = (to | (to >> 1 & (uint32_t)n->core << 1)) & ~falls;
+    }
+    // Instruction i of n has gone through the core, and nobody knew that it would
+    static YAC68K_NOINLINE void note(Blocks030* b, Block* n, unsigned i) {
+        b->fresh(n);
+        n->core = (uint16_t)(n->core | 1u << i);
+        for (unsigned j = 0; j < n->n; j++) // the branches to it
+            if (n->uops()[j].imm2 == i && n->uops()[j].fn != &other && isJump(word(n, n->at(j)))) n->back |= 1u << j;
+        marked(n);
+        b->led(n->uops() + i);
+    }
+    // The jump, or the end of a block, that led to u, which is for the core
+    YAC68K_ALWAYS_INLINE void led(const Uop* u) {
+        if (u == resumed_ && from_)
+            leads(const_cast<Block*>(fromBlock_), reinterpret_cast<const Uop*>(from_ & ~(uintptr_t)1) + (from_ & 1));
+    }
+    static void leads(Block* n, const Uop* u) {
+        const uint32_t bit = 1u << (u - n->uops());
+        if (n->back & bit) return;
+        n->back |= bit;
+        marked(n);
+    }
+    // u is for the core, and the jump after it leads to one more: true if to go on in rows() is likely to win, in a loop
+    // that has had some turns already, fewer if the last one was long
+    enum { SHORT = 4, LONG = 32 };
+    YAC68K_ALWAYS_INLINE bool many(const Uop* u) {
+        if (u == resumed_ && !(from_ & 1)) {
+            if (from_) return ++turn_ >= need_;
+            const Block* const n = cur_;
+            return loopAt_ ==
+                   (n->key & ~1u) + 2 * n->at((unsigned)(u - n->uops())); // (rows() at the end of the last run)
+        }
+        turn_ = 0;
+        return false;
+    }
+    // How many of them there are from number i on
+    static YAC68K_ALWAYS_INLINE unsigned row(const Block* n, unsigned i) {
+        const uint32_t m = ~((n->row | (n->core >> 1 & 1u << i)) >> i); // (its lowest bit: the end)
+        unsigned k = 0;
+        for (unsigned s = 16; s; s >>= 1)
+            if (!(m >> k & ((1u << s) - 1))) k += s;
+        return k;
+    }
+    // k instructions through the core: how many it did. on: false if the run ends here. changed: the instruction cache may
+    // be another one
+    static YAC68K_NOINLINE unsigned alone(Core* c, uint64_t end, unsigned k, bool& on, unsigned& changed) {
+        c->blocks_->slow = nullptr;
+        unsigned x = 0, left = k;
+        bool go;
+        do {
+            go = c->execOne();
+            x |= c->t020_.fetchLongs | c->t020_.special;
+        } while (--left && go && c->cycles_ < end);
+        changed |= x;
+        on = go && c->cycles_ < end;
+        return k - left;
+    }
+    // A loop of k instructions, from any of them on. The first turn counts them; the next ones are as long as it was, so that
+    // only the clock is looked at. If the run ends in the loop, the next one goes on here
+    static YAC68K_NOINLINE bool around(Core* c, Blocks030* b, uint64_t end, unsigned k) {
+        const uint32_t was = b->alone_ / FORGET, pc = c->pc_;
+        const uint64_t from = c->cycles_;
+        bool on;
+        unsigned changed = 0, done = alone(c, end, k, on, changed);
+        if (on && c->pc_ == pc) {
+            uint64_t time = c->cycles_ - from;
+            bool go;
+            do {
+                const uint64_t stop = end - c->cycles_ < time ? end : c->cycles_ + time;
+                do go = c->execOne();
+                while (go && c->cycles_ < stop);
+                done += k;
+                if (k < 8 && done >= 64) k *= 2, time *= 2; // a short one: not each turn is looked at
+            } while (go && c->cycles_ < end && c->pc_ == pc && done < FORGET);
+            on = go && c->cycles_ < end;
+        }
+        b->alone_ += done;
+        b->loopLength_ = on || was != b->alone_ / FORGET ? 0 : k;
+        b->loopAt_ = c->pc_;
+        b->start_ = 1;
+        return on;
+    }
+    // After a jump back. If the last one led there too, this is a loop
+    static YAC68K_NOINLINE bool turned(Core* c, Blocks030* b, uint64_t end, bool on, unsigned& changed) {
+        if (c->pc_ == b->start_) {
+            if (on) {
+                const uint32_t was = b->alone_;
+                on = around(c, b, end, b->count_);
+                b->need_ = !on || b->alone_ - was >= 64 ? SHORT : LONG;
+                changed = 1;
+            } else {
+                b->loopLength_ = b->count_;
+            }
+        }
+        b->start_ = c->pc_;
+        b->count_ = 0;
+        return on;
+    }
+    // A new run() where the last one ended
+    static YAC68K_NOINLINE void again(Core* c, Blocks030* b, uint64_t end) {
+        const uint32_t loop = b->loopLength_, k = b->left_, pc = c->pc_;
+        b->loopLength_ = b->left_ = 0;
+        if (loop) {
+            (void)around(c, b, end, loop);
+            b->newGen();
+        }
+        if (loop || !k) return;
+        bool on;
+        unsigned changed = 0;
+        const unsigned done = alone(c, end, k, on, changed);
+        b->alone_ += done;
+        b->count_ += done;
+        b->left_ = k - done;
+        if (done == k && c->pc_ <= pc) (void)turned(c, b, end, on, changed);
+        b->loopAt_ = c->pc_;
+        if (changed) b->newGen();
+    }
+    static YAC68K_NOINLINE void rows(B3_ARGS) {
+        Block* n = b->cur_;
+        unsigned i = (unsigned)(u - n->uops());
+        b->led(u);
+        put(B3_PASS);
+        if (c->pc_ != b->loopAt_) b->start_ = 1;
+        unsigned changed = 0;
+        bool on = true, there = true; // the run goes on; at instruction i of n
+        for (unsigned k; (k = row(n, i)) != 0;) {
+            const unsigned done = alone(c, end, k, on, changed);
+            b->alone_ += done;
+            b->count_ += done;
+            b->left_ =
+                k - done + 1; // and the next one: it may be the jump back, and to begin with a block there takes longer
+            if (done == k && (c->pc_ | b->s_) <= n->key + 2 * n->at(i + k - 1)) on = turned(c, b, end, on, changed);
+            if (!on) break;
+            const uint32_t pc = c->pc_ | b->s_;
+            const Uop* const us = n->uops();
+            i += k;
+            uint32_t to = 0; // where it goes on, if not at number i
+            if (n->back >> (i - 1) & 1 && (i > n->n || pc != n->key + 2 * n->at(i))) { // the jump was taken
+                to = us[i - 1].imm2;
+                if (to <= MAXI) i = to, to = 0;
+            } else if (i == n->n && us[i].fn == &fall) {
+                const Block* const o = b->block(us[i].imm2);
+                if ((o->core | o->back) & 1) leads(n, us + i), to = us[i].imm2;
+            }
+            if (to) n = b->block(to), i = 0;
+            there = to ? pc == n->key : i <= n->n && pc == n->key + 2 * n->at(i);
+            if (!there) break;
+            b->fresh(n);
+        }
+        b->loopAt_ = on ? 1 : c->pc_;
+        if (changed) b->newGen();
+        if (!on || !there) return;
+        cyc = c->cycles_;
+        const unsigned a = n->at(i);
+        if (busy(c) || !b->same(c) || !b->piped(c, n, a) || !b->verify(c, n, f)) return;
+        f &= ~(uint64_t)((2u << longOf(n, a + 1)) - 1);
+        b->start(c, n, i, cyc);
+        u = n->uops() + i;
+        if (deep(b)) B3_TAIL atEnd(B3_PASS);
+        B3_TAIL u->fn(B3_PASS);
     }
     // The instruction of u through execOne(), then on in the block if that is possible
     static YAC68K_NOINLINE void step(B3_ARGS) {
-        const bool leave = b->coreHeavy(u, cyc);
+        {
+            Block* const n = b->cur_;
+            const unsigned i = (unsigned)(u - n->uops());
+            if (YAC68K_UNLIKELY(!(n->core >> i & 1))) note(b, n, i);
+            if (n->run >> i & 1 || (n->once >> i & 1 && b->many(u))) B3_TAIL rows(B3_PASS);
+        }
         put(B3_PASS);
         stepCore(c);
-        b->coreAt_ = (uint32_t)c->cycles_;
         Block* const n = b->cur_;
         const unsigned i = (unsigned)(u - n->uops()) + 1;
         const unsigned longs = c->t020_.fetchLongs;
@@ -635,10 +818,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             return;
         }
         cyc = c->cycles_;
-        if (leave || cyc >= end || i > n->n) return;
-        const unsigned a = n->at(i);
-        if (c->pc_ != (n->key & ~1u) + 2 * a || busy(c) || !b->same(c) || !b->piped(c, n, a)) return;
-        const unsigned reach = longOf(n, a + 1);
+        if (cyc >= end || i > n->n || c->pc_ != (n->key & ~1u) + 2 * n->at(i) || busy(c) || !b->same(c) ||
+            !b->piped(c, n, n->at(i)))
+            return;
+        const unsigned reach = longOf(n, n->at(i) + 1u);
         const uint32_t done = (2u << reach) - 1;
         if (b->icache_ && longs &&
             longs != (unsigned)popcount16((uint16_t)(f & done & ~((2u << longOf(n, n->at(i - 1) + 1u)) - 1)))) {
@@ -646,6 +829,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 return; // DBcc at its end, for example, reads another word: that may have taken a place here
         } else if (!b->rest(n)) {
             return;
+        }
+        if (i == n->n && n->uops()[i].fn == &fall) {
+            const Block* const o = b->block(n->uops()[i].imm2);
+            if ((o->core | o->back) & 1) leads(n, n->uops() + i);
         }
         f &= ~(uint64_t)done; // (what it has fetched is in the cache)
         b->start(c, n, i, cyc);
@@ -1152,8 +1339,10 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (!b->piped(c, n, 0)) return b->linkAt_ = nullptr, false;
         if (b->linkAt_) {
             const Uop* const l = b->linkAt_;
-            if (l->imm == c->pc_)
+            if (l->imm == c->pc_) {
                 b->linkAt_->imm2 = (uint32_t)(reinterpret_cast<char*>(n) - reinterpret_cast<char*>(b));
+                if ((n->core | n->back) & 1) leads(b->cur_, l);
+            }
             b->linkAt_ = nullptr;
         }
         f &= ~(uint64_t)n->entry;
@@ -2927,6 +3116,7 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             more[2 * i] = at[i];
             more[2 * i + 1] = hd[i];
         }
+        forget(n);
         n->next = table_[place(key)];
         table_[place(key)] = (uint32_t)(reinterpret_cast<char*>(n) - reinterpret_cast<char*>(this));
         free_ = reinterpret_cast<char*>(((uintptr_t)(more + 2 * (n->n + 1)) + 7) & ~(uintptr_t)7);
@@ -2950,20 +3140,19 @@ template <int MODEL> struct RunBlocks030<MODEL, true> {
         if (!b->made) B::make(b);
         b->linkAt_ = nullptr;
         B::bottom(b);
-        if (c->cycles_ != b->leftAt_) b->newGen(); // step() may have changed the instruction cache
-        b->leftAt_ = ~(uint64_t)0;                 // (a callback can leave with longjmp())
+        const bool goesOn = c->cycles_ == b->leftAt_;
+        if (!goesOn) b->newGen();                                // step() may have changed the instruction cache
+        b->leftAt_ = ~(uint64_t)0;                               // (a callback can leave with longjmp())
+        if (goesOn && b->loopAt_ == c->pc_) B::again(c, b, end); // (not after a bus error: that can be at the end)
         do {
             while (c->cycles_ < end) {
-                if (!b->alone_ && B::enter(c, b, end)) continue;
+                if (B::enter(c, b, end)) continue;
                 b->slow = nullptr;
                 bool on;
-                // No blocks for code there, or with this state: likely also not for the next instructions. Or coreHeavy()
-                if (b->alone_ || b->away_) {
-                    uint32_t n = b->alone_ ? b->alone_ : 64;
+                if (b->away_) { // no blocks for code there, or with this state: likely also not for the next instructions
+                    int n = 64;
                     do on = c->execOne();
                     while (on && --n && c->cycles_ < end);
-                    if (b->alone_) b->alone_ = n;
-                    b->coreAt_ = (uint32_t)c->cycles_;
                     b->away_ = false;
                     b->newGen();
                     if (!on) break;

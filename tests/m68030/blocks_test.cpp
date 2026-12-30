@@ -1400,7 +1400,7 @@ void controlRegisters() {
     printf("MOVEC: differs\n");
     failures++;
 }
-// Rows of instructions that go through the core: after some of them it goes on alone for a while. Meanwhile it takes lines
+// Rows of instructions that go through the core, without a look for blocks between them. Meanwhile it takes lines
 // of the instruction cache from a routine whose block was right before, or writes into that routine
 void coreAlone() {
     for (uint32_t n = 0; n < 4 * 3 * 2 * 16; n++) {
@@ -1436,6 +1436,69 @@ void coreAlone() {
         }
         if (machines[0].hash == machines[1].hash) continue;
         printf("the core goes on alone: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// The same in loops of such instructions and others, which end after some turns; behind each the routine is called. They go on
+// over the end of run(), and at times what was a matter for the core is not (a2 changes) or a callback leaves run()
+void coreLoops() {
+    static const uint32_t kOn[] = {0, 1, 0x101, 0x3111}, kTurns[] = {2, 9, 300};
+    static const uint32_t kRow[] = {1, 2, 3, 5, 9, 15, 16, 17, 24, 33}, kOthers[] = {0, 1, 2, 7};
+    for (uint32_t n = 0; n < 4 * 6 * 10 * 4 * 3; n++) {
+        const uint32_t cacr = kOn[n & 3], what = (n >> 2) % 6, row = kRow[n / 24 % 10], others = kOthers[n / 240 % 4];
+        twoMachines(cacr);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            c.w(0x3e3c).w(kTurns[n / 960]); // move.w #,d7
+            const uint32_t top = c.p;
+            for (uint32_t i = 0; i < row; i++) {
+                if (what == 1 && i % 2 == 0) c.w(0xd592); // add.l d2,(a2)
+                else if (what == 2)
+                    c.w(0xd592);
+                else if (what == 3 && i % 3 == 0)
+                    c.w(0x5285); // addq.l #1,d5
+                else
+                    c.w(0xd581); // addx.l d1,d2
+            }
+            if (what == 4) c.w(0x0846).w(3).w(0x4e7b).w(0x6002); // bchg #3,d6; movec d6,cacr
+            const uint32_t behind = c.p + 4;
+            if (what == 5) c.w(0xead4).w(0x0381).w(0x5280); // bfchg (a4){14:1}: addq.l #1,d0 or d2
+            for (uint32_t i = 0; i < others; i++) c.w(i == 6 ? 0x2012 : i & 1 ? 0xd680 : 0x5280); // move.l (a2),d0; ...
+            if (n % 7) {
+                c.w(0x51cf).w((top - c.p - 2) & 0xffff); // dbf d7
+            } else {                                     // dbf d7 over a bra behind the loop; addx.l d1,d2; bra
+                c.w(0x51cf).w(4).w(0x6006).w(0xd581).w(0x6000);
+                c.w((top - c.p) & 0xffff);
+            }
+            // in the line of the words that DBF reads at its end, or anywhere
+            const uint32_t routine = CODE + 0x800 + ((n & 4 ? c.p + 2 : n * 14) & 0xfc);
+            Words r = {m, routine};
+            c.w(0x4e90).w(0x4e90).w(0xb950).w(0xc54b); // jsr (a0), twice; eor.w d4,(a0); exg a2,a3
+            c.w(0x4ef8).w(CODE & 0xffff);
+            r.w(0x5280).w(0x4e75); // addq.l #1,d0 (or d6); rts
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.d[4] = 6;
+            g.d[6] = cacr;
+            g.a[0] = routine;
+            g.a[2] = 0x58000;
+            g.a[3] = DATA + 0x8000;
+            g.a[4] = behind;
+            m.cpu->setRegisters(g);
+            m.onceAt = CODE;
+            m.onceTo = routine;
+            for (volatile uint32_t i = 0; i < 40; i = i + 1) {
+                m.once = i % 8 == 6 ? 6 : i % 8 == 3 ? 4 : 0; // longjmp(); endRun()
+                m.skip = i / 8;
+                if (setjmp(m.out) == 0) m.mix((uint64_t)m.cpu->run(i % 5 ? 40 + 9 * i : i % 10 ? 4000 : 14000));
+                m.once = 0;
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("loops for the core: differs (case %u)\n", n);
         failures++;
         return;
     }
@@ -1642,7 +1705,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall(), coreAlone(), controlRegisters();
+            leaveCall(), coreAlone(), coreLoops(), controlRegisters();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
