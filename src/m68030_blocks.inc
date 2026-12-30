@@ -1663,6 +1663,38 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         if (OP == BSET) d |= k;
         B3_NEXT((time<false>(u, f)));
     }
+    // The bit fields of Dn, all in one function: one for each kind takes three times the code for a few host instructions
+    // less. imm: the offset, xs: 32 - the width, or the numbers of their registers (xd: 1, 2); kind as in opBitField().
+    // rot has the field at its top and `rest` bits below it
+    static void field(B3_ARGS) {
+        B3_ENTER;
+        const unsigned kind = u->xd >> 4;
+        const uint32_t offset = u->xd & 1 ? R(c, u->imm) : u->imm;
+        const unsigned off = offset & 31, back = (0u - off) & 31, rest = u->xd & 2 ? (0u - R(c, u->xs)) & 31 : u->xs;
+        uint32_t &d = R(c, u->rd), &n = R(c, u->rs);
+        const uint32_t v = d, rot = v << off | v >> back, all = 0xffffffffu << rest;
+        const uint32_t from = kind == 7 ? n << rest : rot & all;
+        c->flagN_ = from >> 31;
+        c->flagZ_ = from == 0;
+        c->flagV_ = c->flagC_ = 0;
+        if (kind == 1) { // BFEXTU
+            n = from >> rest;
+        } else if (kind == 3) { // BFEXTS
+            n = (uint32_t)((int32_t)from >> rest);
+        } else if (kind == 5) { // BFFFO
+            uint32_t at = from ? 0 : 32 - rest;
+            if (from) {
+                uint32_t x = from;
+                for (unsigned step = 16; step; step >>= 1)
+                    if (!(x >> (32 - step))) at += step, x <<= step;
+            }
+            n = offset + at;
+        } else if (kind) { // BFCHG, BFCLR, BFSET, BFINS (BFTST: 0)
+            const uint32_t to = kind == 2 ? rot ^ all : kind == 6 ? rot | all : (rot & ~all) | (kind == 7 ? from : 0);
+            d = to >> off | to << back;
+        }
+        B3_NEXT((time<false>(u, f)));
+    }
     // By a constant (xd) or a register: at most the size of the operand, else another row (ROd: any)
     template <int S, int TYPE, bool LEFT> static void shifts(B3_ARGS) {
         B3_ENTER;
@@ -2712,6 +2744,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         case 14: {
             if ((op & 0xf8c0) == 0xe8c0) { // bit fields
                 if (k.have(a + 2) && k.ea(op, a + 2, 4, e)) d.words = 2 + e.words;
+                if (mode == 0 && d.words) {
+                    const unsigned ext = k.w[a + 1];
+                    d.kind = PLAIN, u.fn = &field;
+                    u.rd = (uint8_t)r, u.rs = (uint8_t)(ext >> 12 & 7);
+                    u.xd = (uint8_t)((ext & 0x800 ? 1 : 0) | (ext & 0x20 ? 2 : 0) | (op >> 8 & 7) << 4);
+                    u.imm = ext >> 6 & (ext & 0x800 ? 7 : 31);
+                    u.xs = (uint8_t)(ext & 0x20 ? ext & 7 : (0u - ext) & 31);
+                }
                 return;
             }
             if (sz == 3) {
