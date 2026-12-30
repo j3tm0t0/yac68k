@@ -896,7 +896,7 @@ public:
         if (blocks_) blocks_->fault = nullptr, blocks_->slow = nullptr; // (loadState() can change the model)
     }
     // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
-    // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
+    // that left step() in the middle of one (Core::enter(), loadState(), setModel(); reset(): endContinuation()). Apart
     // from clearFaults020(), as fault020() needs these for the frame of a second fault
     void clearRerun() {
         rerunDepth_ = replayLeft_ = 0;
