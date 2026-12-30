@@ -1526,6 +1526,35 @@ void coreJumpsAway() {
         return;
     }
 }
+// run() ends inside a row for the core. The next one begins elsewhere, and a bus error, whose handler is the place in the
+// row, comes at its end: no instruction of the row is executed before the run after that
+void coreErrorAtEnd() {
+    for (uint32_t n = 0; n < 2 * 100; n++) {
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t i = 0; i < 12; i++) c.w(0xd581); // addx.l d1,d2
+            c.w(0x6000).w(0x10000 - 26);                   // bra
+            m.store(CODE + 0x400, 4, 0x20154e71);          // move.l (a5),d0; nop
+            enter(m, CODE);
+            m.mix((uint64_t)m.cpu->run(3000 + n / 2));
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            m.store(8, 4, g.pc);
+            enter(m, CODE + 0x400);
+            m.cpu->getRegisters(g);
+            g.a[5] = 0x30000;
+            m.cpu->setRegisters(g);
+            m.map(3, false, false);
+            m.badPage = 0x30000;
+            for (uint32_t i = 0; i < 3; i++) m.mix((uint64_t)m.cpu->run(1)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a bus error at the end of run(), to a row for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // TRAP to a handler in a page that nothing else reads, from supervisor and user mode
 void trapFar() {
     for (uint32_t n = 0; n < 16; n++) {
@@ -1728,7 +1757,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), controlRegisters();
+            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreErrorAtEnd(), controlRegisters();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
