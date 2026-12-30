@@ -9,15 +9,17 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68030 with `Cpu::setBlockMemory()`: a loop closed by BRA, or by JMP to a fixed address, is one block now, as those closed
+  by Bcc and DBcc were. It could be two before, depending on where in the loop the program was when the first blocks were
+  made. A short loop took more than four times as many host instructions then (#356).
 - 68030 with `Cpu::setBlockMemory()`: blocks execute ADDX and SUBX of registers. With a long `run()`, a loop
-  of nothing else takes 60 to 90 % fewer host instructions, and fewer than without the memory; a `run()` of one instruction
-  gains nothing. The form with memory, -(An),-(An), goes through the core as before. Nothing that the program or the Bus
-  sees changes
-  ([README](README.md#speed-of-the-68030), #356).
+  of ADDX and a BRA takes 81 to 93 % fewer host instructions than in 1.5.0, and 67 to 85 % fewer than without the memory; a
+  `run()` of one instruction gains nothing. The form with memory, -(An),-(An), goes through the core as before. Nothing that
+  the program or the Bus sees changes ([README](README.md#speed-of-the-68030), #356).
 - 68030 with `Cpu::setBlockMemory()`: several instructions in a row that blocks do not execute (ABCD, bit fields,
-  multiplication of long words ...) go through the core together, not one at a time. A loop of 32 ABCD takes 40 % fewer host
-  instructions, one of 32 BFEXTU 33 % fewer; a single such instruction between others takes what it did. Nothing that the
-  program or the Bus sees changes. The README says which programs are still slower with the memory than without
+  multiplication of long words ...) go through the core together, not one at a time. A loop of 32 ABCD takes 41 to 45 % fewer
+  host instructions, one of 32 BFEXTU 32 to 37 % fewer; a single such instruction between others takes what it did. Nothing
+  that the program or the Bus sees changes. The README says which programs are still slower with the memory than without
   ([README](README.md#speed-of-the-68030), #356).
 - Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes of their structs, on the
   68040 with what was on the stack, so that two saved states of the same FPU could differ by bytes, and what was on the
