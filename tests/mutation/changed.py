@@ -42,8 +42,14 @@ def pairs(tokens):
 
 
 def calls(tokens):
-    """The names before a "(", also with template arguments between: name<4>("""
+    """The names before a "(", also with template arguments between: name<4>(. And those whose address is taken, as for the
+    table of the opcodes: &name, &C::name"""
     found = set()
+    for i, t in enumerate(tokens):
+        if t == "&":
+            while tokens[i + 2:i + 3] == ["::"]:
+                i += 2
+            found |= {name for name in tokens[i + 1:i + 2] if NAME.fullmatch(name) and name not in WORDS}
     for i, t in enumerate(tokens):
         if t != "(":
             continue

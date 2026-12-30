@@ -497,8 +497,13 @@ jobs:
           count=0
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
               ! git diff --quiet HEAD^1 HEAD -- src include tests/mutation/mutations.txt; then
-            tests/mutation/run.py --changed HEAD^1 --list > selected.txt || { cat selected.txt; exit 1; }
+            rc=0
+            tests/mutation/run.py --changed HEAD^1 --list > selected.txt || rc=$?
+            token=$(uuidgen) # what the names of entries contain is no command for GitHub
+            echo "::stop-commands::$token"
             cat selected.txt
+            echo "::$token::"
+            if [ $rc -ne 0 ]; then exit $rc; fi
             count=$(grep -c '^selected ' selected.txt || true)
           fi
           parts=$(( (count + 24) / 25 )) # at least 25 entries for a machine, as each one builds the unchanged core first
@@ -527,11 +532,14 @@ jobs:
         run: |
           set -o pipefail
           rc=0
+          token=$(uuidgen) # what the names of entries contain is no command for GitHub
+          echo "::stop-commands::$token"
           python3 -u tests/mutation/run.py --changed HEAD^1 --shard ${{ matrix.shard }}/${{ needs.mutation-select.outputs.parts }} \
             --jobs 4 --minutes 25 2>&1 | tee mutation.log || rc=$?
+          echo "::$token::"
           { grep -E '^(SURVIVED|NOT |DOES NOT )' mutation.log || true; tail -1 mutation.log; } >> "$GITHUB_STEP_SUMMARY"
           if grep -q '^NOT RUN' mutation.log; then # (they are in the summary too)
-            left_out=$(sed -n 's/^NOT RUN *\(\[.*\]\) (mutations.*/\1/p' mutation.log | paste -sd ' ' -)
+            left_out=$(sed -n 's/^NOT RUN *\(\[.*\]\) (mutations.*/\1/p' mutation.log | sed 's/%/%25/g' | paste -sd ' ' -)
             echo "::warning::These mutations that the pull request concerns have not run, run the workflow Mutations: $left_out"
           fi
           exit $rc

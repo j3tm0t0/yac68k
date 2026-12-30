@@ -346,7 +346,8 @@ def main():
                         help="only part I of N of the mutations, for a run on N machines")
     parser.add_argument("--list", action="store_true", help="with --changed: only say which, and why")
     parser.add_argument("--minutes", type=float, metavar="N",
-                        help="start no mutation after N minutes; those left out are listed (NOT RUN), but are no failure")
+                        help="start no mutation after N minutes; those left out are listed (NOT RUN), but are no "
+                        "failure, unless no mutation has run")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
     args = parser.parse_args()
@@ -469,7 +470,7 @@ def main():
                     print(f"equivalent      {what}")
                     equivalent += 1
                 elif failed and m.test and m.test not in failed:
-                    print(f"NOT BY {m.test}  {what}: only {tests}")
+                    print(f"NOT BY {m.test}  {what}: {'only ' if args.all_tests else ''}{tests}")
                     bad += 1
                 elif not failed:
                     print(f"SURVIVED        {what}: no test notices it")
