@@ -105,6 +105,8 @@ struct Machine : public m68k::Bus {
         if (now == 2) map(9, false, false);
         if (now == 3) store(onceAt, 2, 0x5280 | (ram[onceAt + 1] ^ 7)); // addq.l #1,d2, or d5
         if (now == 6) longjmp(out, 1);
+        if (now == 8) cpu->endRun();
+        if (now == 9) cpu->setIPL(7);
         if (now == 4) cpu->addCycles(9), cpu->endRun();
         if (now == 5) map(0, false, false), badPage = CODE & ~0xffu; // a bus error in the next prefetch
         if (!eventEvery || ++calls % eventEvery) return;
@@ -1507,6 +1509,128 @@ void coreJumpsAway() {
         return;
     }
 }
+// In a warm row for the core, whose instructions call the Bus: endRun(), an interrupt or longjmp() in each of the calls.
+// What follows are instructions that blocks do
+void coreEnds() {
+    for (uint32_t n = 0; n < 2 * 3 * 5 * 12; n++) {
+        const uint32_t what = n / 2 % 3, row = 2 + n / 6 % 5, call = n / 30;
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t i = 0; i < row; i++) c.w(0xead2).w(0x0381); // bfchg (a2){14:1}
+            for (uint32_t i = 0; i < 6; i++) c.w(0x5280 | (i & 3)); // addq.l #1,d0 to d3
+            c.w(0x6000);
+            c.w((CODE - c.p) & 0xffff);
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[2] = 0x50000;
+            m.cpu->setRegisters(g);
+            m.onceAt = CODE;
+            m.onceTo = c.p;
+            for (volatile uint32_t i = 0; i < 6; i = i + 1) {
+                m.mix((uint64_t)m.cpu->run(3000)); // the block is made, and in the instruction cache
+                m.once = what == 0 ? 8 : what == 1 ? 9 : 6;
+                m.skip = call + i;
+                if (setjmp(m.out) == 0) m.mix((uint64_t)m.cpu->run(3000));
+                m.once = 0;
+                m.seen();
+                if (what == 1) m.cpu->setIPL(0), enter(m, CODE), m.cpu->setRegisters(g); // (from the handler)
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("an event in a row for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// A row for the core changes the word behind it and changes it back: the pipeline can have the word from between, which
+// neither the memory nor the block has
+void coreWritesTwice() {
+    for (uint32_t n = 0; n < 2 * 2 * 4 * 6; n++) {
+        const uint32_t before = n / 2 % 2, writes = 1 + n / 4 % 4, word = n / 16;
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t i = 0; i < 1 + before; i++) c.w(0xd581); // addx.l d1,d2
+            for (uint32_t i = 0; i < writes; i++) c.w(0xead4).w(0x0381); // bfchg (a4){14:1}
+            const uint32_t behind = c.p + 2 * word;
+            for (uint32_t i = 0; i < 8; i++) c.w(0x5280); // addq.l #1,d0, or d2 for a while
+            c.w(0x6000);
+            c.w((CODE - c.p) & 0xffff);
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[4] = behind;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 40; i++) m.mix((uint64_t)m.cpu->run(i % 4 ? 700 + i : 60 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a row for the core that writes behind itself: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// A row for the core ends in an exception. Its handler takes the place of a routine in the instruction cache
+void coreTraps() {
+    for (uint32_t n = 0; n < 4 * 4 * 2; n++) {
+        const uint32_t row = n / 4 % 4, routine = CODE + 0x840, handler = n / 16 ? CODE + 0x940 : routine + 0x20;
+        twoMachines(n & 3 ? 1 : 0x101);
+        for (Machine& m : machines) {
+            Words c = {m, CODE + 2 * (n & 3)}, r = {m, routine}, h = {m, handler};
+            const uint32_t top = c.p;
+            c.w(0x2e4e).w(0x4e90).w(0x4e90);                // movea.l a6,sp; jsr (a0), twice: then it is in the cache
+            for (uint32_t i = 0; i < row; i++) c.w(0xd581); // addx.l d1,d2
+            c.w(0x4c43).w(0x0000);                          // divu.l d3,d0: by zero
+            const uint32_t behind = c.p;
+            c.w(0x6000);
+            c.w((top - c.p) & 0xffff);
+            r.w(0x5280).w(0x4e75); // addq.l #1,d0; rts
+            h.w(0x4ed5);           // jmp (a5)
+            m.store(4 * 5, 4, handler);
+            enter(m, top);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[0] = routine;
+            g.a[5] = behind;
+            g.a[6] = SSP;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 30; i++) m.mix((uint64_t)m.cpu->run(i % 3 ? 900 + i : 70 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("an exception in a row for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// Before a row for the core a long word that the pipeline holds is lost from the instruction cache: it does not come back
+void coreLostLongs() {
+    for (uint32_t n = 0; n < 8 * 4 * 8; n++) {
+        const uint32_t place = n % 8, row = 1 + n / 8 % 4, lost = n / 32;
+        twoMachines(1);
+        for (Machine& m : machines) {
+            const uint32_t at = CODE + 2 * place;
+            Words c = {m, at};
+            for (uint32_t i = 0; i < row; i++) c.w(0xd581);         // addx.l d1,d2
+            for (uint32_t i = 0; i < 4; i++) c.w(0x5280 | (i & 1)); // addq.l #1,d0 or d1
+            c.w(0x6000);
+            c.w((at - c.p) & 0xffff);
+            enter(m, at);
+            for (uint32_t i = 0; i < 40; i++) {
+                m.mix((uint64_t)m.cpu->run(500));
+                for (uint32_t k = 0; m.cpu->pc() != at && k < 20; k++) m.mix((uint64_t)m.cpu->run(1));
+                for (uint32_t k = 0; k < i % 10; k++) m.mix((uint64_t)m.cpu->run(1));
+                m.loseLong(lost);
+                m.mix((uint64_t)m.cpu->run(8 + i % 23));
+                m.seen();
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a lost long word before a row for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // TRAP to a handler in a page that nothing else reads, from supervisor and user mode
 void trapFar() {
     for (uint32_t n = 0; n < 16; n++) {
@@ -1709,7 +1833,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway();
+            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(), coreTraps();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
