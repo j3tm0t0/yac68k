@@ -557,12 +557,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if ((op & 0xf0) == 0x40) at = c->pc_; // TRAP
         } else if (line != 7 && line != 14) {
             // The words of the instruction before those of the effective address
-            const unsigned first = movem ? 1 : line || (op & 0x100) ? 0 : !bits && sz == 2 ? 2 : 1;
+            const bool longs = (op & 0xff80) == 0x4c00; // MULx.L, DIVx.L
+            const unsigned first = movem || longs ? 1 : line || (op & 0x100) ? 0 : !bits && sz == 2 ? 2 : 1;
             const bool offset = mode == 5 || mode == 6 || (mode == 7 && (reg == 2 || reg == 3));
             const unsigned length = offset || (mode == 7 && reg == 0) ? 1 : mode == 7 && reg == 1 ? 2 : 0;
             const uint32_t end = pc + 2 * (first + length);
             const bool isLong =
-                line == 2 ||
+                line == 2 || longs ||
                 (line >= 4 && !bits && (sz == 3 ? (line & 7) != 0 && (line & 7) != 4 && (op & 0x100) : sz == 2)) ||
                 (line == 0 && !bits && sz == 2);
             if (offset) at = end;
@@ -1381,7 +1382,8 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         BCHG,
         BCLR,
         BSET,
-        CMPI
+        CMPI,
+        MULL
     };
     template <int S> static YAC68K_ALWAYS_INLINE void flagsOf(Core* c, uint32_t v) {
         c->template setNZ<S>(v);
@@ -1414,6 +1416,21 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             flagsOf<4>(c, d);
             break;
         case CMPI: c->template cmp<S>(u->imm2, v); break;
+        case MULL: { // MULU.L, MULS.L: see ofLongs()
+            const bool isSigned = (u->xd & 0x40) != 0;
+            const uint64_t p = isSigned ? (uint64_t)((int64_t)(int32_t)v * (int32_t)d) : (uint64_t)v * d;
+            const uint32_t top = (uint32_t)(p >> 32), rest = (uint32_t)p;
+            d = rest;
+            if (u->xd & 0x80) {
+                flagsOf<4>(c, top);
+                R(c, u->xd & 7) = top; // (last: Dh can be Dl)
+                c->flagZ_ = p == 0;
+            } else {
+                flagsOf<4>(c, rest);
+                c->flagV_ = top != (isSigned ? 0u - (rest >> 31) : 0);
+            }
+            break;
+        }
         case BTST: c->flagZ_ = !(v >> ((u->xd ? u->imm2 : d) & 7) & 1); break;
         }
     }
@@ -1652,6 +1669,53 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         const uint32_t v = R(c, u->rs), to = R(c, u->rd), x = c->flagX_;
         c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
         B3_NEXT((time<false>(u, f)));
+    }
+    // MULU.L, MULS.L, DIVU.L, DIVS.L (and DIVUL.L, DIVSL.L). imm2: the mode, all in one function: they take so many clocks
+    // that it hardly counts. xd: Dh or Dr, 0x40 signed, 0x80 64 bits. The core has division by 0, and so all divisions by an
+    // operand in memory: load() may fill the cache, and then it is too late to leave a 0 to the core
+    template <bool DIVIDE> static void ofLongs(B3_ARGS) {
+        B3_ENTER;
+        const unsigned mode = u->imm2;
+        uint32_t v;
+        unsigned w = 0;
+        bool hit = false;
+        if (DIVIDE || mode == REG || mode == IMM) {
+            v = mode == REG ? R(c, u->rs) : u->imm;
+        } else {
+            const uint32_t a = addressOf<4>(c, mode, u->rs, u->xs, u->imm);
+            if (YAC68K_UNLIKELY(!load<4>(c, b, f, a, u->m, v, w, hit))) {
+                undoOf(c, mode, u->rs);
+                B3_LEARN(a, READ);
+                b->mode_ = (uint8_t)mode;
+                b->a_ = a;
+                B3_TAIL rdBus<MULL, 4>(B3_PASS);
+            }
+        }
+        if (DIVIDE) {
+            uint32_t &low = R(c, u->rd), &high = R(c, u->xd & 7);
+            const bool isSigned = (u->xd & 0x40) != 0, wide = (u->xd & 0x80) != 0;
+            if (YAC68K_UNLIKELY(!v)) {
+                B3_SLOW;
+            }
+            // With the absolute values: the quotient has a sign if one of the two has, the remainder that of the dividend
+            uint64_t n = wide ? (uint64_t)high << 32 | low : isSigned ? (uint64_t)(int64_t)(int32_t)low : low;
+            const bool minus = isSigned && n >> 63, other = isSigned && v >> 31, negative = minus != other;
+            const uint32_t d = other ? 0u - v : v;
+            if (minus) n = 0 - n;
+            const uint64_t q = n / d;
+            c->flagC_ = 0;
+            c->flagV_ = q > (!isSigned ? 0xffffffffu : negative ? 0x80000000u : 0x7fffffffu);
+            if (!c->flagV_) {
+                const uint32_t rest = (uint32_t)(n - q * d), to = negative ? 0u - (uint32_t)q : (uint32_t)q;
+                high = minus ? 0u - rest : rest;
+                low = to; // (last: Dr can be Dq)
+                c->template setNZ<4>(to);
+            }
+        } else {
+            operate<MULL, 4>(c, u, v);
+        }
+        if (DIVIDE || mode == REG || mode == IMM) B3_NEXT((time<true>(u, f)));
+        B3_NEXT((timeRead<true>(u, f, w, hit)));
     }
     template <int OP> static void bit(B3_ARGS) { // on Dn
         B3_ENTER;
@@ -2641,6 +2705,14 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
             if ((op & 0xfff0) == 0x4e60) d.words = 1;                                    // MOVE USP
             if ((op & 0xff80) == 0x4c00 && k.have(a + 2) && k.ea(op, a + 2, 4, e))
                 d.words = 2 + e.words; // MULx.L, DIVx.L
+            if ((op & 0xff80) == 0x4c00 && d.words && (!(op & 0x40) || e.mode == REG || e.mode == IMM)) {
+                const unsigned ext = k.w[a + 1];
+                u.xd = (uint8_t)((ext & 7) | (ext & 0x800 ? 0x40 : 0) | (ext & 0x400 ? 0x80 : 0));
+                u.rd = (uint8_t)(ext >> 12 & 7);
+                source(d, e, op & 0x40 ? &ofLongs<true> : &ofLongs<false>);
+                u.imm2 = (uint32_t)e.mode;
+                if (op & 0x40) d.var = (ext & 0x800) != 0; // its row
+            }
             return;
         case 5:
             if (sz == 3 && mode == 1) {

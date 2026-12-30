@@ -11213,3 +11213,69 @@
 - if (total == 0 && t.row != COP_PASSED) total = 1;
 + if (total == 0) total = 1;
 @ m68020/coprocessor_clocks_test
+
+[68030 blocks: a reserved bit of the width register of a bit field counts]
+- ext & 0x20 ? ext & 7 : (0u - ext) & 31
++ ext & 0x20 ? ext & 15 : (0u - ext) & 31
+@ m68030/blocks_test
+
+[68030 blocks: MULx.L and DIVx.L: a reserved bit counts for Dl]
+- u.rd = (uint8_t)(ext >> 12 & 7);
+- source(d, e, op & 0x40
++ u.rd = (uint8_t)(ext >> 12 & 15);
++ source(d, e, op & 0x40
+@ m68030/blocks_test
+
+[68030 blocks: MULx.L and DIVx.L: the reserved bits are not left out]
+- u.xd = (uint8_t)((ext & 7) | (ext & 0x800
++ u.xd = (uint8_t)((ext & 0xff) | (ext & 0x800
+@ m68030/blocks_test
+
+[68030 blocks: DIVS.L: the remainder has no sign]
+- high = minus ? 0u - rest : rest;
++ high = rest;
+@ m68030/blocks_test
+
+[68030 blocks: DIVS.L: -2^31 does not fit]
+- negative ? 0x80000000u : 0x7fffffffu
++ 0x7fffffffu
+@ m68030/blocks_test
+
+[68030 blocks: DIVx.L: C is kept]
+- c->flagC_ = 0;
+- c->flagV_ = q >
++ c->flagV_ = q >
+@ m68030/blocks_test
+
+[68030 blocks: MULS.L: V as for MULU.L]
+- c->flagV_ = top != (isSigned ? 0u - (rest >> 31) : 0);
++ c->flagV_ = top != 0;
+@ m68030/blocks_test
+
+[68030 blocks: MULx.L: Z of 64 bits from the high half]
+- c->flagZ_ = p == 0;
++ c->flagZ_ = top == 0;
+@ m68030/blocks_test
+
+[68030 blocks: DIVS.L takes the time of DIVU.L]
+- if (op & 0x40) d.var = (ext & 0x800) != 0; // its row
++
+@ m68030/blocks_test
+
+[68030 blocks: MULx.L from the Bus: An changes twice]
+- undoOf(c, mode, u->rs);
+- B3_LEARN(a, READ);
+- b->mode_ = (uint8_t)mode;
++ B3_LEARN(a, READ);
++ b->mode_ = (uint8_t)mode;
+@ m68030/blocks_test
+
+[68030 blocks: the PC of a fault after MULx.L or DIVx.L]
+- const unsigned first = movem || longs ? 1
++ const unsigned first = movem ? 1
+@ m68030/blocks_test
+
+[68030 blocks: the PC of a fault after MULx.L from -(An)]
+- line == 2 || longs ||
++ line == 2 ||
+@ m68030/blocks_test
