@@ -1288,8 +1288,9 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   ABCD or MULS.L and a branch takes up to 1.4 times as many as without, one of two to four up to 1.8
   times, one of 16 up to 1.6 times. How many depends also on where the loop is in the long words.
   With 16 or more moves between fast pages for each 16 such instructions it is faster than without.
-- Give `run()` more than a few clocks with block memory. If it executes one instruction at a time, it takes up to 2.7 times
-  as many host instructions as without: leave the memory off then.
+- Give `run()` at least 32 clocks with block memory, better 64 or more: from 32 on every loop measured of instructions that
+  blocks execute took fewer host instructions than without the memory, with 16 some took as many. If `run()` executes one
+  instruction at a time, it takes up to 2.7 times as many: leave the memory off then.
 - A program that writes into its own code is right, and slower while it does. So is one whose fast pages or bus classes are changed
   often; `setFastPage()` for a few pages costs little.
 - Stack: the functions of the blocks call each other as the last thing that they do. Clang makes jumps of that on x86-64 and

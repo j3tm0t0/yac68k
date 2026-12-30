@@ -10,8 +10,10 @@ the changes listed under "Unreleased".
 ## Unreleased
 
 - 68030 with `Cpu::setBlockMemory()`: a loop that fits into one block (16 instructions) is one now if BRA or JMP to a
-  fixed address closes it too, not only Bcc or DBcc. It could be two before, depending on where in the loop the program was when the first blocks were
-  made. A short loop took more than four times as many host instructions then (#356).
+  fixed address closes it too, not only Bcc or DBcc. It could be two before, depending on where in the loop
+  the program was when the first blocks were made. A short loop took more than four times as many host instructions then.
+  With a `run()` of less than 64 clocks a loop of 8 to 15 instructions can take more than before: up to 36 % for one
+  instruction, 23 % for 16 clocks, 11 % for 32 (#356).
 - 68030 with `Cpu::setBlockMemory()`: blocks execute ADDX and SUBX of registers. With a long `run()`, a loop
   of ADDX and a BRA takes 81 to 93 % fewer host instructions than in 1.5.0, and 66 to 85 % fewer than without the memory; a
   `run()` of one instruction gains nothing. The form with memory, -(An),-(An), goes through the core as before. Nothing that

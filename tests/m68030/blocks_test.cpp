@@ -1856,17 +1856,18 @@ void fieldOperands() {
         failures++;
         return;
     }
-    // In registers: the offset (1), the width (2) or both. d2 and d3 are the operands. Kind 8: BFFFO d2{d3:d3},d3
+    // In registers: the offset (1), the width (2) or both. d2 and d3 are the operands. Then one register for several of them:
+    // BFFFO d2{d3:d3},d3 and each instruction as d3{d3:d3},d3
     static const uint32_t kMore[] = {32, 33, 63, 0xffffffff, 0xfffffff9, 0xffffffe0, 0x7fffffff, 0x80000000, 0x80000005};
-    for (uint32_t n = 0; n < 9 * 3; n++) {
-        const uint32_t kind = n / 3, by = 1 + n % 3;
+    for (uint32_t n = 0; n < 8 * 3 + 1 + 8; n++) {
+        const uint32_t shared = n < 24 ? 0 : n == 24 ? 1 : 2, kind = !shared ? n / 3 : shared == 1 ? 5 : n - 25, by = 1 + n % 3;
         twoMachines(n & 1);
         for (Machine& m : machines) {
             Words c = {m, CODE};
             const uint32_t ext = (by & 1 ? 0x800 | 4 << 6 : 7 << 6) | (by & 2 ? 0x20 | 5 : 13);
             c.w(0x44fc).w(kind & 1 ? 0 : 0x1f);
-            if (kind < 8) c.w(0xe8c2 | kind << 8).w(0x3000 | ext); // bf... d2{d4 or 7:d5 or 13}, with d3
-            else c.w(0xedc2).w(0x3000 | 0x820 | 3 << 6 | 3);
+            if (!shared) c.w(0xe8c2 | kind << 8).w(0x3000 | ext); // bf... d2{d4 or 7:d5 or 13}, with d3
+            else c.w((0xe8c1 + shared) | kind << 8).w(0x3000 | 0x820 | 3 << 6 | 3);
             c.w(0x42c6); // move ccr,d6
             const uint32_t end = c.p;
             c.w(0x60fe);
@@ -1876,7 +1877,8 @@ void fieldOperands() {
                 m68k::Registers g;
                 m.cpu->getRegisters(g);
                 g.d[2] = kValue[(i + i / 41) % 6][0];
-                g.d[3] = kind < 8 ? kValue[(i + i / 41) % 6][1] : offset < 32 ? offset : kMore[offset - 32];
+                g.d[3] = !shared ? kValue[(i + i / 41) % 6][1] : offset < 32 ? offset : kMore[offset - 32];
+                if (shared == 2) g.d[3] ^= kValue[width % 6][1] & 0xffffff00;
                 g.d[4] = offset < 32 ? offset : kMore[offset - 32];
                 g.d[5] = width < 32 ? width : kMore[width - 32];
                 m.cpu->setRegisters(g);
@@ -1888,7 +1890,7 @@ void fieldOperands() {
             m.seen();
         }
         if (machines[0].hash == machines[1].hash) continue;
-        printf("bit fields of Dn with registers: differs (kind %u, %u)\n", kind, by);
+        printf("bit fields of Dn with registers: differs (case %u)\n", n);
         failures++;
         return;
     }

@@ -10558,7 +10558,7 @@
 
 [68030 blocks: bit fields: a width of 0 in a register is not 32]
 - rest = u->xd & 2 ? (0u - R(c, u->xs)) & 31 : u->xs;
-+ rest = u->xd & 2 ? 31 - (R(c, u->xs) - 1 & 30) : u->xs;
++ rest = u->xd & 2 ? (R(c, u->xs) & 31 ? (0u - R(c, u->xs)) & 31 : 31) : u->xs;
 @ m68030/blocks_test
 
 [68030 blocks: bit fields: BFINS takes N from the old field]
@@ -10588,6 +10588,11 @@
 [68030 blocks: BFFFO: the last step is missing]
 - for (unsigned step = 16; step; step >>= 1)
 + for (unsigned step = 16; step > 1; step >>= 1)
+@ m68030/blocks_test
+
+[68030 blocks: BFFFO reads the offset again when the result is in its register]
+- n = offset + at;
++ n = at, n += u->xd & 1 ? R(c, u->imm) : u->imm;
 @ m68030/blocks_test
 
 [68030 blocks: BFCLR changes the bits outside of the field]
