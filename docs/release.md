@@ -12,7 +12,7 @@ How to release a version. The version rules are in [compatibility.md](compatibil
    - Compile the Quick start code of the README by hand. CI does not compile the README.
    - Run the full mutation check ([testing.md](testing.md#mutation-check)): the workflow "Mutations" on the branch
      (`mutations-ok` must pass), or `tests/mutation/run.py` on one machine (it must end with `PASS`). It takes
-     about three hours: start it as soon as the last change of `src/` for the version is in `main`, on a branch
+     about half an hour if 16 machines are free: start it as soon as the last change of `src/` for the version is in `main`, on a branch
      `mutation-*` from there, and not only when the version is ready. It counts for the release if `src/`, `include/` and
      `tests/` are the same. The jobs of the pull requests do not replace it: they run only the entries that a heuristic
      selects.

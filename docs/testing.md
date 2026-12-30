@@ -605,7 +605,7 @@ tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part
 ```
 
 The workflow "Mutations" (`.github/workflows/mutation.yml`) runs all entries on 16 machines, each with `--shard I/16`,
-in about two hours. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
+in 15 to 30 minutes a machine. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
 `gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
 it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
 `NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
@@ -614,7 +614,7 @@ The test that an entry names runs first, and the others only if it does not noti
 all tests run, the shortest first, until one notices it, and for an entry marked as equivalent all of them. So the check
 has the same result as with `--all-tests`, with one exception: an error in a header can keep one test from compiling and
 be noticed by another one, and only `--all-tests` surely reports the first (`DOES NOT BUILD`). With `--all-tests` it takes
-about five times as long; run it before moving a test or taking one out, as its output says which entries have no other.
+about eight times as long (some three hours on the 16 machines); run it before moving a test or taking one out, as its output says which entries have no other.
 In the workflow it is an option of "Run workflow".
 
 With a change, a test that runs longer than 5 minutes, or 5 times as long as with the unchanged core if that is more,
