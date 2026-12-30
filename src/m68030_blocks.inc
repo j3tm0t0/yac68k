@@ -1647,6 +1647,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
         }
         B3_NEXT((time<false>(u, f)));
     }
+    template <bool SUBTRACT, int S> static void extended(B3_ARGS) { // ADDX, SUBX Dn,Dn
+        B3_ENTER;
+        const uint32_t v = R(c, u->rs), to = R(c, u->rd), x = c->flagX_;
+        c->template setD<S>(u->rd, SUBTRACT ? c->template sub<S>(v, to, x, true) : c->template add<S>(v, to, x, true));
+        B3_NEXT((time<false>(u, f)));
+    }
     template <int OP> static void bit(B3_ARGS) { // on Dn
         B3_ENTER;
         const uint32_t k = 1u << ((u->xd ? u->imm : R(c, u->rs)) & 31);
@@ -2681,6 +2687,12 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 if (line == 12 && om > 4) { // EXG
                     d.kind = PLAIN, u.fn = &exg;
                     u.rs = (uint8_t)(r9 + (om == 5 && mode == 1 ? 8 : 0)), u.rd = (uint8_t)(r + (mode == 1 ? 8 : 0));
+                }
+                if ((line == 9 || line == 13) && mode == 0) { // ADDX, SUBX
+                    static const Fn kFn[2][3] = {{&extended<true, 1>, &extended<true, 2>, &extended<true, 4>},
+                                                 {&extended<false, 1>, &extended<false, 2>, &extended<false, 4>}};
+                    d.kind = PLAIN, u.fn = kFn[line == 13][sz];
+                    u.rs = (uint8_t)r, u.rd = (uint8_t)r9;
                 }
                 return;
             }

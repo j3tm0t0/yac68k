@@ -733,7 +733,7 @@ void stackUsed(const char* what, uint64_t used, uint32_t n) {
 void longRun() {
     static const uint16_t kKinds[][2] = {
         {0x5280, 0xd480}, // addq.l #1,d0; add.l d0,d2
-        {0xd541, 0xd541}, // addx.w d1,d2: through the core
+        {0xc501, 0xc501}, // abcd d1,d2: through the core
         {0x2210, 0x2401}, // move.l (a0),d1: from the Bus; move.l d1,d2
         {0x2080, 0x2401}, // move.l d0,(a0): to the Bus; move.l d1,d2
         {0x2290, 0x4a81}, // move.l (a0),(a1): from the Bus; tst.l d1
@@ -1442,7 +1442,7 @@ void coreAlone() {
             Words c = {m, CODE}, r = {m, routine};
             for (uint32_t i = 0; i < row; i++) {
                 if (writes && i == row / 2) c.w(0xb950); // eor.w d4,(a0)
-                if (what == 0) c.w(0xd541);              // addx.w d1,d2
+                if (what == 0) c.w(0xc501);              // abcd d1,d2
                 else if (what == 1)
                     c.w(0xd78a); // addx.l -(a2),-(a3)
                 else
@@ -1487,7 +1487,7 @@ void coreLoops() {
                 else if (what == 3 && i % 3 == 0)
                     c.w(0x5285); // addq.l #1,d5
                 else
-                    c.w(0xd581); // addx.l d1,d2
+                    c.w(0xc501); // abcd d1,d2
             }
             if (what == 4) c.w(0x0846).w(3).w(0x4e7b).w(0x6002); // bchg #3,d6; movec d6,cacr
             const uint32_t behind = c.p + 4;
@@ -1496,8 +1496,8 @@ void coreLoops() {
             if (n % 7) {
                 c.w(0x51cf); // dbf d7
                 c.w((top - c.p) & 0xffff);
-            } else { // dbf d7 over a bra behind the loop; addx.l d1,d2; bra
-                c.w(0x51cf).w(4).w(0x6006).w(0xd581).w(0x6000);
+            } else { // dbf d7 over a bra behind the loop; abcd d1,d2; bra
+                c.w(0x51cf).w(4).w(0x6006).w(0xc501).w(0x6000);
                 c.w((top - c.p) & 0xffff);
             }
             // in the line of the words that DBF reads at its end, or anywhere
@@ -1538,8 +1538,8 @@ void coreJumpsAway() {
         twoMachines(n & 1);
         for (Machine& m : machines) {
             Words c = {m, CODE};
-            for (uint32_t i = 0; i < 1 + n / 4; i++) c.w(0xd581);       // addx.l d1,d2
-            c.w(0x2059).w(n & 2 ? 0x4e71 : 0xd581).w(0xd581).w(0x4ed0); // movea.l (a1)+,a0; ...; jmp (a0)
+            for (uint32_t i = 0; i < 1 + n / 4; i++) c.w(0xc501);       // abcd d1,d2
+            c.w(0x2059).w(n & 2 ? 0x4e71 : 0xc501).w(0xc501).w(0x4ed0); // movea.l (a1)+,a0; ...; jmp (a0)
             for (uint32_t i = 0; i < 64; i++) m.store(DATA + 4 * i, 4, i < 40 ? CODE : 0xfffffffe);
             enter(m, CODE);
             m68k::Registers g;
@@ -1600,7 +1600,7 @@ void coreWritesTwice() {
         twoMachines(n & 1);
         for (Machine& m : machines) {
             Words c = {m, CODE};
-            for (uint32_t i = 0; i < 1 + before; i++) c.w(0xd581); // addx.l d1,d2
+            for (uint32_t i = 0; i < 1 + before; i++) c.w(0xc501); // abcd d1,d2
             for (uint32_t i = 0; i < writes; i++) c.w(0xead4).w(0x0381); // bfchg (a4){14:1}
             const uint32_t behind = c.p + 2 * word;
             for (uint32_t i = 0; i < 8; i++) c.w(0x5280); // addq.l #1,d0, or d2 for a while
@@ -1628,7 +1628,7 @@ void coreTraps() {
             Words c = {m, CODE + 2 * (n & 3)}, r = {m, routine}, h = {m, handler};
             const uint32_t top = c.p;
             c.w(0x2e4e).w(0x4e90).w(0x4e90);                // movea.l a6,sp; jsr (a0), twice: then it is in the cache
-            for (uint32_t i = 0; i < row; i++) c.w(0xd581); // addx.l d1,d2
+            for (uint32_t i = 0; i < row; i++) c.w(0xc501); // abcd d1,d2
             c.w(0x4c43).w(0x0000);                          // divu.l d3,d0: by zero
             const uint32_t behind = c.p;
             c.w(0x6000);
@@ -1651,6 +1651,43 @@ void coreTraps() {
         return;
     }
 }
+// A row for the core ends with a MOVE to SR that sets a trace bit: the instructions behind it, which the block executes
+// itself, are traced from the next one on. T0 traces only the changes of the flow
+void coreSetsTrace() {
+    for (uint32_t n = 0; n < 2 * 2 * 4 * 3; n++) {
+        const uint32_t row = n / 4 % 4;
+        static const int kSlice[] = {1000, 100, 7};
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE}, h = {m, CODE + 0x800};
+            auto some = [&c] { c.w(0x2490).w(0xd680).w(0x2010).w(0x5283); }; // move.l (a0),(a2); add; move.l (a0),d0; addq
+            some();
+            for (uint32_t i = 0; i < row; i++) c.w(0xc501); // abcd d1,d2
+            c.w(0x46fc).w(n & 2 ? 0x6700 : 0xa700);         // move #,sr: T0 or T1
+            some();
+            c.w(0x46fc).w(0x2700).w(0xc501);
+            some();
+            c.w(0x6000);
+            c.w((CODE - c.p) & 0xffff);
+            m.store(4 * 9, 4, h.p);
+            h.w(0x5287).w(0xdc83).w(0x4e73); // addq.l #1,d7; add.l d3,d6; rte
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[0] = DATA;
+            g.a[2] = DATA + 0x100;
+            g.d[7] = 0;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 60; i++) m.mix((uint64_t)m.cpu->run(kSlice[n / 16] + (int)(i % 5))), m.seen();
+            m.cpu->getRegisters(g);
+            need("the trace bit traces", n >= 32 || g.d[7] != 0);
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a row for the core that sets a trace bit: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // A row for the core that ends its block, with a jump: behind the last instruction the block has nothing. What is there is
 // memory that was never written, 0xa5 (fresh()): the jump goes to the place that this would mean, and finds there the words
 // that the block would seem to have
@@ -1661,7 +1698,7 @@ void coreEndsBlock() {
         for (Machine& m : machines) {
             Words c = {m, CODE}, h = {m, CODE + 0x800};
             const uint32_t target = CODE + 2 * 0xa5;
-            for (uint32_t i = 0; i < row; i++) c.w(0xd581); // addx.l d1,d2
+            for (uint32_t i = 0; i < row; i++) c.w(0xc501); // abcd d1,d2
             c.w(0x4ef0).w(0x0160).w(0x0020);                // jmp ($20.w,a0), with the full extension word
             for (uint32_t i = 0; i < 8; i++) m.store(target + 2 * i, 2, 0xa5a5); // line A
             m.store(4 * 10, 4, h.p);
@@ -1692,7 +1729,7 @@ void coreFloating() {
             const uint32_t top = line - 8 - 2 * row;
             Words c = {m, top}, r = {m, routine};
             c.w(0x4e90).w(0x4e90);                          // jsr (a0), twice: then it is all in the cache
-            for (uint32_t i = 0; i < row; i++) c.w(0xd581); // addx.l d1,d2
+            for (uint32_t i = 0; i < row; i++) c.w(0xc501); // abcd d1,d2
             c.w(0xf200).w(0x0080);                          // fmove.x fp0,fp1: fetches the first long word of the line
             c.w(0x4e90).w(0x6000);                          // jsr (a0); bra
             c.w((top - c.p) & 0xffff);
@@ -1718,7 +1755,7 @@ void coreLostLongs() {
         for (Machine& m : machines) {
             const uint32_t at = CODE + 2 * place;
             Words c = {m, at};
-            for (uint32_t i = 0; i < row; i++) c.w(0xd581);         // addx.l d1,d2
+            for (uint32_t i = 0; i < row; i++) c.w(0xc501);         // abcd d1,d2
             for (uint32_t i = 0; i < 4; i++) c.w(0x5280 | (i & 1)); // addq.l #1,d0 or d1
             c.w(0x6000);
             c.w((at - c.p) & 0xffff);
@@ -1734,6 +1771,94 @@ void coreLostLongs() {
         }
         if (machines[0].hash == machines[1].hash) continue;
         printf("a lost long word before a row for the core: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
+// ADDX and SUBX of registers: all pairs of bytes, and the edges of words and long words, with X and Z set and clear, and
+// what is in the rest of the registers. MOVE from CCR behind each shows the flags, and Z stays as it was with a result of 0
+void extendedOperands() {
+    static const uint32_t kEdge[] = {0,      1,      0x7f,       0x80,       0xff,       0x7ffe,     0x7fff,     0x8000,
+                                     0x8001, 0xfffe, 0xffff,     0x10000,    0x7ffffffe, 0x7fffffff, 0x80000000, 0x80000001,
+                                     0xffff0000, 0xfffffffe, 0xffffffff, 0x12345678};
+    const uint32_t edges = sizeof kEdge / sizeof *kEdge;
+    for (uint32_t kind = 0; kind < 2 * 3 * 2; kind++) {
+        const uint32_t size = kind % 3, base = kind / 3 % 2 ? 0x9000 : 0xd000, same = kind / 6;
+        const uint32_t count = same ? edges : size ? edges * edges : 0x10000;
+        twoMachines(1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE};
+            for (uint32_t x = 0; x < 4; x++) {
+                c.w(0x2401).w(0x44fc).w((x & 1) << 4 | (x & 2) << 1);     // move.l d1,d2; move #,ccr
+                c.w(base | 0x500 | size << 6 | (same ? 2 : 0));           // addx or subx d0,d2, or d2,d2
+                c.w(0x42c3 + x);                                          // move ccr,d3 to d6
+                c.w(0x2042 + (x << 9));                                   // movea.l d2,a0 to a3
+            }
+            c.w(0x60fe); // bra to itself
+            for (uint32_t i = 0; i < count; i++) {
+                enter(m, CODE);
+                m68k::Registers g;
+                m.cpu->getRegisters(g);
+                g.d[0] = same ? 0 : size ? kEdge[i / edges] : 0xa5c3e700 | i >> 8;
+                g.d[1] = same ? kEdge[i] : size ? kEdge[i % edges] : 0x5a3c1800 | (i & 255);
+                m.cpu->setRegisters(g);
+                m.mix((uint64_t)m.cpu->run(160));
+                m.cpu->getRegisters(g);
+                if (i % 97 == 0) need("all ADDX and SUBX have run", g.pc == c.p - 2);
+                m.mixAll(g.d, sizeof g.d);
+                m.mixAll(g.a, sizeof g.a);
+                m.mix(g.pc);
+            }
+            m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("operands of ADDX and SUBX: differs (kind %u)\n", kind);
+        failures++;
+        return;
+    }
+}
+// ADDX and SUBX between other instructions, at each place in the long words, left after each clock: with the tail of a write
+// before them, an access of the Bus with an interrupt or a bus error behind them
+void extendedTimes() {
+    static const uint32_t kOn[] = {0, 1, 0x101, 0x3111};
+    static const uint32_t kBefore[] = {0x4e71, 0x2481, 0x2612, 0xe58b, 0x2281}; // nop; move.l d1,(a2); (a2),d3; lsl; d1,(a1)
+    for (uint32_t n = 0; n < 4 * 2 * 5 * 6 * 3; n++) {
+        const uint32_t place = n / 4 % 2, before = kBefore[n / 8 % 5], op = n / 40 % 6, what = n / 240;
+        twoMachines(kOn[n & 3]);
+        for (Machine& m : machines) {
+            const uint32_t at = CODE + 2 * place;
+            Words c = {m, at};
+            c.w(before).w((op & 1 ? 0x9500 : 0xd500) | (op / 2) << 6); // addx, subx d0,d2
+            c.w(0xd980 | (op & 1)).w(0x4a51);                          // addx.l d0 or d1,d4; tst.w (a1): from the Bus
+            c.w(0x9581).w(0x51cf).w(0xfff4 & 0xffff);                  // subx.l d1,d2; dbf d7
+            c.w(0x6000);
+            c.w((at - c.p) & 0xffff);
+            for (uint32_t v = 2; v < 32; v++) m.store(4 * v, 4, CODE + 0x400);
+            Words h = {m, CODE + 0x400};
+            h.w(0x40c5).w(0x2e4e).w(0x46fc).w(0x2700).w(0x4ed5); // move sr,d5; movea.l a6,sp; move #$2700,sr; jmp (a5)
+            enter(m, at);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.d[0] = 0x80ff7fff;
+            g.d[1] = 0x7f0080ff;
+            g.d[7] = 5;
+            g.a[1] = 0x50000;
+            g.a[2] = DATA;
+            g.a[5] = at;
+            g.a[6] = SSP;
+            m.cpu->setRegisters(g);
+            m.onceAt = CODE;
+            m.onceTo = CODE + 0x100;
+            for (uint32_t i = 0; i < 200; i++) {
+                if (what == 1 && i % 16 == 15) m.once = 9, m.skip = i / 16 % 4;
+                if (what == 2) m.badPage = i % 16 == 15 ? 0x50000 : 0xffffffff;
+                m.mix((uint64_t)m.cpu->run(1 + i % 37));
+                m.seen();
+                m.cpu->setIPL(0);
+            }
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("ADDX and SUBX among others: differs (case %u)\n", n);
         failures++;
         return;
     }
@@ -2099,7 +2224,7 @@ int main(int argc, char** argv) {
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
             controlRegisters(), floatingLoop(), floatingException(), floatingBetween(), haltedByInterrupt(),
             leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(),
-            coreTraps(), coreEndsBlock(), coreFloating();
+            coreTraps(), coreSetsTrace(), coreEndsBlock(), coreFloating(), extendedOperands(), extendedTimes();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else
