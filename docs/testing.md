@@ -591,7 +591,7 @@ SingleStepTests do not have. That test has no other check that the list is still
 ## Mutation check
 
 `tests/mutation/run.py` checks the tests: it makes one deliberate error at a time in a copy of the core, builds it, and
-runs all unit tests with it, except those that need MPFR. An error that no test notices is a gap in the tests. Coverage
+runs the unit tests with it, except those that need MPFR, until one notices the error. An error that no test notices is a gap in the tests. Coverage
 does not show such gaps, because it only counts what was executed, not what was compared. SingleStepTests are not used.
 
 ```sh
@@ -599,6 +599,7 @@ tests/mutation/run.py                 # all; some hours on one machine
 tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
 tests/mutation/run.py --changed main  # those that the changes since the branch left main concern
+tests/mutation/run.py --all-tests     # the same with every test: lists all those that notice an entry
 tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part of a run on 16 machines
 ```
 
@@ -607,6 +608,13 @@ in about two hours. It runs for a push to a branch `mutation-*`, or by hand ("Ru
 `gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
 it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
 `NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
+
+The test that an entry names runs first, and the others only if it does not notice the error. For an entry without one
+all tests run, the shortest first, until one notices it, and for an entry marked as equivalent all of them. So the check
+has the same result as with `--all-tests`, with one exception: an error in a header can keep one test from compiling and
+be noticed by another one, and only `--all-tests` surely reports the first (`DOES NOT BUILD`). With `--all-tests` it takes
+about five times as long; run it before moving a test or taking one out, as its output says which entries have no other.
+In the workflow it is an option of "Run workflow".
 
 With a change, a test that runs longer than 5 minutes, or 5 times as long as with the unchanged core if that is more,
 counts as noticing it, with `(timeout)` in the output. With the unchanged core the limit is 30 minutes.
@@ -632,9 +640,7 @@ says only that):
 
 For 3 and 4 names that `src/` and `include/` have more than 60 times are left out; the members among them are listed.
 
-Where it cannot tell what a change belongs to, it takes the whole file. An entry runs only until a test has noticed it,
-and the test that the entry names comes first; an error in a header that keeps another test from compiling may not be
-reported. After 25 minutes a machine starts no more
+Where it cannot tell what a change belongs to, it takes the whole file. After 25 minutes a machine starts no more
 entries. The job then gives a warning with their names, and does not fail for them: start the workflow "Mutations" for
 such a pull request. A machine that could not run any of its entries fails.
 

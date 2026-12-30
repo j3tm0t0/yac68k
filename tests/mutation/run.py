@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Mutation check: do the unit tests notice when the core is wrong?
 
-    tests/mutation/run.py [--only TEXT | --changed BASE [--list] | --check] [--shard I/N] [--minutes N] [--jobs N]
-                          [--cxx c++]
+    tests/mutation/run.py [--only TEXT | --changed BASE [--list] | --check] [--all-tests] [--shard I/N]
+                          [--minutes N] [--jobs N] [--cxx c++]
 
 Each entry of tests/mutation/mutations.txt changes one place of src/ or include/. The core is built with that change
-(in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
-tests/*/*_test.cpp, except those that need GNU MPFR) runs with it. A change that no test notices is a gap in the tests.
+(in a temporary directory; the source tree is not touched) and the unit tests (tests/*_test.cpp and
+tests/*/*_test.cpp, except those that need GNU MPFR) run with it until one notices it, first the one that the entry
+names; with --all-tests always all of them. A change that no test notices is a gap in the tests.
 
 Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
 marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand: after a change of
 the structure of the core, after a change of the tests, and for a new CPU model. CI runs --check, which
 builds and tests the unchanged core, so that the script keeps working, and fails (exit status 1) for entries that no
 longer fit the source or name a test that does not run, so that a change of the core updates them. For a pull request it
-also runs --changed: the entries that the difference to BASE concerns (tests/mutation/changed.py), each one only until a
-test, that of the entry if it names one, has noticed it. See docs/testing.md.
+also runs --changed: the entries that the difference to BASE concerns (tests/mutation/changed.py). See
+docs/testing.md.
 """
 import argparse
 import os
@@ -339,6 +340,8 @@ def main():
     group.add_argument("--changed", metavar="BASE", help="only the mutations that the changes since the branch left the "
                        "commit BASE concern, and those that are new or changed (tests/mutation/changed.py)")
     group.add_argument("--check", action="store_true", help="no mutation, only test the unchanged core")
+    parser.add_argument("--all-tests", action="store_true",
+                        help="run all tests with each mutation, to list all those that notice it")
     parser.add_argument("--shard", metavar="I/N", default="1/1",
                         help="only part I of N of the mutations, for a run on N machines")
     parser.add_argument("--list", action="store_true", help="with --changed: only say which, and why")
@@ -405,13 +408,13 @@ def main():
         everything = list(range(len(builder.tests)))
         number_of = {builder.name(t): i for i, t in enumerate(builder.tests)}
         needed = everything
-        if args.changed and all(m.test for m in selected):
+        if args.changed and not args.all_tests and all(m.test for m in selected):
             needed = sorted({number_of[m.test] for m in selected})
         failed, error = builder.run_original(builder.tree("original"), builder.tree("copy"), needed)
         if error or failed:
             tests = error or ", ".join(name + end for name, end in failed.items())
             sys.exit(f"it does not work with the unchanged core: {tests}")
-        if not args.changed:  # otherwise for the files that need it: same_code()
+        if args.check:  # otherwise only for the files that need it: same_code()
             with ThreadPoolExecutor(args.jobs) as pool:
                 for _, error in pool.map(builder.code_of, builder.units + builder.tests):
                     if error:
@@ -435,10 +438,10 @@ def main():
             text = texts[path]
             (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
             order, enough = everything, None
-            if args.changed and m.test:  # the others only if this one does not notice it, for the message
+            if m.test and not args.all_tests:  # the others only if this one does not notice it, for the message
                 order = [number_of[m.test]] + [i for i in everything if i != number_of[m.test]]
                 enough = everything
-            elif args.changed and not m.equivalent:  # those that take the least time first
+            elif not m.equivalent and not args.all_tests:  # those that take the least time first
                 order = enough = sorted(everything, key=lambda i: builder.seconds[i])
             failed, error = builder.run(tree, relative, order, enough)
             unused = not error and not failed and builder.same_code(tree, relative)
