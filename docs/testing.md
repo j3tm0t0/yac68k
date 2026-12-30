@@ -583,6 +583,10 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
   `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in
   every test that links the core, except `opcode_test` and `table_thread_test`
   (`tests/coverage/opcode_recorder.cpp`).
+- The counters are not atomic, which would make the tests 5 to 28 times slower on the machines of CI. Only
+  `table_thread_test`, the one test with threads, has a core with atomic counters (`yac68k_atomic_counters` in
+  CMakeLists.txt). Another test with threads has to use it too, or its counts come out wrong at random; `run.sh` stops
+  if another program refers to one of the usual functions that start a thread.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### Combinations of instruction and addressing mode
@@ -639,20 +643,21 @@ says only that):
 3. those whose old text names a member (`name_`, or `name_.field`), or a function that ends or clears state
    (`clear...`, `reset...`, `left...`, `leave...`, `end...`, `flush...`, `forget...`, `drop...`, `finish...`), that is in
    a changed line: another function may do now what the entry's line does, and then no test notices the entry any more
-   (#365);
+   (#365). In a function with `T& x = member_;`, `x.field` counts as `member_.field` on both sides (#368);
 4. those in a function that a changed line calls: the call may be gone, or be made only in some cases;
 5. those in a function that uses a macro, a member, a constant, a type or a table whose declaration has changed.
 
 For 3 and 4 names that `src/` and `include/` have more than 60 times are left out; the members among them are listed.
 
 Where it cannot tell what a change belongs to, it takes the whole file. After 25 minutes a machine starts no more
-entries. The job then gives a warning with their names, and does not fail for them: start the workflow "Mutations" for
-such a pull request. A machine that could not run any of its entries fails.
+entries. The job then gives a warning, with their names in its summary, and does not fail for them: start the workflow
+"Mutations" for such a pull request. A machine that could not run any of its entries fails.
 
 The selection is a heuristic. A change of a test alone selects nothing, nor does a new function or constant that hides
-another one, or a condition on another line than the call that it guards. A change of `run.py` or `changed.py` alone runs
-only their self-test and `--check`. So the selection does not replace the full run before a release, which is best
-started as soon as the last change of `src/` is in `main` ([release.md](release.md#checklist)).
+another one, a condition on another line than the call that it guards, or a field written through a pointer or another
+reference than in 3, such as a parameter. A change of `run.py` or `changed.py` alone runs only their self-test and
+`--check`. So the selection does not replace the full run before a release, which is best started as soon as the last
+change of `src/` is in `main` ([release.md](release.md#checklist)).
 `tests/mutation/changed_selftest.py` checks the selection.
 
 An entry looks like this:

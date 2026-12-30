@@ -378,8 +378,8 @@ jobs:
   coverage:
     name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'coverage (gaps allowed)' || 'coverage' }}
     runs-on: ubuntu-24.04
-    # 15 to 22 minutes on most runners, 50 on some: the programs with the counters run 4 to 5 times slower there
-    timeout-minutes: 100
+    # about 12 minutes, most of it the build and the report; the tests take 3 to 4
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM 18
@@ -539,8 +539,7 @@ jobs:
           echo "::$token::"
           { grep -E '^(SURVIVED|NOT |DOES NOT )' mutation.log || true; tail -1 mutation.log; } >> "$GITHUB_STEP_SUMMARY"
           if grep -q '^NOT RUN' mutation.log; then # (they are in the summary too)
-            left_out=$(sed -n 's/^NOT RUN *\(\[.*\]\) (mutations.*/\1/p' mutation.log | sed 's/%/%25/g' | paste -sd ' ' -)
-            echo "::warning::These mutations that the pull request concerns have not run, run the workflow Mutations: $left_out"
+            echo "::warning::$(grep -c '^NOT RUN' mutation.log) mutations that the pull request concerns have not run (their names are in the summary): run the workflow Mutations"
           fi
           exit $rc
 

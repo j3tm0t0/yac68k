@@ -10,7 +10,8 @@ tests/*/*_test.cpp, except those that need GNU MPFR) run with it until one notic
 names; with --all-tests always all of them. A change that no test notices is a gap in the tests.
 
 Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
-marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand: after a change of
+marked as equivalent but is noticed, or is not noticed by the test that the entry names; also if --minutes N were over
+before the first one, so that none has run. Run by hand: after a change of
 the structure of the core, after a change of the tests, and for a new CPU model. CI runs --check, which
 builds and tests the unchanged core, so that the script keeps working, and fails (exit status 1) for entries that no
 longer fit the source or name a test that does not run, so that a change of the core updates them. For a pull request it
