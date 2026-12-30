@@ -1281,7 +1281,7 @@ the Bus see is the same with it and without it, to the clock, and so is the save
   pages whose bus class has a port width. The rarer ones (ADDX and SUBX, the FPU, bit fields, multiplication and division of
   long words, memory indirect modes) are executed one at a time, as without the memory. Going from the blocks to such an
   instruction and back takes the host longer than the instruction itself; for several in
-  a row, up to 16, it does that once.
+  a row, up to 16, it does that once (not for the FPU and memory indirect modes: once for each).
 - So some programs are slower than without the memory: loops of little else than those rarer instructions, or than
   arithmetic to memory (ADD Dn,<ea>) in pages that are not fast. In host instructions (64-bit ARM, Clang), a loop of one
   such instruction and a branch takes up to twice as many as without, one of four ADDX 2.3 times, one of 16 ADDX 1.7 times.

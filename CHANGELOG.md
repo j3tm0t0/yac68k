@@ -10,7 +10,7 @@ the changes listed under "Unreleased".
 ## Unreleased
 
 - 68030 with `Cpu::setBlockMemory()`: several instructions in a row that blocks do not execute (ADDX, bit fields,
-  multiplication of long words, the FPU ...) go through the core together, not one at a time. A loop of 32 ADDX takes 43 %
+  multiplication of long words ...) go through the core together, not one at a time. A loop of 32 ADDX takes 43 %
   fewer host instructions, one of three ADDX 26 % fewer; a single such instruction between others takes what it did. Nothing
   that the program or the Bus sees changes. The README says which programs are still slower with the memory than without
   ([README](README.md#speed-of-the-68030), #356).
