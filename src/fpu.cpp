@@ -235,11 +235,15 @@ void Fpu::restore(const uint32_t exceptional[3], bool pending) {
 
 void Fpu::saveState(FpuState& s) const {
     s.version = FpuState::VERSION;
-    for (int i = 0; i < 8; i++) s.fp[i] = fp_[i];
+    for (int i = 0; i < 8; i++) { // not whole structs, whose padding would come along
+        s.fp[i].signExp = fp_[i].signExp;
+        s.fp[i].mant = fp_[i].mant;
+    }
     s.fpcr = fpcr_;
     s.fpsr = fpsr_;
     s.fpiar = fpiar_;
-    s.exceptional = exceptional_;
+    s.exceptional.signExp = exceptional_.signExp;
+    s.exceptional.mant = exceptional_.mant;
     s.pending = pending_;
     s.used = used_;
 }

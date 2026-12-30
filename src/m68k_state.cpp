@@ -72,11 +72,10 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
-    inIack_ = false; // this and writeFaults_: as in Core::enter()
-    if (writeFaults_) {
-        writeFaults_ = 0;
-        updateSlow040();
-    }
+    // saveState() shows inIack_. What else a callback may have left (writeFaults_, clearRerun()) ends with the next step(),
+    // run() or reset(): in Core::enter(), and on the 68020 and later in leftUnit(), if it left a unit that was running. In
+    // every other case nothing of it is pending
+    inIack_ = false;
     // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
     if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
         failedFetch_ = 0;
@@ -92,7 +91,6 @@ void CpuCore::setRegisters(const Registers& r) {
     pfMark_[1] = mark1;
     pfLow_ = low;
     fetchHook_ = pipeFault_ = mark0 != 0;
-    clearRerun();
     forgetXlat();     // to be safe: no register here changes a translation
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
@@ -884,7 +882,14 @@ void CpuCore::saveMmu040State(Mmu040State& s) const {
     const M68040Unit& u = *unit040_;
     s.version = Mmu040State::VERSION;
     s.model = model_;
-    s.registers = u.mmu_;
+    s.registers.tc = u.mmu_.tc; // (field by field, as everywhere: a copy of a struct writes its unused bytes too)
+    s.registers.urp = u.mmu_.urp;
+    s.registers.srp = u.mmu_.srp;
+    s.registers.itt0 = u.mmu_.itt0;
+    s.registers.itt1 = u.mmu_.itt1;
+    s.registers.dtt0 = u.mmu_.dtt0;
+    s.registers.dtt1 = u.mmu_.dtt1;
+    s.registers.mmusr = u.mmu_.mmusr;
     saveAtcs(static_cast<const Unit040&>(u), s);
 }
 
@@ -1030,7 +1035,13 @@ void CpuCore::saveMmu060State(Mmu060State& s) const {
     const M68060Unit& u = *unit060_;
     s.version = Mmu060State::VERSION;
     s.model = model_;
-    s.registers = u.mmu_;
+    s.registers.tc = u.mmu_.tc;
+    s.registers.urp = u.mmu_.urp;
+    s.registers.srp = u.mmu_.srp;
+    s.registers.itt0 = u.mmu_.itt0;
+    s.registers.itt1 = u.mmu_.itt1;
+    s.registers.dtt0 = u.mmu_.dtt0;
+    s.registers.dtt1 = u.mmu_.dtt1;
     getControl060Registers(s.control);
     saveAtcs(static_cast<const Unit040&>(u), s);
     s.fetchFault = failedFetch_ ? u.fetchFault_ : 0;

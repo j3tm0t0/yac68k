@@ -382,6 +382,8 @@ cd build && ctest
   ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks, `pc()`.
+- `saved_state_bytes_test`: every save function writes all fields of its struct, and no byte between them or
+  after the last one. Every field has to be in the lists of the test.
 - `leave_callback_test`: programs of which each call to the Bus once leaves `step()`, `run()`, `reset()` or a snoop
   function for good, by `longjmp()` or a C++ exception; then a bus error in an operand, a fetch, an acknowledge cycle or the
   frame of an interrupt, which has to be taken as usual. On every model, with caches, table searches, a coprocessor, the

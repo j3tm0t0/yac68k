@@ -14,6 +14,12 @@ the changes listed under "Unreleased".
   them, when they come in a row or make up a loop. Long runs of loops of nothing else took up to 160% more host instructions
   than without the memory, now up to about 7% (Clang and GCC, 64-bit ARM). What the program and the Bus see is the same
   ([README](README.md#speed-of-the-68030), #356).
+- Fixed: `M68040Fpu::saveState()` and `Mc68881::saveState()` wrote into the unused bytes of their structs, on the
+  68040 with what was on the stack, so that two saved states of the same FPU could differ by bytes, and what was on the
+  stack could get into a file. With the compilers in CI no save function writes these bytes now. C++ does not promise it
+  ([README](README.md#saving-and-restoring-state), #362).
+- Documentation: `setRegisters()` and `setModel()` are not for a Bus callback either
+  ([README](README.md#callbacks)).
 
 ## 1.5.0 (2026-12-30)
 
