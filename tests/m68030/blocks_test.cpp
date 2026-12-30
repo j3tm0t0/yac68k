@@ -1603,6 +1603,36 @@ void coreTraps() {
         return;
     }
 }
+// A row for the core that ends its block, with a jump: behind the last instruction the block has nothing. What is there is
+// memory that was never written, 0xa5 (fresh()): the jump goes to the place that this would mean, and finds there the words
+// that the block would seem to have
+void coreEndsBlock() {
+    for (uint32_t n = 0; n < 2 * 8; n++) {
+        const uint32_t row = 1 + n / 2;
+        twoMachines(n & 1);
+        for (Machine& m : machines) {
+            Words c = {m, CODE}, h = {m, CODE + 0x800};
+            const uint32_t target = CODE + 2 * 0xa5;
+            for (uint32_t i = 0; i < row; i++) c.w(0xd581); // addx.l d1,d2
+            c.w(0x4ef0).w(0x0160).w(0x0020);                // jmp ($20.w,a0), with the full extension word
+            for (uint32_t i = 0; i < 8; i++) m.store(target + 2 * i, 2, 0xa5a5); // line A
+            m.store(4 * 10, 4, h.p);
+            h.w(0x2e4e).w(0x4ed5); // movea.l a6,sp; jmp (a5)
+            enter(m, CODE);
+            m68k::Registers g;
+            m.cpu->getRegisters(g);
+            g.a[0] = target - 0x20;
+            g.a[5] = CODE;
+            g.a[6] = SSP;
+            m.cpu->setRegisters(g);
+            for (uint32_t i = 0; i < 20; i++) m.mix((uint64_t)m.cpu->run(700 + i)), m.seen();
+        }
+        if (machines[0].hash == machines[1].hash) continue;
+        printf("a row for the core at the end of a block: differs (case %u)\n", n);
+        failures++;
+        return;
+    }
+}
 // Before a row for the core a long word that the pipeline holds is lost from the instruction cache: it does not come back
 void coreLostLongs() {
     for (uint32_t n = 0; n < 8 * 4 * 8; n++) {
@@ -1833,7 +1863,7 @@ int main(int argc, char** argv) {
         interface(), longRun(), lostLongs(), firstTrap(), steps(), stepsAndClock(), oddPc(), everyOpcode(),
             badWordBehind(), badEntry(), jumps(), splitMemory(), shortRuns(), traceT0(), changedWords(), sharedWord(),
             trapFar(), movemOverItself(), fullMemory(), shortLoops(), trapOverVector(), pushIntoTarget(), operands(),
-            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(), coreTraps();
+            leaveCall(), coreAlone(), coreLoops(), coreJumpsAway(), coreEnds(), coreWritesTwice(), coreLostLongs(), coreTraps(), coreEndsBlock();
     for (uint64_t i = 0; i < count; i++) randomProgram(first + i, most);
     if (failures) printf("%d differences\n", failures);
     else

@@ -638,11 +638,13 @@ template <int MODEL> struct Core<MODEL>::Blocks030 : BlockHead {
                 return;
             }
             i++;
-        } while (c->cycles_ < end && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
+            // (the last one of the block can be for other() too, a jump for example)
+        } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other &&
+                 !c->attention_);
         if (longs) b->newGen();
         cyc = c->cycles_;
-        if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
-            !b->verify(c, n, f))
+        if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) ||
+            !b->piped(c, n, n->at(i)) || !b->verify(c, n, f))
             return;
         f &= ~(uint64_t)((2u << longOf(n, n->at(i) + 1u)) - 1);
         b->start(c, n, i, cyc);

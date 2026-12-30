@@ -10550,18 +10550,23 @@
 @ m68030/measured_clocks_test
 
 [68030 blocks: after a row for the core, the block goes on in spite of an interrupt or endRun()]
-- if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
-+ if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
+@ m68030/blocks_test
+
+[68030 blocks: a row for the core that ends its block goes on behind its end]
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
 @ m68030/blocks_test
 
 [68030 blocks: a change of the CPU's state in a row for the core is not noticed]
-- if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
-+ if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->piped(c, n, n->at(i)) ||
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->piped(c, n, n->at(i)) ||
 @ m68030/blocks_test
 
 [68030 blocks: after a row for the core, the pipeline is not compared with the block]
-- if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
-+ if (cyc >= end || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) ||
+- if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) || !b->piped(c, n, n->at(i)) ||
++ if (cyc >= end || i > n->n || c->pc_ != pc + 2 * n->at(i) || busy(c) || !b->same(c) ||
 @ m68030/blocks_test
 
 [68030 blocks: after a row for the core, a long word that the pipeline holds goes into the cache again]
@@ -10583,13 +10588,13 @@
 @ m68030/blocks_test
 
 [68030 blocks: a row for the core goes on after the end of run()]
-- } while (c->cycles_ < end && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
-+ } while (c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
+- } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
++ } while (i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
 @ m68030/blocks_test
 
 [68030 blocks: a row for the core goes on after endRun()]
-- } while (c->cycles_ < end && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
-+ } while (c->cycles_ < end && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other);
+- } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other && !c->attention_);
++ } while (c->cycles_ < end && i <= n->n && c->pc_ == pc + 2 * n->at(i) && n->uops()[i].fn == &other);
 @ m68030/blocks_test
 
 [Leaving a callback: the next bus error halts the CPU]
