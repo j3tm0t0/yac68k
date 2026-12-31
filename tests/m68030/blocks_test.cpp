@@ -1629,17 +1629,19 @@ void coreTraps() {
             const uint32_t top = c.p;
             c.w(0x2e4e).w(0x4e90).w(0x4e90);                // movea.l a6,sp; jsr (a0), twice: then it is in the cache
             for (uint32_t i = 0; i < row; i++) c.w(0xc501); // abcd d1,d2
-            c.w(0x4c43).w(0x0000);                          // divu.l d3,d0: by zero
+            c.w(0x4c52).w(0x0000);                          // divu.l (a2),d0: by zero (by a register it is no row)
             const uint32_t behind = c.p;
             c.w(0x6000);
             c.w((top - c.p) & 0xffff);
             r.w(0x5280).w(0x4e75); // addq.l #1,d0; rts
             h.w(0x4ed5);           // jmp (a5)
             m.store(4 * 5, 4, handler);
+            m.store(DATA, 4, 0);
             enter(m, top);
             m68k::Registers g;
             m.cpu->getRegisters(g);
             g.a[0] = routine;
+            g.a[2] = DATA;
             g.a[5] = behind;
             g.a[6] = SSP;
             m.cpu->setRegisters(g);

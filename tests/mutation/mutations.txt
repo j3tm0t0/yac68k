@@ -1591,7 +1591,7 @@
 [68020 clocks: (d16,An,Xn) as (d16,B)]
 - k = (ext & 0x00c0) == 0 ? EK_IX16 : EK_D16B;
 + k = EK_D16B;
-= equivalent: the test accepts both rows for a base and an index (the manual has two for the same thing)
+@ m68020/coprocessor_clocks_test
 
 [68020 clocks: the second indexed mode takes the kind of the first]
 - const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), indexedMode020(op) ? 1 : 0, false);
